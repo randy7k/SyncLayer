@@ -2,6 +2,33 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 7, T6)
+
+T6, API de configuración de la UI local (2026-11-30). `tools/ui_server.py` implementa `GET /api/state`,
+`GET /api/config`, `POST /api/config/validate` y `POST /api/config/save` (`_api_state`, `_api_config`, `_api_validate`,
+`_api_save`, `_save` y `CONFIG_ERROR_CODES`). Los cuerpos tienen claves cerradas (`level`, `aliases`, `plans_dir`; `save`
+suma `etag` y `replace_invalid`) y una clave de ruta (`target`, `path`, `claude_dir`) es desconocida (400): el destino
+es siempre `server.config.target`. Respuestas: `validate` `{ok, problems: []}`, `save` `{ok, etag}`; una validación
+fallida es 400 `invalid_config` con `problems`; los errores de `ConfigError` salen por código fijo y sin `problems`
+(409 `conflict`, `invalid_file`, `config_changed`, `config_link`, `config_hardlink`, `config_not_file`,
+`config_target`; 500 `config_unreadable`, `config_tmp_create`, `config_write`, `config_replace`, `config_manifest`; 400
+`config_serialize`, `config_bad_argument`). Ninguna respuesta repite un valor recibido; los enteros se validan con
+`type(x) is int` y no pasan `NaN`, `1e999` ni cadenas con sustitutos. `save` corre bajo `save_lock` (dos guardados
+simultáneos con el mismo `etag`: un 200 y un 409) y `validate` y `save` releen el manifiesto en cada llamada.
+Decisión del propietario (2026-11-30): `GET /api/state` devuelve siempre la ruta del destino; `--show-paths` solo
+controla la consola; nunca devuelve el token ni las rutas de `--claude-dir` o `--project-dir`. Cambio de `ServerConfig`:
+se quitó `show_paths` y se añadió `target_kind` (`temporary`, `given` o `user_dir`). Pruebas: `tests/test_ui_api.py`
+(casos 31 a 33 y 36); el caso 33 pasa lo guardado por la UI a `install.ps1 -DryRun` real (Windows PowerShell 5.1; se
+salta sin `powershell.exe`). `PARAMETRIZED` de `tests/test_rename.py` pasa a 15 archivos. Con `test_ui_server`,
+`test_rename`, `test_ui_jobs` y `test_ui_config`: 482 pruebas, 7 saltadas. Revisada por `salomon` y `hector` sin Critical
+ni Important (`hector`, en esta ronda, solo en revisión estática; lo dinámico se cubrió con pruebas de concurrencia real
+y peticiones hostiles). Límites: `daemon_threads` puede dejar `.synclayer-config.json.<hex>.tmp` en `--target` si el
+servidor se cierra durante un guardado; queda una ventana entre la recarga del manifiesto y la lectura de
+`write_config`; los análisis estáticos con `ast` son defensa en profundidad y se esquivan (`**body`, copia del cuerpo
+con otro nombre, `getattr`). Incidente de proceso: un archivo de pruebas sin versionar se perdió y se reescribió
+(lección: versionar al cerrar cada ronda). Las notas para T7, T9 y T10 están en el plan. Línea de tiempo: fase 7 en 6 de
+11 (54,55 %), frente B en 3 de 4 (75 %) y global en (6 × 100 + 100 × 6 ÷ 11) ÷ 7 = 654,55 ÷ 7 = 93,51 %, mostrado 94 %.
+
 ### Añadido (Fase 7, T5)
 
 T5, arranque por línea de comandos de la UI local (2026-11-30). `tools/ui_server.py` suma `main`, `build_parser`,

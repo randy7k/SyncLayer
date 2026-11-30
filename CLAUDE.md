@@ -223,10 +223,10 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - `tests/names.py` es la ÚNICA fuente de los nombres para las pruebas (`PLANNER`, `ANALYST`, `RESEARCHER`,
     `DEVELOPER`, `QA`, `REVIEWER`, `SECURITY`, la constante del noveno rol, `WRITER`, `ROLES`, `LEVEL_ROLES`, `FIXED`, `GUARDED` y
     `LEGACY`, que guarda los anteriores como `viejo: nuevo`). Una prueba no lleva un nombre de agente como literal:
-    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (14
+    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (15
     archivos: `test_install.py`, `test_aliases.py`, `aliases_ref.py`, `test_levels.py`, `levels_ref.py`,
     `test_plans.py`, `plans_ref.py`, `test_manifest.py`, `test_phase5_docs.py`, `test_brand_agents.py`,
-    `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_server.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
+    `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_server.py`, `test_ui_api.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
     anteriores y sólo queda exento de los vigentes. NO se escanean y usan nombres a propósito:
     `test_usage_report.py` (unos 160 literales, goldens sin regenerar), `usage_synth.py`, `test_agent_guard.py`,
     `test_usage_report_cli.py`, `test_usage_report_perf.py` (usa un nombre anterior a propósito) y `test_phase6_docs.py`. Un archivo de pruebas nuevo que deba ir sin nombres literales
@@ -575,7 +575,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
-- UI local (Fase 7, T1 a T5; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
+- UI local (Fase 7, T1 a T6; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
   sin red de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). `validate_config` y
   `serialize_config` son puras (T1). Desde T2 el módulo también lee y graba el archivo (`read_config`,
   `write_config`) y juzga el destino (`check_target`); la E/S es leer `install-manifest.json` (`read_manifest`: roles y
@@ -680,8 +680,8 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - T4, contrato de los manejadores (para T6 y T7): `server.handlers[ruta](server, cuerpo)` devuelve `(estado, dict)`;
     `cuerpo` es un `dict` en los `POST` y `None` en los `GET`; el resultado se valida (tupla de dos, `int` y `dict`) y
     si no, 500. El manejador ve `server.token`, `server.runner` (el ejecutor inyectable, `None` por defecto),
-    `server.job_lock`, `server.save_lock`, `server.static` y `server.config`. Hoy todos son de relleno y dan 501
-    `not_implemented` (los de guardado, ensayo y reporte ya pasan por `save_exclusive` o `run_exclusive`). Los
+    `server.job_lock`, `server.save_lock`, `server.static` y `server.config`. Desde T6 los de configuración son reales (abajo); los de ensayo y reporte siguen de relleno y dan 501
+    `not_implemented` (pasan por `run_exclusive`; el de guardado, por `save_exclusive`). Los
     estáticos se leen de memoria al arrancar de la lista cerrada: después no se abre ningún archivo por petición.
   - T4, red y límites de recursos: tope de 16 conexiones simultáneas (`BoundedSemaphore`); las sobrantes reciben 503
     desde el hilo de aceptación, sin hilo nuevo. Plazo total por petición de 10 s para leer línea, cabeceras y cuerpo
@@ -729,6 +729,33 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `CLAUDE_CONFIG_DIR` no se considera). Con `stdout` o `stderr` en `None` (`pythonw`) lanza `AttributeError`. Un
     proceso matado deja la carpeta temporal. El servidor usa `daemon_threads`: un guardado o trabajo en curso muere al
     cerrar y puede dejar un temporal en `--target`.
+  - T6, rutas: `GET /api/state`, `GET /api/config`, `POST /api/config/validate` y `POST /api/config/save`
+    (`_api_state`, `_api_config`, `_api_validate`, `_api_save` y `_save` en `tools/ui_server.py`). Cuerpos de claves
+    cerradas: `level`, `aliases` y `plans_dir` en `validate`; esas tres más `etag` y `replace_invalid` en `save`. Una
+    clave como `target`, `path` o `claude_dir` es desconocida (400 `bad_request`). El destino es SIEMPRE
+    `server.config.target` (el que dejó `check_target`): ningún cuerpo trae una ruta. `ServerConfig` ya no tiene
+    `show_paths` y gana `target_kind` (`temporary`, `given` o `user_dir`).
+  - T6, respuestas: éxito de `validate` `{ok, problems: []}`; de `save` `{ok, etag}`. Validación fallida: 400
+    `invalid_config` con `problems` (`[[campo, motivo], ...]`). `bad_request` 400 si `etag` no es texto, trae
+    sustitutos o `replace_invalid` no es `bool` exacto. Los `ConfigError` salen por clave (`CONFIG_ERROR_CODES`), sin
+    `problems`: 409 `conflict`, `invalid_file`, `config_changed`, `config_link`, `config_hardlink`, `config_not_file` y
+    `config_target`; 500 `config_unreadable`, `config_tmp_create`, `config_write`, `config_replace` y
+    `config_manifest`; 400 `config_serialize` y `config_bad_argument`. Ninguna respuesta repite un valor recibido.
+    Enteros con `type(x) is int`; sin `NaN`, `1e999` ni cadenas con sustitutos.
+  - T6, concurrencia y manifiesto: `save` corre bajo `save_lock` (dos guardados simultáneos con el mismo `etag`: un 200
+    y un 409). `validate` y `save` releen el manifiesto en cada llamada para validar contra el mismo que lee
+    `write_config`; `GET /api/state` da 500 `config_manifest` si no se lee.
+  - T6, `GET /api/state`: devuelve SIEMPRE la ruta del destino (`target.path`; decisión del propietario, 2026-11-30:
+    `--show-paths` solo controla la consola) y nunca el token ni las rutas de `--claude-dir` o `--project-dir`. El
+    `reason` de cada panel es solo `str` o `None`.
+  - T6, pruebas: `tests/test_ui_api.py`, casos 31 a 33 y 36 del plan, en `PARAMETRIZED`. El caso 33 manda lo guardado
+    por la UI a `install.ps1 -DryRun` real (6 filas, matriz ampliada); corre en Windows PowerShell 5.1 y se salta sin
+    `powershell.exe`.
+  - T6, límites y abiertos (detalle en las «Notas de revisión de T6» del plan): `daemon_threads` puede dejar
+    `.synclayer-config.json.<hex>.tmp` en `--target` si el servidor se cierra durante un guardado; queda una ventana
+    entre la recarga del manifiesto y la lectura de `write_config`; los análisis estáticos con `ast` de las pruebas son
+    defensa en profundidad y se esquivan (`**body`, una copia del cuerpo con otro nombre, `getattr`). Proceso: un
+    archivo de pruebas sin versionar se perdió y se reescribió; versiona al cerrar cada ronda.
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
@@ -770,7 +797,7 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T5 hechas: 5 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T6 hechas: 6 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
 implementarse (T10). Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

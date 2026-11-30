@@ -199,6 +199,26 @@ estado y una ruta más para lo mismo.
 Ninguna ruta acepta una ruta de disco: una clave como `target`, `path` o `claude_dir` en el cuerpo es
 una clave desconocida (400).
 
+**Enmienda 3.5/3.6 (T6, 2026-11-30): forma exacta de las respuestas.** El destino es siempre `server.config.target`;
+ningún cuerpo trae una ruta. Ninguna respuesta repite un valor recibido. `app.js` (T9) no debe depender del estado HTTP
+solo: lee también el campo `error`.
+
+| Ruta | Éxito (200) | Fallos |
+|---|---|---|
+| `GET /api/state` | `{ok, target: {kind, path}, roles, defaults: {level, plans_dir}, panels: {dryrun, report_global, report_project}}`; cada panel `{enabled, reason}` con `reason` solo `str` o `null`; `kind` es `temporary`, `given` o `user_dir`; `path` es SIEMPRE la ruta del destino (decisión del propietario, 2026-11-30: `--show-paths` solo gobierna la consola); nunca el token ni las rutas de `--claude-dir` o `--project-dir` | 500 `config_manifest` si el manifiesto no se lee |
+| `GET /api/config` | `{ok, status, data, reason, problems, etag}` (`status` `ausente`, `valido` o `invalido`; `data` es `null` si es `invalido`) | errores de `ConfigError` (abajo), sin `problems` |
+| `POST /api/config/validate` | `{ok: true, problems: []}` | validación fallida: 400 `invalid_config` con `problems` `[[campo, motivo], ...]`; 500 `config_manifest` |
+| `POST /api/config/save` | `{ok: true, etag}` | 400 `bad_request` (`etag` ausente, no texto o con sustitutos; `replace_invalid` que no sea `bool` exacto); 400 `invalid_config` con `problems`; errores de `ConfigError` (abajo) |
+
+Errores de `ConfigError` (`CONFIG_ERROR_CODES`, por clave, sin texto ni rutas ni `problems`): 409 `conflict`
+(`etag` viejo), 409 `invalid_file` (archivo inválido sin `replace_invalid`), 409 `config_changed`, `config_link`,
+`config_hardlink`, `config_not_file` y `config_target`; 500 `config_unreadable`, `config_tmp_create`, `config_write`,
+`config_replace` y `config_manifest`; 400 `config_serialize` y `config_bad_argument`. Una clave de ruta (`target`,
+`path`, `claude_dir`, `project_dir`, `backup_dir`) en cualquier cuerpo es 400 `bad_request` (S6). Los enteros se
+validan con `type(x) is int`; no pasan `NaN`, `1e999` ni cadenas con sustitutos. Los guardados corren bajo
+`save_lock`: dos guardados simultáneos con el mismo `etag` dan un 200 y un 409. `validate` y `save` releen el manifiesto
+en cada llamada.
+
 ### 3.6 Configuración: validación, lectura y escritura
 
 **Quién manda.** La autoridad es `install.ps1`. El validador de Python es una ayuda para dar el error
@@ -598,7 +618,15 @@ verificar. `run_job` todavía no se importa en `ui_server.py`. Notas de la revis
     lanza `AttributeError`. Un proceso matado deja la carpeta temporal. El respaldo de `_say` sin `.buffer` escapa los
     bytes UTF-8 como `\xNN`. Ctrl+C real, `os.startfile` o navegador real y rama POSIX sin verificar.
 
-#### T6. API de configuración — tamaño M — revisión de seguridad
+#### T6. API de configuración — tamaño M — revisión de seguridad — HECHA (2026-11-30)
+
+_Hecha: `_api_state`, `_api_config`, `_api_validate`, `_api_save`, `_save`, `CONFIG_ERROR_CODES` y `ServerConfig` (sin
+`show_paths`, con `target_kind`) en `tools/ui_server.py`; `tests/test_ui_api.py` (casos 31 a 33 y 36; 63 o más pruebas) y
+`PARAMETRIZED` de `tests/test_rename.py` con 15 archivos. Con `test_ui_server`, `test_rename`, `test_ui_jobs` y
+`test_ui_config`: 482 pruebas, 7 saltadas. Revisada por `salomon` y `hector` sin Critical ni Important (`hector` solo en
+revisión estática en esta ronda; la parte dinámica se cubrió con pruebas de concurrencia real y peticiones hostiles). El
+caso 33 corre en Windows PowerShell 5.1 y se salta sin `powershell.exe`. Forma exacta de las respuestas: enmienda de
+3.5 y 3.6. Notas de la revisión, abajo._
 
 - **Objetivo:** `GET /api/state`, `GET /api/config`, `POST /api/config/validate` y
   `POST /api/config/save`.
@@ -615,6 +643,20 @@ verificar. `run_job` todavía no se importa en `ui_server.py`. Notas de la revis
   `manifest_paths` (con listas vacías se saltan V6, V8 y L5). Exigir `type(data) is dict` y copiar una sola vez.
   Pasar siempre al validador los dos datos leídos de `read_manifest` al arrancar. Decodificar el cuerpo con
   `json.loads(..., parse_constant=...)` que rechace `NaN` e `Infinity`.
+- **Notas de revisión de T6 (para T7, T8, T9 y T10):**
+  - T7: el caso 36 manda `{clave: ruta}` a `/api/report` sin `kind` ni `lang`. Cuando T7 rechace con 400 un `kind`
+    ausente, esa prueba ya no podrá fallar: mandar `kind` y `lang` válidos junto a la clave de ruta.
+  - T7: ajustar la prueba estática de `tests/test_ui_jobs.py` que fija que `ui_server` no importa `run_job`, al
+    importarlo. Validar `--claude-dir` y `--project-dir` (existencia, carpeta, no UNC, sin `-` inicial). Ejecutar el
+    trabajo en un hilo con `join(timeout)` y responder 504. Mirar `timed_out` y `truncated` antes de `code`.
+  - T9: leer el estado HTTP y el campo `error` (un 400 `invalid_config` trae `problems`) y mostrar la ruta del destino
+    que viene en `/api/state`.
+  - T10: documentar los límites de T6. (1) `daemon_threads` puede dejar `.synclayer-config.json.<hex>.tmp` en `--target`
+    si el servidor se cierra durante un guardado. (2) Queda una ventana entre la recarga del manifiesto en `_save` y la
+    lectura de `write_config`: si el manifiesto cambia justo ahí, el guardado puede dar 400 `config_serialize` sin
+    `problems`. (3) Los análisis estáticos con `ast` de `tests/test_ui_api.py` son defensa en profundidad y se
+    esquivan (`**body`, una copia del cuerpo con otro nombre, `getattr`). (4) Incidente de proceso: un archivo de pruebas
+    sin versionar se perdió y se reescribió; lección: versionar al cerrar cada ronda.
 
 #### T7. API de ensayo y de reporte — tamaño M — revisión de seguridad
 
