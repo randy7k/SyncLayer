@@ -482,7 +482,13 @@ la revisión, abajo._
     descriptor; temporal abandonado si la carpeta cambia durante la operación; un reparse point que no sea enlace
     simbólico ni junction cuenta como enlace.
 
-#### T3. Listas de argumentos y ejecución de procesos — tamaño M — revisión de seguridad
+#### T3. Listas de argumentos y ejecución de procesos — tamaño M — revisión de seguridad — HECHA (2026-11-30)
+
+_Hecha: `tools/ui_jobs.py` (`build_dryrun_argv`, `build_report_argv`, `run_job`, `JobResult`, `JobArgError`,
+`JobError`) y `tests/test_ui_jobs.py` (casos 14 a 19); `test_ui_jobs.py` se sumó a `PARAMETRIZED` de
+`tests/test_rename.py` (13 archivos). Revisada por `salomon` y `hector` sin Critical ni Important. Los casos de
+PowerShell corren con Windows PowerShell 5.1 y se saltan si falta `powershell.exe`; la rama POSIX (`killpg`) no está
+verificada (G1). Notas de la revisión, abajo._
 
 - **Objetivo:** `build_dryrun_argv`, `build_report_argv` y `run_job` de 3.7.
 - **Archivos:** crear `tools/ui_jobs.py`, `tests/test_ui_jobs.py`.
@@ -495,6 +501,23 @@ la revisión, abajo._
   escrituras.
 - **Dependencias:** aprobación del plan (independiente de T1 y T2).
 - **Revisa:** `salomon` y `hector` (ejecución de procesos).
+- **Notas de revisión de T3 (para T4, T5, T7 y T10):**
+  - T4: no debe depender de que `run_job` vuelva dentro del plazo (`stream.close` puede bloquear si un nieto creado
+    antes de la asignación al Job conserva la tubería). A `run_job` solo le pasa la salida de los constructores:
+    `run_job` acepta cualquier `.exe` absoluto.
+  - T5: usa la ruta fija `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` y no `shutil.which` (puede
+    buscar primero en el `cwd`).
+  - T7: mira `timed_out` y `truncated` ANTES de interpretar `code` (el proceso matado deja `code` 1, igual que un
+    exit 1 legítimo; `code` puede ser `None`) y decide si pasa un entorno mínimo (con `env=None` se hereda
+    `PYTHONPATH` y `PSModulePath`).
+  - Minor abiertos: `proc.wait` no espera tras `TerminateJobObject` (asíncrono, unos 0,3 s; esperar sobre el
+    handle); `killpg` con un pid reutilizado en POSIX (posible, sin verificar); falta una prueba de `C:relativa` en
+    los constructores; el `except BaseException` es redundante con el `finally`; el verificador estático de
+    `shell=True` es esquivable (`args=` por keyword, alias por asignación, `import *`): endurecerlo antes de T4.
+  - Límites aceptados: carrera `Popen` a `AssignProcessToJobObject` de 0,35 a 0,62 ms medida por `hector` (un nieto
+    puede quedar fuera del Job; la biblioteca estándar no ofrece `CREATE_SUSPENDED`); el instante del cierre; rama
+    POSIX y PowerShell 7 sin verificar; `AssignProcessToJobObject` con un proceso ya dentro de otro Job sin
+    verificar.
 
 ### Fase B: servidor
 

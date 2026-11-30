@@ -2,6 +2,24 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 7, T3)
+
+T3, listas de argumentos y ejecución de procesos de la UI local (2026-11-30). `tools/ui_jobs.py` (sólo biblioteca
+estándar, ASCII): `build_dryrun_argv` arma el ensayo de `install.ps1` con `-DryRun` fijo y último (sin parámetro para
+quitarlo ni camino para `-Force` o `-BackupDir`) y `build_report_argv` arma el reporte de uso con `--stdout`, nunca
+`--show-paths`. Sólo `kind`, `lang`, `since`, `until` y `all` llegan a una lista, validados (listas cerradas y fechas
+`AAAA-MM-DD`); las rutas deben ser absolutas, sin `-` inicial ni caracteres de control (UNC aceptado a propósito).
+`run_job` lanza la lista sin shell y con `stdin` cerrado, lee cada flujo con tope (16 MiB) y plazo (120 s el ensayo,
+900 s el reporte; máximo 7 días) y devuelve `JobResult` (`code`, `stdout`, `stderr`, `timed_out`, `truncated`). Al
+terminar, vencer el plazo o pasarse del tope mata el árbol de procesos: Job Object con `KILL_ON_JOB_CLOSE` en
+Windows (falla cerrado con `JobError("job")`) y `killpg` en POSIX, rama sin verificar (G1). Errores `JobArgError` y
+`JobError` de lista cerrada y mensaje fijo, sin valores ni rutas. `tests/test_ui_jobs.py` (casos 14 a 19; los de
+PowerShell corren con Windows PowerShell 5.1) se sumó a `PARAMETRIZED` de `tests/test_rename.py` (13 archivos).
+Revisada por `salomon` y `hector` sin Critical ni Important; las notas para T4, T5, T7 y T10 y los Minor abiertos
+están en el plan. Límites aceptados: carrera de décimas de milisegundo entre `Popen` y la asignación al Job (un nieto
+puede quedar fuera), rama POSIX y PowerShell 7 sin verificar. Línea de tiempo: fase 7 en 3 de 11 (27,27 %), frente A
+en 3 de 3 y global en (6 × 100 + 100 × 3 ÷ 11) ÷ 7 = 627,27 ÷ 7 = 89,61 %, mostrado 90 %.
+
 ### Añadido (Fase 7, T2)
 
 T2, lectura, escritura y política del destino de la configuración de la UI local (2026-11-30). `tools/ui_config.py`

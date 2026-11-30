@@ -223,10 +223,10 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - `tests/names.py` es la ÚNICA fuente de los nombres para las pruebas (`PLANNER`, `ANALYST`, `RESEARCHER`,
     `DEVELOPER`, `QA`, `REVIEWER`, `SECURITY`, la constante del noveno rol, `WRITER`, `ROLES`, `LEVEL_ROLES`, `FIXED`, `GUARDED` y
     `LEGACY`, que guarda los anteriores como `viejo: nuevo`). Una prueba no lleva un nombre de agente como literal:
-    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (12
+    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (13
     archivos: `test_install.py`, `test_aliases.py`, `aliases_ref.py`, `test_levels.py`, `levels_ref.py`,
     `test_plans.py`, `plans_ref.py`, `test_manifest.py`, `test_phase5_docs.py`, `test_brand_agents.py`,
-    `test_ui_config.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
+    `test_ui_config.py`, `test_ui_jobs.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
     anteriores y sólo queda exento de los vigentes. NO se escanean y usan nombres a propósito:
     `test_usage_report.py` (unos 160 literales, goldens sin regenerar), `usage_synth.py`, `test_agent_guard.py`,
     `test_usage_report_cli.py`, `test_usage_report_perf.py` (usa un nombre anterior a propósito) y `test_phase6_docs.py`. Un archivo de pruebas nuevo que deba ir sin nombres literales
@@ -575,7 +575,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
-- UI local (Fase 7, T1 y T2; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
+- UI local (Fase 7, T1 a T3; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
   sin red de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). `validate_config` y
   `serialize_config` son puras (T1). Desde T2 el módulo también lee y graba el archivo (`read_config`,
   `write_config`) y juzga el destino (`check_target`); la E/S es leer `install-manifest.json` (`read_manifest`: roles y
@@ -624,6 +624,35 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     abandonado; un reparse point que no sea enlace simbólico ni junction cuenta como enlace. Abiertos (Minor, plan T2):
     una ruta de más de 32 767 caracteres hace escapar `ValueError` en `read_config` y `_folder_state` si no pasó por
     `check_target`; `os.path.isabs` de Python 3.12 acepta `\Users\...`, que depende de la unidad.
+  - T3, procesos: `tools/ui_jobs.py` (solo biblioteca estándar, ASCII) arma las listas de argumentos y ejecuta el
+    proceso con topes. `build_dryrun_argv(powershell, script, target)` y `build_report_argv(python, script, kind,
+    claude_dir, project_dir, lang, since, until, all_time)` son puras. El ensayo lleva `-DryRun` como último elemento
+    fijo: no hay parámetro para quitarlo y `-Force` y `-BackupDir` no tienen camino. El reporte lleva siempre
+    `--stdout` y nunca `--show-paths`. A una lista solo llegan `kind` y `lang` (listas cerradas, comparación exacta),
+    `since` y `until` (`AAAA-MM-DD` con regex y `date.fromisoformat`), `all_time` (bool exacto) y rutas. Una ruta debe
+    ser absoluta (en Windows, con unidad o UNC: el UNC se acepta a propósito), sin `-` inicial y sin caracteres de
+    control. `project` exige `project_dir`; `global` lo rechaza; `all_time` con fechas se rechaza (`window`).
+  - T3, errores: `JobArgError` (constructores; `reason` de `ARG_MESSAGES`: `path`, `kind`, `lang`, `date`, `all`,
+    `window`, `project_dir`) y `JobError` (`run_job`; `reason` de `JOB_MESSAGES`: `argv`, `timeout`, `max_bytes`, `cwd`,
+    `env`, `spawn`, `job`). Ambos son `ValueError` con mensaje fijo, sin valor ni ruta.
+  - T3, ejecución: `run_job(argv, timeout, max_bytes, env=None, cwd=None)` devuelve `JobResult` (namedtuple `code
+    stdout stderr timed_out truncated`). `argv[0]` debe ser una ruta absoluta (en Windows, un `.exe`). Usa
+    `subprocess.Popen` con `shell=False` y `stdin=DEVNULL`; lee cada flujo con un tope de bytes y un plazo total, y
+    decodifica UTF-8 con reemplazo. Topes: `DRYRUN_TIMEOUT` 120 s, `REPORT_TIMEOUT` 900 s, `MAX_STREAM_BYTES` 16 MiB por
+    flujo, `MAX_TIMEOUT` 7 días. Al vencer el plazo, pasarse del tope o terminar, mata el árbol de procesos: en Windows
+    con un Job Object (`KILL_ON_JOB_CLOSE`); si no puede crearlo o asignar el proceso, falla cerrado (mata el proceso y
+    lanza `JobError("job")`, sin respaldo con `taskkill`); en POSIX, `killpg` sobre la sesión nueva (rama sin
+    verificar, G1).
+  - T3, pruebas: `tests/test_ui_jobs.py`, casos 14 a 19 del plan (`-DryRun` real y reporte real incluidos). Los de
+    PowerShell corren aquí con Windows PowerShell 5.1 y se saltan si falta `powershell.exe`. No corras la suite en
+    paralelo con procesos pesados. `test_ui_jobs.py` está en `PARAMETRIZED`: sin nombres de agente como literal.
+  - T3, límites y abiertos (detalle en el plan, «Notas de revisión de T3»): `stream.close` puede bloquear si un nieto
+    creado antes de la asignación al Job conserva la tubería (carrera `Popen` a `Assign` de décimas de milisegundo,
+    medida; sin `CREATE_SUSPENDED` en la biblioteca estándar), así que un llamador no debe depender de que `run_job`
+    vuelva dentro del plazo. El proceso matado deja `code` 1, igual que un exit 1 legítimo, y `code` puede ser `None`:
+    mira `timed_out` y `truncated` antes de interpretarlo. `env=None` hereda el entorno (`PYTHONPATH`,
+    `PSModulePath`). `run_job` acepta cualquier `.exe` absoluto: solo se le pasa la salida de los constructores. Rama
+    POSIX y PowerShell 7 sin verificar.
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
