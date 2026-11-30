@@ -223,10 +223,10 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - `tests/names.py` es la ÚNICA fuente de los nombres para las pruebas (`PLANNER`, `ANALYST`, `RESEARCHER`,
     `DEVELOPER`, `QA`, `REVIEWER`, `SECURITY`, la constante del noveno rol, `WRITER`, `ROLES`, `LEVEL_ROLES`, `FIXED`, `GUARDED` y
     `LEGACY`, que guarda los anteriores como `viejo: nuevo`). Una prueba no lleva un nombre de agente como literal:
-    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (13
+    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (14
     archivos: `test_install.py`, `test_aliases.py`, `aliases_ref.py`, `test_levels.py`, `levels_ref.py`,
     `test_plans.py`, `plans_ref.py`, `test_manifest.py`, `test_phase5_docs.py`, `test_brand_agents.py`,
-    `test_ui_config.py`, `test_ui_jobs.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
+    `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_server.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
     anteriores y sólo queda exento de los vigentes. NO se escanean y usan nombres a propósito:
     `test_usage_report.py` (unos 160 literales, goldens sin regenerar), `usage_synth.py`, `test_agent_guard.py`,
     `test_usage_report_cli.py`, `test_usage_report_perf.py` (usa un nombre anterior a propósito) y `test_phase6_docs.py`. Un archivo de pruebas nuevo que deba ir sin nombres literales
@@ -575,7 +575,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
-- UI local (Fase 7, T1 a T3; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
+- UI local (Fase 7, T1 a T4; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
   sin red de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). `validate_config` y
   `serialize_config` son puras (T1). Desde T2 el módulo también lee y graba el archivo (`read_config`,
   `write_config`) y juzga el destino (`check_target`); la E/S es leer `install-manifest.json` (`read_manifest`: roles y
@@ -653,6 +653,46 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     mira `timed_out` y `truncated` antes de interpretarlo. `env=None` hereda el entorno (`PYTHONPATH`,
     `PSModulePath`). `run_job` acepta cualquier `.exe` absoluto: solo se le pasa la salida de los constructores. Rama
     POSIX y PowerShell 7 sin verificar.
+  - T4, servidor: `tools/ui_server.py` (solo biblioteca estándar, ASCII) es la capa de red; los tres estáticos están en
+    `tools/ui_static/` (`index.html`, `app.js`, `app.css`, marcadores de posición ASCII hasta T8). La fábrica es
+    `make_server(config, runner=None, max_connections=16, request_deadline=10.0)`: devuelve el servidor ya ligado a
+    `127.0.0.1` y al puerto de `config`, sin arrancarlo (`serve_forever` lo llama quien lo usa; las pruebas usan el
+    puerto 0). `ServerConfig(target, claude_dir, project_dir, port)` son los datos fijos del arranque (puerto entero de
+    0 a 65535, si no `ValueError`; el navegador nunca envía rutas). `UIServer` es un `ThreadingHTTPServer` con
+    `allow_reuse_address = False` y, en Windows, `SO_EXCLUSIVEADDRUSE` en `server_bind` (la dirección está fija en
+    el código: no hay forma de cambiarla). `UIHandler` es un `BaseHTTPRequestHandler` (nunca `SimpleHTTPRequestHandler`),
+    HTTP/1.0 sin conexión persistente. Cuando se cierra la conexión con datos sin leer, `_drain` lee y descarta, de
+    mejor esfuerzo, el cuerpo de un POST rechazado.
+  - T4, controles S1 a S10 (plan, 3.4), cada petición en este orden y la primera que falla responde sin ejecutar nada
+    más: S2 `Host` exacto `127.0.0.1:<puerto>`, uno solo; S3 método (solo `GET` y `POST`), sin `?` y ruta de la tabla
+    cerrada (`STATIC_ROUTES`, `API_ROUTES`; ninguna ruta de disco sale de la URL); S4 `Origin` en `/api/` (obligatorio
+    en `POST`) y `Sec-Fetch-Site` `same-origin` si viene; S5 token `X-SyncLayer-Token` (`secrets.token_urlsafe(32)`, uno
+    por proceso) con `hmac.compare_digest`; S6 cuerpo (`application/json` exacto, `Content-Length` entero de 0 a 65536,
+    sin `Transfer-Encoding`, JSON estricto con `allow_nan` falso al salir y `NaN`/`Infinity` y claves repetidas
+    rechazados al entrar, objeto, claves cerradas por ruta). S1 es el arranque, S7 (cabeceras de seguridad en toda
+    respuesta, también de error), S8 (códigos de `ERROR_CODES`; un error no previsto da 500 con solo el nombre de la
+    clase), S9 (el registro imprime solo `METODO codigo`: ni cabeceras, ni rutas, ni cuerpos, ni token; sin traceback) y
+    S10 (`run_exclusive`: un solo trabajo a la vez, 409 si hay otro; `save_exclusive`: los guardados se serializan) son
+    de toda la capa.
+  - T4, solo `127.0.0.1` en `Host` y `Origin`: `localhost` se RECHAZA a propósito (enmienda del plan a S2, S4 y los
+    casos 21 y 22). `localhost` resuelve primero a `::1` y el servidor escucha solo IPv4, así que aceptarlo daría un
+    nombre que el navegador no alcanzaría; la dirección que se imprime y se abre es siempre `http://127.0.0.1:<puerto>/`.
+  - T4, contrato de los manejadores (para T6 y T7): `server.handlers[ruta](server, cuerpo)` devuelve `(estado, dict)`;
+    `cuerpo` es un `dict` en los `POST` y `None` en los `GET`; el resultado se valida (tupla de dos, `int` y `dict`) y
+    si no, 500. El manejador ve `server.token`, `server.runner` (el ejecutor inyectable, `None` por defecto),
+    `server.job_lock`, `server.save_lock`, `server.static` y `server.config`. Hoy todos son de relleno y dan 501
+    `not_implemented` (los de guardado, ensayo y reporte ya pasan por `save_exclusive` o `run_exclusive`). Los
+    estáticos se leen de memoria al arrancar de la lista cerrada: después no se abre ningún archivo por petición.
+  - T4, red y límites de recursos: tope de 16 conexiones simultáneas (`BoundedSemaphore`); las sobrantes reciben 503
+    desde el hilo de aceptación, sin hilo nuevo. Plazo total por petición de 10 s para leer línea, cabeceras y cuerpo
+    (`_DeadlineRaw`: un envío a goteo no reinicia el reloj). HTTP/0.9 (línea de dos palabras) da 400 con las cabeceras
+    de S7. `handle_error` no imprime nada.
+  - T4, pruebas: `tests/test_ui_server.py` (casos 20 a 28 del plan) está en `PARAMETRIZED`: sin nombres de agente como
+    literal. Para T10 (contrato) y T5 a T7, el plan trae las «Notas de revisión de T4».
+  - T4, límites y abiertos (detalle en el plan): `SO_EXCLUSIVEADDRUSE` no tiene una prueba propia que falle (defensa
+    en profundidad sobre `allow_reuse_address`); el 503 es de mejor esfuerzo en Windows (el cliente puede ver un RST);
+    queda un DoS local residual por reconexión; la memoria por cabeceras la acota solo el tope estándar de
+    `http.client`; navegador real y cortafuegos sin verificar (G1/V del propietario); rama POSIX sin verificar.
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
@@ -694,7 +734,7 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 y T2 hechas: 2 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T4 hechas: 4 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
 implementarse (T10). Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

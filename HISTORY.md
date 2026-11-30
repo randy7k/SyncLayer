@@ -2,6 +2,28 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 7, T4)
+
+T4, servidor y controles de seguridad de la UI local (2026-11-30). `tools/ui_server.py` (sólo biblioteca estándar,
+ASCII): `make_server(config, runner=None, max_connections=16, request_deadline=10.0)` devuelve el servidor ya ligado a
+`127.0.0.1` sin arrancarlo; `ServerConfig`, `UIServer` (`ThreadingHTTPServer`, `allow_reuse_address` falso y
+`SO_EXCLUSIVEADDRUSE` en Windows) y `UIHandler` (`BaseHTTPRequestHandler`, HTTP/1.0 sin conexión persistente, nunca
+`SimpleHTTPRequestHandler`). Controles S1 a S10 del plan, en orden: `Host` exacto, método y tabla cerrada de rutas sin
+cadena de consulta, `Origin` (obligatorio en `POST`) y `Sec-Fetch-Site`, token `X-SyncLayer-Token` con
+`hmac.compare_digest`, cuerpo estricto (`application/json`, `Content-Length` de 0 a 65536, sin `Transfer-Encoding`,
+sin claves repetidas ni `NaN`, claves cerradas por ruta), cabeceras de seguridad en toda respuesta, errores de lista
+cerrada (500 con sólo el nombre de la clase), registro de sólo `METODO codigo`, y un trabajo a la vez (409) con los
+guardados serializados. Tope de 16 conexiones (503 sin hilo nuevo), plazo total de 10 s por petición y HTTP/0.9 con
+400. Los manejadores de API son de relleno (501; los reemplazan T6 y T7) y los tres estáticos de `tools/ui_static/` son
+marcadores ASCII que se leen de memoria al arrancar. Decisión: `Host` y `Origin` aceptan sólo `127.0.0.1`;
+`localhost` se rechaza a propósito porque resuelve primero a `::1` y el servidor sólo escucha IPv4 (enmienda de S2, S4
+y los casos 21 y 22 del plan). `tests/test_ui_server.py` (casos 20 a 28) se sumó a `PARAMETRIZED` de
+`tests/test_rename.py` (14 archivos). Revisada por `salomon` y `hector` sin Critical ni Important; las notas para
+T5, T6, T7 y T10 y los Minor abiertos están en el plan. Límites aceptados: `SO_EXCLUSIVEADDRUSE` sin prueba propia
+que falle, 503 de mejor esfuerzo en Windows, DoS local residual por reconexión, memoria por cabeceras acotada sólo
+por el tope estándar; navegador real, cortafuegos y rama POSIX sin verificar (G1). Línea de tiempo: fase 7 en 4 de 11
+(36,36 %), frente B en 1 de 4 (25 %) y global en (6 × 100 + 100 × 4 ÷ 11) ÷ 7 = 636,36 ÷ 7 = 90,91 %, mostrado 91 %.
+
 ### Añadido (Fase 7, T3)
 
 T3, listas de argumentos y ejecución de procesos de la UI local (2026-11-30). `tools/ui_jobs.py` (sólo biblioteca

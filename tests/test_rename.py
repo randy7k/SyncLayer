@@ -469,7 +469,8 @@ INSTALL_FILE = "test_install.py"
 
 PARAMETRIZED = ("test_aliases.py", "aliases_ref.py", "test_levels.py", "levels_ref.py", "test_plans.py",
                 "plans_ref.py", "test_manifest.py", "test_phase5_docs.py", "test_rename.py", "test_brand_agents.py",
-                "test_install.py", "test_ui_config.py", "test_ui_jobs.py")
+                "test_install.py", "test_ui_config.py", "test_ui_jobs.py",
+                "test_ui_server.py")
 # Se buscan como subcadena, sin distinguir mayusculas: los nombres anteriores (en todos los archivos) y los nombres
 # vigentes (en todos salvo test_rename.py, que los lista a proposito: NEW_NAMES, MUTATED, el caso 17).
 # Lista cerrada de excepciones: identificadores de Python que llevan un nombre anterior dentro. Se quitan antes de

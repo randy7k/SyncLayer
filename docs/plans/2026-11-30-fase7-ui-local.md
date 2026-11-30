@@ -164,9 +164,9 @@ ejecuta**:
 | # | Control | Regla | Respuesta |
 |---|---|---|---|
 | S1 | Escucha | `('127.0.0.1', puerto)` fijo en el código; `allow_reuse_address = False` (en Windows `SO_REUSEADDR` permite que otro proceso tome el puerto) y, en Windows, `SO_EXCLUSIVEADDRUSE` | No arranca |
-| S2 | `Host` | Exactamente `127.0.0.1:<puerto>` o `localhost:<puerto>`, comparación ordinal; ausente o repetido se rechaza | 403 |
+| S2 | `Host` | Exactamente `127.0.0.1:<puerto>`, comparación ordinal; ausente o repetido se rechaza. `localhost` se rechaza (enmienda de T4: resuelve primero a `::1` y el servidor sólo escucha IPv4) | 403 |
 | S3 | Ruta y método | Tabla cerrada de rutas exactas (3.5). Cualquier cadena de consulta (`?`) se rechaza. Sólo `GET` y `POST`; ninguna ruta del disco se deriva de la URL | 404, 405 |
-| S4 | `Origin` (sólo `/api/`) | Si viene, debe ser `http://127.0.0.1:<puerto>` o `http://localhost:<puerto>`; `null` se rechaza. En `POST` es obligatorio. Si viene `Sec-Fetch-Site`, debe ser `same-origin` | 403 |
+| S4 | `Origin` (sólo `/api/`) | Si viene, debe ser `http://127.0.0.1:<puerto>` (`localhost` no, enmienda de T4); `null` se rechaza. En `POST` es obligatorio. Si viene `Sec-Fetch-Site`, debe ser `same-origin` | 403 |
 | S5 | Token (sólo `/api/`) | Cabecera `X-SyncLayer-Token` igual al token de la sesión (`secrets.token_urlsafe(32)`, uno por proceso), comparada con `hmac.compare_digest`. Nunca se acepta por URL, cuerpo ni cookie | 401 |
 | S6 | Cuerpo (`POST`) | `Content-Type` exactamente `application/json`; `Content-Length` obligatorio, entero, de 0 a 65 536; sin `Transfer-Encoding`; JSON estricto, objeto, claves de lista cerrada por ruta, sin claves repetidas | 400, 411, 413, 415 |
 | S7 | Cabeceras de toda respuesta, también de error | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`. Ninguna `Access-Control-*`. `Server` sin versión de Python | |
@@ -364,8 +364,8 @@ Compuerta **I1** (no cuenta como unidad): cerrada, descartada. Ninguna tarea de 
 | 18 | `-DryRun` real con configuración | Inválida: exit 1 y su mensaje en stderr. Nivel 3, un alias y carpeta: líneas `Nivel:`, `Alias:` y `Planes:` | T3 |
 | 19 | Reporte real | Con transcripciones sintéticas: mismos bytes que la CLI directa, en `es` y en `en`; nada escrito en `--claude-dir` ni en `--project-dir` | T3 |
 | 20 | Escucha | La dirección del servidor es `127.0.0.1`; no existe `--host`; estática: ni `0.0.0.0` ni `''` como dirección; `allow_reuse_address` es falso | T4 |
-| 21 | `Host` | Los dos válidos pasan; otro nombre, otro puerto, sin puerto, mayúsculas, ausente y repetido: 403 | T4 |
-| 22 | `Origin` | Mismo origen pasa; otro origen, `null`, `POST` sin `Origin` y `Sec-Fetch-Site: cross-site`: 403 | T4 |
+| 21 | `Host` | `127.0.0.1:<puerto>` pasa (enmienda de T4: ya no hay «los dos válidos»); `localhost:<puerto>`, otro nombre, otro puerto, sin puerto, mayúsculas, ausente y repetido: 403 | T4 |
+| 22 | `Origin` | `http://127.0.0.1:<puerto>` pasa; `http://localhost:<puerto>` (enmienda de T4), otro origen, `null`, `POST` sin `Origin` y `Sec-Fetch-Site: cross-site`: 403 | T4 |
 | 23 | Token | Ausente, erróneo, prefijo correcto, en la URL o en el cuerpo: 401 (o 404 por la consulta); el token no aparece en ninguna respuesta ni en el registro; estática: se compara con `hmac.compare_digest` | T4 |
 | 24 | Métodos | `PUT`, `DELETE`, `PATCH`, `OPTIONS` y `HEAD`: 405, sin cabeceras CORS | T4 |
 | 25 | Cuerpo | Sin `Content-Length`, mayor que el tope, otro `Content-Type`, `Transfer-Encoding`, JSON roto, raíz lista, clave repetida: 4xx y el manejador no se llama | T4 |
@@ -521,7 +521,14 @@ verificada (G1). Notas de la revisión, abajo._
 
 ### Fase B: servidor
 
-#### T4. Servidor y controles de seguridad — tamaño L — revisión de seguridad
+#### T4. Servidor y controles de seguridad — tamaño L — revisión de seguridad — HECHA (2026-11-30)
+
+_Hecha: `tools/ui_server.py` (`make_server(config, runner=None, max_connections=16, request_deadline=10.0)`,
+`ServerConfig`, `UIServer`, `UIHandler`), `tools/ui_static/` (tres marcadores ASCII) y `tests/test_ui_server.py`
+(casos 20 a 28); `test_ui_server.py` se sumó a `PARAMETRIZED` de `tests/test_rename.py` (14 archivos). Revisada por
+`salomon` y `hector` sin Critical ni Important. Enmienda del contrato: S2 y S4 aceptan sólo `127.0.0.1` y
+`localhost` se rechaza (resuelve primero a `::1` y el servidor sólo escucha IPv4); los casos 21 y 22 de 3.10 se
+ajustaron. Navegador real y cortafuegos sin verificar (G1/V del propietario). Notas de la revisión, abajo._
 
 - **Objetivo:** el servidor con los controles S1 a S9 y la tabla de rutas, con manejadores de API
   todavía de relleno y los tres estáticos servidos desde la lista cerrada.
@@ -536,6 +543,23 @@ verificada (G1). Notas de la revisión, abajo._
   petición sin token válido no ejecuta ningún manejador.
 - **Dependencias:** ninguna de código (usa relleno); va después de T3 por orden.
 - **Revisa:** `salomon` y `hector` (autenticación, CSRF, DNS rebinding).
+- **Notas de revisión de T4 (para T5, T6, T7 y T10):**
+  - T5: abre e imprime siempre `http://127.0.0.1:<puerto>/` (con una prueba que lo fije; `localhost` no sirve de
+    Host ni de Origin) y exige un puerto de 1024 a 65535 (`ServerConfig` acepta de 0 a 65535 para las pruebas).
+  - T6: valida `type(x) is int` (no `bool`) y cadenas sin sustitutos (`surrogates`): `1e999` y `"\ud800"` pasan el
+    analizador de T4 (que rechaza `NaN`, `Infinity` y claves repetidas); no debe serializar `NaN` (la salida usa
+    `allow_nan=False` y un manejador que lo devuelva da 500).
+  - T7: ejecuta el trabajo en un hilo con `join(timeout)` y responde 504 si no vuelve. `job_lock` se retiene mientras
+    corre la función: si `run_job` no vuelve, todo `/api/dryrun` y `/api/report` da 409. Mira `timed_out` y
+    `truncated` antes de `code`.
+  - T10 (contrato y límites): `SO_EXCLUSIVEADDRUSE` sin prueba propia que falle (defensa en profundidad sobre
+    `allow_reuse_address`); 503 de mejor esfuerzo en Windows (RST); DoS local residual por reconexión; memoria por
+    cabeceras acotada sólo por el tope estándar; navegador real y cortafuegos sin verificar; rama POSIX sin verificar.
+  - Minor abiertos: tope propio de bytes de cabecera (16 KiB); aceptar sólo `HTTP/1.0` y `HTTP/1.1` exactos
+    (`HTTP/0.09` y `HTTP/00.9` pasan); 503 con `HTTP/1.0` y vaciado sin bloquear; vigilancia de los estáticos con
+    `sys.addaudithook`; código duplicado (`_content_length`, cabeceras); rama de dos palabras redundante en
+    `parse_request`; el conteo de hilos de la prueba de `Limits` puede ser frágil; endurecer el verificador estático de
+    `shell=True` de `tests/test_ui_jobs.py` (`args=` por keyword, alias por asignación, `import *`; pendiente de T3).
 
 #### T5. Arranque por línea de comandos — tamaño S — revisión de seguridad
 
