@@ -615,6 +615,9 @@ Al cerrar una sub-fase del plan en curso (instalador y backlog), actualiza en el
 commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea de tiempo,
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
-fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. Muestra la aritmética en el resumen del cierre. «Cerrada»
+fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, 0 de 11 unidades, sin código
+todavía) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
+implementarse (T10). Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

@@ -1,7 +1,8 @@
 # Plan: Fase 7, UI local (usar SyncLayer sin escribir comandos)
 
-Fecha: 2026-11-30. Estado: **propuesto, pendiente de aprobación del propietario**. Rama propuesta:
-`feat/ui-local`. Avance: 0 de 11 unidades (la fase aún no está en `PLAN.md`; ver «Paso previo»).
+Fecha: 2026-11-30. Estado: **aprobado por el propietario (2026-11-30)** con las respuestas de la
+sección 6. Rama: `feat/ui-local`. Avance: 0 de 11 unidades (la fase ya figura en `PLAN.md` y en el
+README; el paso previo está hecho).
 
 Fuentes: pedido del propietario (2026-11-30), `CLAUDE.md` del repositorio (convenciones, pruebas
 primero, ASCII, EOL, nombres en `tests/names.py`), `README.md` («Instalación», «Niveles», «Alias»,
@@ -12,8 +13,9 @@ primero, ASCII, EOL, nombres en `tests/names.py`), `README.md` («Instalación»
 `tests/plans_ref.py`, `tests/levels_ref.py`, `tests/test_install.py` (cómo se lanza PowerShell con
 `HOME` temporal) y `tests/test_rename.py` (`PARAMETRIZED`, prohibición de `.svg` en las pruebas).
 
-No hubo informe de `heimdall` ni de `hermes` para esta fase. La función «Install as app» la investiga
-otro agente en paralelo: este plan **no la asume** y deja el punto de integración abierto (3.9, P13).
+No hubo informe de `heimdall` para esta fase. La función «Install as app» fue investigada por `hermes`
+y descartada (ver el backlog, `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`): este plan
+**no la asume**; 3.9 queda como registro del punto de integración que se había previsto (P13, I1).
 
 ## 1. Objetivo
 
@@ -307,10 +309,10 @@ def run_job(argv, timeout, max_bytes, env=None, cwd=None) -> JobResult   # .code
 - Ningún texto promete ahorro, calidad ni costo (`promise_hits`).
 - Sin recursos de marca en esta fase (P11). Las pruebas no pueden nombrar `.svg`.
 
-### 3.9 Punto de integración con «Install as app» (abierto)
+### 3.9 Punto de integración con «Install as app» (descartada; registro)
 
-No se sabe qué es la función ni qué exige. Lo que este diseño deja preparado y lo que habría que
-decidir cuando llegue el informe de `hermes`:
+Resultado (2026-11-30): el propietario descartó la función (I1 cerrada; detalle en el backlog). Se
+conserva la tabla como registro de lo que el diseño deja preparado si alguna vez se reabre:
 
 | Si la función exige | Estado en este plan | Qué habría que hacer |
 |---|---|---|
@@ -319,8 +321,7 @@ decidir cuando llegue el informe de `hermes`:
 | Un comando de arranque | `python -B tools/ui_server.py` es el único punto de entrada | Un lanzador (P7) |
 | Empaquetar agentes, reglas y hooks | No es asunto de la UI: es una alternativa a `install.ps1` | Evaluación aparte del backlog |
 
-Compuerta **I1** (no cuenta como unidad): con el informe en mano, la sesión principal decide con el
-propietario si se añade una tarea. Ninguna tarea de T1 a T10 depende de ella.
+Compuerta **I1** (no cuenta como unidad): cerrada, descartada. Ninguna tarea de T1 a T10 depende de ella.
 
 ### 3.10 Estrategia de pruebas
 
@@ -414,6 +415,7 @@ con una matriz de pruebas amplia).
 Al aprobar el plan: `PLAN.md` y el README suman la fila «7. UI local», 0 de 11, y la tabla «La Fase 7
 por frentes»; el avance global baja de 100 % a 86 % (es lo esperado); la fila «Ahora» pasa a la
 Fase 7. Este plan pasa a «aprobado» con las respuestas a la sección 6, y el backlog lo enlaza.
+**Hecho el 2026-11-30.**
 
 ### Fase A: núcleo sin red
 
@@ -591,7 +593,7 @@ Fase 7. Este plan pasa a «aprobado» con las respuestas a la sección 6, y el b
   petición desde otra pestaña de otro origen que debe fallar.
 - **V2 (propietario; fuera del conteo):** uso con `--allow-user-dir` sobre su `~/.claude` y un reporte
   con su `--claude-dir` real.
-- **I1 (fuera del conteo):** decisión sobre «Install as app» con el informe de `hermes` (3.9).
+- **I1 (fuera del conteo):** «Install as app» descartada (2026-11-30); sin trabajo pendiente (3.9).
 
 ### 4.6 Unidades y aritmética de la línea de tiempo
 
@@ -656,6 +658,12 @@ P9, P13), las unidades cambian y se recalcula con la misma fórmula.
 ## 6. Preguntas abiertas
 
 Cada una tiene un valor por defecto, que es lo que el plan implementa si no hay respuesta.
+
+**Respuestas del propietario (2026-11-30).** P1: `http.server`. P2: sólo `-DryRun`. P3: `~/.claude`
+real sólo con `--allow-user-dir`. P5: `--claude-dir` obligatorio (sin él, el panel de reporte queda
+deshabilitado). P8: texto preformateado. Las demás (P4, P6, P7, P9 a P12, P14, P15) quedan con su valor
+por defecto. P13: «Install as app» descartada (I1), sin trabajo en esta fase. Las unidades no cambian:
+11.
 
 - **P1. Tecnología.** Por defecto: página local con `http.server` (lo pedido). Alternativa: ventana
   `tkinter`, sin puerto ni amenazas web, pero con peores pruebas y sin camino a una integración web.

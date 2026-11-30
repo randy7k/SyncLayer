@@ -2,6 +2,18 @@
 
 ## [Sin publicar]
 
+### Planificado (Fase 7)
+
+Plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado por el propietario el 2026-11-30; rama
+`feat/ui-local`. Una página local servida en `127.0.0.1` por un script de Python (sólo biblioteca estándar,
+`http.server`) para editar `synclayer-config.json`, ver el `-DryRun` del instalador y ver el reporte de uso
+sin escribir comandos. Todavía no hay código: 0 de 11 unidades (T1 a T10 y el cierre). Respuestas del
+propietario: `http.server` (P1), sólo `-DryRun` (P2), `~/.claude` real sólo con `--allow-user-dir` (P3),
+`--claude-dir` obligatorio para el reporte (P5), reporte como texto preformateado (P8); el resto de P1 a P15
+con su valor por defecto. «Install as app» descartada (ver el backlog). Línea de tiempo: la fase 7 se suma al
+plan general y el avance global baja del 100 % al 86 %: (6 × 100 + 100 × 0 ÷ 11) ÷ 7 = 85,71 %. Los 44 casos
+de prueba del plan no están implementados.
+
 ### Equivalencia de nombres de agentes (Fase 6)
 
 Los ocho agentes cambian de nombre; `atlas` no cambia. Las entradas históricas de este archivo conservan los nombres
