@@ -148,6 +148,15 @@ hooks, `docs/`) y si permite lo que hoy hace el instalador: hash canónico, resp
 carpeta de planes y `-DryRun`. Después se decide si encaja, se descarta con motivo o se desglosa en
 unidades. Hasta entonces no hay estimación ni fase asignada.
 
+**Resultado (2026-11-30): descartada.** `hermes` verificó con documentación oficial: «Install as app» es una
+función beta de Claude Desktop (Mac y Windows) que instala un artifact como app de escritorio. No distribuye
+agentes, reglas ni hooks, y no tiene hash, respaldo, niveles, alias, carpeta de planes ni `-DryRun`. Fuente:
+support.claude.com, «Install an artifact as an app». La alternativa oficial de distribución son los plugins de
+Claude Code (marketplace), que quedan como idea aparte: no tienen hogar para `rules/agentes.md`, ignoran `hooks:`
+en el frontmatter de los agentes (de ahí viene la guarda) y renombran los agentes a `<plugin>:<nombre>`; no se
+verificó que el plugin haga hash ni dry-run. La necesidad de una interfaz se cubre con la Fase 7 (UI local),
+plan `docs/plans/2026-11-30-fase7-ui-local.md`.
+
 ## Orden sugerido
 
 1. Terminar el instalador (la configuración se apoya en él).

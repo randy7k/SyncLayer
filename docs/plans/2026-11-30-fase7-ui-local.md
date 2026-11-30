@@ -1,0 +1,691 @@
+# Plan: Fase 7, UI local (usar SyncLayer sin escribir comandos)
+
+Fecha: 2026-11-30. Estado: **propuesto, pendiente de aprobación del propietario**. Rama propuesta:
+`feat/ui-local`. Avance: 0 de 11 unidades (la fase aún no está en `PLAN.md`; ver «Paso previo»).
+
+Fuentes: pedido del propietario (2026-11-30), `CLAUDE.md` del repositorio (convenciones, pruebas
+primero, ASCII, EOL, nombres en `tests/names.py`), `README.md` («Instalación», «Niveles», «Alias»,
+«Carpeta de planes», «Reporte de uso» y sus límites), `PLAN.md` (formato de avance),
+[`2026-11-24-fase5-configuraciones-dinamicas.md`](2026-11-24-fase5-configuraciones-dinamicas.md)
+(formato de plan), código leído: `install.ps1` (parámetros y listas cerradas),
+`tools/usage_report.py` (CLI, escritura atómica, rechazo de enlaces), `tests/aliases_ref.py`,
+`tests/plans_ref.py`, `tests/levels_ref.py`, `tests/test_install.py` (cómo se lanza PowerShell con
+`HOME` temporal) y `tests/test_rename.py` (`PARAMETRIZED`, prohibición de `.svg` en las pruebas).
+
+No hubo informe de `heimdall` ni de `hermes` para esta fase. La función «Install as app» la investiga
+otro agente en paralelo: este plan **no la asume** y deja el punto de integración abierto (3.9, P13).
+
+## 1. Objetivo
+
+Una página local, servida en `127.0.0.1` por un script de Python (sólo biblioteca estándar,
+`http.server`), que permite hacer desde el navegador tres cosas que hoy exigen la línea de comandos:
+
+- **(a) Editar `synclayer-config.json`** (`level`, `aliases`, `plans_dir`) de una carpeta `-Target`,
+  con validación antes de guardar.
+- **(b) Ver el plan de instalación:** la salida de `install.ps1 -DryRun` contra esa carpeta `-Target`.
+- **(c) Generar y ver el reporte de uso:** `tools/usage_report.py project|global`, con `--lang es|en`.
+
+Por defecto no toca el `~/.claude` real: sin argumentos trabaja sobre una carpeta temporal de ensayo.
+
+### 1.1 Alcance validado y recortes
+
+El alcance pedido se acepta con estos recortes (cada uno reduce superficie de ataque o de
+mantenimiento; los que son decisión de producto están en la sección 6):
+
+| Pedido | Qué entra | Recorte y motivo |
+|---|---|---|
+| (a) Editar la configuración | Formulario con nivel, nueve alias y carpeta de planes; validación en Python y guardado atómico en `<Target>/synclayer-config.json` | La UI no edita ningún otro archivo. El `-Target` se fija al lanzar el servidor; **el navegador nunca envía rutas** |
+| (b) `-DryRun` | Botón que ejecuta `install.ps1 -Target <fijado> -DryRun` y muestra stdout, stderr y código de salida | **Sólo `-DryRun`.** La instalación real, `-Force` y `-BackupDir` quedan fuera (P2). Sólo `powershell.exe` 5.1, el único entorno verificado |
+| (c) Reporte de uso | `project` y `global`, `--lang`, ventana (`--since`, `--until`, `--all`), mostrado en la página | **Siempre con `--stdout`:** la UI no escribe `usage-report.md` ni `synclayer-usage.md` (P4). `--claude-dir` y `--project-dir` se fijan al lanzar; sin `--claude-dir` explícito el panel queda deshabilitado (P5). Sin `inspect` ni `--transcripts-dir` |
+| Página HTML | Un HTML, un JS y un CSS propios, sin dependencias | Sin framework, sin CDN, sin Markdown renderizado: el reporte se muestra como texto preformateado (P8). Sólo español (P9) |
+
+### 1.2 Dentro de alcance
+
+- Código nuevo, todo en `tools/` (no se instala en `~/.claude`): `tools/ui_config.py`,
+  `tools/ui_jobs.py`, `tools/ui_server.py` y `tools/ui_static/` (`index.html`, `app.js`, `app.css`).
+- Pruebas nuevas: `tests/test_ui_config.py`, `tests/test_ui_jobs.py`, `tests/test_ui_server.py`,
+  `tests/test_ui_api.py`, `tests/test_ui_static.py`, `tests/test_phase7_docs.py`. Único archivo de
+  pruebas existente que se toca: `tests/test_rename.py` (lista `PARAMETRIZED`).
+- Documentación: `README.md`, `CLAUDE.md`, `HISTORY.md`, `PLAN.md`, backlog.
+
+### 1.3 Fuera de alcance
+
+- Cambiar `install.ps1`, `tools/usage_report.py`, `tools/build_manifest.py`, `install-manifest.json`,
+  `agents/`, `rules/agentes.md`, `hooks/agent_guard.py`, `docs/agentes.md` (P12) o `assets/`. Siguen
+  siendo nueve agentes y doce archivos gestionados; el manifiesto no se regenera en esta fase.
+- Instalación real desde la UI, `-Force`, respaldos, borrar huérfanos.
+- Escribir reportes en disco desde la UI; `inspect`; `--transcripts-dir`; `--show-paths`.
+- Que el navegador elija rutas (ni `-Target`, ni `--claude-dir`, ni `--project-dir`).
+- Escuchar en otra interfaz que no sea `127.0.0.1`, HTTPS, usuarios, sesiones persistentes, cookies.
+- Empaquetado (ejecutable, instalador), icono de escritorio, service worker, manifiesto web.
+- Editar agentes, reglas o `settings.json`. Cualquier cosa sobre el ajuste `language` de Claude Code.
+- pwsh 7 (no verificado en el equipo de pruebas).
+- La tarea pendiente de `Get-Prop` (P11 de la Fase 4): sigue aparte.
+
+## 2. Supuestos
+
+Los marcados **[V]** los comprueba el propietario (V1, V2) y no se documentan como probados.
+
+1. Python 3.12 con `-B`, sólo biblioteca estándar, `unittest`. Windows PowerShell 5.1 para (b).
+2. Las fases 1 a 6 están cerradas y en `main` (HEAD `20bd3cc`). La suite: 1945 pruebas, 386 saltadas.
+3. `install.ps1` acepta `-Target`, `-BackupDir`, `-DryRun`, `-Force`. Con `-DryRun` no crea `-Target`
+   ni escribe nada, y sale con 0, 1, 2 o 3. Lee `<Target>/synclayer-config.json` una sola vez.
+4. `tools/usage_report.py` con `--stdout` no escribe ningún archivo y no comprueba que `<claude-dir>`
+   o `<project-dir>` sean escribibles. `--lang` es lista cerrada (`es`, `en`); las fechas pasan por
+   `_date_arg`.
+5. Los roles son los `agents/<nombre>.md` de `install-manifest.json` y coinciden con `$AliasRoles` de
+   `install.ps1` y con `ROLES` de `tests/names.py` (T1 lo fija con una prueba).
+6. Las referencias `tests/aliases_ref.py` (`validate_table`) y `tests/plans_ref.py`
+   (`validate_plans_dir`) ya están atadas al instalador por las Fases 4 y 5: sirven de oráculo para el
+   validador nuevo. El código de `tools/` no puede importar nada de `tests/`.
+7. `tests/test_rename.py` prohíbe la cadena `.svg` en cualquier prueba que no sea
+   `test_brand_agents.py` y escanea los archivos de `PARAMETRIZED` en busca de nombres de agente
+   literales. Las pruebas nuevas respetan las dos cosas.
+8. Ningún agente lanza el servidor, el instalador ni el reporte contra el `~/.claude` real: `-Target`,
+   `HOME`, `USERPROFILE` y `--claude-dir` siempre temporales. Los prompts de `sindri`, `anubis`,
+   `salomon` y `hector` lo dicen de forma explícita.
+9. **[V]** El comportamiento en un navegador real (Edge, Chrome, Firefox): cabeceras `Origin` y
+   `Sec-Fetch-Site`, CSP, lectura del fragmento. La suite prueba el servidor con `http.client`; no
+   ejecuta JavaScript.
+10. **[V]** Que el cortafuegos de Windows no pregunte al escuchar sólo en `127.0.0.1`.
+11. La salida de PowerShell 5.1 se decodifica como UTF-8 con reemplazo. Los mensajes del instalador
+    son ASCII; una ruta con caracteres no ASCII puede verse mal (límite documentado).
+
+## 3. Diseño
+
+### 3.1 Tecnología: opciones y descartes
+
+| Opción | A favor | En contra | Veredicto |
+|---|---|---|---|
+| **A. Página local con `http.server`** | Sólo biblioteca estándar; se ejecuta desde el clon como el resto de `tools/`; el servidor se prueba con `unittest` y `http.client`; deja abierta una integración web posterior | Abre un puerto local: exige token, control de `Host` y `Origin`, CSP. El JavaScript no tiene pruebas de ejecución | **Elegida** (es lo pedido) |
+| B. Ventana con `tkinter` | Biblioteca estándar; sin puerto, sin CSRF ni DNS rebinding | `tkinter` es opcional en algunas instalaciones de Python; pruebas de interfaz sin pantalla frágiles; tablas del reporte pobres; no encaja con una integración web. Es una alternativa real: ver P1 | Descartada por defecto |
+| C. HTML estático abierto como archivo, sin servidor | Sin puerto | No puede ejecutar `-DryRun` ni el reporte, ni escribir la configuración: cubre sólo media función (a) | Descartada |
+| Electron | Ventana propia | Node y Chromium (cientos de MB), cadena de suministro de npm en un repositorio público, rompe «sólo biblioteca estándar», exige build, firma y actualizaciones | Descartada |
+| App empaquetada (PyInstaller o similar) | Doble clic | Dependencia de build nueva; binario sin firmar (SmartScreen); binarios en un repositorio público o un canal de distribución que no existe; la herramienta necesita igualmente el clon (`install.ps1`, manifiesto, agentes) | Descartada |
+| PWA | «Instalable» desde el navegador | Exige service worker, manifiesto web y origen estable: choca con el puerto efímero, el token por sesión y `Cache-Control: no-store`; una PWA instalada apuntaría a un servidor que no está corriendo; la caché sin conexión no aporta nada a datos locales vivos | Descartada (ver 3.9) |
+
+### 3.2 Piezas y responsabilidades
+
+Tres módulos pequeños en lugar de uno: responsabilidades disjuntas, pruebas por separado y archivos
+disjuntos entre T1 a T3.
+
+| Archivo | Responsabilidad | E/S |
+|---|---|---|
+| `tools/ui_config.py` | Modelo y validación pura de la configuración; lectura y escritura atómica de `<Target>/synclayer-config.json`; política de la carpeta `-Target` | Sólo ese archivo y su temporal |
+| `tools/ui_jobs.py` | Construcción pura de las dos listas de argumentos y ejecución acotada de procesos | `subprocess` sin shell |
+| `tools/ui_server.py` | Servidor HTTP, controles de seguridad, tabla de rutas, API JSON, archivos estáticos de lista cerrada, CLI de arranque | Socket en `127.0.0.1` |
+| `tools/ui_static/index.html`, `app.js`, `app.css` | La página. Sin dependencias, sin recursos externos | Ninguna |
+
+Convenciones: código ASCII (los textos con tilde van como escapes `\u00xx` en `app.js`, igual que en
+`tools/usage_report.py`); mensajes de consola en español sin acentos; ningún nombre de agente como
+literal (los roles salen del manifiesto en ejecución).
+
+Arranque:
+
+```
+python -B tools/ui_server.py [--target DIR] [--allow-user-dir] [--claude-dir DIR] [--project-dir DIR]
+                             [--port N] [--open] [--show-paths]
+```
+
+| Parámetro | Por defecto | Efecto |
+|---|---|---|
+| `--target` | Carpeta temporal nueva (`tempfile.mkdtemp`, prefijo `synclayer-ui-`) | Carpeta cuya configuración se edita y contra la que corre `-DryRun`. Debe existir, ser carpeta y no ser enlace ni raíz de unidad. El servidor no la crea |
+| `--allow-user-dir` | apagado | Sin él, un `--target` que resuelve a `~/.claude` da exit 1 (P3) |
+| `--claude-dir` | ninguno (panel de reporte deshabilitado) | Carpeta que lee el reporte. Sólo lectura (`--stdout`) |
+| `--project-dir` | ninguno (sólo reporte global) | Proyecto del reporte `project` |
+| `--port` | 0 (efímero, lo elige el sistema) | Puerto fijo de 1024 a 65535 (P6) |
+| `--open` | apagado | Abre la URL con `webbrowser` (P7) |
+| `--show-paths` | apagado | Permite rutas en los mensajes de consola |
+
+No existe `--host`. Códigos de salida: 0 al cerrar, 1 entorno (carpeta ausente, enlace, `~/.claude`
+sin permiso, puerto ocupado, error no previsto con sólo el nombre de la clase), 2 uso incorrecto, 130
+con Ctrl+C. Al arrancar imprime una vez la URL `http://127.0.0.1:<puerto>/#t=<token>` y el tipo de
+destino (`temporal`, `indicado` o `carpeta de usuario`). Al cerrar, la carpeta temporal se borra sólo
+si lo único que contiene es lo que creó esa sesión.
+
+### 3.3 Modelo de amenazas
+
+| Atacante | Dentro del modelo | Defensa |
+|---|---|---|
+| Página web abierta en el navegador del usuario (CSRF, lectura cruzada) | Sí | Token en cabecera (sin cookies), control de `Origin` y `Sec-Fetch-Site`, sin cabeceras CORS, CSP |
+| DNS rebinding (un dominio que pasa a resolver a `127.0.0.1`) | Sí | `Host` de lista cerrada |
+| Otro equipo de la red | Sí | Escucha sólo en `127.0.0.1` |
+| Otro usuario local del mismo equipo | Sí | Token de sesión; puerto sin reutilización |
+| Entrada del formulario (valores hostiles) | Sí | Validación cerrada; los valores nunca llegan a una línea de comandos ni forman rutas |
+| Proceso del mismo usuario, extensión del navegador, malware local | No | Quien corre como el usuario ya puede editar los archivos a mano |
+
+### 3.4 Controles del servidor (contrato; `hector` los revisa)
+
+Orden de comprobación en cada petición; la primera que falla responde y **nada posterior se
+ejecuta**:
+
+| # | Control | Regla | Respuesta |
+|---|---|---|---|
+| S1 | Escucha | `('127.0.0.1', puerto)` fijo en el código; `allow_reuse_address = False` (en Windows `SO_REUSEADDR` permite que otro proceso tome el puerto) y, en Windows, `SO_EXCLUSIVEADDRUSE` | No arranca |
+| S2 | `Host` | Exactamente `127.0.0.1:<puerto>` o `localhost:<puerto>`, comparación ordinal; ausente o repetido se rechaza | 403 |
+| S3 | Ruta y método | Tabla cerrada de rutas exactas (3.5). Cualquier cadena de consulta (`?`) se rechaza. Sólo `GET` y `POST`; ninguna ruta del disco se deriva de la URL | 404, 405 |
+| S4 | `Origin` (sólo `/api/`) | Si viene, debe ser `http://127.0.0.1:<puerto>` o `http://localhost:<puerto>`; `null` se rechaza. En `POST` es obligatorio. Si viene `Sec-Fetch-Site`, debe ser `same-origin` | 403 |
+| S5 | Token (sólo `/api/`) | Cabecera `X-SyncLayer-Token` igual al token de la sesión (`secrets.token_urlsafe(32)`, uno por proceso), comparada con `hmac.compare_digest`. Nunca se acepta por URL, cuerpo ni cookie | 401 |
+| S6 | Cuerpo (`POST`) | `Content-Type` exactamente `application/json`; `Content-Length` obligatorio, entero, de 0 a 65 536; sin `Transfer-Encoding`; JSON estricto, objeto, claves de lista cerrada por ruta, sin claves repetidas | 400, 411, 413, 415 |
+| S7 | Cabeceras de toda respuesta, también de error | `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`. Ninguna `Access-Control-*`. `Server` sin versión de Python | |
+| S8 | Errores | Cuerpo JSON con código de lista cerrada. Un error no previsto da 500 con sólo el nombre de la clase: sin traceback, rutas ni valores recibidos | 500 |
+| S9 | Registro | `log_message` no imprime cabeceras ni cuerpos; el token sólo sale en la URL de arranque | |
+| S10 | Trabajos | Un solo proceso hijo a la vez (candado); con otro en curso, 409 | 409 |
+
+Token: la página lo lee de `location.hash` y lo guarda sólo en memoria; no usa `localStorage`,
+`sessionStorage` ni cookies (una prueba estática lo vigila). Sin autoridad ambiental no hay CSRF que
+montar: una página ajena no conoce el token y no puede añadir la cabecera sin un preflight que el
+servidor nunca aprueba. El fragmento no viaja al servidor ni en `Referer`. Los tres archivos estáticos
+se sirven sin token (no contienen datos) pero con S2, S3 y S7.
+
+Alternativa descartada: cookie `HttpOnly; SameSite=Strict` con URL de arranque de un solo uso. Añade
+estado y una ruta más para lo mismo.
+
+### 3.5 Rutas
+
+| Método y ruta | Cuerpo (claves cerradas) | Qué hace | Task |
+|---|---|---|---|
+| `GET /` | | `index.html` | T4 |
+| `GET /app.js`, `GET /app.css` | | Archivo estático de lista cerrada, bytes leídos al arrancar | T4 |
+| `GET /api/state` | | Tipo y ruta del destino, roles (del manifiesto), valores por defecto, qué paneles están disponibles y por qué no | T6 |
+| `GET /api/config` | | Estado del archivo (`ausente`, `valido`, `invalido` con motivo fijo), valores y `etag` | T6 |
+| `POST /api/config/validate` | `level`, `aliases`, `plans_dir` | Valida sin escribir | T6 |
+| `POST /api/config/save` | `level`, `aliases`, `plans_dir`, `etag`, `replace_invalid` | Valida y escribe | T6 |
+| `POST /api/dryrun` | (objeto vacío) | Ejecuta `-DryRun` y devuelve código, stdout y stderr | T7 |
+| `POST /api/report` | `kind`, `lang`, `since`, `until`, `all` | Ejecuta el reporte con `--stdout` y devuelve código, texto y stderr | T7 |
+
+Ninguna ruta acepta una ruta de disco: una clave como `target`, `path` o `claude_dir` en el cuerpo es
+una clave desconocida (400).
+
+### 3.6 Configuración: validación, lectura y escritura
+
+**Quién manda.** La autoridad es `install.ps1`. El validador de Python es una ayuda para dar el error
+antes de guardar; la página lo dice y ofrece el `-DryRun` como comprobación definitiva.
+
+| Opción | A favor | En contra |
+|---|---|---|
+| A. Validar sólo con `install.ps1 -DryRun` | Sin duplicar reglas | Uno a tres segundos por validación, exige PowerShell, el error llega como texto libre |
+| **B. Validador en Python atado por pruebas, más `-DryRun` como autoridad** | Respuesta inmediata por campo; patrón ya usado (`ALLOWED` de `tools/build_manifest.py` frente a `$AllowedPattern`) | Una tercera copia de las reglas: se ata con pruebas a `install.ps1` y a las referencias |
+| C. Importar `tests/aliases_ref.py` desde `tools/` | Cero código nuevo | Código de producción que depende de `tests/` |
+
+Se elige **B**. Reglas (las del README, «Niveles», «Alias» V1 a V8 y «Carpeta de planes» L1 a L5):
+
+- `level`: entero de 1 a 5 (`type(x) is int`; `true`, `"3"` y `3.0` no valen). Ausente = 5.
+- `aliases`: objeto de rol a cadena. Claves sólo de la lista de roles del manifiesto. Cada valor cumple
+  V1 a V8; la tabla entera se valida de una vez.
+- `plans_dir`: cadena que cumple L1 a L5. Ausente o `docs/plans` = sin carpeta efectiva.
+- Constantes duplicadas en `tools/ui_config.py` y atadas por prueba a `install.ps1`:
+  `ALIAS_PATTERN`, `RESERVED_ALIASES`, `YAML_WORDS`, `DEVICE_NAMES`, `PLANS_DIR_DEFAULT`,
+  `PLANS_DIR_PATTERN`, `PLANS_DIR_MAX_LENGTH`, `CONFIG_MAX_BYTES` (65 536). Los roles **no** se
+  duplican: se leen de `install-manifest.json`.
+- Un problema se devuelve como `(campo, motivo)`: `campo` es `level`, `plans_dir` o `aliases.<rol>`;
+  `motivo` es un código de lista cerrada. **Nunca el valor.** Los textos viven en `app.js`.
+
+Firmas (exactas, para que T6 no dependa de detalles de T1 y T2):
+
+```python
+def validate_config(data, roles, manifest_paths) -> list   # [(campo, motivo)], vacia = valida
+def serialize_config(data) -> bytes                        # ASCII, LF, salto final, orden level/aliases/plans_dir
+def read_config(target) -> ConfigRead                      # .status ('ausente'|'valido'|'invalido'), .data, .reason, .etag
+def write_config(target, data, etag, replace_invalid=False) -> str   # etag nuevo; lanza ConfigConflict o ConfigError
+def check_target(path, allow_user_dir=False) -> str        # ruta absoluta; lanza TargetError (motivo fijo)
+```
+
+**Lectura** (la del instalador, más estricta): una sola lectura con tope de 65 536 bytes, UTF-8
+estricto (con o sin BOM), JSON estricto de Python, raíz objeto, claves de lista cerrada, claves
+repetidas rechazadas (`object_pairs_hook`), `__type` rechazada, carpeta o enlace con ese nombre
+rechazados. Diferencia documentada: PowerShell 5.1 acepta sintaxis laxa (comillas simples, `+3`) que
+la UI muestra como `invalido`.
+
+**Escritura** (mismo patrón que `_write_atomic` de `tools/usage_report.py`, sin importarlo): nombre de
+destino fijo `synclayer-config.json`; temporal de nombre aleatorio en la misma carpeta con
+`O_CREAT|O_EXCL`; `lstat` de la carpeta y del destino antes de `os.replace`; se rechaza un destino que
+sea enlace, junction, carpeta o tenga más de un enlace duro; si algo falla se borra el temporal y el
+archivo queda como estaba. La UI nunca borra la configuración.
+
+**Concurrencia y pérdida de datos.** `etag` = SHA-256 de los bytes leídos (o `ausente`). Guardar con un
+`etag` que ya no coincide da 409 y no escribe: una edición a mano hecha entre la carga y el guardado
+no se pisa. Un archivo `invalido` sólo se sobrescribe con `replace_invalid: true` (la página pide
+confirmación). Sin copia de respaldo (P10).
+
+**Política del destino** (`check_target`): existe, es carpeta, no es enlace ni junction, no es raíz de
+unidad; si resuelve (`os.path.realpath` y `os.path.samefile`) a `~/.claude` y no hay
+`--allow-user-dir`, error. Con `--allow-user-dir` la página muestra un aviso fijo y visible de que
+edita la carpeta de usuario.
+
+Cambio de documentación que esto obliga: el README dice hoy que la configuración «la escribes tú a
+mano». Pasa a «a mano o con la UI local»; el instalador sigue sin crearla, editarla ni respaldarla.
+
+### 3.7 Procesos: `-DryRun` y reporte
+
+Listas de argumentos, construidas por funciones puras; `subprocess` con `shell=False`,
+`stdin=DEVNULL`, sin ninguna cadena de comando:
+
+```
+[<powershell.exe absoluto>, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+ '-File', <repo>/install.ps1, '-Target', <target fijado>, '-DryRun']
+
+[sys.executable, '-B', <repo>/tools/usage_report.py, 'project'|'global',
+ '--claude-dir', <fijado>, ['--project-dir', <fijado>], '--stdout', '--lang', 'es'|'en',
+ ['--since', AAAA-MM-DD], ['--until', AAAA-MM-DD] | ['--all']]
+```
+
+```python
+def build_dryrun_argv(powershell, script, target) -> list
+def build_report_argv(python, script, kind, claude_dir, project_dir, lang, since, until, all_time) -> list
+def run_job(argv, timeout, max_bytes, env=None, cwd=None) -> JobResult   # .code, .stdout, .stderr, .timed_out, .truncated
+```
+
+- `-DryRun` es un elemento fijo de la lista: no hay parámetro para quitarlo, y `-Force` y `-BackupDir`
+  no existen en el constructor. Una prueba lo fija.
+- Lo único que viene del navegador y llega a una lista de argumentos: `kind` (lista cerrada), `lang`
+  (lista cerrada), `since` y `until` (regex `AAAA-MM-DD` más `date.fromisoformat`) y `all` (booleano).
+  Los valores de la configuración **nunca** llegan a una lista de argumentos: van a un archivo JSON.
+- Las tres rutas (`target`, `claude_dir`, `project_dir`) se hacen absolutas al arrancar: no pueden
+  empezar por `-`.
+- Por qué subproceso y no importar `usage_report`: aísla memoria y tiempo (un `global --all` real
+  tardó unos tres minutos), se puede matar y no comparte estado con el servidor.
+- Topes: `-DryRun` 120 s; reporte 900 s; salida de hasta 16 MiB por flujo. Al vencer se mata el
+  proceso y se responde 504. La petición es síncrona (sin cola ni sondeo: una sola persona, un
+  trabajo a la vez).
+- `powershell.exe` se resuelve con `shutil.which` al arrancar; si falta, el panel de `-DryRun` queda
+  deshabilitado con su motivo. Las pruebas inyectan el entorno (`HOME` y `USERPROFILE` temporales) y
+  el ejecutor por parámetro de la fábrica del servidor, nunca por HTTP.
+
+### 3.8 La página
+
+- Tres paneles: Configuración, Ensayo (`-DryRun`), Reporte de uso. Cabecera con el tipo y la ruta del
+  destino.
+- Toda salida (plan del instalador, reporte, errores) se inserta con `textContent` dentro de `<pre>`.
+  El reporte puede traer texto elegido por un modelo (nombres de skill): nunca se interpreta como
+  HTML ni como Markdown.
+- Prohibido en `index.html` y `app.js` (prueba estática): `innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `document.write`, `eval`, `new Function`, `localStorage`, `sessionStorage`,
+  `document.cookie`, script o estilo en línea, atributos `on...=` y `style=`, y cualquier URL externa.
+- El selector de nivel no reproduce la tabla del README (evita una cuarta copia): remite a «Niveles»
+  y el `-DryRun` muestra las líneas `Ajuste:`.
+- Ningún texto promete ahorro, calidad ni costo (`promise_hits`).
+- Sin recursos de marca en esta fase (P11). Las pruebas no pueden nombrar `.svg`.
+
+### 3.9 Punto de integración con «Install as app» (abierto)
+
+No se sabe qué es la función ni qué exige. Lo que este diseño deja preparado y lo que habría que
+decidir cuando llegue el informe de `hermes`:
+
+| Si la función exige | Estado en este plan | Qué habría que hacer |
+|---|---|---|
+| Una URL local estable | `--port` fijo ya existe | Fijar un puerto por defecto (P6) |
+| Manifiesto web o service worker | Fuera de alcance (3.1, PWA) | Reabrir el descarte: choca con el token por sesión y `no-store` |
+| Un comando de arranque | `python -B tools/ui_server.py` es el único punto de entrada | Un lanzador (P7) |
+| Empaquetar agentes, reglas y hooks | No es asunto de la UI: es una alternativa a `install.ps1` | Evaluación aparte del backlog |
+
+Compuerta **I1** (no cuenta como unidad): con el informe en mano, la sesión principal decide con el
+propietario si se añade una tarea. Ninguna tarea de T1 a T10 depende de ella.
+
+### 3.10 Estrategia de pruebas
+
+- Primero la prueba que falla. `unittest`, Python con `-B`.
+- El servidor se prueba en proceso: `ThreadingHTTPServer` en el puerto 0 dentro de `setUpClass`,
+  peticiones con `http.client`, ejecutor falso inyectado. Sólo un puñado de pruebas lanza procesos
+  reales (casos 17 a 19 y 33), con `-Target`, `HOME` y `--claude-dir` temporales; las de PowerShell se
+  saltan sin `powershell.exe`, como en `tests/test_install.py`.
+- Los datos del reporte salen de `tests/usage_synth.py`.
+- Las pruebas que manejan roles importan `names as nm` y se suman a `PARAMETRIZED` de
+  `tests/test_rename.py` en la misma task que las crea: `test_ui_config.py`, `test_ui_api.py`,
+  `test_ui_static.py`.
+- El JavaScript no se ejecuta en la suite (no hay motor en la biblioteca estándar): pruebas estáticas
+  más la lista manual V1 del propietario.
+- La suite completa tarda de 43 a 70 minutos y no se corre en paralelo con procesos pesados: cada task
+  corre sus módulos; la suite completa, en el cierre.
+
+| # | Caso | Se comprueba | Task |
+|---|---|---|---|
+| 1 | Constantes atadas | Las ocho constantes de 3.6 son iguales a las de `install.ps1` (leídas con `levels_ref.read_ps_list` y `plans_ref.script_constants`); roles del manifiesto = `nm.ROLES` = `$AliasRoles` | T1 |
+| 2 | `level` | 1 a 5 válidos; `"3"`, `3.0`, `True`, 0, 6, -1 y `None` inválidos; ausente = 5 | T1 |
+| 3 | `aliases` frente a la referencia | Sobre un corpus con un caso que pasa y otro que falla por cada regla V1 a V8, el veredicto es el de `aliases_ref.validate_table` | T1 |
+| 4 | `plans_dir` frente a la referencia | Con el corpus del caso 4 de la Fase 5, el veredicto es el de `plans_ref.validate_plans_dir` | T1 |
+| 5 | Sin eco | Ningún problema devuelto contiene el valor; los motivos son de lista cerrada; el campo nombra el rol | T1 |
+| 6 | Forma | Raíz que no es objeto, clave desconocida, `aliases` que no es objeto, valor que no es cadena | T1 |
+| 7 | Serialización | ASCII, LF y salto final, orden de claves fijo, ida y vuelta estable | T1 |
+| 8 | Lectura defensiva | Ausente; válido; con BOM; más de 65 536 bytes; UTF-8 inválido; JSON roto; claves repetidas; `__type`; carpeta con ese nombre. Motivo fijo, sin contenido | T2 |
+| 9 | Escritura atómica | Bytes exactos; ningún temporal queda; con fallo inyectado antes de `os.replace` el archivo queda como estaba | T2 |
+| 10 | Enlaces | Destino o carpeta que es enlace o junction, y destino con dos enlaces duros: rechazo, nada escrito (se salta si no se pueden crear) | T2 |
+| 11 | Conflicto | `etag` viejo: `ConfigConflict`, archivo intacto; archivo inválido sin `replace_invalid`: rechazo | T2 |
+| 12 | Política del destino | Inexistente, archivo, raíz de unidad, enlace: error. `~/.claude` simulado con `HOME` temporal: error sin `--allow-user-dir`, aceptado con él | T2 |
+| 13 | Nada fuera del destino | Instantánea de la carpeta padre antes y después de guardar: sólo cambia `synclayer-config.json` | T2 |
+| 14 | Lista de `-DryRun` | Igual a la de 3.7 elemento a elemento; contiene `-DryRun`; nunca `-Force` ni `-BackupDir`; el constructor no tiene parámetro para cambiarlo | T3 |
+| 15 | Lista del reporte | Toda combinación válida; siempre `--stdout`, nunca `--show-paths`; `kind`, `lang` o fecha inválidos: `ValueError` de mensaje fijo, sin eco | T3 |
+| 16 | Ejecutor | Código de salida, tope de tiempo (el proceso muere), tope de salida, decodificación con reemplazo. Estática con `ast`: en `tools/ui_*.py` no hay `shell=True`, `os.system`, `os.popen` ni una cadena como comando | T3 |
+| 17 | `-DryRun` real | Con origen y destino temporales: exit 0, filas `NUEVO`, nada escrito (instantánea) | T3 |
+| 18 | `-DryRun` real con configuración | Inválida: exit 1 y su mensaje en stderr. Nivel 3, un alias y carpeta: líneas `Nivel:`, `Alias:` y `Planes:` | T3 |
+| 19 | Reporte real | Con transcripciones sintéticas: mismos bytes que la CLI directa, en `es` y en `en`; nada escrito en `--claude-dir` ni en `--project-dir` | T3 |
+| 20 | Escucha | La dirección del servidor es `127.0.0.1`; no existe `--host`; estática: ni `0.0.0.0` ni `''` como dirección; `allow_reuse_address` es falso | T4 |
+| 21 | `Host` | Los dos válidos pasan; otro nombre, otro puerto, sin puerto, mayúsculas, ausente y repetido: 403 | T4 |
+| 22 | `Origin` | Mismo origen pasa; otro origen, `null`, `POST` sin `Origin` y `Sec-Fetch-Site: cross-site`: 403 | T4 |
+| 23 | Token | Ausente, erróneo, prefijo correcto, en la URL o en el cuerpo: 401 (o 404 por la consulta); el token no aparece en ninguna respuesta ni en el registro; estática: se compara con `hmac.compare_digest` | T4 |
+| 24 | Métodos | `PUT`, `DELETE`, `PATCH`, `OPTIONS` y `HEAD`: 405, sin cabeceras CORS | T4 |
+| 25 | Cuerpo | Sin `Content-Length`, mayor que el tope, otro `Content-Type`, `Transfer-Encoding`, JSON roto, raíz lista, clave repetida: 4xx y el manejador no se llama | T4 |
+| 26 | Cabeceras | Las de S7 en respuestas 200, 4xx y 500; ninguna `Access-Control-*`; `Server` sin versión | T4 |
+| 27 | Rutas | Desconocida, con `..`, con `%2e%2e`, con `//`, con consulta, `/static/x`: 404; ninguna abre un archivo | T4 |
+| 28 | Errores y orden | Excepción en un manejador: 500 con cuerpo fijo. Una petición que falla S2, S4 o S5 nunca llega al ejecutor (espía) | T4 |
+| 29 | CLI | Valores por defecto; `--port` fuera de rango: exit 2; destino inexistente o `~/.claude` sin permiso: exit 1; sin `--target` crea la carpeta temporal y la borra al cerrar; la consola no imprime rutas sin `--show-paths` e imprime la URL con el token una vez | T5 |
+| 30 | Paneles disponibles | Sin `powershell.exe`: `-DryRun` deshabilitado con motivo. Sin `--claude-dir`: reporte deshabilitado. Sin `--project-dir`: sólo global | T5 |
+| 31 | `GET /api/state` | Claves de lista cerrada; roles del manifiesto; no contiene el token | T6 |
+| 32 | Configuración por API | Cargar, validar y guardar; errores por campo sin eco; 409 con `etag` viejo; archivo inválido exige `replace_invalid` | T6 |
+| 33 | Lo que guarda la UI lo acepta el instalador | Matriz (nivel 3; dos alias; carpeta; todo junto; valores por defecto): guardar por API y `-DryRun` real con exit 0 y las líneas esperadas | T6 |
+| 34 | `POST /api/dryrun` | Código, stdout y stderr del ejecutor; cuerpo distinto de `{}`: 400; ocupado: 409; tope de tiempo: 504; deshabilitado: 409 con motivo | T7 |
+| 35 | `POST /api/report` | Parámetros de lista cerrada; inválidos: 400 sin ejecutar; `project` sin `--project-dir`: 409; resultado y códigos 0, 1, 2 y 3 tal cual | T7 |
+| 36 | Ninguna ruta acepta rutas de disco | `target`, `path`, `claude_dir`, `project_dir` o `backup_dir` en cualquier cuerpo: 400 | T6, T7 |
+| 37 | Estáticos | Los tres archivos son ASCII y se sirven byte a byte con su tipo; la lista es cerrada | T8 |
+| 38 | Construcciones prohibidas | La lista de 3.8 no aparece en `index.html` ni en `app.js`; control de mutación sobre una copia en memoria | T8, T9 |
+| 39 | Sin nombres de agente | Ningún nombre vigente ni anterior (`nm.ROLES`, `nm.LEGACY`) en `tools/ui_*.py` ni en `tools/ui_static/` | T8 |
+| 40 | Rutas coherentes | Toda ruta `/api/...` de `app.js` está en la tabla del servidor y al revés | T9 |
+| 41 | Sin promesas | Los textos de `app.js` e `index.html` pasan `promise_hits` | T8, T9 |
+| 42 | README | Sección «UI local»: arranque, parámetros, sólo `127.0.0.1`, token, sólo `-DryRun`, carpeta temporal por defecto, `--allow-user-dir`, límites; «Estructura» y «Pruebas» al día; la frase «a mano» corregida | T10 |
+| 43 | `CLAUDE.md` e `HISTORY.md` | Comandos, arquitectura, contrato con las pruebas y no obvios; entrada en `[Sin publicar]`; sin nombres anteriores fuera de zona ni promesas (casos 22 y 23 de la Fase 6 siguen verdes) | T10 |
+| 44 | Lo que no cambia | `python -B tools/build_manifest.py --check` sale con 0; doce archivos gestionados | T10 |
+
+## 4. Tareas
+
+Reglas para todas:
+
+- Primero la prueba que falla, después la implementación. Python con `-B`.
+- Ningún agente lanza `tools/ui_server.py`, `install.ps1` ni `tools/usage_report.py` contra el
+  `~/.claude` real: `--target`, `HOME`, `USERPROFILE` y `--claude-dir` siempre temporales.
+- Código de `tools/ui_*.py` y de `tools/ui_static/` en ASCII; sin nombres de agente literales; nada
+  personal (ni nombres ni rutas internas: usa `~`). Las pruebas que leen texto normalizan CRLF a LF.
+- No se toca `install.ps1`, `tools/usage_report.py`, el manifiesto ni ningún archivo gestionado. Si
+  una task cree necesitarlo, se detiene y lo informa.
+- Ciclo por task: un `sindri` fresco y después `salomon`. Donde se indica, también `hector`.
+- Al cerrar cada task, el mismo commit actualiza `PLAN.md` y la sección «Línea de tiempo y avance»
+  del README con la aritmética de 4.6. Commits sin etiquetas de coautoría.
+
+**Orden y paralelismo.** T1 y T2 comparten `tools/ui_config.py`: secuenciales. T3 toca archivos
+disjuntos (`tools/ui_jobs.py`, `tests/test_ui_jobs.py`) y podría ir en paralelo con T1 y T2, cada
+`sindri` en su worktree. T8 (estáticos) sólo necesita el contrato de 3.5 y podría adelantarse. Aun
+así se recomienda **todo secuencial**: cada cierre edita `PLAN.md` y `README.md`, varias tasks tocan
+`tests/test_rename.py`, y dos corridas de pruebas a la vez agotan la memoria del equipo.
+
+Tamaños: S (hasta medio día de `sindri`), M (uno o dos archivos con lógica nueva), L (lógica nueva
+con una matriz de pruebas amplia).
+
+### Paso previo (sesión principal; no cuenta como unidad)
+
+Al aprobar el plan: `PLAN.md` y el README suman la fila «7. UI local», 0 de 11, y la tabla «La Fase 7
+por frentes»; el avance global baja de 100 % a 86 % (es lo esperado); la fila «Ahora» pasa a la
+Fase 7. Este plan pasa a «aprobado» con las respuestas a la sección 6, y el backlog lo enlaza.
+
+### Fase A: núcleo sin red
+
+#### T1. Modelo y validación de la configuración — tamaño M — revisión de seguridad
+
+- **Objetivo:** `validate_config` y `serialize_config` de 3.6, puras, atadas al instalador.
+- **Archivos:** crear `tools/ui_config.py`, `tests/test_ui_config.py`; modificar
+  `tests/test_rename.py` (sumar `test_ui_config.py` a `PARAMETRIZED`).
+- **Pasos:** pruebas rojas de los casos 1 a 7. Constantes duplicadas con un comentario que nombra su
+  origen en `install.ps1`. Lector de roles y rutas desde `install-manifest.json`. Validación de
+  `level`, de la tabla de alias (V1 a V8) y de `plans_dir` (L1 a L5), con problemas `(campo, motivo)`.
+  Serialización canónica.
+- **Pruebas:** casos 1 a 7; `tests/test_rename.py` verde.
+- **Aceptación:** los casos pasan; cambiar una constante en `tools/ui_config.py` sin cambiarla en
+  `install.ps1` hace fallar el caso 1; ningún problema contiene un valor recibido; el módulo no
+  importa nada de `tests/` ni hace E/S salvo leer el manifiesto; sin `re.I`.
+- **Dependencias:** aprobación del plan.
+- **Revisa:** `salomon` y `hector` (entrada de usuario).
+
+#### T2. Lectura, escritura y política del destino — tamaño M — revisión de seguridad
+
+- **Objetivo:** `read_config`, `write_config` y `check_target` de 3.6.
+- **Archivos:** modificar `tools/ui_config.py`, `tests/test_ui_config.py`.
+- **Pasos:** pruebas rojas de los casos 8 a 13. Lectura única con tope; escritura con temporal
+  exclusivo, `lstat` repetido y `os.replace`; `etag`; `replace_invalid`; `check_target` con la regla
+  de `~/.claude`.
+- **Pruebas:** casos 8 a 13.
+- **Aceptación:** los casos pasan; el único nombre de archivo que el módulo abre para escribir es el
+  temporal de su carpeta; ningún camino de error deja un temporal ni cambia el archivo; ningún mensaje
+  contiene contenido del archivo ni rutas; el módulo nunca borra la configuración.
+- **Dependencias:** T1.
+- **Revisa:** `salomon` y `hector` (escritura en disco, validación de rutas, enlaces).
+
+#### T3. Listas de argumentos y ejecución de procesos — tamaño M — revisión de seguridad
+
+- **Objetivo:** `build_dryrun_argv`, `build_report_argv` y `run_job` de 3.7.
+- **Archivos:** crear `tools/ui_jobs.py`, `tests/test_ui_jobs.py`.
+- **Pasos:** pruebas rojas de los casos 14 a 16; después los reales 17 a 19 (los de PowerShell copian
+  `install.ps1` a un origen temporal, como `tests/test_install.py`).
+- **Pruebas:** casos 14 a 19.
+- **Aceptación:** los casos pasan; `-DryRun` no se puede omitir por ningún parámetro; ningún valor que
+  no sea de lista cerrada o una fecha validada llega a una lista de argumentos; sin shell; un proceso
+  que excede el tope muere y no queda huérfano; las instantáneas de los casos 17 y 19 muestran cero
+  escrituras.
+- **Dependencias:** aprobación del plan (independiente de T1 y T2).
+- **Revisa:** `salomon` y `hector` (ejecución de procesos).
+
+### Fase B: servidor
+
+#### T4. Servidor y controles de seguridad — tamaño L — revisión de seguridad
+
+- **Objetivo:** el servidor con los controles S1 a S9 y la tabla de rutas, con manejadores de API
+  todavía de relleno y los tres estáticos servidos desde la lista cerrada.
+- **Archivos:** crear `tools/ui_server.py`, `tests/test_ui_server.py`, y `tools/ui_static/index.html`,
+  `app.js` y `app.css` mínimos (un marcador de posición ASCII cada uno).
+- **Pasos:** pruebas rojas de los casos 20 a 28. Fábrica `make_server(config, runner=None)` que
+  devuelve el servidor sin arrancarlo (las pruebas la usan con el puerto 0); manejador basado en
+  `BaseHTTPRequestHandler` (nunca `SimpleHTTPRequestHandler`); orden de comprobación de 3.4.
+- **Pruebas:** casos 20 a 28.
+- **Aceptación:** los casos pasan; ninguna ruta del disco se forma con datos de la petición; toda
+  respuesta lleva las cabeceras de S7; el token no aparece en ninguna respuesta ni registro; una
+  petición sin token válido no ejecuta ningún manejador.
+- **Dependencias:** ninguna de código (usa relleno); va después de T3 por orden.
+- **Revisa:** `salomon` y `hector` (autenticación, CSRF, DNS rebinding).
+
+#### T5. Arranque por línea de comandos — tamaño S — revisión de seguridad
+
+- **Objetivo:** la CLI de 3.2: parámetros, carpeta temporal, política de `~/.claude`, mensajes,
+  códigos de salida y paneles disponibles.
+- **Archivos:** modificar `tools/ui_server.py`, `tests/test_ui_server.py`.
+- **Pasos:** pruebas rojas de los casos 29 y 30. `main(argv)` con `argparse` (`allow_abbrev=False`,
+  `type=` propios con mensaje fijo, como `_lang_arg`); `check_target`; `webbrowser` sólo con `--open`;
+  limpieza de la carpeta temporal; Ctrl+C = 130.
+- **Pruebas:** casos 29 y 30.
+- **Aceptación:** los casos pasan; no existe forma de escuchar fuera de `127.0.0.1`; sin
+  `--allow-user-dir`, un `--target` que resuelve a la carpeta de usuario da exit 1 antes de abrir el
+  puerto; la consola no imprime rutas sin `--show-paths`.
+- **Dependencias:** T2, T4.
+- **Revisa:** `salomon` y `hector`.
+
+#### T6. API de configuración — tamaño M — revisión de seguridad
+
+- **Objetivo:** `GET /api/state`, `GET /api/config`, `POST /api/config/validate` y
+  `POST /api/config/save`.
+- **Archivos:** modificar `tools/ui_server.py`; crear `tests/test_ui_api.py`; modificar
+  `tests/test_rename.py` (`PARAMETRIZED`).
+- **Pasos:** pruebas rojas de los casos 31 a 33 y 36. Cuerpos de claves cerradas; respuestas
+  `{"ok": ..., "error": <código>, "problems": [[campo, motivo], ...]}`.
+- **Pruebas:** casos 31 a 33 y 36.
+- **Aceptación:** los casos pasan; ninguna respuesta repite un valor inválido; lo guardado por la UI
+  pasa un `-DryRun` real (caso 33); un guardado fallido no cambia el archivo.
+- **Dependencias:** T1, T2, T4.
+- **Revisa:** `salomon` y `hector`.
+
+#### T7. API de ensayo y de reporte — tamaño M — revisión de seguridad
+
+- **Objetivo:** `POST /api/dryrun` y `POST /api/report`, con candado y topes.
+- **Archivos:** modificar `tools/ui_server.py`, `tests/test_ui_api.py`.
+- **Pasos:** pruebas rojas de los casos 34 a 36, con ejecutor falso; una prueba de punta a punta por
+  ruta con proceso real.
+- **Pruebas:** casos 34 a 36.
+- **Aceptación:** los casos pasan; nunca hay dos procesos hijos a la vez; un parámetro inválido no
+  lanza ningún proceso; la salida se devuelve como texto dentro de JSON, sin interpretar.
+- **Dependencias:** T3, T5, T6.
+- **Revisa:** `salomon` y `hector`.
+
+### Fase C: página
+
+#### T8. Página base y panel de configuración — tamaño M
+
+- **Objetivo:** la página real: lectura del token, envoltura de `fetch`, cabecera con el destino y
+  formulario de configuración (cargar, validar, guardar, conflicto, archivo inválido).
+- **Archivos:** modificar `tools/ui_static/index.html`, `app.js`, `app.css`; crear
+  `tests/test_ui_static.py`; modificar `tests/test_rename.py` (`PARAMETRIZED`).
+- **Pasos:** pruebas rojas de los casos 37 a 39 y 41. Catálogo de textos y de motivos en `app.js` con
+  escapes `\u00xx`; los campos de alias se generan a partir de los roles de `/api/state`.
+- **Pruebas:** casos 37 a 39 y 41.
+- **Aceptación:** los casos pasan; ningún recurso externo; ninguna construcción prohibida; la página
+  funciona con la CSP de S7 (comprobación manual del `sindri` en un navegador contra un destino
+  temporal, anotada en su reporte; la definitiva es V1).
+- **Dependencias:** T6.
+- **Revisa:** `salomon`; `hector` sobre `app.js` (manejo del token e inserción en el DOM).
+
+#### T9. Paneles de ensayo y de reporte — tamaño S
+
+- **Objetivo:** botones y salida de `-DryRun` (código de salida con su significado, stdout y stderr)
+  y del reporte (tipo, idioma, ventana), con los estados deshabilitado, ocupado y tiempo agotado.
+- **Archivos:** modificar `tools/ui_static/index.html`, `app.js`, `app.css`,
+  `tests/test_ui_static.py`.
+- **Pasos:** pruebas rojas del caso 40; ampliar 38 y 41.
+- **Pruebas:** casos 38, 40 y 41.
+- **Aceptación:** los casos pasan; toda salida entra con `textContent`; con `--all` la página avisa de
+  que puede tardar minutos.
+- **Dependencias:** T7, T8.
+- **Revisa:** `salomon`.
+
+### Fase D: documentación y cierre
+
+#### T10. Documentación — tamaño M
+
+- **Objetivo:** documentación al día. La prueba la escribe `sindri`; los textos, `shakespeare`.
+- **Archivos:** crear `tests/test_phase7_docs.py`; modificar `README.md`, `CLAUDE.md`, `HISTORY.md`,
+  `PLAN.md`, `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`.
+- **Pasos:** prueba roja (casos 42 a 44). README: sección «UI local» (qué hace y qué no, arranque,
+  tabla de parámetros, modelo de amenazas en lenguaje llano) y «Límites de la UI local» (sin pruebas
+  de JavaScript; `http.server` no es un servidor endurecido; diferencias entre el validador y
+  PowerShell 5.1; salida con caracteres no ASCII; el token queda en el historial del navegador y muere
+  con el proceso; navegador real y cortafuegos sin verificar); «Estructura», «Pruebas» (conteos de la
+  salida real) y la frase de la configuración «a mano». `CLAUDE.md`: comandos, arquitectura, contrato
+  con las pruebas (constantes atadas, tabla de rutas, `PARAMETRIZED`, prohibición de `.svg`), no
+  obvios (el destino se fija al arrancar; `-DryRun` fijo; `--stdout` fijo; el orden S1 a S10).
+  `HISTORY.md`, `[Sin publicar]`. Nombres vigentes, sin tilde; sin porcentajes ni promesas en las
+  secciones nuevas.
+- **Pruebas:** casos 42 a 44; `tests/test_phase6_docs.py`, `tests/test_phase5_docs.py` y
+  `tests/test_levels.py` verdes.
+- **Aceptación:** los casos pasan; nada marcado [V] se documenta como probado; `git diff main --stat`
+  no muestra cambios en `install.ps1`, `tools/usage_report.py`, `install-manifest.json`, `agents/`,
+  `rules/`, `hooks/`, `docs/agentes.md` ni `assets/`.
+- **Dependencias:** T9.
+- **Revisa:** `salomon`.
+
+#### Cierre (lo coordina la sesión principal; cuenta como una unidad)
+
+- **C1. `anubis`:** suite completa con la salida a la vista; los 44 casos de 3.10 cubiertos.
+- **C2. `hector`:** T1 a T9. Focos: escucha sólo en `127.0.0.1` y puerto sin reutilización; orden y
+  completitud de S2 a S6; que ninguna petición sin token ejecute nada; DNS rebinding; que ningún valor
+  del navegador forme una ruta o llegue a una línea de comandos fuera de las listas cerradas; que
+  `-DryRun` no se pueda quitar; escritura sólo de `synclayer-config.json` dentro del destino (enlaces,
+  junctions, carrera residual); fuga de valores, rutas o del token en respuestas, errores y registro;
+  inserción en el DOM; CSP; la regla de `~/.claude`.
+- **C3. `salomon`** sobre el cambio completo.
+- **C4.** Memoria del proyecto actualizada por la sesión principal.
+- **V1 (propietario; fuera del conteo):** lista manual en un navegador real contra un destino
+  temporal: cargar, validar con un error, guardar, conflicto, `-DryRun`, reporte en `es` y `en`, y una
+  petición desde otra pestaña de otro origen que debe fallar.
+- **V2 (propietario; fuera del conteo):** uso con `--allow-user-dir` sobre su `~/.claude` y un reporte
+  con su `--claude-dir` real.
+- **I1 (fuera del conteo):** decisión sobre «Install as app» con el informe de `hermes` (3.9).
+
+### 4.6 Unidades y aritmética de la línea de tiempo
+
+La Fase 7 tiene **11 unidades**: T1 a T10 y el cierre. El paso previo, V1, V2 e I1 no cuentan.
+
+| Frente | Unidades |
+|---|---|
+| A. Núcleo sin red | 3 (T1, T2, T3) |
+| B. Servidor | 4 (T4, T5, T6, T7) |
+| C. Página | 2 (T8, T9) |
+| D. Documentación y cierre | 2 (T10, cierre) |
+
+Con k unidades cerradas: Fase 7 = k ÷ 11. Proyecto completo = (600 + 100 × k ÷ 11) ÷ 7, con las
+fases 1 a 6 al 100 %. Un cuadro = 10 %, redondeando al más cercano (la mitad exacta, hacia arriba).
+
+| k | Fase 7 | Mostrado | Cuadros | Global | Mostrado | Cuadros |
+|--:|--:|--:|--:|--:|--:|--:|
+| 0 | 0 % | 0 % | 0 | 85,71 % | 86 % | 9 |
+| 1 | 9,09 % | 9 % | 1 | 87,01 % | 87 % | 9 |
+| 2 | 18,18 % | 18 % | 2 | 88,31 % | 88 % | 9 |
+| 3 | 27,27 % | 27 % | 3 | 89,61 % | 90 % | 9 |
+| 4 | 36,36 % | 36 % | 4 | 90,91 % | 91 % | 9 |
+| 5 | 45,45 % | 45 % | 5 | 92,21 % | 92 % | 9 |
+| 6 | 54,55 % | 55 % | 5 | 93,51 % | 94 % | 9 |
+| 7 | 63,64 % | 64 % | 6 | 94,81 % | 95 % | 9 |
+| 8 | 72,73 % | 73 % | 7 | 96,10 % | 96 % | 10 |
+| 9 | 81,82 % | 82 % | 8 | 97,40 % | 97 % | 10 |
+| 10 | 90,91 % | 91 % | 9 | 98,70 % | 99 % | 10 |
+| 11 | 100 % | 100 % | 10 | 100 % | 100 % | 10 |
+
+Por frente: 3 unidades (0, 33, 67, 100 %: 0, 3, 7, 10 cuadros); 4 unidades (0, 25, 50, 75, 100 %: 0,
+3, 5, 8, 10); 2 unidades (0, 50, 100 %: 0, 5, 10). Con k de 8 a 10 el global muestra diez cuadros sin
+estar al 100 %: manda el porcentaje escrito. Si una respuesta de la sección 6 añade tareas (P2, P8,
+P9, P13), las unidades cambian y se recalcula con la misma fórmula.
+
+## 5. Riesgos
+
+| Riesgo | Mitigación |
+|---|---|
+| Una página web ajena ejecuta acciones contra el servidor local (CSRF) | Token en cabecera sin cookies, `Origin` obligatorio en `POST`, `Sec-Fetch-Site`, sin CORS; casos 22 a 25; foco de `hector` |
+| DNS rebinding | `Host` de lista cerrada; caso 21 |
+| El servidor queda expuesto a la red | Dirección fija en el código, sin `--host`; caso 20 |
+| Otro proceso toma el puerto (Windows, `SO_REUSEADDR`) | `allow_reuse_address = False` y uso exclusivo; caso 20 |
+| Inyección de comandos | Sin shell, listas de argumentos fijas, sólo valores de lista cerrada y fechas validadas; casos 14 a 16 |
+| La UI instala o sobrescribe algo de verdad | `-DryRun` fijo en el constructor, sin `-Force`; `--stdout` fijo; casos 14, 15, 17 y 19 |
+| La UI escribe fuera del destino | Nombre de archivo fijo, rechazo de enlaces, temporal en la misma carpeta, destino fijado al arrancar; casos 9, 10 y 13 |
+| Se edita el `~/.claude` real sin querer | Carpeta temporal por defecto; rechazo sin `--allow-user-dir`; aviso visible en la página; caso 12 |
+| El validador de Python y el instalador divergen | Constantes atadas a `install.ps1`, veredictos comparados con las referencias, caso 33 de punta a punta; la página dice que manda el `-DryRun` |
+| Se pisa una configuración editada a mano | `etag` y 409; `replace_invalid` explícito; caso 11 |
+| XSS con texto del reporte o del instalador | `textContent`, CSP sin `unsafe-inline`, construcciones prohibidas; caso 38 |
+| El JavaScript no tiene pruebas de ejecución | Lógica en el servidor; `app.js` mínimo; pruebas estáticas; V1 manual. Se documenta como límite |
+| `http.server` no está pensado para producción | Sólo `127.0.0.1`, una persona, topes de cuerpo y de tiempo; se documenta |
+| Fuga de datos privados (rutas, reporte global, token) | Todo `/api/` exige token; `no-store`; sin registro de cuerpos; la consola sin rutas salvo `--show-paths`; casos 23, 26 y 29 |
+| Un reporte largo bloquea la página | Servidor con hilos, candado de un trabajo, tope de 900 s, aviso con `--all` |
+| Un nombre de agente literal se cuela en el código o en las pruebas nuevas | Roles desde el manifiesto; `PARAMETRIZED`; caso 39 |
+| Una prueba nueva nombra `.svg` y rompe `tests/test_rename.py` | Sin recursos de marca en la fase; aviso en las reglas y en `CLAUDE.md` |
+| La suite se alarga o agota la memoria | Ejecutor falso en casi todo; pocas pruebas con procesos reales; tasks secuenciales |
+| «Install as app» exige algo incompatible (origen estable, service worker) | Punto de integración aislado en 3.9; ninguna task depende de él |
+| El propietario espera instalar desde la UI | Recorte explícito en 1.1 y pregunta P2 antes de empezar |
+| Un agente corre el servidor contra el `~/.claude` real | Regla en todos los prompts; valores por defecto seguros; `HOME` temporal en las pruebas |
+
+## 6. Preguntas abiertas
+
+Cada una tiene un valor por defecto, que es lo que el plan implementa si no hay respuesta.
+
+- **P1. Tecnología.** Por defecto: página local con `http.server` (lo pedido). Alternativa: ventana
+  `tkinter`, sin puerto ni amenazas web, pero con peores pruebas y sin camino a una integración web.
+- **P2. Instalación real desde la UI.** Por defecto: no; sólo `-DryRun`. Alternativa: una fase
+  posterior con confirmación explícita, respaldo visible y `-Force` aparte (más tareas con revisión
+  de seguridad).
+- **P3. `~/.claude` real como destino.** Por defecto: rechazado salvo `--allow-user-dir`, con aviso en
+  la página. Alternativa: prohibido del todo en esta fase.
+- **P4. Reporte de uso.** Por defecto: sólo en pantalla (`--stdout`), sin escribir archivos.
+  Alternativa: permitir también escribir en los destinos fijos de la herramienta.
+- **P5. Carpeta que lee el reporte.** Por defecto: hay que pasar `--claude-dir`; sin él, el panel
+  queda deshabilitado. Alternativa: leer `~/.claude` por defecto (sólo lectura).
+- **P6. Puerto.** Por defecto: efímero. Alternativa: un puerto fijo por defecto (URL estable,
+  posible choque con otro programa).
+- **P7. Arranque.** Por defecto: `python -B tools/ui_server.py`, y el navegador sólo se abre con
+  `--open`. Alternativas: abrirlo siempre; añadir un lanzador `.cmd` de doble clic en la raíz.
+- **P8. Cómo se ve el reporte.** Por defecto: texto preformateado. Alternativa: un renderizador
+  propio de tablas y títulos (una unidad más, con revisión de `hector`).
+- **P9. Idioma de la UI.** Por defecto: sólo español (el reporte sí puede salir en inglés).
+  Alternativa: español e inglés (una unidad más).
+- **P10. Respaldo de la configuración al guardar.** Por defecto: sin respaldo; protegen el `etag` y la
+  confirmación para un archivo inválido. Alternativa: copia `synclayer-config.json.bak` en el destino
+  (un archivo más que el instalador no conoce).
+- **P11. Marca en la página.** Por defecto: sin recursos de marca. Alternativa: favicon PNG y colores
+  de `docs/brand/`.
+- **P12. `docs/agentes.md`.** Por defecto: no se toca (archivo gestionado; el manifiesto no cambia).
+  Alternativa: una línea que mencione la UI, con manifiesto regenerado.
+- **P13. «Install as app».** Abierta hasta el informe de `hermes`: qué es, qué exige y si la UI debe
+  adaptarse (3.9). Por defecto: nada se construye para ella en esta fase.
+- **P14. Pruebas del JavaScript.** Por defecto: estáticas más la lista manual V1. Alternativa: un
+  motor de JavaScript como dependencia de pruebas (rompe «sólo biblioteca estándar»; no se recomienda).
+- **P15. Paralelismo.** Por defecto: todo secuencial. Alternativa: T3 en paralelo con T1 y T2, en su
+  propio worktree.
