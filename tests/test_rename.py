@@ -268,7 +268,7 @@ class AssumptionsFiveToSeven(unittest.TestCase):
                 self.assertEqual(lr.read_ps_list("LegacyRoles", text), [])
         self.assertEqual(lr.read_ps_list("LegacyRoles", "$LegacyRoles = @('a|b', 'c|d')\n"), ["a|b", "c|d"])
 
-    def test_case6_assumption7_no_test_compares_the_svgs_with_agents_data(self):
+    def test_case6_assumption7_only_brand_agents_test_reads_svgs(self):
         users = []
         for name in sorted(os.listdir(HERE)):
             if not name.endswith(".py") or name in rr.OWN_NAMES:
@@ -280,8 +280,6 @@ class AssumptionsFiveToSeven(unittest.TestCase):
             if re.search(r"\.svg\b", text, re.I) and name != "test_brand_agents.py":
                 self.fail("la prueba %s lee SVG de marca" % name)
         self.assertEqual(users, ["test_brand_agents.py"])
-        with open(os.path.join(HERE, "test_brand_agents.py"), "rb") as f:
-            self.assertIsNone(re.search(rb"\.svg\b", f.read(), re.I))
 
 
 class FrozenFrontmatter(unittest.TestCase):

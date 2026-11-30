@@ -38,7 +38,7 @@ SPECIMEN = [
     ("sans400", 20, "Orchestration rules and a guard hook", "Plex Sans 400 · 20"),
     ("sans400", 16, "One session orchestrates; agents never delegate.", "Plex Sans 400 · 16"),
     ("sans500", 14, "Role label", "Plex Sans 500 · 14"),
-    ("mono500", 16, "auditor", "Plex Mono 500 · 16"),
+    ("mono500", 16, "salomon", "Plex Mono 500 · 16"),
     ("mono400", 14, "python -B -m unittest discover -s tests", "Plex Mono 400 · 14"),
 ]
 SPEC_PITCH = [46, 40, 36, 32, 32, 34]   # baseline step after each row but the last

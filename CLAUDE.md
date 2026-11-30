@@ -151,7 +151,13 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   `assets/brand/src/agents_data.py` (`AGENTS`, sin dependencias; lo importa
   `build_round2.py`). `tests/test_brand_agents.py` los compara con el frontmatter de
   `agents/*.md` (nombre, `model`, `tools`, `hooks:` y Edit/Write) y falla si se desincronizan:
-  al cambiar `agents/*.md`, actualiza `agents_data.py` y regenera.
+  al cambiar `agents/*.md`, actualiza `agents_data.py` y regenera. Desde la T10 de la Fase 6 (caso 24) el mismo archivo
+  trae la clase `BrandSvgNames`: los nombres vigentes aparecen en los `id` y `<desc>` de cinco SVG y ningún nombre
+  anterior aparece en los SVG ni en `assets/brand/src/*.py` leídos como texto (con límite de palabra). La hoja de marca
+  dibuja el texto como trazos: sólo la vigila el escaneo de `src`. Por eso `test_case6_assumption7` de
+  `tests/test_rename.py` (ahora `test_case6_assumption7_only_brand_agents_test_reads_svgs`) ya no prohíbe que
+  `test_brand_agents.py` mencione `.svg`; sigue prohibiéndolo en las demás pruebas. Los siete SVG que nombran agentes se
+  regeneraron con las fuentes IBM Plex; la revisión visual del propietario (V3, sobre todo la estrella) sigue pendiente.
 - `social-preview.png` se exporta de `social-preview.svg` con
   `python -B assets/brand/src/export_social_png.py` (sólo biblioteca estándar; usa msedge
   headless, `--edge <ruta>` si no lo encuentra). Genera esta HTML en un temporal, sin margen
@@ -212,7 +218,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   pero el script usa `\z` (en .NET `\Z` y `$` aceptan un salto de línea final). Una prueba las
   compara. Acepta cualquier `agents/<nombre>.md`, no una lista cerrada de nombres.
 - Nombres de los agentes y su contrato con las pruebas (Fase 6, plan
-  `docs/plans/2026-11-27-fase6-renombrado-de-agentes.md`; T1 a T9 hechas, T10 y el cierre pendientes; el efecto con
+  `docs/plans/2026-11-27-fase6-renombrado-de-agentes.md`; T1 a T10 hechas, el cierre pendiente; el efecto con
   los nombres nuevos en un Claude Code real NO está verificado: G1, no lo documentes como probado):
   - `tests/names.py` es la ÚNICA fuente de los nombres para las pruebas (`PLANNER`, `ANALYST`, `RESEARCHER`,
     `DEVELOPER`, `QA`, `REVIEWER`, `SECURITY`, la constante del noveno rol, `WRITER`, `ROLES`, `LEVEL_ROLES`, `FIXED`, `GUARDED` y
