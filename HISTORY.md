@@ -2,17 +2,30 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 7, T1)
+
+T1, modelo y validación de la configuración de la UI local (2026-11-30). `tools/ui_config.py`: módulo puro, sólo
+biblioteca estándar; su única E/S es leer `install-manifest.json` (`read_manifest`: roles y rutas). `validate_config`
+devuelve problemas `(campo, motivo)` de lista cerrada, sin repetir el valor recibido; `serialize_config` da la
+configuración canónica (ASCII, LF, salto final, claves `level`, `aliases`, `plans_dir`). Motivo nuevo
+`type_marker`: `install.ps1` rechaza `__type` en cualquier parte del archivo. Las ocho constantes duplicadas
+quedan atadas a `install.ps1` por el caso 1 de `tests/test_ui_config.py`. El corpus de `plans_dir` pasó a
+`tests/plans_ref.py` (`PLANS_VALID`, `PLANS_INVALID`) y `test_ui_config.py` se sumó a `PARAMETRIZED` de
+`tests/test_rename.py` (12 archivos). Revisada por `salomon` y `hector` sin Critical ni Important; las notas de
+esa revisión quedaron en T2, T6 y T7 del plan. Línea de tiempo: fase 7 en 1 de 11 (9,09 %), frente A en 1 de 3 y
+global en (6 × 100 + 100 × 1 ÷ 11) ÷ 7 = 609,09 ÷ 7 = 87,01 %, mostrado 87 %. T2 en adelante no está implementado.
+
 ### Planificado (Fase 7)
 
 Plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado por el propietario el 2026-11-30; rama
 `feat/ui-local`. Una página local servida en `127.0.0.1` por un script de Python (sólo biblioteca estándar,
 `http.server`) para editar `synclayer-config.json`, ver el `-DryRun` del instalador y ver el reporte de uso
-sin escribir comandos. Todavía no hay código: 0 de 11 unidades (T1 a T10 y el cierre). Respuestas del
+sin escribir comandos. Al aprobarse no había código: 0 de 11 unidades (T1 a T10 y el cierre); T1 se cerró después (ver arriba). Respuestas del
 propietario: `http.server` (P1), sólo `-DryRun` (P2), `~/.claude` real sólo con `--allow-user-dir` (P3),
 `--claude-dir` obligatorio para el reporte (P5), reporte como texto preformateado (P8); el resto de P1 a P15
 con su valor por defecto. «Install as app» descartada (ver el backlog). Línea de tiempo: la fase 7 se suma al
-plan general y el avance global baja del 100 % al 86 %: (6 × 100 + 100 × 0 ÷ 11) ÷ 7 = 85,71 %. Los 44 casos
-de prueba del plan no están implementados.
+plan general y el avance global baja del 100 % al 86 %: (6 × 100 + 100 × 0 ÷ 11) ÷ 7 = 85,71 %. De los 44 casos
+de prueba del plan, T1 implementó los casos 1 a 7.
 
 ### Equivalencia de nombres de agentes (Fase 6)
 

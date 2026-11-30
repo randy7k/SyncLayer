@@ -222,6 +222,9 @@ Se elige **B**. Reglas (las del README, «Niveles», «Alias» V1 a V8 y «Carpe
   duplican: se leen de `install-manifest.json`.
 - Un problema se devuelve como `(campo, motivo)`: `campo` es `level`, `plans_dir` o `aliases.<rol>`;
   `motivo` es un código de lista cerrada. **Nunca el valor.** Los textos viven en `app.js`.
+  _Implementado en T1 (2026-11-30):_ el módulo devuelve además los campos `config` (motivos `not_object` y
+  `unknown_key`) y `aliases` (motivos `not_object` y `unknown_role`), y el motivo `type_marker`: `install.ps1`
+  rechaza `__type` en cualquier parte del archivo, así que un alias o una carpeta que lo contenga es inválido.
 
 Firmas (exactas, para que T6 no dependa de detalles de T1 y T2):
 
@@ -419,7 +422,11 @@ Fase 7. Este plan pasa a «aprobado» con las respuestas a la sección 6, y el b
 
 ### Fase A: núcleo sin red
 
-#### T1. Modelo y validación de la configuración — tamaño M — revisión de seguridad
+#### T1. Modelo y validación de la configuración — tamaño M — revisión de seguridad — HECHA (2026-11-30)
+
+_Hecha: `tools/ui_config.py` y `tests/test_ui_config.py`; el corpus de `plans_dir` pasó a `tests/plans_ref.py`;
+`test_ui_config.py` sumado a `PARAMETRIZED` (12 archivos). Revisada por `salomon` y `hector` sin Critical ni
+Important. Las notas de esa revisión están en T2, T6 y T7._
 
 - **Objetivo:** `validate_config` y `serialize_config` de 3.6, puras, atadas al instalador.
 - **Archivos:** crear `tools/ui_config.py`, `tests/test_ui_config.py`; modificar
@@ -448,6 +455,11 @@ Fase 7. Este plan pasa a «aprobado» con las respuestas a la sección 6, y el b
   contiene contenido del archivo ni rutas; el módulo nunca borra la configuración.
 - **Dependencias:** T1.
 - **Revisa:** `salomon` y `hector` (escritura en disco, validación de rutas, enlaces).
+- **Nota de revisión de T1:** `read_config` debe rechazar claves repetidas con `object_pairs_hook` y buscar
+  `__type` en el texto crudo, resolviendo los escapes `\uXXXX` antes de buscar. Caso que lo motiva:
+  `{"plans_dir":"a__type","plans_dir":"planes"}` es válido en Python (gana la última clave) e inválido para el
+  instalador. Además, no serializar excepciones ni su `__context__` hacia HTTP ni registros, y envolver
+  `read_manifest` (ver T7).
 
 #### T3. Listas de argumentos y ejecución de procesos — tamaño M — revisión de seguridad
 
@@ -509,6 +521,10 @@ Fase 7. Este plan pasa a «aprobado» con las respuestas a la sección 6, y el b
   pasa un `-DryRun` real (caso 33); un guardado fallido no cambia el archivo.
 - **Dependencias:** T1, T2, T4.
 - **Revisa:** `salomon` y `hector`.
+- **Nota de revisión de T1 (`serialize_config`):** quitar o hacer privados los parámetros `roles` y
+  `manifest_paths` (con listas vacías se saltan V6, V8 y L5). Exigir `type(data) is dict` y copiar una sola vez.
+  Pasar siempre al validador los dos datos leídos de `read_manifest` al arrancar. Decodificar el cuerpo con
+  `json.loads(..., parse_constant=...)` que rechace `NaN` e `Infinity`.
 
 #### T7. API de ensayo y de reporte — tamaño M — revisión de seguridad
 
@@ -521,6 +537,8 @@ Fase 7. Este plan pasa a «aprobado» con las respuestas a la sección 6, y el b
   lanza ningún proceso; la salida se devuelve como texto dentro de JSON, sin interpretar.
 - **Dependencias:** T3, T5, T6.
 - **Revisa:** `salomon` y `hector`.
+- **Nota de revisión de T1:** no serializar excepciones ni su `__context__` hacia HTTP ni registros; envolver
+  `read_manifest` (puede lanzar `OSError`, `ValueError` o `UnicodeError`) y devolver un error de código fijo.
 
 ### Fase C: página
 

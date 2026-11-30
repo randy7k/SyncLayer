@@ -151,14 +151,8 @@ class Inventory(unittest.TestCase):
 class Validation(unittest.TestCase):
     """Caso 4: cada regla L1 a L5 con un caso que pasa y uno que falla."""
 
-    VALID = ["planes", "docs/planes", "a/b/c/d", DEVELOPER + "_x", DEVELOPER + "s", "a" * 32,
-             "/".join(["a" * 15] * 4), "docs/plans", "0", "a-b_c", "x" + "/y" * 3, "con1x", "xlpt1", "comm",
-             RESEARCHER + "s"]
-    INVALID = ["a/b/c/d/e", "..", "docs/../x", "/docs", "docs/", "docs//x", "Docs", "docs/plans.v2", "docs plans",
-               "a" * 65, "/".join(["a" * 32, "b" * 32]), "a" * 33, "nul", "docs/com1", "docs/" + DEVELOPER,
-               PLANNER + "-planes",
-               "", ".", "-a", "_a", "docs\\planes", "c:", "docs/pl`ans", "docs/pl'ans", "docs\nx", "docs\n",
-               "doc\u00f1s", "docs/planes ", " docs", "docs/", "a/b/c/d/", "docs/Planes", "DOCS"]
+    VALID = pr.PLANS_VALID
+    INVALID = pr.PLANS_INVALID
 
     def test_case4_valid_values(self):
         for value in self.VALID:

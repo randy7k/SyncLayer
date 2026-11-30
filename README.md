@@ -1247,21 +1247,21 @@ Sin licencia definida todavía.
 
 ## Línea de tiempo y avance
 
-> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-11-30** (plan de la Fase 7 aprobado: 0 de 11 unidades; Fase 6 cerrada, 11 de 11).
+> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-11-30** (T1 de la Fase 7 cerrada: 1 de 11 unidades; Fase 6 cerrada, 11 de 11).
 
-**El proyecto completo va en 86%:** siete fases con el mismo peso, (6 × 100 + 100 × 0 ÷ 11) ÷ 7 = 600 ÷ 7 = 85,71 %, mostrado 86 % (9 cuadros). Baja del 100 % anterior porque el plan suma la fase 7: es lo esperado. Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
+**El proyecto completo va en 87%:** siete fases con el mismo peso, (6 × 100 + 100 × 1 ÷ 11) ÷ 7 = (600 + 9,09) ÷ 7 = 609,09 ÷ 7 = 87,01 %, mostrado 87 % (9 cuadros). La fase 7 va en 1 ÷ 11 = 9,09 % (1 cuadro) y su frente A en 1 de 3 = 33 % (3 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
 
 | Fase | Avance | % | Unidades | Estado |
 |:--|:--|--:|:--|:--|
-| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **86%** | 7 fases | |
+| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **87%** | 7 fases | |
 | 1. Instalador | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 7 de 7 | Cerrada |
 | 2. Reporte de uso de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada |
 | 3. Esfuerzo configurable | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 8 de 8 | Cerrada (G1 pendiente) |
 | 4. Nombres de agentes configurables | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1/V1 pendiente) |
 | 5. Otras configuraciones dinámicas | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1 pendiente) |
 | 6. Renombrado de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (G1 pendiente) |
-| 7. UI local | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ | **0%** | 0 de 11 | Plan aprobado; en curso en `feat/ui-local` |
+| 7. UI local | 🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜ | **9%** | 1 de 11 | T1 cerrada; plan aprobado; en curso en `feat/ui-local` |
 
 La fase 7 se divide en cuatro frentes (núcleo sin red 3 unidades, servidor 4, página 2, documentación y cierre 2); el detalle está en [PLAN.md](PLAN.md) y en el [plan](docs/plans/2026-11-30-fase7-ui-local.md).
 
-**Ahora:** fase 7 (UI local), 0 de 11, empezando por T1 (modelo y validación de la configuración); las seis primeras están cerradas. Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** T2 a T10 y el cierre de la fase 7; tarea aparte de `Get-Prop` (P11).
+**Ahora:** fase 7 (UI local), 1 de 11, con T1 (modelo y validación de la configuración) cerrada y T2 (lectura, escritura y política del destino) en curso; las seis primeras fases están cerradas. Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** T3 a T10 y el cierre de la fase 7; tarea aparte de `Get-Prop` (P11).

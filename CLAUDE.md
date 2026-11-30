@@ -223,10 +223,10 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - `tests/names.py` es la ÚNICA fuente de los nombres para las pruebas (`PLANNER`, `ANALYST`, `RESEARCHER`,
     `DEVELOPER`, `QA`, `REVIEWER`, `SECURITY`, la constante del noveno rol, `WRITER`, `ROLES`, `LEVEL_ROLES`, `FIXED`, `GUARDED` y
     `LEGACY`, que guarda los anteriores como `viejo: nuevo`). Una prueba no lleva un nombre de agente como literal:
-    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (11
+    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (12
     archivos: `test_install.py`, `test_aliases.py`, `aliases_ref.py`, `test_levels.py`, `levels_ref.py`,
-    `test_plans.py`, `plans_ref.py`, `test_manifest.py`, `test_phase5_docs.py`, `test_brand_agents.py` y el propio
-    `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
+    `test_plans.py`, `plans_ref.py`, `test_manifest.py`, `test_phase5_docs.py`, `test_brand_agents.py`,
+    `test_ui_config.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
     anteriores y sólo queda exento de los vigentes. NO se escanean y usan nombres a propósito:
     `test_usage_report.py` (unos 160 literales, goldens sin regenerar), `usage_synth.py`, `test_agent_guard.py`,
     `test_usage_report_cli.py`, `test_usage_report_perf.py` (usa un nombre anterior a propósito) y `test_phase6_docs.py`. Un archivo de pruebas nuevo que deba ir sin nombres literales
@@ -575,6 +575,19 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
+- UI local (Fase 7, T1; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo puro de
+  validación de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). Su única E/S es
+  `read_manifest` (roles y rutas de `install-manifest.json`; los roles no se duplican). `validate_config(data, roles,
+  manifest_paths)` devuelve una lista de problemas `(campo, motivo)` (vacía = válida), sin eco del valor recibido;
+  `serialize_config` da bytes ASCII con LF, salto final y claves en el orden `level`, `aliases`, `plans_dir`, y lanza
+  `ValueError` de mensaje fijo si hay algún problema. Campos devueltos: `config`, `level`, `plans_dir`, `aliases` y
+  `aliases.<rol>`. Motivos de lista cerrada (`ALL_REASONS`), entre ellos `type_marker`: `install.ps1` rechaza `__type`
+  en cualquier parte del archivo, así que un alias o una carpeta que lo contenga es inválido. Las ocho constantes
+  (`ALIAS_PATTERN`, `RESERVED_ALIASES`, `YAML_WORDS`, `DEVICE_NAMES`, `PLANS_DIR_DEFAULT`, `PLANS_DIR_PATTERN`,
+  `PLANS_DIR_MAX_LENGTH`, `CONFIG_MAX_BYTES`) son copias de `install.ps1` atadas por el caso 1 de
+  `tests/test_ui_config.py`: cambiar una sin la otra rompe la prueba. El corpus de `plans_dir` (`PLANS_VALID`,
+  `PLANS_INVALID`) vive en `tests/plans_ref.py` y lo comparten `tests/test_plans.py` y `tests/test_ui_config.py`.
+  `tests/test_ui_config.py` está en `PARAMETRIZED`: sin nombres de agente como literal.
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
