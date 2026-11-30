@@ -157,7 +157,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   dibuja el texto como trazos: sólo la vigila el escaneo de `src`. Por eso `test_case6_assumption7` de
   `tests/test_rename.py` (ahora `test_case6_assumption7_only_brand_agents_test_reads_svgs`) ya no prohíbe que
   `test_brand_agents.py` mencione `.svg`; sigue prohibiéndolo en las demás pruebas. Los siete SVG que nombran agentes se
-  regeneraron con las fuentes IBM Plex; la revisión visual del propietario (V3, sobre todo la estrella) sigue pendiente.
+  regeneraron con las fuentes IBM Plex; la revisión visual del propietario (V3, sobre todo la estrella) fue aprobada por el propietario (2026-11-30), sin cambios de diseño.
 - `social-preview.png` se exporta de `social-preview.svg` con
   `python -B assets/brand/src/export_social_png.py` (sólo biblioteca estándar; usa msedge
   headless, `--edge <ruta>` si no lo encuentra). Genera esta HTML en un temporal, sin margen
