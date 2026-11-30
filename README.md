@@ -1213,7 +1213,7 @@ reporte lleva estas advertencias en su sección «Cómo leer estos números».
 python -B -m unittest discover -s tests
 ```
 
-Recuento medido (HEAD 4eded32, corrida del cierre de la Fase 6): 1939 pruebas, 386 saltadas. pwsh no está instalado (sin ningún PowerShell en el PATH se omiten también las de `powershell.exe`) y la rama POSIX del reporte de uso no corre en Windows. Las pruebas del instalador corren contra Windows PowerShell 5.1. Sólo biblioteca estándar, Python 3.12. La suite tarda entre unos 43 y 70 minutos en este equipo: no la corras en paralelo con procesos pesados (hay fallos por memoria, «paging file too small» u OutOfMemory). Las pruebas del instalador usan siempre `-Target` a una carpeta temporal, nunca `~/.claude`. Además se verificó en sesiones
+Recuento medido (HEAD 5373783, corrida del cierre de la Fase 6): 1945 pruebas, 386 saltadas. pwsh no está instalado (sin ningún PowerShell en el PATH se omiten también las de `powershell.exe`) y la rama POSIX del reporte de uso no corre en Windows. Las pruebas del instalador corren contra Windows PowerShell 5.1. Sólo biblioteca estándar, Python 3.12. La suite tarda entre unos 43 y 70 minutos en este equipo: no la corras en paralelo con procesos pesados (hay fallos por memoria, «paging file too small» u OutOfMemory). Las pruebas del instalador usan siempre `-Target` a una carpeta temporal, nunca `~/.claude`. Además se verificó en sesiones
 reales, con los nombres de antes del renombrado: `git add` bloqueado para el agente de revisión; `Write`
 sobre `src/` bloqueado y sobre `tests/` permitido para el de QA.
 
@@ -1247,18 +1247,18 @@ Sin licencia definida todavía.
 
 ## Línea de tiempo y avance
 
-> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-11-30** (T10 de la Fase 6 cerrada: 10 de 11 unidades).
+> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-11-30** (Fase 6 cerrada: 11 de 11 unidades).
 
-**El proyecto completo va en 98%:** seis fases con el mismo peso, (5 × 100 + 100 × 10 ÷ 11) ÷ 6 = 98,48 % → 98 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
+**El proyecto completo va en 100%:** seis fases con el mismo peso, (5 × 100 + 100 × 11 ÷ 11) ÷ 6 = 600 ÷ 6 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
 
 | Fase | Avance | % | Unidades | Estado |
 |:--|:--|--:|:--|:--|
-| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **98%** | 6 fases | |
+| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 6 fases | |
 | 1. Instalador | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 7 de 7 | Cerrada |
 | 2. Reporte de uso de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada |
 | 3. Esfuerzo configurable | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 8 de 8 | Cerrada (G1 pendiente) |
 | 4. Nombres de agentes configurables | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1/V1 pendiente) |
 | 5. Otras configuraciones dinámicas | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1 pendiente) |
-| 6. Renombrado de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **91%** | 10 de 11 | En curso |
+| 6. Renombrado de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (G1 pendiente) |
 
-**Ahora:** cierre de la Fase 6 (suite completa final y revisión del cambio completo). Pendiente del propietario, fuera del conteo: G1/V1 (efecto real de `effort:` y de los alias en Claude Code), V2 de la fase 4 (aplicar los alias a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), V3 de la fase 6 (revisión visual de los SVG de marca, sobre todo la estrella), el push y la corrida real C4.
+**Ahora:** ninguna fase en curso; las seis están cerradas. Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 y V3 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global; revisión visual de los SVG de marca, sobre todo la estrella), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, «Install as app», la corrida real C4 y el push. **Luego:** tarea aparte de `Get-Prop` (P11).

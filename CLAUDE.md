@@ -9,7 +9,7 @@ python -B -m unittest discover -s tests
 ```
 
 Sólo biblioteca estándar, Python 3.12. Corre siempre Python con `-B` para no generar
-`__pycache__`. La suite: 1939 pruebas, 386 saltadas (HEAD 4eded32, corrida del cierre de la Fase 6). pwsh no está instalado, así que sus pruebas se saltan, y la
+`__pycache__`. La suite: 1945 pruebas, 386 saltadas (HEAD 5373783, corrida del cierre de la Fase 6). pwsh no está instalado, así que sus pruebas se saltan, y la
 rama POSIX del reporte de uso (permisos 0600, `fchmod`, FIFO) no corre en Windows. Tarda entre unos 43 y 70 minutos.
 Las pruebas de `install.ps1` corren en esta máquina contra Windows PowerShell 5.1. No la
 corras en paralelo con procesos pesados: da fallos por memoria («paging file too small»,
@@ -218,7 +218,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   pero el script usa `\z` (en .NET `\Z` y `$` aceptan un salto de línea final). Una prueba las
   compara. Acepta cualquier `agents/<nombre>.md`, no una lista cerrada de nombres.
 - Nombres de los agentes y su contrato con las pruebas (Fase 6, plan
-  `docs/plans/2026-11-27-fase6-renombrado-de-agentes.md`; T1 a T10 hechas, el cierre pendiente; el efecto con
+  `docs/plans/2026-11-27-fase6-renombrado-de-agentes.md`; fase cerrada (T1 a T10 y el cierre, 2026-11-30); el efecto con
   los nombres nuevos en un Claude Code real NO está verificado: G1, no lo documentes como probado):
   - `tests/names.py` es la ÚNICA fuente de los nombres para las pruebas (`PLANNER`, `ANALYST`, `RESEARCHER`,
     `DEVELOPER`, `QA`, `REVIEWER`, `SECURITY`, la constante del noveno rol, `WRITER`, `ROLES`, `LEVEL_ROLES`, `FIXED`, `GUARDED` y
@@ -440,7 +440,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
 - Fase 5, T8: añade a `docs/agentes.md` el apartado «Cambiar la carpeta de planes» y la viñeta de `--lang` (archivo
   gestionado y transformado: usa `<nombre>` y `<alias>`, sin nombres de rol ni el literal de la carpeta por defecto),
   regenera el manifiesto y agrega el caso 47 a `tests/test_phase5_docs.py` (20 pruebas en el archivo; recuento de la
-  suite: 1939 pruebas, 386 saltadas en la corrida del cierre de la Fase 6). El README ya documentaba `plans_dir` y `--lang` (T3,
+  suite: 1945 pruebas, 386 saltadas en la corrida del cierre de la Fase 6). El README ya documentaba `plans_dir` y `--lang` (T3,
   T5, T6, T7); T8 añadió límites, estructura y pruebas. El valor de `plans_dir` nunca es una ruta para el instalador.
   Desde `# Planes:`, `$aliasBytes` lleva alias y carpeta. Las etiquetas del lector en español son identificadores y se
   traducen en la salida, no en origen. Con carpeta efectiva y con alias reales, el efecto en Claude Code real no está
@@ -495,7 +495,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
 - Los comentarios `# Paso N:` de `install.ps1` son un contrato con las pruebas: `patch_script`
   inyecta código justo después de esa línea. No los renombres ni los muevas sin ajustar las
   pruebas.
-- pwsh no está instalado: las pruebas contra pwsh se saltan (1939 pruebas, 386 saltadas en la corrida del cierre de la Fase 6; además no corre la rama POSIX del reporte de uso).
+- pwsh no está instalado: las pruebas contra pwsh se saltan (1945 pruebas, 386 saltadas en la corrida del cierre de la Fase 6; además no corre la rama POSIX del reporte de uso).
 - El instalador: `MODIFICADO` aborta con exit 3 sin `-Force`; copia primero el hook; nunca
   borra; los `HUERFANO` sólo se informan. Un `-Target` o un destino que es punto de reanálisis
   se rechaza. Un `-Target` distinto de `~/.claude` no sirve para uso real: los `hooks:` de los
