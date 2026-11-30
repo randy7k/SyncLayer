@@ -18,8 +18,14 @@ HTTP/0.9, hay un tope de conexiones simultaneas y un plazo total para leer cada 
   S9 el registro no imprime cabeceras, cuerpos, rutas ni el token;
   S10 un solo trabajo a la vez (409 si hay otro) y los guardados se serializan.
 
-Los manejadores de API de esta task son de relleno (501): T6 y T7 los reemplazan. Solo biblioteca estandar. El codigo
+Los manejadores de configuracion (T6: /api/state, /api/config, /api/config/validate y /api/config/save) son reales;
+los de /api/dryrun y /api/report siguen de relleno (501): T7 los reemplaza. Solo biblioteca estandar. El codigo
 es ASCII.
+
+Limites de T5/T6: el servidor usa daemon_threads=True, asi que si se cierra durante un guardado puede quedar un
+`.synclayer-config.json.<hex>.tmp` en --target. El manifiesto de instalacion se lee al arrancar y se recarga en cada
+guardado (dentro del candado); entre esa lectura y la de write_config queda una ventana, y si el manifiesto cambia
+ahi el guardado puede dar 400 config_serialize sin `problems`.
 
 Arranque (Fase 7, T5; plan 3.2): python -B tools/ui_server.py [--target DIR] [--allow-user-dir] [--claude-dir DIR]
 [--project-dir DIR] [--port N] [--open] [--show-paths]. No existe opcion para elegir la direccion: siempre 127.0.0.1.
@@ -100,7 +106,32 @@ SECURITY_HEADERS = (
 # S8: codigos de error de lista cerrada.
 ERROR_CODES = ("bad_request", "unauthorized", "forbidden_host", "forbidden_origin", "forbidden", "not_found",
                "method_not_allowed", "busy", "length_required", "payload_too_large", "unsupported_media_type",
-               "internal_error", "not_implemented")
+               "internal_error", "not_implemented",
+               # T6 (API de configuracion): invalid_config lleva ademas "problems" [[campo, motivo], ...]; el resto
+               # son los motivos de ui_config.ConfigError (CONFIG_ERROR_CODES), siempre sin texto ni rutas.
+               "invalid_config", "conflict", "invalid_file", "config_serialize", "config_target", "config_link",
+               "config_not_file", "config_unreadable", "config_hardlink", "config_tmp_create", "config_write",
+               "config_replace", "config_changed", "config_manifest", "config_bad_argument")
+# T6: motivo de ui_config.ConfigError (ERROR_REASONS) -> (estado HTTP, codigo). Por clave: nunca se imprime str(exc).
+CONFIG_ERROR_CODES = {
+    "serialize": (400, "config_serialize"),
+    "target": (409, "config_target"),
+    "link": (409, "config_link"),
+    "not_file": (409, "config_not_file"),
+    "unreadable": (500, "config_unreadable"),
+    "hardlink": (409, "config_hardlink"),
+    "conflict": (409, "conflict"),
+    "invalid_file": (409, "invalid_file"),
+    "tmp_create": (500, "config_tmp_create"),
+    "write": (500, "config_write"),
+    "replace": (500, "config_replace"),
+    "changed": (409, "config_changed"),
+    "manifest": (500, "config_manifest"),
+    "bad_argument": (400, "config_bad_argument"),
+}
+# T6: tipo de destino tal como lo ve la pagina (lista cerrada; TARGET_KINDS son los textos de consola, en el mismo orden).
+API_TARGET_KINDS = ("temporary", "given", "user_dir")
+API_PANEL_KEYS = ("dryrun", "report_global", "report_project")
 _STATUS_CODES = {
     400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 405: "method_not_allowed",
     409: "busy", 411: "length_required", 413: "payload_too_large", 415: "unsupported_media_type",
@@ -116,9 +147,13 @@ _DIGITS = re.compile(r"[0-9]+\Z")
 class ServerConfig(object):
     """Datos fijos del arranque. Las rutas las fija quien lanza el servidor; el navegador nunca las envia."""
 
-    def __init__(self, target=None, claude_dir=None, project_dir=None, port=0, powershell=None, panels=None):
+    def __init__(self, target=None, claude_dir=None, project_dir=None, port=0, powershell=None, panels=None,
+                 target_kind="given"):
         if type(port) is not int or port < 0 or port > 65535:
             raise ValueError("puerto invalido")
+        if target_kind not in API_TARGET_KINDS:
+            raise ValueError("configuracion invalida")
+        self.target_kind = target_kind  # T6: lo muestra GET /api/state (temporary, given o user_dir)
         self.target = target
         self.claude_dir = claude_dir
         self.project_dir = project_dir
@@ -210,12 +245,132 @@ def _not_implemented(server, body):
     return 501, {"ok": False, "error": "not_implemented"}
 
 
+# --- T6: API de configuracion (plan 3.5 y 3.6) ---
+# Contrato de los manejadores: handlers[ruta](server, cuerpo_dict_o_None) -> (estado, dict). El destino es SIEMPRE
+# server.config.target (el que dejo check_target al arrancar): ningun cuerpo trae una ruta (las claves de ruta ya son
+# claves desconocidas, 400, en S6). Ninguna respuesta repite un valor recibido: los problemas son [campo, motivo] de
+# lista cerrada y los errores, codigos fijos. Los manejadores no lanzan ni formatean excepciones: el motivo de un
+# ConfigError se traduce por clave (CONFIG_ERROR_CODES).
+
+def _load_manifest():
+    """(roles, rutas) de ui_config.read_manifest o None ante cualquier fallo (sin texto, sin contexto)."""
+    try:
+        roles, paths = ui_config.read_manifest()
+        return tuple(roles), tuple(paths)
+    except Exception:
+        return None
+
+
+def _manifest(server):
+    """Los dos datos de read_manifest, leidos una vez (al arrancar); si fallo entonces se reintenta aqui."""
+    if server.manifest is None:
+        server.manifest = _load_manifest()
+    return server.manifest
+
+
+def _error(status, code, problems=None):
+    obj = {"ok": False, "error": code}
+    if problems is not None:
+        obj["problems"] = [[field, reason] for field, reason in problems]
+    return status, obj
+
+
+def _config_error(reason):
+    status, code = CONFIG_ERROR_CODES.get(reason, CONFIG_ERROR_CODES["bad_argument"])
+    return _error(status, code)
+
+
+def _has_surrogate(text):
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _config_data(body):
+    """Los campos de configuracion del cuerpo (S6 ya cerro las claves). Un dict plano nuevo."""
+    return dict((key, body[key]) for key in ui_config.KEYS if key in body)
+
+
+def _api_state(server, body):
+    manifest = _manifest(server)
+    if manifest is None:
+        return _config_error("manifest")
+    config = server.config
+    panels = config.panels if isinstance(config.panels, dict) else {}
+    out = {}
+    for key in API_PANEL_KEYS:
+        state = panels.get(key)
+        if isinstance(state, dict):
+            reason = state.get("reason")
+            out[key] = {"enabled": state.get("enabled") is True, "reason": reason if type(reason) is str else None}
+        else:
+            out[key] = {"enabled": False, "reason": None}
+    # La ruta del destino sale siempre (plan 3.5 y 3.8); --show-paths solo gobierna la consola.
+    target = {"kind": config.target_kind, "path": config.target}
+    return 200, {"ok": True, "target": target, "roles": list(manifest[0]),
+                 "defaults": {"level": ui_config.DEFAULT_LEVEL, "plans_dir": ui_config.PLANS_DIR_DEFAULT},
+                 "panels": out}
+
+
+def _api_config(server, body):
+    if _manifest(server) is None:
+        return _config_error("manifest")
+    try:
+        read = ui_config.read_config(server.config.target)
+    except ui_config.ConfigError as exc:
+        return _config_error(exc.reason)
+    data = read.data if read.status != "invalido" else None
+    return 200, {"ok": True, "status": read.status, "data": data, "reason": read.reason,
+                 "problems": [[field, reason] for field, reason in read.problems], "etag": read.etag}
+
+
+def _api_validate(server, body):
+    # Relee el manifiesto como _save, para que validate y save validen contra el mismo y no diverjan.
+    manifest = _load_manifest()
+    if manifest is None:
+        return _config_error("manifest")
+    server.manifest = manifest
+    problems = ui_config.validate_config(_config_data(body), manifest[0], manifest[1])
+    if problems:
+        return _error(400, "invalid_config", problems)
+    return 200, {"ok": True, "problems": []}
+
+
+def _save(server, body):
+    etag = body.get("etag")
+    replace = body.get("replace_invalid", False)
+    if type(etag) is not str or _has_surrogate(etag) or type(replace) is not bool:
+        return _error(400, "bad_request")
+    # Se recarga el manifiesto (dentro del candado, ver _api_save) para validar contra el mismo que releera
+    # write_config; el cache de arranque puede haber quedado viejo si el manifiesto cambio con el servidor en marcha.
+    manifest = _load_manifest()
+    if manifest is None:
+        return _config_error("manifest")
+    server.manifest = manifest
+    data = _config_data(body)
+    problems = ui_config.validate_config(data, manifest[0], manifest[1])
+    if problems:
+        return _error(400, "invalid_config", problems)
+    try:
+        new_etag = ui_config.write_config(server.config.target, data, etag, replace)
+    except ui_config.ConfigError as exc:  # tambien ConfigConflict (reason "conflict")
+        return _config_error(exc.reason)
+    return 200, {"ok": True, "etag": new_etag}
+
+
+def _api_save(server, body):
+    # Limites conocidos (T5/T6): (1) el servidor usa daemon_threads=True: si el proceso se cierra en mitad de un
+    # guardado, el hilo se corta y puede quedar `.synclayer-config.json.<hex>.tmp` en --target (con una carpeta
+    # temporal propia, la limpieza lo borra; con --target dado, lo borra el usuario). (2) _save recarga el manifiesto
+    # al guardar, pero entre esa lectura y la de write_config queda una ventana: si el manifiesto cambia justo ahi,
+    # el guardado puede dar 400 config_serialize sin `problems`.
+    return save_exclusive(server, lambda: _save(server, body))
+
+
 def _default_handlers():
     return {
-        "/api/state": _not_implemented,
-        "/api/config": _not_implemented,
-        "/api/config/validate": _not_implemented,
-        "/api/config/save": lambda server, body: save_exclusive(server, lambda: _not_implemented(server, body)),
+        "/api/state": _api_state,
+        "/api/config": _api_config,
+        "/api/config/validate": _api_validate,
+        "/api/config/save": _api_save,
         "/api/dryrun": lambda server, body: run_exclusive(server, lambda: _not_implemented(server, body)),
         "/api/report": lambda server, body: run_exclusive(server, lambda: _not_implemented(server, body)),
     }
@@ -469,6 +624,7 @@ def make_server(config, runner=None, max_connections=MAX_CONNECTIONS, request_de
     server.static = static
     server.slots = threading.BoundedSemaphore(max_connections)
     server.request_deadline = request_deadline
+    server.manifest = _load_manifest()  # (roles, rutas) o None (se reintenta en cada peticion)
     server.handlers = _default_handlers()
     server.job_lock = threading.Lock()
     server.save_lock = threading.Lock()
@@ -683,6 +839,7 @@ def main(argv=None, serve=None, opener=None):
             powershell, ps_reason = resolve_powershell()
             config = ServerConfig(target=target, claude_dir=args.claude_dir, project_dir=args.project_dir,
                                   port=args.port, powershell=powershell,
+                                  target_kind=API_TARGET_KINDS[TARGET_KINDS.index(kind)],
                                   panels=_panels(args.claude_dir, args.project_dir, powershell, ps_reason))
             try:
                 static = _load_static()

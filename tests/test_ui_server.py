@@ -818,12 +818,10 @@ class ErrorsAndOrder(ServerCase):
         self.assertEqual(self.server.runner, runner)
 
     def test_default_placeholders_not_implemented(self):
+        # T6 reemplazo los manejadores de configuracion (los cubre tests/test_ui_api.py): quedan de relleno los de T7.
         self.start()
-        for path in us.API_ROUTES:
-            if us.API_ROUTES[path][0] == "GET":
-                status, _, body = self.req("GET", path)
-            else:
-                status, _, body = self.post(path, {})
+        for path in ("/api/dryrun", "/api/report"):
+            status, _, body = self.post(path, {})
             self.assertIn(status, (501,), path)
             self.assertEqual(json.loads(body.decode("ascii")), {"ok": False, "error": "not_implemented"})
 
@@ -963,17 +961,17 @@ class Locks(ServerCase):
         self.assertEqual(state["max"], 1)
         self.assertFalse(self.server.save_lock.locked())
 
-    def test_placeholder_save_uses_save_lock(self):
+    def test_save_route_uses_save_lock(self):
         self.start()
         self.assertTrue(self.server.save_lock.acquire(blocking=False))
         results = []
-        t = threading.Thread(target=lambda: results.append(self.post("/api/config/save", {})[0]))
+        t = threading.Thread(target=lambda: results.append(self.post("/api/config/save", {"etag": "ausente"})[0]))
         t.start()
         t.join(0.3)
         self.assertTrue(t.is_alive())  # espera el candado
         self.server.save_lock.release()
         t.join(10)
-        self.assertEqual(results, [501])
+        self.assertEqual(results, [200])
 
 
 # --- HTTP/0.9 (H2) ---
@@ -1309,6 +1307,26 @@ class CliTarget(MainCase):
         self.assertIn("indicado", self.out)
         self.assertEqual(self.made, [])
         self.assertEqual(self.seen["target"], os.path.abspath(t))
+
+    def test_main_hands_the_server_its_target_and_kind_in_the_three_cases(self):
+        # serve falso: captura lo que main() deja en server.config (lo que luego muestra GET /api/state).
+        got = []
+
+        def serve(server):
+            got.append((server.config.target_kind, server.config.target))
+
+        self.assertEqual(self.run_main([], serve=serve), 0)
+        self.assertEqual(got[-1][0], "temporary")
+        self.assertEqual(got[-1][1], self.made[0])
+        t = os.path.join(self.base, "dest")
+        os.mkdir(t)
+        self.assertEqual(self.run_main(["--target", t], serve=serve), 0)
+        self.assertEqual(got[-1], ("given", os.path.abspath(t)))
+        user = os.path.join(self.home, ".claude")
+        os.mkdir(user)
+        self.assertEqual(self.run_main(["--target", user, "--allow-user-dir"], serve=serve), 0)
+        self.assertEqual(got[-1], ("user_dir", os.path.abspath(user)))
+        self.assertEqual(len(got), 3)
 
     def test_claude_and_project_dirs_become_absolute(self):
         cwd = os.getcwd()
