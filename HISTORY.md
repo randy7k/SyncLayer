@@ -2,6 +2,20 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 7, T2)
+
+T2, lectura, escritura y política del destino de la configuración de la UI local (2026-11-30). `tools/ui_config.py`
+suma `read_config` (nunca lanza por el contenido; devuelve `ConfigRead` con `status`, `data`, `reason`, `etag` y
+`problems`; UTF-8 estricto, tope de 64 KiB, claves repetidas, `NaN`/`Infinity` y `__type` rechazados), `write_config`
+(temporal `.synclayer-config.json.<hex>.tmp` de la misma carpeta, `etag` contra ediciones a mano, `replace_invalid`,
+comprobaciones repetidas antes de `os.replace`) y `check_target` (existe, es carpeta, no es enlace, junction ni raíz
+de unidad, y no es `~/.claude` salvo `allow_user_dir`). Errores de lista cerrada y mensaje fijo, sin rutas ni
+contenido (`ConfigError`, `ConfigConflict`, `TargetError`). `serialize_config(data)` queda sin parámetros públicos.
+La UI es más estricta que el instalador con las claves repetidas, a propósito. El corpus de `tests/plans_ref.py` pasó
+a tuplas. Siete pruebas se saltan en Windows y la rama POSIX no está verificada (G1). Revisada por `salomon` y
+`hector` sin Critical ni Important; las notas quedaron en T6 y T10 del plan. Línea de tiempo: fase 7 en 2 de 11
+(18,18 %), frente A en 2 de 3 y global en (6 × 100 + 100 × 2 ÷ 11) ÷ 7 = 618,18 ÷ 7 = 88,31 %, mostrado 88 %.
+
 ### Añadido (Fase 7, T1)
 
 T1, modelo y validación de la configuración de la UI local (2026-11-30). `tools/ui_config.py`: módulo puro, sólo
@@ -13,8 +27,7 @@ quedan atadas a `install.ps1` por el caso 1 de `tests/test_ui_config.py`. El cor
 `tests/plans_ref.py` (`PLANS_VALID`, `PLANS_INVALID`) y `test_ui_config.py` se sumó a `PARAMETRIZED` de
 `tests/test_rename.py` (12 archivos). Revisada por `salomon` y `hector` sin Critical ni Important; las notas de
 esa revisión quedaron en T2, T6 y T7 del plan. Línea de tiempo: fase 7 en 1 de 11 (9,09 %), frente A en 1 de 3 y
-global en (6 × 100 + 100 × 1 ÷ 11) ÷ 7 = 609,09 ÷ 7 = 87,01 %, mostrado 87 %. T2 en adelante no está implementado.
-
+global en (6 × 100 + 100 × 1 ÷ 11) ÷ 7 = 609,09 ÷ 7 = 87,01 %, mostrado 87 %.
 ### Planificado (Fase 7)
 
 Plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado por el propietario el 2026-11-30; rama

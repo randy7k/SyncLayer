@@ -4,10 +4,15 @@ frente a las referencias independientes (aliases_ref, plans_ref), sin eco del va
 Sin PowerShell: solo biblioteca estandar.
 """
 
+import hashlib
+import inspect
 import json
 import os
 import re
+import stat
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -284,7 +289,7 @@ class PlansDir(unittest.TestCase):
     """Caso 4: el veredicto es el de plans_ref.validate_plans_dir con el corpus de la Fase 5."""
 
     def test_case4_verdict_equals_the_reference(self):
-        corpus = pr.PLANS_VALID + pr.PLANS_INVALID + [None, 1, [], {}, True, 2.5]
+        corpus = pr.PLANS_VALID + pr.PLANS_INVALID + (None, 1, [], {}, True, 2.5)
         for value in corpus:
             with self.subTest(value=repr(value)):
                 ref = pr.validate_plans_dir(value)
@@ -480,6 +485,1114 @@ class Serialization(unittest.TestCase):
         self.assertEqual(json.loads(out.decode("utf-8")), {"level": 3, "aliases": {nm.PLANNER: "mapa",
                                                                                    nm.QA: "amigo"},
                                                            "plans_dir": "planes"})
+
+
+class SerializationSafety(unittest.TestCase):
+    """Low de T1: serialize_config no puede saltarse la validacion ni leer dos veces un objeto cambiante."""
+
+    def test_t2_serialize_has_no_public_bypass_parameters(self):
+        self.assertEqual(list(inspect.signature(uc.serialize_config).parameters), ["data"])
+        with self.assertRaises(TypeError):
+            uc.serialize_config({"aliases": {"zzz": "x"}}, [], [])
+
+    def test_t2_roles_and_paths_always_come_from_the_manifest(self):
+        with self.assertRaises(ValueError):
+            uc.serialize_config({"aliases": {"zzz": "mapa"}})
+        calls = []
+        real = uc.read_manifest
+
+        def spy(*args):
+            calls.append(args)
+            return real(*args)
+
+        with mock.patch.object(uc, "read_manifest", spy):
+            uc.serialize_config({"level": 3})
+        self.assertEqual(len(calls), 1)
+
+    def test_t2_a_dict_subclass_is_refused_at_the_root_and_in_aliases(self):
+        class Lying(dict):
+            def __getitem__(self, key):
+                return "otro"
+
+        for data in (Lying(level=3), {"aliases": Lying({nm.PLANNER: "mapa"})}):
+            with self.subTest(data=type(data).__name__):
+                with self.assertRaises(ValueError) as ctx:
+                    uc.serialize_config(data)
+                self.assertEqual(str(ctx.exception), "configuracion no serializable")
+
+    def test_t2_the_output_comes_from_the_validated_snapshot(self):
+        data = {"level": 3, "aliases": {nm.PLANNER: "mapa"}}
+        real = uc.validate_config
+
+        def mutating(snapshot, roles, paths):
+            problems = real(snapshot, roles, paths)
+            data["level"] = 9   # el original cambia tras validar: no debe llegar a la salida
+            data["aliases"][nm.PLANNER] = "Bad Alias"
+            return problems
+
+        with mock.patch.object(uc, "validate_config", mutating):
+            out = uc.serialize_config(data)
+        self.assertEqual(json.loads(out), {"level": 3, "aliases": {nm.PLANNER: "mapa"}})
+
+    def test_t2_the_plans_corpus_is_made_of_tuples(self):
+        self.assertIsInstance(pr.PLANS_VALID, tuple)
+        self.assertIsInstance(pr.PLANS_INVALID, tuple)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def make_junction(link, target):
+    """Crea una junction de Windows; False si no se puede (otro sistema o sin permiso)."""
+    if os.name != "nt":
+        return False
+    try:
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and os.path.exists(link)
+
+
+def make_symlink(link, target, is_dir=False):
+    try:
+        os.symlink(target, link, target_is_directory=is_dir)
+    except (OSError, NotImplementedError):
+        return False
+    return True
+
+
+class TmpCase(unittest.TestCase):
+    """Carpeta temporal por prueba: <root>/dest es el destino. Nada toca el ~/.claude real."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = os.path.realpath(self._tmp.name)
+        self.target = os.path.join(self.root, "dest")
+        os.mkdir(self.target)
+        self.cfg = os.path.join(self.target, uc.CONFIG_NAME)
+
+    def put(self, data, path=None):
+        with open(self.cfg if path is None else path, "wb") as f:
+            f.write(data)
+        return data
+
+    def content(self):
+        with open(self.cfg, "rb") as f:
+            return f.read()
+
+    def listing(self):
+        return sorted(os.listdir(self.target))
+
+    def snapshot(self, folder=None):
+        out = {}
+        base = self.root if folder is None else folder
+        for dirpath, dirnames, filenames in os.walk(base):
+            for name in dirnames:
+                out[os.path.relpath(os.path.join(dirpath, name), base)] = None
+            for name in filenames:
+                full = os.path.join(dirpath, name)
+                with open(full, "rb") as f:
+                    out[os.path.relpath(full, base)] = f.read()
+        return out
+
+    def assertFixed(self, exc):
+        """Ni el contenido del archivo, ni rutas, ni la excepcion de origen salen en el error."""
+        text = str(exc) + repr(exc) + repr(exc.args)
+        for bad in (self.root, self._tmp.name, "SECRETO", "secreto"):
+            self.assertNotIn(bad, text)
+        self.assertIsNone(exc.__context__)
+        self.assertIn(exc.reason, uc.ERROR_REASONS)
+        self.assertEqual(str(exc), uc.ERROR_MESSAGES[exc.reason])
+
+
+class ReadConfig(TmpCase):
+    """Caso 8."""
+
+    def read(self):
+        return uc.read_config(self.target)
+
+    def assertInvalid(self, data, reason):
+        self.put(data)
+        res = self.read()
+        self.assertEqual((res.status, res.reason, res.data), ("invalido", reason, None), res)
+        self.assertEqual(res.etag, sha(data))
+        self.assertIn(res.reason, uc.READ_REASONS)
+        return res
+
+    def test_case8_absent(self):
+        res = self.read()
+        self.assertEqual((res.status, res.etag, res.reason), ("ausente", "ausente", None))
+        self.assertEqual(res.data, {})
+        self.assertEqual(self.listing(), [])
+
+    def test_case8_valid_file_and_etag_is_the_sha256_of_the_bytes(self):
+        data = self.put(uc.serialize_config({"level": 3, "aliases": {nm.PLANNER: "mapa"}, "plans_dir": "planes"}))
+        res = self.read()
+        self.assertEqual(res.status, "valido")
+        self.assertEqual(res.data, {"level": 3, "aliases": {nm.PLANNER: "mapa"}, "plans_dir": "planes"})
+        self.assertEqual(res.etag, sha(data))
+        self.assertIsNone(res.reason)
+
+    def test_case8_empty_object_and_defaults_are_valid(self):
+        for raw in (b"{}", b"  {\n}\n", b'{"level": 5}', b'{"plans_dir": "docs/plans"}'):
+            with self.subTest(raw=raw):
+                self.put(raw)
+                self.assertEqual(self.read().status, "valido")
+
+    def test_case8_bom_is_accepted_and_counted_in_the_etag(self):
+        raw = b"\xef\xbb\xbf" + b'{"level": 2}'
+        self.put(raw)
+        res = self.read()
+        self.assertEqual((res.status, res.data, res.etag), ("valido", {"level": 2}, sha(raw)))
+
+    def test_case8_the_size_cap_is_on_what_was_read(self):
+        self.assertEqual(uc.CONFIG_MAX_BYTES, 65536)
+        exact = b"{" + b" " * (uc.CONFIG_MAX_BYTES - 2) + b"}"
+        self.assertEqual(len(exact), uc.CONFIG_MAX_BYTES)
+        self.put(exact)
+        self.assertEqual(self.read().status, "valido")
+        big = b"{" + b" " * (uc.CONFIG_MAX_BYTES - 1) + b"}"
+        self.put(big)
+        res = self.read()
+        self.assertEqual((res.status, res.reason), ("invalido", "too_large"))
+        self.assertNotEqual(res.etag, "ausente")
+        huge = b"{" + b" " * (uc.CONFIG_MAX_BYTES * 4) + b"}"
+        self.put(huge)
+        self.assertEqual(self.read().reason, "too_large")
+
+    def test_case8_too_large_etag_covers_the_tail_via_size_and_mtime(self):
+        head = b" " * (uc.CONFIG_MAX_BYTES + 1)
+        self.put(head + b"A")
+        os.utime(self.cfg, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
+        e_a = self.read().etag
+        self.put(head + b"B")
+        os.utime(self.cfg, ns=(1_100_000_000_000_000_000, 1_100_000_000_000_000_000))
+        e_b = self.read().etag
+        self.assertNotEqual(e_a, e_b)
+        self.put(head + b"BB")
+        os.utime(self.cfg, ns=(1_100_000_000_000_000_000, 1_100_000_000_000_000_000))
+        self.assertNotEqual(self.read().etag, e_b)
+
+    def test_case8_write_does_not_clobber_a_too_large_file_changed_at_the_tail(self):
+        head = b" " * (uc.CONFIG_MAX_BYTES + 1)
+        self.put(head + b"A")
+        os.utime(self.cfg, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
+        etag = self.read().etag
+        self.put(head + b"B")
+        os.utime(self.cfg, ns=(1_100_000_000_000_000_000, 1_100_000_000_000_000_000))
+        with self.assertRaises(uc.ConfigConflict):
+            uc.write_config(self.target, {"level": 2}, etag, replace_invalid=True)
+        self.assertEqual(self.content(), head + b"B")
+
+    def test_case8_read_opens_with_nonblocking_when_the_system_has_it(self):
+        self.put(b"{}")
+        flags = []
+
+        def spy(path, fl, *args, **kwargs):
+            flags.append(fl)
+            raise OSError("prueba")
+
+        with mock.patch.object(os, "O_NONBLOCK", 0o4000, create=True), mock.patch.object(os, "open", spy):
+            self.read()
+        self.assertTrue(flags)
+        self.assertTrue(flags[0] & 0o4000)
+
+    def test_case8_a_bad_target_is_a_fixed_invalid_result(self):
+        for bad in (None, "x\0y", "", 5, b"x"):
+            with self.subTest(target=repr(bad)):
+                res = uc.read_config(bad)
+                self.assertEqual((res.status, res.data, res.reason), ("invalido", None, "unreadable"))
+                self.assertEqual(res.etag, uc.ETAG_UNREADABLE)
+
+    def test_case8_a_junction_or_symlink_target_is_invalid_link(self):
+        real = os.path.join(self.root, "real")
+        os.mkdir(real)
+        self.put(b"{}", os.path.join(real, uc.CONFIG_NAME))
+        link = os.path.join(self.root, "enlace")
+        if not (make_junction(link, real) or make_symlink(link, real, True)):
+            self.skipTest("no se pueden crear junctions ni enlaces")
+        res = uc.read_config(link)
+        self.assertEqual((res.status, res.reason, res.etag), ("invalido", "link", uc.ETAG_UNREADABLE))
+
+    def test_case8_a_file_replaced_just_before_opening_is_unreadable(self):
+        self.put(b'{"level": 1}')
+        other = os.path.join(self.target, "otro.tmp")
+        real = os.open
+        done = []
+
+        def swap(path, flags, *args, **kwargs):
+            if not done and os.path.basename(path) == uc.CONFIG_NAME:
+                done.append(True)
+                self.put(b'{"level": 2}', other)
+                os.replace(other, self.cfg)
+            return real(path, flags, *args, **kwargs)
+
+        with mock.patch.object(os, "open", swap):
+            res = self.read()
+        self.assertTrue(done)
+        self.assertEqual((res.status, res.reason), ("invalido", "unreadable"))
+
+    def test_case8_reads_at_most_the_cap_plus_one(self):
+        self.put(b"{" + b" " * (uc.CONFIG_MAX_BYTES * 3) + b"}")
+        asked = []
+        real = os.read
+
+        def spy(fd, n):
+            asked.append(n)
+            return real(fd, n)
+
+        with mock.patch.object(os, "read", spy):
+            self.assertEqual(self.read().reason, "too_large")
+        self.assertLessEqual(sum(asked), uc.CONFIG_MAX_BYTES + 1)
+
+    def test_case8_the_file_is_opened_once(self):
+        self.put(b"{}")
+        real = os.open
+        paths = []
+
+        def spy(path, *args, **kwargs):
+            paths.append(path)
+            return real(path, *args, **kwargs)
+
+        with mock.patch.object(os, "open", spy):
+            self.read()
+        self.assertEqual(paths.count(self.cfg), 1)
+
+    def test_case8_not_utf8(self):
+        for raw in (b"\xff\xfe{}", b'{"plans_dir": "\xc0\xaf"}', b"\xed\xa0\x80", b'{"level": 3}\xff', b"\x80"):
+            with self.subTest(raw=raw):
+                self.assertInvalid(raw, "not_utf8")
+
+    def test_case8_empty_or_blank(self):
+        for raw in (b"", b"   \n\t", b"\xef\xbb\xbf", b"\xef\xbb\xbf  \n"):
+            with self.subTest(raw=raw):
+                self.assertInvalid(raw, "empty")
+
+    def test_case8_broken_json(self):
+        role = nm.PLANNER.encode()
+        for raw in (b"{", b'{"level": }', b"{'level': 3}", b'{"level": +3}', b'{"level": 03}', b'{"level": 3,}',
+                    b'{"level": 3} x', b"nope", b'{"level": NaN}', b'{"level": Infinity}', b'{"level": -Infinity}',
+                    b'{"plans_dir": NaN}', b'{"aliases": {"' + role + b'": Infinity}}',
+                    b"[" * 30000, b"{" + b'"a":{' * 12000):
+            with self.subTest(raw=raw[:30]):
+                self.assertInvalid(raw, "bad_json")
+
+    def test_case8_root_must_be_an_object(self):
+        for raw in (b"[]", b'"x"', b"3", b"null", b"true", b"[{}]"):
+            with self.subTest(raw=raw):
+                self.assertInvalid(raw, "not_object")
+
+    def test_case8_repeated_keys_are_refused(self):
+        role = nm.PLANNER.encode()
+        for raw in (b'{"level": 3, "level": 4}', b'{"level": 3, "level": 3}',
+                    b'{"plans_dir": "a", "aliases": {}, "plans_dir": "b"}',
+                    b'{"aliases": {"' + role + b'": "a", "' + role + b'": "b"}}',
+                    b'{"level": 3, "lev\\u0065l": 4}'):
+            with self.subTest(raw=raw):
+                self.assertInvalid(raw, "duplicate_key")
+
+    def test_case8_type_marker_in_the_raw_text(self):
+        role = nm.PLANNER.encode()
+        for raw in (b'{"__type": 1}', b'{"plans_dir": "a__type"}', b'{"aliases": {"' + role + b'": "x__type"}}',
+                    b'{"level": 3, "x": "__type"}'):
+            with self.subTest(raw=raw):
+                self.assertInvalid(raw, "type_marker")
+
+    def test_case8_type_marker_hidden_behind_unicode_escapes(self):
+        for raw in (b'{"\\u005f_type": 1}', b'{"_\\u005ftype": 1}', b'{"\\u005f\\u005ftype": 1}',
+                    b'{"plans_dir": "a\\u005f\\u005ftype"}', b'{"plans_dir": "a_\\u005Ftype"}',
+                    b'{"plans_dir": "a\\u005F\\u005F\\u0074ype"}'):
+            with self.subTest(raw=raw):
+                self.assertInvalid(raw, "type_marker")
+
+    def test_case8_duplicate_key_plus_hidden_marker_is_invalid(self):
+        # Python se queda con la ultima clave (valida); el instalador rechaza el archivo entero.
+        for raw in (b'{"plans_dir":"a__type","plans_dir":"planes"}',
+                    b'{"plans_dir":"a\\u005f\\u005ftype","plans_dir":"planes"}',
+                    b'{"plans_dir":"planes","plans_dir":"a__type"}'):
+            with self.subTest(raw=raw):
+                self.put(raw)
+                res = self.read()
+                self.assertEqual(res.status, "invalido")
+                self.assertIsNone(res.data)
+        self.put(b'{"plans_dir":"a__type","plans_dir":"planes"}')
+        self.assertEqual(self.read().reason, "type_marker")
+
+    def test_case8_near_markers_are_valid(self):
+        for raw in (b'{"plans_dir": "a_type"}', b'{"plans_dir": "x-type"}', b'{"plans_dir": "a_\\u0074ype"}'):
+            with self.subTest(raw=raw):
+                self.put(raw)
+                self.assertEqual(self.read().status, "valido")
+
+    def test_case8_unknown_keys_and_bad_values_are_invalid_config(self):
+        for raw in (b'{"target": "x"}', b'{"Level": 3}', b'{"level": "3"}', b'{"level": 3.0}', b'{"level": true}',
+                    b'{"plans_dir": "Docs"}', b'{"aliases": []}', b'{"aliases": {"zzz": "mapa"}}'):
+            with self.subTest(raw=raw):
+                self.put(raw)
+                res = self.read()
+                self.assertEqual((res.status, res.reason, res.data), ("invalido", "invalid_config", None))
+                self.assertGreaterEqual(len(res.problems), 1)
+                for field, reason in res.problems:
+                    self.assertIn(reason, uc.ALL_REASONS)
+
+    def test_case8_no_content_in_the_result(self):
+        for raw in (b'{"level": "SECRETO-77", "clave-SECRETA": 1}', b'{"plans_dir": "SECRETO"',
+                    b'{"aliases": {"SECRETO": "SECRETO"}}', b"\xffSECRETO", b'{"SECRETO": 1, "SECRETO": 2}'):
+            with self.subTest(raw=raw):
+                self.put(raw)
+                res = self.read()
+                text = repr(res) + str(tuple(res))
+                self.assertEqual(res.status, "invalido")
+                self.assertNotIn("SECRETO", text)
+                self.assertNotIn(self.root, text)
+
+    def test_case8_a_folder_with_the_name_is_refused(self):
+        os.mkdir(self.cfg)
+        res = self.read()
+        self.assertEqual((res.status, res.reason), ("invalido", "not_file"))
+        self.assertEqual(os.listdir(self.cfg), [])
+
+    def test_case8_a_symlink_is_refused(self):
+        other = os.path.join(self.root, "otro.json")
+        self.put(b'{"level": 2}', other)
+        if not make_symlink(self.cfg, other):
+            self.skipTest("no se pueden crear enlaces simbolicos")
+        res = self.read()
+        self.assertEqual((res.status, res.reason), ("invalido", "link"))
+
+    def test_case8_a_junction_is_refused(self):
+        other = os.path.join(self.root, "carpeta")
+        os.mkdir(other)
+        if not make_junction(self.cfg, other):
+            self.skipTest("no se pueden crear junctions (solo Windows)")
+        res = self.read()
+        self.assertEqual((res.status, res.reason), ("invalido", "link"))
+
+    def test_case8_manifest_failure_is_a_fixed_error(self):
+        self.put(b"{}")
+        excs = (OSError("SECRETO " + self.root), ValueError("SECRETO"), TypeError("SECRETO"),
+                UnicodeDecodeError("utf-8", b"", 0, 1, "SECRETO"), RecursionError("SECRETO"))
+        for exc in excs:
+            with self.subTest(exc=type(exc).__name__):
+                with mock.patch.object(uc, "read_manifest", side_effect=exc):
+                    with self.assertRaises(uc.ConfigError) as ctx:
+                        self.read()
+                self.assertEqual(ctx.exception.reason, "manifest")
+                self.assertFixed(ctx.exception)
+
+    def test_case8_manifest_failure_in_serialize_is_a_fixed_value_error(self):
+        with mock.patch.object(uc, "read_manifest", side_effect=OSError("SECRETO")):
+            with self.assertRaises(ValueError) as ctx:
+                uc.serialize_config({})
+        self.assertEqual(str(ctx.exception), "configuracion no serializable")
+        self.assertIsNone(ctx.exception.__context__)
+
+    def test_case8_read_never_writes_or_leaves_temporaries(self):
+        self.put(b'{"level": 4}')
+        before = self.snapshot()
+        self.read()
+        self.assertEqual(self.snapshot(), before)
+
+
+class WriteConfig(TmpCase):
+    """Caso 9."""
+
+    DATA = {"level": 3, "aliases": {nm.PLANNER: "mapa"}, "plans_dir": "planes"}
+
+    def test_case9_exact_bytes_and_new_etag_from_absent(self):
+        etag = uc.write_config(self.target, self.DATA, "ausente")
+        want = uc.serialize_config(self.DATA)
+        self.assertEqual(self.content(), want)
+        self.assertEqual(etag, sha(want))
+        self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+        res = uc.read_config(self.target)
+        self.assertEqual((res.status, res.etag), ("valido", etag))
+
+    def test_case9_overwrite_with_the_current_etag(self):
+        old = self.put(b'{"level": 1}')
+        etag = uc.write_config(self.target, {"level": 2}, sha(old))
+        self.assertEqual(self.content(), b'{\n  "level": 2\n}\n')
+        self.assertEqual(etag, sha(self.content()))
+        self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+
+    def test_case9_the_returned_etag_chains_into_the_next_write(self):
+        e1 = uc.write_config(self.target, {"level": 1}, "ausente")
+        e2 = uc.write_config(self.target, {"level": 2}, e1)
+        e3 = uc.write_config(self.target, {}, e2)
+        self.assertEqual(self.content(), b"{}\n")
+        self.assertEqual(len({e1, e2, e3}), 3)
+
+    def test_case9_only_the_temporary_is_opened_for_writing_and_nothing_is_deleted_on_success(self):
+        write_flags = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+        opened, removed = [], []
+        real_open, real_unlink, real_remove = os.open, os.unlink, os.remove
+
+        def spy_open(path, flags, *args, **kwargs):
+            if flags & write_flags:
+                opened.append(path)
+            return real_open(path, flags, *args, **kwargs)
+
+        def spy_unlink(path, *args, **kwargs):
+            removed.append(path)
+            return real_unlink(path, *args, **kwargs)
+
+        def spy_remove(path, *args, **kwargs):
+            removed.append(path)
+            return real_remove(path, *args, **kwargs)
+
+        self.put(b"{}")
+        with mock.patch.object(os, "open", spy_open), mock.patch.object(os, "unlink", spy_unlink), \
+                mock.patch.object(os, "remove", spy_remove):
+            uc.write_config(self.target, self.DATA, sha(b"{}"))
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(os.path.dirname(opened[0]), self.target)
+        self.assertNotEqual(os.path.basename(opened[0]), uc.CONFIG_NAME)
+        self.assertTrue(os.path.basename(opened[0]).endswith(".tmp"))
+        self.assertEqual(removed, [])
+
+    def test_case9_the_temporary_is_exclusive_and_a_preexisting_one_is_left_alone(self):
+        fixed = bytes(range(8))
+        tmp = os.path.join(self.target, "." + uc.CONFIG_NAME + "." + fixed.hex() + ".tmp")
+        with open(tmp, "wb") as f:
+            f.write(b"AJENO")
+        old = self.put(b"{}")
+        with mock.patch.object(os, "urandom", return_value=fixed):
+            with self.assertRaises(uc.ConfigError) as ctx:
+                uc.write_config(self.target, self.DATA, sha(old))
+        self.assertEqual(ctx.exception.reason, "tmp_create")
+        self.assertFixed(ctx.exception)
+        with open(tmp, "rb") as f:
+            self.assertEqual(f.read(), b"AJENO")
+        self.assertEqual(self.content(), old)
+
+    def test_case9_a_failure_before_replace_leaves_the_file_and_no_temporary(self):
+        old = self.put(b'{"level": 4}')
+        before = self.snapshot()
+        failures = [("os.replace", OSError("SECRETO " + self.root), "replace"),
+                    ("os.write", OSError("SECRETO"), "write"),
+                    ("os.replace", PermissionError("SECRETO"), "replace")]
+        for name, exc, reason in failures:
+            with self.subTest(patch=name, exc=type(exc).__name__):
+                with mock.patch(name, side_effect=exc):
+                    with self.assertRaises(uc.ConfigError) as ctx:
+                        uc.write_config(self.target, self.DATA, sha(old))
+                self.assertEqual(ctx.exception.reason, reason)
+                self.assertFixed(ctx.exception)
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+
+    def test_case9_a_keyboard_interrupt_still_removes_the_temporary(self):
+        old = self.put(b'{"level": 4}')
+        with mock.patch("os.replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                uc.write_config(self.target, self.DATA, sha(old))
+        self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+        self.assertEqual(self.content(), old)
+
+    def test_case9_a_failure_from_absent_leaves_the_folder_empty(self):
+        with mock.patch("os.replace", side_effect=OSError("SECRETO")):
+            with self.assertRaises(uc.ConfigError):
+                uc.write_config(self.target, self.DATA, "ausente")
+        self.assertEqual(self.listing(), [])
+
+    def test_case9_unserializable_data_writes_nothing(self):
+        old = self.put(b"{}")
+        for data in ({"level": 9}, {"zzz": 1}, [], None, {"aliases": {nm.PLANNER: "Bad"}}, {"plans_dir": "a__type"}):
+            with self.subTest(data=repr(data)):
+                with self.assertRaises(uc.ConfigError) as ctx:
+                    uc.write_config(self.target, data, sha(old))
+                self.assertEqual(ctx.exception.reason, "serialize")
+                self.assertFixed(ctx.exception)
+        self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+        self.assertEqual(self.content(), old)
+
+    def test_case9_the_manifest_failing_writes_nothing(self):
+        with mock.patch.object(uc, "read_manifest", side_effect=OSError("SECRETO")):
+            with self.assertRaises(uc.ConfigError) as ctx:
+                uc.write_config(self.target, self.DATA, "ausente")
+        self.assertFixed(ctx.exception)
+        self.assertEqual(ctx.exception.reason, "manifest")
+        self.assertEqual(self.listing(), [])
+
+    def test_case9_a_bad_target_is_a_fixed_error(self):
+        for bad in (None, "x\0y", "", 5):
+            with self.subTest(target=repr(bad)):
+                with self.assertRaises(uc.ConfigError) as ctx:
+                    uc.write_config(bad, self.DATA, "ausente")
+                self.assertFixed(ctx.exception)
+
+    def test_case9_a_folder_swapped_before_replace_is_changed(self):
+        old = self.put(b'{"level": 1}')
+        real = uc._fill_temporary
+        moved = os.path.join(self.root, "movida")
+
+        def racing(fd, data):
+            ok = real(fd, data)
+            os.rename(self.target, moved)
+            os.mkdir(self.target)
+            return ok
+
+        with mock.patch.object(uc, "_fill_temporary", racing):
+            with self.assertRaises(uc.ConfigError) as ctx:
+                uc.write_config(self.target, self.DATA, sha(old))
+        self.assertEqual(ctx.exception.reason, "changed")
+        self.assertFixed(ctx.exception)
+        self.assertEqual(os.listdir(self.target), [])
+        # Decision explicita (limite aceptado, docstring de write_config): el temporal se borra por ruta y la ruta
+        # ya apunta a la carpeta nueva, asi que en la carpeta movida queda abandonado (sin dir_fd en Windows no se
+        # puede cerrar). El archivo de configuracion de la carpeta movida sigue intacto.
+        left = sorted(os.listdir(moved))
+        self.assertEqual(len(left), 2, left)
+        self.assertIn(uc.CONFIG_NAME, left)
+        self.assertEqual(len([n for n in left if n.endswith(".tmp")]), 1)
+        with open(os.path.join(moved, uc.CONFIG_NAME), "rb") as f:
+            self.assertEqual(f.read(), old)
+
+    def test_case9_a_missing_folder_is_a_fixed_error(self):
+        with self.assertRaises(uc.ConfigError) as ctx:
+            uc.write_config(os.path.join(self.root, "no-existe"), self.DATA, "ausente")
+        self.assertFixed(ctx.exception)
+        self.assertEqual(self.listing(), [])
+
+    @unittest.skipIf(os.name == "nt", "los permisos 0600 son de POSIX")
+    def test_case9_the_temporary_is_created_with_mode_0600(self):
+        modes = []
+        real = os.replace
+
+        def spy(src, dst):
+            modes.append(os.stat(src).st_mode & 0o777)
+            return real(src, dst)
+
+        with mock.patch("os.replace", spy):
+            uc.write_config(self.target, self.DATA, "ausente")
+        self.assertEqual(modes, [0o600])
+
+
+class WriteLinks(TmpCase):
+    """Caso 10."""
+
+    DATA = {"level": 2}
+
+    def assertRefused(self, reason=None):
+        with self.assertRaises(uc.ConfigError) as ctx:
+            uc.write_config(self.target, self.DATA, uc.read_config(self.target).etag)
+        self.assertNotIsInstance(ctx.exception, uc.ConfigConflict)
+        self.assertFixed(ctx.exception)
+        if reason is not None:
+            self.assertEqual(ctx.exception.reason, reason)
+        self.assertEqual([n for n in os.listdir(self.target) if n.endswith(".tmp")], [])
+
+    def test_case10_destination_symlink(self):
+        other = os.path.join(self.root, "otro.json")
+        self.put(b'{"level": 1}', other)
+        if not make_symlink(self.cfg, other):
+            self.skipTest("no se pueden crear enlaces simbolicos")
+        self.assertRefused("link")
+        with open(other, "rb") as f:
+            self.assertEqual(f.read(), b'{"level": 1}')
+
+    def test_case10_destination_dangling_symlink(self):
+        if not make_symlink(self.cfg, os.path.join(self.root, "no-existe.json")):
+            self.skipTest("no se pueden crear enlaces simbolicos")
+        self.assertRefused("link")
+        self.assertFalse(os.path.exists(os.path.join(self.root, "no-existe.json")))
+
+    def test_case10_destination_junction(self):
+        other = os.path.join(self.root, "carpeta")
+        os.mkdir(other)
+        if not make_junction(self.cfg, other):
+            self.skipTest("no se pueden crear junctions (solo Windows)")
+        self.assertRefused("link")
+        self.assertEqual(os.listdir(other), [])
+
+    def test_case10_destination_with_two_hard_links(self):
+        self.put(b'{"level": 1}')
+        twin = os.path.join(self.root, "gemelo.json")
+        try:
+            os.link(self.cfg, twin)
+        except OSError:
+            self.skipTest("no se pueden crear enlaces duros")
+        with self.assertRaises(uc.ConfigError) as ctx:
+            uc.write_config(self.target, self.DATA, sha(b'{"level": 1}'))
+        self.assertEqual(ctx.exception.reason, "hardlink")
+        self.assertFixed(ctx.exception)
+        with open(twin, "rb") as f:
+            self.assertEqual(f.read(), b'{"level": 1}')
+        self.assertEqual(self.content(), b'{"level": 1}')
+        self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+
+    def test_case10_destination_is_a_folder(self):
+        os.mkdir(self.cfg)
+        self.assertRefused("not_file")
+        self.assertTrue(os.path.isdir(self.cfg))
+
+    def test_case10_folder_is_a_symlink(self):
+        real = os.path.join(self.root, "real")
+        os.mkdir(real)
+        link = os.path.join(self.root, "enlace")
+        if not make_symlink(link, real, True):
+            self.skipTest("no se pueden crear enlaces simbolicos")
+        with self.assertRaises(uc.ConfigError) as ctx:
+            uc.write_config(link, self.DATA, "ausente")
+        self.assertFixed(ctx.exception)
+        self.assertEqual(os.listdir(real), [])
+
+    def test_case10_folder_is_a_junction(self):
+        real = os.path.join(self.root, "real")
+        os.mkdir(real)
+        link = os.path.join(self.root, "union")
+        if not make_junction(link, real):
+            self.skipTest("no se pueden crear junctions (solo Windows)")
+        with self.assertRaises(uc.ConfigError) as ctx:
+            uc.write_config(link, self.DATA, "ausente")
+        self.assertFixed(ctx.exception)
+        self.assertEqual(os.listdir(real), [])
+
+    def test_case10_a_hard_link_made_after_the_checks_is_caught_before_replace(self):
+        old = self.put(b'{"level": 1}')
+        twin = os.path.join(self.root, "gemelo.json")
+        real = os.fsync
+        made = []
+
+        def racing(fd):
+            try:
+                os.link(self.cfg, twin)
+                made.append(True)
+            except OSError:
+                pass
+            return real(fd)
+
+        with mock.patch("os.fsync", racing):
+            try:
+                uc.write_config(self.target, self.DATA, sha(old))
+                raised = None
+            except uc.ConfigError as exc:
+                raised = exc
+        if not made:
+            self.skipTest("no se pueden crear enlaces duros")
+        self.assertIsNotNone(raised)
+        self.assertFixed(raised)
+        self.assertEqual(self.content(), old)
+        self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+
+    def test_case10_a_swap_to_a_folder_after_the_checks_is_caught_before_replace(self):
+        old = self.put(b'{"level": 1}')
+        real = os.fsync
+
+        def racing(fd):
+            os.remove(self.cfg)
+            os.mkdir(self.cfg)
+            return real(fd)
+
+        with mock.patch("os.fsync", racing):
+            with self.assertRaises(uc.ConfigError) as ctx:
+                uc.write_config(self.target, self.DATA, sha(old))
+        self.assertFixed(ctx.exception)
+        self.assertTrue(os.path.isdir(self.cfg))
+        self.assertEqual([n for n in self.listing() if n.endswith(".tmp")], [])
+
+
+class WriteConflict(TmpCase):
+    """Caso 11."""
+
+    DATA = {"level": 2}
+
+    def test_case11_a_stale_etag_is_a_conflict_and_the_file_is_intact(self):
+        old = self.put(b'{"level": 1}')
+        stale = sha(old)
+        edited = self.put(b'{"level": 4}')
+        with self.assertRaises(uc.ConfigConflict) as ctx:
+            uc.write_config(self.target, self.DATA, stale)
+        self.assertEqual(ctx.exception.reason, "conflict")
+        self.assertFixed(ctx.exception)
+        self.assertIsInstance(ctx.exception, uc.ConfigError)
+        self.assertEqual(self.content(), edited)
+        self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+
+    def test_case11_absent_etag_but_the_file_appeared(self):
+        edited = self.put(b'{"level": 4}')
+        with self.assertRaises(uc.ConfigConflict):
+            uc.write_config(self.target, self.DATA, "ausente")
+        self.assertEqual(self.content(), edited)
+
+    def test_case11_a_real_etag_but_the_file_was_deleted(self):
+        with self.assertRaises(uc.ConfigConflict):
+            uc.write_config(self.target, self.DATA, sha(b"{}"))
+        self.assertEqual(self.listing(), [])
+
+    def test_case11_garbage_etags_conflict(self):
+        old = self.put(b"{}")
+        for etag in ("", "x", None, 5, sha(old).upper(), sha(old)[:-1], sha(old) + "0"):
+            with self.subTest(etag=repr(etag)):
+                with self.assertRaises(uc.ConfigConflict):
+                    uc.write_config(self.target, self.DATA, etag)
+        self.assertEqual(self.content(), old)
+
+    def test_case11_a_manual_edit_between_the_checks_and_replace_is_not_overwritten(self):
+        old = self.put(b'{"level": 1}')
+        real = os.fsync
+
+        def racing(fd):
+            self.put(b'{"level": 4}')
+            return real(fd)
+
+        with mock.patch("os.fsync", racing):
+            with self.assertRaises(uc.ConfigConflict) as ctx:
+                uc.write_config(self.target, self.DATA, sha(old))
+        self.assertFixed(ctx.exception)
+        self.assertEqual(self.content(), b'{"level": 4}')
+        self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+
+    def test_case11_an_invalid_file_needs_replace_invalid(self):
+        for raw in (b"{", b'{"level": 9}', b"\xff", b'{"level": 1, "level": 2}', b'{"__type": 1}', b"[]", b""):
+            with self.subTest(raw=raw):
+                old = self.put(raw)
+                with self.assertRaises(uc.ConfigError) as ctx:
+                    uc.write_config(self.target, self.DATA, sha(old))
+                self.assertNotIsInstance(ctx.exception, uc.ConfigConflict)
+                self.assertEqual(ctx.exception.reason, "invalid_file")
+                self.assertFixed(ctx.exception)
+                self.assertEqual(self.content(), old)
+                self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+
+    def test_case11_replace_invalid_overwrites_an_invalid_file(self):
+        old = self.put(b"{")
+        etag = uc.write_config(self.target, self.DATA, sha(old), replace_invalid=True)
+        self.assertEqual(self.content(), uc.serialize_config(self.DATA))
+        self.assertEqual(etag, sha(self.content()))
+
+    def test_case11_replace_invalid_still_checks_the_etag(self):
+        old = self.put(b"{")
+        stale = sha(old)
+        self.put(b"{{")
+        with self.assertRaises(uc.ConfigConflict):
+            uc.write_config(self.target, self.DATA, stale, replace_invalid=True)
+        self.assertEqual(self.content(), b"{{")
+
+    def test_case11_replace_invalid_on_a_valid_file_just_writes(self):
+        old = self.put(b'{"level": 1}')
+        uc.write_config(self.target, self.DATA, sha(old), replace_invalid=True)
+        self.assertEqual(self.content(), uc.serialize_config(self.DATA))
+
+    def test_case11_replace_invalid_must_be_exactly_true(self):
+        old = self.put(b"{")
+        for flag in (1, "true", [1], None, 0):
+            with self.subTest(flag=repr(flag)):
+                with self.assertRaises(uc.ConfigError):
+                    uc.write_config(self.target, self.DATA, sha(old), replace_invalid=flag)
+                self.assertEqual(self.content(), old)
+
+    def test_case11_a_too_large_invalid_file_is_replaced_only_on_request(self):
+        old = self.put(b"{" + b" " * (uc.CONFIG_MAX_BYTES * 2) + b"}")
+        res = uc.read_config(self.target)
+        with self.assertRaises(uc.ConfigError) as ctx:
+            uc.write_config(self.target, self.DATA, res.etag)
+        self.assertEqual(ctx.exception.reason, "invalid_file")
+        uc.write_config(self.target, self.DATA, res.etag, replace_invalid=True)
+        self.assertEqual(self.content(), uc.serialize_config(self.DATA))
+        self.assertNotEqual(old, self.content())
+
+    def test_case11_the_module_never_deletes_the_configuration(self):
+        removed = []
+        real = {"unlink": os.unlink, "remove": os.remove, "rmdir": os.rmdir}
+
+        def spy(kind):
+            def inner(path, *args, **kwargs):
+                removed.append(os.path.basename(path))
+                return real[kind](path, *args, **kwargs)
+            return inner
+
+        old = self.put(b"{")
+        with mock.patch.object(os, "unlink", spy("unlink")), mock.patch.object(os, "remove", spy("remove")), \
+                mock.patch.object(os, "rmdir", spy("rmdir")):
+            for call in (lambda: uc.write_config(self.target, self.DATA, sha(old)),
+                         lambda: uc.write_config(self.target, {"level": 9}, sha(old), replace_invalid=True),
+                         lambda: uc.write_config(self.target, self.DATA, "x")):
+                with self.assertRaises(uc.ConfigError):
+                    call()
+            with mock.patch("os.replace", side_effect=OSError):
+                with self.assertRaises(uc.ConfigError):
+                    uc.write_config(self.target, self.DATA, sha(old), replace_invalid=True)
+        self.assertNotIn(uc.CONFIG_NAME, removed)
+        self.assertEqual(len(removed), 1)
+        for name in removed:
+            self.assertTrue(name.startswith(".") and name.endswith(".tmp"), name)
+        self.assertEqual(self.content(), old)
+
+    def test_case11_the_module_has_no_other_delete_calls(self):
+        with open(os.path.join(ROOT, "tools", "ui_config.py"), "rb") as f:
+            text = f.read().decode("ascii")
+        self.assertNotIn("shutil", text)
+        self.assertNotIn("os.rmdir", text)
+        self.assertNotIn("os.removedirs", text)
+        self.assertEqual(len(re.findall(r"os\.(?:unlink|remove)\(", text)), 1)
+
+
+class Hardening(TmpCase):
+    """Revision de T2: guarda estructural, cierres que fallan, carpeta de lectura, rutas absolutas, enlace."""
+
+    DATA = {"level": 2}
+
+    def test_unreadable_file_is_refused_even_with_replace_invalid(self):
+        old = self.put(b'{"level": 1}')
+        before = self.snapshot()
+        real = os.open
+
+        def deny(path, flags, *args, **kwargs):
+            if os.path.basename(path) == uc.CONFIG_NAME and not flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT):
+                raise PermissionError("SECRETO")
+            return real(path, flags, *args, **kwargs)
+
+        for replace in (True, False):
+            with self.subTest(replace_invalid=replace):
+                with mock.patch.object(os, "open", deny):
+                    self.assertEqual(uc.read_config(self.target).reason, "unreadable")
+                    with self.assertRaises(uc.ConfigError) as ctx:
+                        uc.write_config(self.target, self.DATA, uc.ETAG_UNREADABLE, replace_invalid=replace)
+                self.assertEqual(ctx.exception.reason, "unreadable")
+                self.assertFixed(ctx.exception)
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(self.content(), old)
+                self.assertEqual([n for n in self.listing() if n.endswith(".tmp")], [])
+
+    def test_a_failing_close_never_escapes_as_a_raw_oserror(self):
+        real_close = os.close
+
+        def failing(fd):
+            real_close(fd)
+            raise OSError(5, "EIO")
+
+        self.put(b'{"level": 1}')
+        with mock.patch.object(os, "close", failing):
+            res = uc.read_config(self.target)
+            state = uc._read_file(self.cfg)
+        self.assertEqual((res.status, res.reason, res.etag), ("invalido", "unreadable", uc.ETAG_UNREADABLE))
+        self.assertEqual(state, ("unreadable", None, None))
+        tmp = os.path.join(self.target, "relleno.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+        with mock.patch.object(os, "close", failing):
+            self.assertIs(uc._fill_temporary(fd, b"abc"), False)
+
+    def test_a_failing_close_in_write_config_is_a_config_error_and_leaves_no_temporary(self):
+        old = self.put(b'{"level": 1}')
+        real_close = os.close
+        mine = []
+
+        def failing(fd):
+            real_close(fd)
+            if mine:
+                raise OSError(5, "EIO")
+
+        real_open = os.open
+
+        def spy(path, flags, *args, **kwargs):
+            fd = real_open(path, flags, *args, **kwargs)
+            if flags & os.O_WRONLY:
+                mine.append(fd)
+            return fd
+
+        with mock.patch.object(os, "open", spy), mock.patch.object(os, "close", failing):
+            with self.assertRaises(uc.ConfigError) as ctx:
+                uc.write_config(self.target, self.DATA, sha(old))
+        self.assertEqual(ctx.exception.reason, "write")
+        self.assertFixed(ctx.exception)
+        self.assertEqual(self.listing(), [uc.CONFIG_NAME])
+        self.assertEqual(self.content(), old)
+
+    def test_read_of_a_missing_folder_or_a_file_is_invalid_unreadable(self):
+        plain = os.path.join(self.root, "archivo")
+        self.put(b"{}", plain)
+        for bad in (os.path.join(self.root, "no-existe"), plain):
+            with self.subTest(target=os.path.basename(bad)):
+                res = uc.read_config(bad)
+                self.assertEqual((res.status, res.data, res.reason, res.etag),
+                                 ("invalido", None, "unreadable", uc.ETAG_UNREADABLE))
+        self.assertEqual(os.listdir(self.root).count("no-existe"), 0)
+
+    def test_a_target_that_is_not_absolute_is_refused_by_read_and_write(self):
+        self.put(b"{}")
+        before = self.snapshot()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        bad = ["rel/dir", ".", "dest", os.path.join("dest", "..", "dest")]
+        drive = os.path.splitdrive(self.root)[0]
+        if drive:
+            bad.append(drive)   # "C:": la unidad sin ruta resuelve contra el directorio actual de esa unidad
+        for target in bad:
+            with self.subTest(target=target):
+                res = uc.read_config(target)
+                self.assertEqual((res.status, res.reason, res.etag), ("invalido", "unreadable", uc.ETAG_UNREADABLE))
+                with self.assertRaises(uc.ConfigError) as ctx:
+                    uc.write_config(target, self.DATA, "ausente")
+                self.assertEqual(ctx.exception.reason, "target")
+                self.assertFixed(ctx.exception)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(os.listdir(self.root), ["dest"])
+
+    def test_folder_state_refuses_a_link_before_anything_else_is_read(self):
+        before = self.snapshot()
+        only_folders = lambda st: stat.S_ISDIR(st.st_mode)   # noqa: E731
+        with mock.patch.object(uc, "_is_link", only_folders),                 mock.patch.object(uc, "read_config", side_effect=AssertionError("se leyo la configuracion")):
+            with self.assertRaises(uc.ConfigError) as ctx:
+                uc.write_config(self.target, self.DATA, "ausente")
+            self.assertEqual(ctx.exception.reason, "link")
+            self.assertFixed(ctx.exception)
+            with self.assertRaises(uc.ConfigError) as direct:
+                uc._folder_state(self.target)
+            self.assertEqual(direct.exception.reason, "link")
+        self.assertEqual(self.snapshot(), before)
+
+
+class TargetPolicy(TmpCase):
+    """Caso 12."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.join(self.root, "home")
+        os.mkdir(self.home)
+        self.user_dir = os.path.join(self.home, ".claude")
+        os.mkdir(self.user_dir)
+        env = mock.patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def refuse(self, path, reason, **kwargs):
+        with self.assertRaises(uc.TargetError) as ctx:
+            uc.check_target(path, **kwargs)
+        self.assertEqual(ctx.exception.reason, reason)
+        self.assertIn(reason, uc.TARGET_REASONS)
+        text = str(ctx.exception) + repr(ctx.exception)
+        self.assertNotIn(self.root, text)
+        self.assertIsNone(ctx.exception.__context__)
+        self.assertEqual(str(ctx.exception), uc.TARGET_MESSAGES[reason])
+
+    def test_case12_a_normal_folder_returns_its_absolute_path(self):
+        got = uc.check_target(self.target)
+        self.assertTrue(os.path.isabs(got))
+        self.assertTrue(os.path.samefile(got, self.target))
+
+    def test_case12_a_relative_path_is_made_absolute(self):
+        old = os.getcwd()
+        os.chdir(self.root)
+        try:
+            got = uc.check_target("dest")
+        finally:
+            os.chdir(old)
+        self.assertTrue(os.path.isabs(got))
+        self.assertTrue(os.path.samefile(got, self.target))
+
+    def test_case12_missing(self):
+        self.refuse(os.path.join(self.root, "no-existe"), "missing")
+
+    def test_case12_a_file_is_not_a_folder(self):
+        path = os.path.join(self.root, "archivo")
+        self.put(b"x", path)
+        self.refuse(path, "not_dir")
+
+    def test_case12_bad_values(self):
+        for value in ("", None, 5, b"x", ["a"], "a\0b"):
+            with self.subTest(value=repr(value)):
+                with self.assertRaises(uc.TargetError) as ctx:
+                    uc.check_target(value)
+                self.assertEqual(ctx.exception.reason, "not_text")
+                self.assertIsNone(ctx.exception.__context__)
+
+    def test_case12_drive_root(self):
+        self.refuse(os.path.splitdrive(self.root)[0] + os.sep, "root")
+        self.refuse(os.sep, "root")
+
+    def test_case12_a_symlink_is_refused(self):
+        link = os.path.join(self.root, "enlace")
+        if not make_symlink(link, self.target, True):
+            self.skipTest("no se pueden crear enlaces simbolicos")
+        self.refuse(link, "link")
+
+    def test_case12_a_junction_is_refused(self):
+        link = os.path.join(self.root, "union")
+        if not make_junction(link, self.target):
+            self.skipTest("no se pueden crear junctions (solo Windows)")
+        self.refuse(link, "link")
+
+    def test_case12_the_user_folder_needs_permission(self):
+        self.refuse(self.user_dir, "user_dir")
+        self.assertTrue(os.path.samefile(uc.check_target(self.user_dir, allow_user_dir=True), self.user_dir))
+
+    def test_case12_other_spellings_of_the_user_folder(self):
+        spellings = [os.path.join(self.home, "x", "..", ".claude"), self.user_dir + os.sep,
+                     os.path.join(self.home, ".", ".claude")]
+        for path in spellings:
+            with self.subTest(path=path[len(self.root):]):
+                self.refuse(path, "user_dir")
+                self.assertTrue(os.path.samefile(uc.check_target(path, allow_user_dir=True), self.user_dir))
+
+    @unittest.skipUnless(os.name == "nt", "mayusculas equivalentes solo en Windows")
+    def test_case12_user_folder_with_other_case_on_windows(self):
+        self.refuse(os.path.join(self.home, ".CLAUDE"), "user_dir")
+
+    def test_case12_a_symlink_to_the_user_folder_is_refused_even_with_permission(self):
+        link = os.path.join(self.root, "enlace")
+        if not make_symlink(link, self.user_dir, True):
+            self.skipTest("no se pueden crear enlaces simbolicos")
+        self.refuse(link, "link")
+        self.refuse(link, "link", allow_user_dir=True)
+
+    def test_case12_a_subfolder_of_the_user_folder_is_not_the_user_folder(self):
+        sub = os.path.join(self.user_dir, "agents")
+        os.mkdir(sub)
+        self.assertTrue(os.path.samefile(uc.check_target(sub), sub))
+
+    def test_case12_when_the_user_folder_does_not_exist_other_targets_pass(self):
+        os.rmdir(self.user_dir)
+        self.assertTrue(os.path.samefile(uc.check_target(self.target), self.target))
+
+    def test_case12_allow_user_dir_must_be_exactly_true(self):
+        for flag in (1, "yes", [1]):
+            with self.subTest(flag=repr(flag)):
+                with self.assertRaises(uc.TargetError):
+                    uc.check_target(self.user_dir, allow_user_dir=flag)
+
+    def test_case12_the_check_never_writes(self):
+        before = self.snapshot()
+        uc.check_target(self.target)
+        self.assertEqual(self.snapshot(), before)
+
+
+class NothingOutside(TmpCase):
+    """Caso 13."""
+
+    def test_case13_only_the_configuration_changes_in_the_parent(self):
+        self.put(b"AJENO", os.path.join(self.root, "hermano.txt"))
+        os.mkdir(os.path.join(self.root, "vecina"))
+        self.put(b"X", os.path.join(self.root, "vecina", "x.txt"))
+        self.put(b"Y", os.path.join(self.target, "otro.txt"))
+        before = self.snapshot()
+        etag = uc.write_config(self.target, {"level": 3, "plans_dir": "planes"}, "ausente")
+        after = self.snapshot()
+        changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+        self.assertEqual(changed, {os.path.join("dest", uc.CONFIG_NAME)})
+        uc.write_config(self.target, {"level": 4}, etag)
+        after2 = self.snapshot()
+        changed = {k for k in set(after) | set(after2) if after.get(k) != after2.get(k)}
+        self.assertEqual(changed, {os.path.join("dest", uc.CONFIG_NAME)})
+
+    def test_case13_failures_change_nothing_at_all(self):
+        self.put(b"AJENO", os.path.join(self.root, "hermano.txt"))
+        old = self.put(b"{")
+        before = self.snapshot()
+        cases = [lambda: uc.write_config(self.target, {"level": 3}, sha(old)),
+                 lambda: uc.write_config(self.target, {"level": 3}, "x"),
+                 lambda: uc.write_config(self.target, {"level": 33}, sha(old), replace_invalid=True)]
+        for call in cases:
+            with self.assertRaises(uc.ConfigError):
+                call()
+            self.assertEqual(self.snapshot(), before)
+
+    def test_case13_the_destination_name_is_fixed(self):
+        self.assertEqual(uc.CONFIG_NAME, "synclayer-config.json")
+        uc.write_config(self.target, {}, "ausente")
+        self.assertEqual(self.listing(), ["synclayer-config.json"])
 
 
 if __name__ == "__main__":

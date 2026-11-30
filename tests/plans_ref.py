@@ -36,14 +36,14 @@ _LEFT_BLOCK = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 _MATCH_RE = re.compile(r"(?<![A-Za-z0-9_./-])docs/plans/")
 
 # Corpus compartido de valores de plans_dir (lo usan test_plans.py y test_ui_config.py).
-PLANS_VALID = ["planes", "docs/planes", "a/b/c/d", names.DEVELOPER + "_x", names.DEVELOPER + "s", "a" * 32,
+PLANS_VALID = ("planes", "docs/planes", "a/b/c/d", names.DEVELOPER + "_x", names.DEVELOPER + "s", "a" * 32,
                "/".join(["a" * 15] * 4), "docs/plans", "0", "a-b_c", "x" + "/y" * 3, "con1x", "xlpt1", "comm",
-               names.RESEARCHER + "s"]
-PLANS_INVALID = ["a/b/c/d/e", "..", "docs/../x", "/docs", "docs/", "docs//x", "Docs", "docs/plans.v2",
+               names.RESEARCHER + "s")
+PLANS_INVALID = ("a/b/c/d/e", "..", "docs/../x", "/docs", "docs/", "docs//x", "Docs", "docs/plans.v2",
                  "docs plans", "a" * 65, "/".join(["a" * 32, "b" * 32]), "a" * 33, "nul", "docs/com1",
                  "docs/" + names.DEVELOPER, names.PLANNER + "-planes",
                  "", ".", "-a", "_a", "docs\\planes", "c:", "docs/pl`ans", "docs/pl'ans", "docs\nx", "docs\n",
-                 "doc\u00f1s", "docs/planes ", " docs", "docs/", "a/b/c/d/", "docs/Planes", "DOCS"]
+                 "doc\u00f1s", "docs/planes ", " docs", "docs/", "a/b/c/d/", "docs/Planes", "DOCS")
 
 MSG_TYPE = "plans_dir debe ser texto"
 MSG_SHAPE = ("plans_dir solo admite de 1 a 4 carpetas separadas por /, en minusculas (a-z, 0-9, _ y -; cada una "

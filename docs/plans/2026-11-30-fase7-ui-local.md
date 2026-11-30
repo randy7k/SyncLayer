@@ -442,7 +442,13 @@ Important. Las notas de esa revisión están en T2, T6 y T7._
 - **Dependencias:** aprobación del plan.
 - **Revisa:** `salomon` y `hector` (entrada de usuario).
 
-#### T2. Lectura, escritura y política del destino — tamaño M — revisión de seguridad
+#### T2. Lectura, escritura y política del destino — tamaño M — revisión de seguridad — HECHA (2026-11-30)
+
+_Hecha: `tools/ui_config.py` (`read_config`, `write_config`, `check_target`, `ConfigRead`, `ConfigError`,
+`ConfigConflict`, `TargetError`) y `tests/test_ui_config.py`; el corpus de `tests/plans_ref.py` pasó a tuplas y
+`tests/test_plans.py` cambió una línea. Revisada por `salomon` y `hector` sin Critical ni Important. Siete pruebas se
+saltan en Windows (6 de enlaces simbólicos, 1 del modo `0600` POSIX); la rama POSIX no está verificada (G1). Notas de
+la revisión, abajo._
 
 - **Objetivo:** `read_config`, `write_config` y `check_target` de 3.6.
 - **Archivos:** modificar `tools/ui_config.py`, `tests/test_ui_config.py`.
@@ -460,6 +466,21 @@ Important. Las notas de esa revisión están en T2, T6 y T7._
   `{"plans_dir":"a__type","plans_dir":"planes"}` es válido en Python (gana la última clave) e inválido para el
   instalador. Además, no serializar excepciones ni su `__context__` hacia HTTP ni registros, y envolver
   `read_manifest` (ver T7).
+- **Notas de revisión de T2 (para T6 y T10):**
+  - T6 debe usar siempre la ruta que devolvió `check_target` al arrancar (una constante del proceso), nunca una
+    ruta recibida en una petición, y llevar una prueba que ate el servidor a esa ruta.
+  - T6 serializa los guardados con un `threading.Lock` (la comprobación del `etag` y `os.replace` no son atómicas
+    entre sí).
+  - T6 decodifica el cuerpo con `json.loads(..., parse_constant=...)`, como ya hace `read_config`.
+  - T10 documenta que `CLAUDE_CONFIG_DIR` no se considera en `check_target`.
+  - Minor abiertos: una ruta de más de 32 767 caracteres hace escapar `ValueError` en `read_config` y en
+    `_folder_state` (solo si no pasó por `check_target`); `os.path.isabs` de Python 3.12 acepta `\Users\...`, que
+    depende de la unidad; falta una prueba propia de `link` y `not_file` en `_STRUCTURAL` y del orden
+    guarda-`etag`.
+  - Límites aceptados: el `etag` de un archivo de más de 64 KiB que conserve tamaño y `mtime_ns` no cambia; ventana
+    residual entre `_recheck` y `os.replace`; en Windows, ventana de Ctrl+C entre `os.open` y la asignación del
+    descriptor; temporal abandonado si la carpeta cambia durante la operación; un reparse point que no sea enlace
+    simbólico ni junction cuenta como enlace.
 
 #### T3. Listas de argumentos y ejecución de procesos — tamaño M — revisión de seguridad
 

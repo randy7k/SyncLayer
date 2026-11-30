@@ -189,7 +189,7 @@ class Validation(unittest.TestCase):
     def test_case4_messages_never_contain_the_value(self):
         # Prueba debil a proposito: los mensajes son constantes. La version util (el exit 1 del instalador no
         # imprime el valor) es el caso 12 de T2.
-        for value in self.INVALID + [None, 1, [], {}]:
+        for value in self.INVALID + (None, 1, [], {}):
             problem = pr.validate_plans_dir(value)
             if isinstance(value, str) and value:
                 self.assertNotIn(value, problem or "")

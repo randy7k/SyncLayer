@@ -575,12 +575,16 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
-- UI local (Fase 7, T1; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo puro de
-  validación de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). Su única E/S es
-  `read_manifest` (roles y rutas de `install-manifest.json`; los roles no se duplican). `validate_config(data, roles,
+- UI local (Fase 7, T1 y T2; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
+  sin red de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). `validate_config` y
+  `serialize_config` son puras (T1). Desde T2 el módulo también lee y graba el archivo (`read_config`,
+  `write_config`) y juzga el destino (`check_target`); la E/S es leer `install-manifest.json` (`read_manifest`: roles y
+  rutas; los roles no se duplican), leer `<Target>/synclayer-config.json` y abrir para grabar solo el temporal de la
+  carpeta de destino. `validate_config(data, roles,
   manifest_paths)` devuelve una lista de problemas `(campo, motivo)` (vacía = válida), sin eco del valor recibido;
-  `serialize_config` da bytes ASCII con LF, salto final y claves en el orden `level`, `aliases`, `plans_dir`, y lanza
-  `ValueError` de mensaje fijo si hay algún problema. Campos devueltos: `config`, `level`, `plans_dir`, `aliases` y
+  `serialize_config(data)` (sin parámetros públicos de roles ni rutas: los toma de `read_manifest`) exige que `data`
+  sea exactamente un `dict`, da bytes ASCII con LF, salto final y claves en el orden `level`, `aliases`, `plans_dir`, y
+  lanza `ValueError` de mensaje fijo si hay algún problema. Campos devueltos: `config`, `level`, `plans_dir`, `aliases` y
   `aliases.<rol>`. Motivos de lista cerrada (`ALL_REASONS`), entre ellos `type_marker`: `install.ps1` rechaza `__type`
   en cualquier parte del archivo, así que un alias o una carpeta que lo contenga es inválido. Las ocho constantes
   (`ALIAS_PATTERN`, `RESERVED_ALIASES`, `YAML_WORDS`, `DEVICE_NAMES`, `PLANS_DIR_DEFAULT`, `PLANS_DIR_PATTERN`,
@@ -588,6 +592,38 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   `tests/test_ui_config.py`: cambiar una sin la otra rompe la prueba. El corpus de `plans_dir` (`PLANS_VALID`,
   `PLANS_INVALID`) vive en `tests/plans_ref.py` y lo comparten `tests/test_plans.py` y `tests/test_ui_config.py`.
   `tests/test_ui_config.py` está en `PARAMETRIZED`: sin nombres de agente como literal.
+  - T2, lectura: `read_config(target)` nunca lanza por el contenido y devuelve `ConfigRead` (namedtuple `status data
+    reason etag problems`): `status` es `ausente` (data `{}`), `valido` o `invalido`; `reason` sale de `READ_REASONS`
+    (`unreadable`, `link`, `not_file`, `too_large`, `not_utf8`, `empty`, `type_marker`, `bad_json`, `not_object`,
+    `duplicate_key`, `invalid_config`) y `problems` (tupla de `(campo, motivo)`) solo lleva algo con `invalid_config`.
+    `etag` = SHA-256 de los bytes leídos; `ausente` sin archivo; `ilegible` en los estados estructurales (destino no
+    válido, no absoluto, inexistente o no carpeta, enlace, `not_file`, `unreadable`); con `too_large`, el SHA-256 del
+    prefijo leído más `|tamaño|mtime_ns`. Lee una sola vez con tope `CONFIG_MAX_BYTES` + 1 y UTF-8 estricto (con o sin
+    BOM). `target` debe ser una ruta absoluta (`os.path.isabs`): una relativa o `C:` da `invalido`/`unreadable` y en
+    `write_config` `ConfigError('target')`, para no resolver contra el `cwd`. Rechaza claves repetidas
+    (`object_pairs_hook`), `NaN` e `Infinity` (`parse_constant`) y busca `__type` en el texto crudo resolviendo antes
+    los escapes `\uXXXX` (`_has_type_marker`). La UI es más estricta que el instalador con las claves repetidas
+    (aquel deja ganar a la última, sin aviso): a propósito, para no mostrar como válido un archivo que el instalador
+    leería distinto.
+  - T2, escritura: `write_config(target, data, etag, replace_invalid=False)` valida, comprueba carpeta y destino
+    (enlace, junction, carpeta, más de un enlace duro), compara el `etag` con el archivo actual (`ConfigConflict` si
+    difiere; un archivo inválido pide `replace_invalid=True`), graba un temporal `.synclayer-config.json.<hex>.tmp`
+    de la misma carpeta (`O_EXCL`, `0600`), repite las comprobaciones (`_recheck`) y hace `os.replace`; devuelve el
+    `etag` nuevo. Cualquier fallo, también Ctrl+C, borra solo ese temporal. Nunca borra la configuración.
+  - T2, errores y destino: `ConfigError` (con `reason` de `ERROR_REASONS`), `ConfigConflict` (subclase) y `TargetError`
+    (`reason` de `TARGET_REASONS`: `not_text`, `missing`, `not_dir`, `link`, `root`, `user_dir`, `bad_argument`) llevan
+    mensaje fijo, sin ruta ni contenido, y se lanzan fuera de todo `except` para que `__context__` quede vacío.
+    `check_target(path, allow_user_dir=False)` devuelve la ruta absoluta o lanza `TargetError`; rechaza lo que no
+    existe, un archivo, un enlace o junction, la raíz de una unidad y `~/.claude` (resuelto) sin `allow_user_dir`.
+    No considera `CLAUDE_CONFIG_DIR`.
+  - T2, pruebas: 7 se saltan en Windows (6 de enlaces simbólicos y 1 del modo `0600` POSIX); la rama POSIX
+    (`fchmod`, `O_NOFOLLOW`, modo `0600`) no corre aquí y no está verificada (G1). Límites aceptados (docstring de
+    `write_config` y plan, T2): el `etag` de un archivo de más de 64 KiB que conserve tamaño y `mtime_ns` no cambia;
+    queda una ventana entre `_recheck` y `os.replace`; en Windows un Ctrl+C entre `os.open` y la asignación del
+    descriptor puede dejar un temporal sin dueño; si la carpeta se cambia por otra, el temporal de la movida queda
+    abandonado; un reparse point que no sea enlace simbólico ni junction cuenta como enlace. Abiertos (Minor, plan T2):
+    una ruta de más de 32 767 caracteres hace escapar `ValueError` en `read_config` y `_folder_state` si no pasó por
+    `check_target`; `os.path.isabs` de Python 3.12 acepta `\Users\...`, que depende de la unidad.
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
@@ -629,8 +665,7 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, 0 de 11 unidades, sin código
-todavía) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 y T2 hechas: 2 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
 implementarse (T10). Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.
