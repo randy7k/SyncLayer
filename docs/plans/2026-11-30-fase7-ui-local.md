@@ -561,7 +561,12 @@ ajustaron. Navegador real y cortafuegos sin verificar (G1/V del propietario). No
     `parse_request`; el conteo de hilos de la prueba de `Limits` puede ser frágil; endurecer el verificador estático de
     `shell=True` de `tests/test_ui_jobs.py` (`args=` por keyword, alias por asignación, `import *`; pendiente de T3).
 
-#### T5. Arranque por línea de comandos — tamaño S — revisión de seguridad
+#### T5. Arranque por línea de comandos — tamaño S — revisión de seguridad — HECHA (2026-11-30)
+
+_Hecha: `main`, `build_parser`, `resolve_powershell`, `_panels`, `_cleanup_temp`, `_open_url`, `_start_url` y `_say` en
+`tools/ui_server.py`, y los casos 29 y 30 en `tests/test_ui_server.py`. Revisada por `salomon` y `hector` sin Critical ni
+Important. Límites: Ctrl+C real y `os.startfile` o navegador real sin verificar (G1/V del propietario); rama POSIX sin
+verificar. `run_job` todavía no se importa en `ui_server.py`. Notas de la revisión, abajo._
 
 - **Objetivo:** la CLI de 3.2: parámetros, carpeta temporal, política de `~/.claude`, mensajes,
   códigos de salida y paneles disponibles.
@@ -575,6 +580,23 @@ ajustaron. Navegador real y cortafuegos sin verificar (G1/V del propietario). No
   puerto; la consola no imprime rutas sin `--show-paths`.
 - **Dependencias:** T2, T4.
 - **Revisa:** `salomon` y `hector`.
+- **Notas de revisión de T5 (para T6, T7 y T10):**
+  - T7: `--claude-dir` y `--project-dir` no se validan al arrancar: `_dir_arg` solo exige texto no vacío, sin NUL y sin
+    `-` inicial, y hace la ruta absoluta; aceptan una ruta que no existe y una ruta UNC, que provoca autenticación SMB
+    saliente. T7 debe validarlas (existencia, carpeta, no UNC, sin `-` inicial) antes de pasarlas a
+    `tools/usage_report.py`.
+  - T6 y T7: `ServerConfig` lleva `powershell` (ruta fija o `None`) y `panels`
+    (`{"dryrun" | "report_global" | "report_project": {"enabled", "reason"}}`, motivo fijo o `None`); los manejadores
+    los leen de `server.config`.
+  - T6: `daemon_threads = True`, así que un guardado o un trabajo en curso muere al cerrar el servidor y puede dejar un
+    temporal `.synclayer-config.json.<hex>.tmp` en `--target`. T6 debe vivir con ello y documentarlo.
+  - T7: la prueba estática de `tests/test_ui_jobs.py` que fija que `ui_server` no importa `run_job` debe ajustarse al
+    importarlo. El verificador estático de `shell=True` de T3 sigue sin endurecer.
+  - T10 (contrato y límites): `--open` solo abre en Windows; fuera de él avisa (la URL con el token quedaría en la línea
+    de comandos del navegador). Subcarpeta o carpeta padre de `~/.claude` se aceptan como `--target` sin
+    `--allow-user-dir` (decisión de T2); `CLAUDE_CONFIG_DIR` no se considera. `stdout` o `stderr` en `None` (`pythonw`)
+    lanza `AttributeError`. Un proceso matado deja la carpeta temporal. El respaldo de `_say` sin `.buffer` escapa los
+    bytes UTF-8 como `\xNN`. Ctrl+C real, `os.startfile` o navegador real y rama POSIX sin verificar.
 
 #### T6. API de configuración — tamaño M — revisión de seguridad
 

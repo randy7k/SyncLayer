@@ -575,7 +575,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
-- UI local (Fase 7, T1 a T4; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
+- UI local (Fase 7, T1 a T5; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
   sin red de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). `validate_config` y
   `serialize_config` son puras (T1). Desde T2 el módulo también lee y graba el archivo (`read_config`,
   `write_config`) y juzga el destino (`check_target`); la E/S es leer `install-manifest.json` (`read_manifest`: roles y
@@ -693,6 +693,42 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     en profundidad sobre `allow_reuse_address`); el 503 es de mejor esfuerzo en Windows (el cliente puede ver un RST);
     queda un DoS local residual por reconexión; la memoria por cabeceras la acota solo el tope estándar de
     `http.client`; navegador real y cortafuegos sin verificar (G1/V del propietario); rama POSIX sin verificar.
+  - T5, CLI: `python -B tools/ui_server.py [--target DIR] [--allow-user-dir] [--claude-dir DIR] [--project-dir DIR]
+    [--port N] [--open] [--show-paths]`. No existe `--host`: la dirección es siempre `127.0.0.1`. `build_parser` usa
+    `allow_abbrev=False` y `type=` propios (`_port_arg`, `_text_arg`, `_dir_arg`); `_Parser.error` imprime solo mensajes
+    fijos de una lista blanca (`_USAGE_MESSAGES`, `MSG_UNKNOWN_ARGS`, `MSG_USAGE`) y nunca repite el valor recibido.
+    `--port` es 0 (lo elige el sistema, por defecto) o de 1024 a 65535. `--claude-dir` y `--project-dir` se vuelven
+    absolutas con `os.path.abspath`. `main(argv=None, serve=None, opener=None)` devuelve el código y no llama a
+    `sys.exit` (`serve` y `opener` se inyectan en las pruebas). Salida: 0 normal, 1 error de destino, de estáticos, de
+    puerto ocupado o inesperado (de este último solo el nombre de la clase), 2 uso incorrecto, 130 Ctrl+C.
+  - T5, destino y carpeta temporal: `check_target` (T2) corre ANTES de abrir el puerto. Sin `--target`, `main` crea una
+    carpeta `synclayer-ui-*` con `tempfile.mkdtemp`. Al cerrar, `_cleanup_temp` la borra solo si todo lo que contiene
+    lo creó la sesión: archivos regulares (`lstat`) llamados `synclayer-config.json` o con la forma de su temporal
+    (`_OWN_TMP`). No usa `rmtree`, no es recursivo y cualquier otra cosa, o un fallo, la deja intacta con un aviso por
+    stderr (con la ruta solo si hay `--show-paths`). Un segundo Ctrl+C dentro de `server_close` no se salta la limpieza.
+  - T5, consola: la URL es una sola, `http://127.0.0.1:<puerto>/#t=<token>`, nunca `localhost` (una prueba lo fija).
+    Sin `--show-paths` no se imprime ninguna ruta (el destino sale como `temporal`, `indicado` o `carpeta de usuario`).
+    `_say` escribe bytes UTF-8 en `.buffer` (como `tools/usage_report.py`); sin `.buffer` escribe texto y, si falla,
+    escapa los bytes UTF-8 como `\xNN`.
+  - T5, `--open`: solo Windows y con `webbrowser.WindowsDefault()` directo (`_start_url`): no consulta `BROWSER` ni el
+    registro de `webbrowser`. Fuera de Windows no abre nada e imprime un aviso (`MSG_OPEN_POSIX`): el navegador
+    recibiría la URL con el token en su línea de comandos. En Windows esa línea puede quedar visible a otros procesos del
+    equipo (administradores). Si no se pudo abrir, avisa por stderr y sigue.
+  - T5, paneles: `resolve_powershell` da la ruta fija `SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe`, sin
+    buscar en `PATH` ni en el `cwd`, con `SystemRoot` validado (`_SYSTEM_ROOT`: forma `X:\...`, sin `..`, `:` extra,
+    `/`, `%`, UNC ni `\\?\`) y comprobando que el archivo exista. Fuera de Windows no se busca nada: el panel `-DryRun`
+    queda deshabilitado. `_panels` arma `ServerConfig.panels` (`dryrun`, `report_global`, `report_project`, cada uno
+    `{"enabled", "reason"}` con motivo fijo); `ServerConfig` lleva además `powershell`. El reporte global exige
+    `--claude-dir`; el de proyecto exige `--claude-dir` y `--project-dir`. `run_job` aún no se importa en `ui_server.py`
+    (lo hace T7).
+  - T5, pruebas: `tests/test_ui_server.py`, casos 29 y 30 del plan.
+  - T5, límites y abiertos (detalle en las «Notas de revisión de T5» del plan): Ctrl+C real, `os.startfile` y el
+    navegador real sin verificar (G1/V del propietario); rama POSIX sin verificar. `--claude-dir` y `--project-dir` no
+    se validan al arrancar (T7 debe hacerlo antes de pasarlos a `tools/usage_report.py`). Una subcarpeta o una carpeta
+    padre de `~/.claude` se acepta como `--target` sin `--allow-user-dir` (decisión de T2 fijada por una prueba;
+    `CLAUDE_CONFIG_DIR` no se considera). Con `stdout` o `stderr` en `None` (`pythonw`) lanza `AttributeError`. Un
+    proceso matado deja la carpeta temporal. El servidor usa `daemon_threads`: un guardado o trabajo en curso muere al
+    cerrar y puede dejar un temporal en `--target`.
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
@@ -734,7 +770,7 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T4 hechas: 4 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T5 hechas: 5 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
 implementarse (T10). Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

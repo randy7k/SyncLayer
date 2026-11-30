@@ -2,6 +2,30 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 7, T5)
+
+T5, arranque por línea de comandos de la UI local (2026-11-30). `tools/ui_server.py` suma `main`, `build_parser`,
+`resolve_powershell`, `_panels`, `_cleanup_temp`, `_open_url`, `_start_url` y `_say`. Uso: `python -B tools/ui_server.py
+[--target DIR] [--allow-user-dir] [--claude-dir DIR] [--project-dir DIR] [--port N] [--open] [--show-paths]`. No hay
+`--host` (siempre `127.0.0.1`); `allow_abbrev=False`; `type=` propios con mensajes de uso fijos que no repiten el valor
+recibido; `--port` es 0 o de 1024 a 65535. `check_target` corre antes de abrir el puerto. Sin `--target` crea una
+carpeta `synclayer-ui-*` y la borra al cerrar sólo si todo lo que contiene lo creó la sesión (sin `rmtree`, no
+recursivo, sólo archivos regulares con el nombre de la configuración o de su temporal). La URL es una sola,
+`http://127.0.0.1:<puerto>/#t=<token>` (nunca `localhost`); sin `--show-paths` no se imprime ninguna ruta. Salida 0, 1,
+2 o 130; la consola escribe bytes UTF-8. `--open` sólo abre el navegador en Windows y con
+`webbrowser.WindowsDefault()` directo (no consulta `BROWSER` ni el registro); fuera de Windows no abre nada y avisa,
+porque la URL con el token quedaría en la línea de comandos del navegador (en Windows puede quedar visible a
+administradores). PowerShell se resuelve por la ruta fija `SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe`,
+con `SystemRoot` validado; fuera de Windows el panel `-DryRun` queda deshabilitado. `ServerConfig` lleva `powershell` y
+`panels` (`dryrun`, `report_global`, `report_project`, cada uno con `enabled` y un motivo fijo). `run_job` todavía no se
+importa. Casos 29 y 30 de `tests/test_ui_server.py`. Revisada por `salomon` y `hector` sin Critical ni Important. Las
+notas para T6, T7 y T10 y los Minor abiertos están en el plan; entre ellas, `--claude-dir` y `--project-dir` no se
+validan al arrancar (T7 debe hacerlo: aceptan UNC) y `daemon_threads` hace que un guardado en curso muera al cerrar.
+Límites aceptados: subcarpeta o carpeta padre de `~/.claude` aceptadas como `--target` sin `--allow-user-dir` (decisión
+de T2), `stdout` o `stderr` en `None` lanza `AttributeError`, un proceso matado deja la carpeta temporal; Ctrl+C real,
+`os.startfile` o navegador real y rama POSIX sin verificar (G1/V del propietario). Línea de tiempo: fase 7 en 5 de 11
+(45,45 %), frente B en 2 de 4 (50 %) y global en (6 × 100 + 100 × 5 ÷ 11) ÷ 7 = 645,45 ÷ 7 = 92,21 %, mostrado 92 %.
+
 ### Añadido (Fase 7, T4)
 
 T4, servidor y controles de seguridad de la UI local (2026-11-30). `tools/ui_server.py` (sólo biblioteca estándar,

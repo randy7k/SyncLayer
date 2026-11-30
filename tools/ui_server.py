@@ -20,20 +20,43 @@ HTTP/0.9, hay un tope de conexiones simultaneas y un plazo total para leer cada 
 
 Los manejadores de API de esta task son de relleno (501): T6 y T7 los reemplazan. Solo biblioteca estandar. El codigo
 es ASCII.
+
+Arranque (Fase 7, T5; plan 3.2): python -B tools/ui_server.py [--target DIR] [--allow-user-dir] [--claude-dir DIR]
+[--project-dir DIR] [--port N] [--open] [--show-paths]. No existe opcion para elegir la direccion: siempre 127.0.0.1.
+--port es 0 (lo elige el sistema) o de 1024 a 65535. Sin --target se crea una carpeta temporal nueva (prefijo
+synclayer-ui-) que se borra al cerrar SOLO si lo unico que contiene es lo que creo esta sesion (synclayer-config.json
+y sus temporales propios; nunca de forma recursiva). Con --target, check_target se evalua ANTES de abrir el puerto.
+Se imprime una vez la URL http://127.0.0.1:<puerto>/#t=<token> y el tipo de destino; la consola no imprime rutas sin
+--show-paths. Con --open la URL (con el token) se pasa al navegador y puede quedar visible en su linea de comandos o
+en su historial para los administradores de la maquina; sin --open nunca se abre nada. Solo en Windows abre con
+webbrowser.WindowsDefault().open(url), instanciado directamente: no consulta la variable BROWSER ni el registro de
+navegadores ni webbrowser.get(), y no prueba otros navegadores; fuera de Windows --open no abre nada,
+imprime un aviso fijo y el servidor sigue. Codigos de salida: 0 al cerrar, 1 entorno (carpeta, carpeta de usuario sin
+permiso, puerto ocupado, error no previsto: solo el nombre de la clase), 2 uso incorrecto, 130 con Ctrl+C (un segundo Ctrl+C durante el cierre no salta la limpieza). Un proceso matado (kill, cierre de la
+consola) no ejecuta la limpieza y deja la carpeta temporal synclayer-ui-*. Esta task no
+ejecuta ningun trabajo: los manejadores reales son de T6 y T7. Windows PowerShell se busca por su ruta fija del
+sistema, nunca por PATH.
 """
 
+import argparse
 import hmac
 import http.server
 import json
+import ntpath
 import os
 import re
 import secrets
 import socket
 import socketserver
+import stat
 import sys
+import tempfile
 import threading
 import time
+import webbrowser
 import io
+
+import ui_config
 
 BIND_HOST = "127.0.0.1"
 MAX_BODY = 65536
@@ -93,13 +116,15 @@ _DIGITS = re.compile(r"[0-9]+\Z")
 class ServerConfig(object):
     """Datos fijos del arranque. Las rutas las fija quien lanza el servidor; el navegador nunca las envia."""
 
-    def __init__(self, target=None, claude_dir=None, project_dir=None, port=0):
+    def __init__(self, target=None, claude_dir=None, project_dir=None, port=0, powershell=None, panels=None):
         if type(port) is not int or port < 0 or port > 65535:
             raise ValueError("puerto invalido")
         self.target = target
         self.claude_dir = claude_dir
         self.project_dir = project_dir
         self.port = port
+        self.powershell = powershell  # ruta fija de PowerShell o None (T7 la usa; T5 solo la resuelve)
+        self.panels = panels  # {"dryrun"|"report_global"|"report_project": {"enabled": bool, "reason": str|None}}
 
 
 class _Reject(Exception):
@@ -428,11 +453,15 @@ class UIHandler(http.server.BaseHTTPRequestHandler):
         return obj
 
 
-def make_server(config, runner=None, max_connections=MAX_CONNECTIONS, request_deadline=REQUEST_DEADLINE):
+def make_server(config, runner=None, max_connections=MAX_CONNECTIONS, request_deadline=REQUEST_DEADLINE,
+                static=None):
     """Devuelve el servidor ya ligado a (127.0.0.1, config.port) pero sin arrancar (serve_forever lo llama quien
     lo usa). server.token es el token de este proceso; server.handlers (ruta -> funcion(server, cuerpo) que devuelve
-    (estado, dict)) lo reemplazan T6 y T7; server.runner es el ejecutor de procesos inyectable."""
-    static = _load_static()
+    (estado, dict)) lo reemplazan T6 y T7; server.runner es el ejecutor de procesos inyectable. `static` son los
+    estaticos ya leidos (main los lee aparte para no confundir un fallo de lectura con un puerto ocupado); sin el, se
+    leen aqui, antes de abrir el puerto."""
+    if static is None:
+        static = _load_static()
     server = UIServer((BIND_HOST, config.port), UIHandler)
     server.config = config
     server.runner = runner
@@ -444,3 +473,268 @@ def make_server(config, runner=None, max_connections=MAX_CONNECTIONS, request_de
     server.job_lock = threading.Lock()
     server.save_lock = threading.Lock()
     return server
+
+
+# --- T5: arranque por linea de comandos (plan 3.2) ---
+
+MSG_PORT = "puerto invalido: use 0 o un numero de 1024 a 65535"
+MSG_DIR = "ruta invalida: debe ser texto no vacio que no empiece por -"
+MSG_UNKNOWN_ARGS = "argumentos no reconocidos"
+MSG_NO_POWERSHELL = "no se encontro Windows PowerShell en su ruta fija del sistema"
+MSG_NO_CLAUDE_DIR = "falta --claude-dir"
+MSG_NO_PROJECT_DIR = "falta --project-dir"
+MSG_PORT_BUSY = "no se pudo abrir el puerto: esta ocupado o no hay permiso"
+MSG_BROWSER = "no se pudo abrir el navegador; abra la URL a mano"
+MSG_OPEN_POSIX = "--open solo abre el navegador en Windows; copie la URL de arriba"
+MSG_USAGE = "uso incorrecto; vea las opciones con -h"
+MSG_STATIC = "no se pudieron leer los archivos de la interfaz (tools/ui_static)"
+# Motivo de ui_config.TargetError -> texto fijo de consola (sin ruta). Es por clave: no se imprime str(exc).
+TARGET_ERROR_TEXT = {
+    "not_text": "la ruta del destino no es un texto valido",
+    "missing": "la carpeta de destino no existe",
+    "not_dir": "el destino no es una carpeta",
+    "link": "el destino es un enlace o junction",
+    "root": "el destino es la raiz de una unidad",
+    "user_dir": "el destino es la carpeta de usuario de Claude Code; para editarla use --allow-user-dir",
+    "bad_argument": "argumento no valido",
+}
+TARGET_KINDS = ("temporal", "indicado", "carpeta de usuario")
+# SystemRoot: letra de unidad ASCII, dos puntos, barra; sin UNC, sin \\?\, sin controles ni LF ni comodines, sin
+# otro ":" (flujos alternos), sin "/", sin "%", sin barras repetidas y sin componente "..".
+_SYSTEM_ROOT = re.compile(r'[A-Za-z]:\\(?:(?!\.\.(?:\\|\Z))[^\\\x00-\x1f\x7f*?<>|":/%]+(?:\\|\Z))*\Z')
+_OWN_TMP = re.compile(r"\.synclayer-config\.json\.[0-9a-f]{16}\.tmp\Z")
+_PORT_TEXT = re.compile(r"[0-9]{1,5}\Z")
+
+
+def _port_arg(value):
+    """0 o 1024 a 65535, solo digitos ASCII. Mensaje fijo: el valor recibido no se imprime."""
+    if isinstance(value, str) and _PORT_TEXT.match(value):
+        n = int(value)
+        if n == 0 or 1024 <= n <= 65535:
+            return n
+    raise argparse.ArgumentTypeError(MSG_PORT)
+
+
+def _text_arg(value):
+    if isinstance(value, str) and value and "\0" not in value and not value.startswith("-"):
+        return value
+    raise argparse.ArgumentTypeError(MSG_DIR)
+
+
+def _dir_arg(value):
+    """Ruta de --claude-dir y --project-dir: se hace absoluta aqui."""
+    return os.path.abspath(_text_arg(value))
+
+
+# Mensajes de argparse que envuelven un texto fijo nuestro (ArgumentTypeError): se aceptan solo con esta forma exacta.
+_USAGE_MESSAGES = dict(("argument %s: %s" % (opt, msg), msg) for opt, msg in (
+    ("--port", MSG_PORT), ("--target", MSG_DIR), ("--claude-dir", MSG_DIR), ("--project-dir", MSG_DIR)))
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse repite en el mensaje los valores recibidos (argumentos desconocidos, `--open=X`...): solo salen
+        # mensajes de lista cerrada, nunca el de argparse.
+        if message.startswith("unrecognized arguments"):
+            message = MSG_UNKNOWN_ARGS
+        else:
+            message = _USAGE_MESSAGES.get(message, MSG_USAGE)
+        self.print_usage(sys.stderr)
+        _say("%s: error: %s" % (self.prog, message), sys.stderr)
+        raise SystemExit(2)
+
+
+def build_parser():
+    parser = _Parser(prog="ui_server.py", allow_abbrev=False,
+                     description="UI local de SyncLayer: escucha solo en 127.0.0.1.")
+    parser.add_argument("--target", default=None, type=_text_arg,
+                        help="carpeta cuya configuracion se edita (por defecto una carpeta temporal nueva)")
+    parser.add_argument("--allow-user-dir", action="store_true",
+                        help="permite que --target sea la carpeta de usuario de Claude Code")
+    parser.add_argument("--claude-dir", default=None, type=_dir_arg, help="carpeta que lee el reporte (solo lectura)")
+    parser.add_argument("--project-dir", default=None, type=_dir_arg, help="proyecto del reporte de proyecto")
+    parser.add_argument("--port", default=0, type=_port_arg, help="0 (por defecto, lo elige el sistema) o 1024-65535")
+    parser.add_argument("--open", action="store_true",
+                        help="abre la URL con el navegador (queda en su linea de comandos)")
+    parser.add_argument("--show-paths", action="store_true", help="permite rutas en los mensajes de consola")
+    return parser
+
+
+def resolve_powershell(os_name=None, environ=None, isfile=None):
+    """(ruta, None) o (None, motivo fijo). Windows: ruta fija SystemRoot\\System32\\WindowsPowerShell\\v1.0\\
+    powershell.exe, sin buscar en PATH ni en el cwd; SystemRoot debe ser de la forma X:\\... (ver _SYSTEM_ROOT). Fuera
+    de Windows no se busca nada. Los tres argumentos existen para las pruebas."""
+    os_name = os.name if os_name is None else os_name
+    environ = os.environ if environ is None else environ
+    isfile = os.path.isfile if isfile is None else isfile
+    if os_name == "nt":
+        root = environ.get("SystemRoot")
+        if not isinstance(root, str) or not _SYSTEM_ROOT.match(root):
+            return None, MSG_NO_POWERSHELL
+        path = ntpath.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        return (path, None) if isfile(path) else (None, MSG_NO_POWERSHELL)
+    return None, MSG_NO_POWERSHELL  # fuera de Windows no se busca pwsh: el instalador es de Windows PowerShell 5.1
+
+
+def _panels(claude_dir, project_dir, powershell, ps_reason):
+    def state(ok, reason):
+        return {"enabled": ok, "reason": None if ok else reason}
+
+    return {
+        "dryrun": state(powershell is not None, ps_reason),
+        "report_global": state(claude_dir is not None, MSG_NO_CLAUDE_DIR),
+        "report_project": state(claude_dir is not None and project_dir is not None,
+                                MSG_NO_CLAUDE_DIR if claude_dir is None else MSG_NO_PROJECT_DIR),
+    }
+
+
+def _is_user_dir(path):
+    return ui_config._same_place(path, os.path.join(os.path.expanduser("~"), ".claude"))
+
+
+def _cleanup_temp(path):
+    """Borra la carpeta temporal SOLO si todo lo que contiene es de esta sesion: archivos normales llamados
+    synclayer-config.json o con la forma de su temporal. Cualquier otra cosa (o un fallo) la deja intacta; nunca es
+    recursivo. Devuelve True si la borro."""
+    try:
+        fulls = []
+        for name in os.listdir(path):
+            if name != ui_config.CONFIG_NAME and not _OWN_TMP.match(name):
+                return False
+            full = os.path.join(path, name)
+            if not stat.S_ISREG(os.lstat(full).st_mode):
+                return False
+            fulls.append(full)
+        for full in fulls:
+            os.unlink(full)
+        os.rmdir(path)
+    except OSError:
+        return False
+    return True
+
+
+def _say(text, stream=None):
+    """Escribe una linea. Con un flujo de texto que tiene .buffer (consola real) escribe bytes UTF-8, como
+    tools/usage_report.py: una ruta no representable en la pagina de codigos (cp1252) nunca da UnicodeEncodeError."""
+    stream = sys.stdout if stream is None else stream
+    data = (text + "\n").encode("utf-8", "backslashreplace")
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        stream.flush()
+        buffer.write(data)
+        buffer.flush()
+        return
+    try:
+        stream.write(text + "\n")
+    except UnicodeEncodeError:
+        stream.write(data.decode("ascii", "backslashreplace"))  # data ya lleva el salto de linea
+    stream.flush()
+
+
+def _start_url(url):
+    # Solo Windows (se llama unicamente con os.name == "nt"). Instancia webbrowser.WindowsDefault directamente: no
+    # pasa por el registro ni por webbrowser.get(), asi que BROWSER=windows-default no puede sustituirlo.
+    try:
+        return bool(webbrowser.WindowsDefault().open(url))
+    except Exception:
+        return False
+
+
+def _open_url(url, opener):
+    """--open. Fuera de Windows no abre nada (el navegador recibiria la URL con el token en su linea de comandos y
+    el opener generico prueba otros navegadores). En Windows usa `opener` (inyectable) o el navegador predeterminado."""
+    if os.name != "nt":
+        _say(MSG_OPEN_POSIX, sys.stderr)
+        return
+    try:
+        opened = (opener or _start_url)(url)
+    except Exception:
+        opened = False
+    if opened is False:
+        _say(MSG_BROWSER, sys.stderr)
+
+
+def _default_serve(server):
+    server.serve_forever(poll_interval=0.2)
+
+
+def main(argv=None, serve=None, opener=None):
+    """Punto de entrada. `serve` (por defecto serve_forever) y `opener` (por defecto el navegador predeterminado, solo Windows) se inyectan en
+    las pruebas. Devuelve el codigo de salida; no llama a sys.exit."""
+    try:
+        args = build_parser().parse_args(argv)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 2)
+    serve = _default_serve if serve is None else serve
+    temp = None
+    server = None
+    try:
+        try:
+            if args.target is None:
+                temp = tempfile.mkdtemp(prefix="synclayer-ui-")
+                target, kind = temp, TARGET_KINDS[0]
+            else:
+                try:
+                    target = ui_config.check_target(args.target, args.allow_user_dir)
+                except ui_config.TargetError as exc:
+                    _say("error: " + TARGET_ERROR_TEXT.get(exc.reason, TARGET_ERROR_TEXT["bad_argument"]), sys.stderr)
+                    return 1
+                kind = TARGET_KINDS[2] if _is_user_dir(target) else TARGET_KINDS[1]
+            powershell, ps_reason = resolve_powershell()
+            config = ServerConfig(target=target, claude_dir=args.claude_dir, project_dir=args.project_dir,
+                                  port=args.port, powershell=powershell,
+                                  panels=_panels(args.claude_dir, args.project_dir, powershell, ps_reason))
+            try:
+                static = _load_static()
+            except OSError:
+                _say("error: " + MSG_STATIC, sys.stderr)
+                return 1
+            try:
+                server = make_server(config, static=static)
+            except OSError:
+                _say("error: " + MSG_PORT_BUSY, sys.stderr)
+                return 1
+            url = "http://%s:%d/#t=%s" % (BIND_HOST, server.server_address[1], server.token)
+            _say("SyncLayer UI (solo en %s)" % BIND_HOST)
+            _say("Destino: " + kind)
+            if args.show_paths:
+                _say("Ruta del destino: " + target)
+                if args.claude_dir is not None:
+                    _say("Ruta de claude-dir: " + args.claude_dir)
+                if args.project_dir is not None:
+                    _say("Ruta de project-dir: " + args.project_dir)
+            for label, key in (("-DryRun", "dryrun"), ("Reporte global", "report_global"),
+                               ("Reporte de proyecto", "report_project")):
+                st = config.panels[key]
+                _say("Panel %s: %s" % (label, "disponible" if st["enabled"] else "deshabilitado (%s)" % st["reason"]))
+            _say("URL: " + url)
+            _say("Ctrl+C para cerrar.")
+            if args.open:
+                _open_url(url, opener)
+            serve(server)
+            return 0
+        except KeyboardInterrupt:
+            _say("interrumpido", sys.stderr)
+            return 130
+        except Exception as exc:
+            _say("error: %s" % type(exc).__name__, sys.stderr)
+            return 1
+    finally:
+        # Un segundo Ctrl+C dentro de server_close no se salta la limpieza de la carpeta temporal.
+        interrupted = False
+        try:
+            if server is not None:
+                try:
+                    server.server_close()
+                except BaseException as exc:
+                    interrupted = isinstance(exc, KeyboardInterrupt)
+        finally:
+            if temp is not None and not _cleanup_temp(temp):
+                _say("aviso: la carpeta temporal tiene contenido ajeno y no se borro"
+                     + ((": " + temp) if args.show_paths else ""), sys.stderr)
+        if interrupted:
+            return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

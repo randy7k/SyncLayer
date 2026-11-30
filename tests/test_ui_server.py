@@ -13,10 +13,12 @@ import http.client
 import http.server
 import io
 import json
+import ntpath
 import os
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -30,12 +32,14 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import names as nm  # noqa: E402
+import ui_config as uc  # noqa: E402
 import ui_server as us  # noqa: E402
 
 SERVER_FILE = os.path.join(ROOT, "tools", "ui_server.py")
 STATIC_DIR = os.path.join(ROOT, "tools", "ui_static")
 STATIC_FILES = ("index.html", "app.js", "app.css")
 TOKEN_HEADER = "X-SyncLayer-Token"
+MSG_BROWSER_TEXT = "no se pudo abrir el navegador; abra la URL a mano"
 
 # Oraculo independiente: las cabeceras de S7 tal como las fija el plan (3.4).
 EXPECTED_SECURITY = {
@@ -1094,6 +1098,872 @@ class Limits(ServerCase):
         self.assertEqual(self.req("GET", "/")[0], 200)
         threading.Event().wait(0.8)
         self.assertEqual(self.req("GET", "/")[0], 200)
+
+
+# --- T5: arranque por linea de comandos (casos 29 y 30) ---
+
+URL_RE = re.compile(r"http://127\.0\.0\.1:([0-9]+)/#t=([A-Za-z0-9_-]+)")
+
+
+def make_junction(link, target):
+    if os.name != "nt":
+        return False
+    try:
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and os.path.exists(link)
+
+
+def make_symlink(link, target):
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        return False
+    return True
+
+
+class MustNotOpen(BaseException):
+    """BaseException: main() no la atrapa como error de entorno, asi que abrir el puerto rompe la prueba."""
+
+
+class MainCase(unittest.TestCase):
+    """main() en proceso: HOME y USERPROFILE temporales, sin servidor real (serve inyectado), sin navegador real."""
+
+    def setUp(self):
+        self.base = tempfile.mkdtemp(prefix="synclayer-test-ui-")
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.home = os.path.join(self.base, "home")
+        os.mkdir(self.home)
+        env = mock.patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home})
+        env.start()
+        self.addCleanup(env.stop)
+        self.made = []
+        real = tempfile.mkdtemp
+
+        def spy_mkdtemp(*a, **kw):
+            path = real(*a, **kw)
+            self.made.append(path)
+            return path
+
+        mk = mock.patch.object(tempfile, "mkdtemp", side_effect=spy_mkdtemp)
+        mk.start()
+        self.addCleanup(mk.stop)
+        self.addCleanup(lambda: [shutil.rmtree(p, True) for p in self.made])
+        self.opened = []
+        self.seen = {}
+
+    def run_main(self, argv, serve=None, opener=None, powershell=None):
+        out, err = io.StringIO(), io.StringIO()
+
+        def default_serve(server):
+            self.seen["server"] = server
+            self.seen["target"] = server.config.target
+            self.seen["exists"] = server.config.target is not None and os.path.isdir(server.config.target)
+            self.seen["listing"] = (sorted(os.listdir(server.config.target))
+                                    if self.seen["exists"] else None)
+
+        def default_opener(url):
+            self.opened.append(url)
+            return True
+
+        patches = [mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err)]
+        if powershell is not None:
+            patches.append(mock.patch.object(us, "resolve_powershell", return_value=powershell))
+        for p in patches:
+            p.start()
+        try:
+            code = us.main(argv, serve=serve or default_serve, opener=opener or default_opener)
+        finally:
+            for p in reversed(patches):
+                p.stop()
+        self.out, self.err = out.getvalue(), err.getvalue()
+        return code
+
+    def no_server(self):
+        return mock.patch.object(us, "make_server", side_effect=MustNotOpen())
+
+
+class CliDefaults(MainCase):
+    def test_parser_defaults(self):
+        ns = us.build_parser().parse_args([])
+        self.assertEqual((ns.target, ns.allow_user_dir, ns.claude_dir, ns.project_dir, ns.port, ns.open,
+                          ns.show_paths), (None, False, None, None, 0, False, False))
+
+    def test_parser_flags_set(self):
+        ns = us.build_parser().parse_args(["--allow-user-dir", "--open", "--show-paths", "--port", "1024"])
+        self.assertEqual((ns.allow_user_dir, ns.open, ns.show_paths, ns.port), (True, True, True, 1024))
+
+    def test_port_range_edges(self):
+        for ok in ("0", "1024", "65535"):
+            self.assertEqual(us.build_parser().parse_args(["--port", ok]).port, int(ok))
+
+    def test_port_out_of_range_is_exit_2_without_echo(self):
+        for bad in ("1", "80", "1023", "65536", "-1", "abc", "", " 1500", "1500 ", "1e3", "\uff11\uff15\uff10\uff10",
+                    "99999999999999999999"):
+            with self.no_server():
+                self.assertEqual(self.run_main(["--port", bad]), 2, repr(bad))
+            if bad.strip():
+                self.assertNotIn(bad, (self.err + self.out).replace(us.MSG_PORT, "").replace("usage:", ""), repr(bad))
+            self.assertEqual(self.out, "")
+
+    def test_no_host_option_exit_2_without_echo(self):
+        with self.no_server():
+            self.assertEqual(self.run_main(["--host", "secreto-host"]), 2)
+            self.assertNotIn("secreto-host", self.err)
+            self.assertEqual(self.run_main(["--host=0.0.0.0"]), 2)
+            self.assertNotIn("0.0.0.0", self.err)
+
+    def test_no_abbreviations(self):
+        with self.no_server():
+            self.assertEqual(self.run_main(["--tar", self.base]), 2)
+            self.assertEqual(self.run_main(["--allow"]), 2)
+            self.assertEqual(self.run_main(["--po", "2000"]), 2)
+
+    def test_stray_positional_is_exit_2_without_echo(self):
+        with self.no_server():
+            self.assertEqual(self.run_main(["valor-suelto-xyz"]), 2)
+        self.assertNotIn("valor-suelto-xyz", self.err)
+
+    def test_dirs_must_not_start_with_dash(self):
+        for opt in ("--target", "--claude-dir", "--project-dir"):
+            with self.no_server():
+                self.assertEqual(self.run_main([opt + "=-algo"]), 2, opt)
+            self.assertNotIn("-algo", self.err.replace("--", ""), opt)
+        with self.no_server():
+            self.assertEqual(self.run_main(["--claude-dir="]), 2)
+            self.assertEqual(self.run_main(["--target=a\0b"]), 2)
+
+    def test_help_exits_zero(self):
+        with self.no_server():
+            self.assertEqual(self.run_main(["-h"]), 0)
+
+    def test_script_entry_exit_2(self):
+        env = dict(os.environ)
+        for bad in (["--host", "x"], ["--port", "80"]):
+            r = subprocess.run([sys.executable, "-B", SERVER_FILE] + bad, env=env, capture_output=True, timeout=60,
+                               cwd=self.base, stdin=subprocess.DEVNULL)
+            self.assertEqual(r.returncode, 2, bad)
+            self.assertNotIn(b"Traceback", r.stderr)
+
+
+class CliTarget(MainCase):
+    def test_missing_target_exit_1_before_port(self):
+        with self.no_server():
+            code = self.run_main(["--target", os.path.join(self.base, "no-existe")])
+        self.assertEqual(code, 1)
+        self.assertNotIn(self.base, self.err + self.out)
+        self.assertNotIn("Traceback", self.err)
+        self.assertEqual(self.made, [])
+
+    def test_file_target_exit_1(self):
+        f = os.path.join(self.base, "archivo")
+        open(f, "w").close()
+        with self.no_server():
+            self.assertEqual(self.run_main(["--target", f]), 1)
+
+    def test_root_target_exit_1(self):
+        with self.no_server():
+            self.assertEqual(self.run_main(["--target", os.path.abspath(os.sep)]), 1)
+
+    def test_link_and_junction_target_exit_1(self):
+        real = os.path.join(self.base, "real")
+        os.mkdir(real)
+        made = False
+        for maker, name in ((make_symlink, "sym"), (make_junction, "jun")):
+            link = os.path.join(self.base, name)
+            if maker(link, real):
+                made = True
+                with self.no_server():
+                    self.assertEqual(self.run_main(["--target", link]), 1, name)
+        if not made:
+            self.skipTest("no se pueden crear enlaces ni junctions")
+
+    def test_user_dir_refused_without_flag_and_accepted_with_it(self):
+        user = os.path.join(self.home, ".claude")
+        os.mkdir(user)
+        with self.no_server():
+            self.assertEqual(self.run_main(["--target", user]), 1)
+        self.assertNotIn(self.home, self.err + self.out)
+        self.assertEqual(self.run_main(["--target", user, "--allow-user-dir"]), 0)
+        self.assertIn("carpeta de usuario", self.out)
+        self.assertEqual(self.seen["target"], os.path.abspath(user))
+        self.assertTrue(os.path.isdir(user))
+
+    def test_user_dir_via_odd_spelling_refused(self):
+        user = os.path.join(self.home, ".claude")
+        os.mkdir(user)
+        os.mkdir(os.path.join(self.home, "x"))
+        odd = os.path.join(self.home, "x", "..", ".claude")
+        with self.no_server():
+            self.assertEqual(self.run_main(["--target", odd]), 1)
+
+    def test_given_target_is_kept_and_labelled_indicated(self):
+        t = os.path.join(self.base, "dest")
+        os.mkdir(t)
+        keep = os.path.join(t, "synclayer-config.json")
+        with open(keep, "w") as f:
+            f.write("{}\n")
+        self.assertEqual(self.run_main(["--target", t]), 0)
+        self.assertTrue(os.path.isfile(keep))
+        self.assertIn("indicado", self.out)
+        self.assertEqual(self.made, [])
+        self.assertEqual(self.seen["target"], os.path.abspath(t))
+
+    def test_claude_and_project_dirs_become_absolute(self):
+        cwd = os.getcwd()
+        self.assertEqual(self.run_main(["--claude-dir", "rel-c", "--project-dir", "rel-p"]), 0)
+        cfg = self.seen["server"].config
+        self.assertEqual(cfg.claude_dir, os.path.abspath(os.path.join(cwd, "rel-c")))
+        self.assertEqual(cfg.project_dir, os.path.abspath(os.path.join(cwd, "rel-p")))
+        self.assertTrue(os.path.isabs(cfg.claude_dir) and os.path.isabs(cfg.project_dir))
+
+
+class CliTempDir(MainCase):
+    def test_temp_dir_created_and_removed(self):
+        self.assertEqual(self.run_main([]), 0)
+        self.assertEqual(len(self.made), 1)
+        self.assertTrue(os.path.basename(self.made[0]).startswith("synclayer-ui-"))
+        self.assertTrue(self.seen["exists"])
+        self.assertEqual(self.seen["listing"], [])
+        self.assertIn("temporal", self.out)
+        self.assertFalse(os.path.exists(self.made[0]))
+
+    def test_own_files_are_removed(self):
+        def serve(server):
+            t = server.config.target
+            with open(os.path.join(t, uc.CONFIG_NAME), "w") as f:
+                f.write("{}\n")
+            with open(os.path.join(t, "." + uc.CONFIG_NAME + "." + "ab" * 8 + ".tmp"), "w") as f:
+                f.write("x")
+
+        self.assertEqual(self.run_main([], serve=serve), 0)
+        self.assertFalse(os.path.exists(self.made[0]))
+
+    def test_foreign_file_keeps_everything(self):
+        def serve(server):
+            t = server.config.target
+            with open(os.path.join(t, uc.CONFIG_NAME), "w") as f:
+                f.write("{}\n")
+            with open(os.path.join(t, "ajeno.txt"), "w") as f:
+                f.write("mio")
+
+        self.assertEqual(self.run_main([], serve=serve), 0)
+        self.assertTrue(os.path.isfile(os.path.join(self.made[0], "ajeno.txt")))
+        self.assertTrue(os.path.isfile(os.path.join(self.made[0], uc.CONFIG_NAME)))
+        self.assertNotIn(self.made[0], self.out + self.err)
+
+    def test_foreign_subfolder_is_never_removed_recursively(self):
+        def serve(server):
+            sub = os.path.join(server.config.target, "carpeta")
+            os.mkdir(sub)
+            with open(os.path.join(sub, "dato"), "w") as f:
+                f.write("x")
+
+        self.assertEqual(self.run_main([], serve=serve), 0)
+        self.assertTrue(os.path.isfile(os.path.join(self.made[0], "carpeta", "dato")))
+
+    def test_config_name_that_is_a_folder_is_kept(self):
+        def serve(server):
+            os.mkdir(os.path.join(server.config.target, uc.CONFIG_NAME))
+
+        self.assertEqual(self.run_main([], serve=serve), 0)
+        self.assertTrue(os.path.isdir(os.path.join(self.made[0], uc.CONFIG_NAME)))
+
+    def test_cleanup_on_ctrl_c(self):
+        def serve(server):
+            raise KeyboardInterrupt()
+
+        self.assertEqual(self.run_main([], serve=serve), 130)
+        self.assertFalse(os.path.exists(self.made[0]))
+        self.assertNotIn("Traceback", self.err)
+
+    def test_cleanup_on_unexpected_error_only_class_name(self):
+        def serve(server):
+            raise RuntimeError("secreto-interno " + server.config.target)
+
+        self.assertEqual(self.run_main([], serve=serve), 1)
+        self.assertIn("RuntimeError", self.err)
+        self.assertNotIn("secreto-interno", self.err + self.out)
+        self.assertNotIn(self.made[0], self.err + self.out)
+        self.assertFalse(os.path.exists(self.made[0]))
+
+    def test_server_is_closed_after_serve(self):
+        self.assertEqual(self.run_main([]), 0)
+        self.assertEqual(self.seen["server"].socket.fileno(), -1)
+
+    def test_server_is_closed_after_ctrl_c(self):
+        def serve(server):
+            self.seen["server"] = server
+            raise KeyboardInterrupt()
+
+        self.run_main([], serve=serve)
+        self.assertEqual(self.seen["server"].socket.fileno(), -1)
+
+    def test_busy_port_exit_1_without_traceback(self):
+        taken = us.make_server(us.ServerConfig(target=None))
+        self.addCleanup(taken.server_close)
+        port = taken.server_address[1]
+        if port < 1024:
+            self.skipTest("puerto efimero por debajo de 1024")
+        code = self.run_main(["--port", str(port)])
+        self.assertEqual(code, 1)
+        self.assertIn("puerto", self.err)
+        self.assertNotIn("Traceback", self.err)
+        self.assertNotIn(self.made[0], self.err + self.out)
+        self.assertFalse(os.path.exists(self.made[0]))
+        self.assertNotIn("http://", self.out)
+
+
+class CliConsole(MainCase):
+    def test_url_printed_once_with_loopback_and_token(self):
+        self.assertEqual(self.run_main([]), 0)
+        found = URL_RE.findall(self.out)
+        self.assertEqual(len(found), 1)
+        server = self.seen["server"]
+        self.assertEqual(int(found[0][0]), server.server_address[1])
+        self.assertEqual(found[0][1], server.token)
+        self.assertEqual(self.out.count("http://"), 1)
+        self.assertEqual((self.out + self.err).count(server.token), 1)
+        low = (self.out + self.err).lower()
+        self.assertNotIn("localhost", low)
+        self.assertNotIn("0.0.0.0", low)
+
+    def test_url_exact_form(self):
+        self.run_main([])
+        server = self.seen["server"]
+        self.assertIn("http://127.0.0.1:%d/#t=%s" % (server.server_address[1], server.token), self.out)
+
+    def test_no_paths_without_show_paths(self):
+        t = os.path.join(self.base, "dest-visible")
+        os.mkdir(t)
+        c = os.path.join(self.base, "claude-visible")
+        p = os.path.join(self.base, "proj-visible")
+        self.assertEqual(self.run_main(["--target", t, "--claude-dir", c, "--project-dir", p]), 0)
+        text = self.out + self.err
+        for needle in (self.base, "dest-visible", "claude-visible", "proj-visible", self.home):
+            self.assertNotIn(needle, text)
+        self.run_main([])
+        self.assertNotIn(self.made[0], self.out + self.err)
+
+    def test_show_paths_prints_them(self):
+        t = os.path.join(self.base, "dest-visible")
+        os.mkdir(t)
+        self.assertEqual(self.run_main(["--target", t, "--show-paths"]), 0)
+        self.assertIn(os.path.abspath(t), self.out)
+        self.assertEqual(len(URL_RE.findall(self.out)), 1)
+
+    def test_error_message_hides_path(self):
+        with self.no_server():
+            self.run_main(["--target", os.path.join(self.base, "fantasma-zzz")])
+        self.assertNotIn("fantasma-zzz", self.err + self.out)
+
+    def test_open_not_called_by_default(self):
+        self.assertEqual(self.run_main([]), 0)
+        self.assertEqual(self.opened, [])
+
+    def test_open_called_once_with_the_url(self):
+        with mock.patch.object(os, "name", "nt"):
+            self.assertEqual(self.run_main(["--open"]), 0)
+        server = self.seen["server"]
+        self.assertEqual(self.opened, ["http://127.0.0.1:%d/#t=%s" % (server.server_address[1], server.token)])
+
+    def run_default_open(self, wd, environ=None):
+        """main(--open) como en Windows, sin opener inyectado: WindowsDefault parcheado; get/open/open_new prohibidos."""
+        out, err = io.StringIO(), io.StringIO()
+        served = []
+        env = dict(os.environ)
+        env.update(environ or {})
+        with mock.patch.object(os, "name", "nt"), mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch("webbrowser.WindowsDefault", wd, create=True), \
+                mock.patch("webbrowser.get", side_effect=AssertionError("no webbrowser.get")) as get, \
+                mock.patch("webbrowser.open", side_effect=AssertionError("no webbrowser.open")) as wo, \
+                mock.patch("webbrowser.open_new", side_effect=AssertionError("no webbrowser.open_new")) as won, \
+                mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+            code = us.main(["--open"], serve=lambda s: served.append(1))
+        get.assert_not_called()
+        wo.assert_not_called()
+        won.assert_not_called()
+        self.assertEqual(code, 0)
+        self.assertEqual(served, [1])
+        return err.getvalue()
+
+    def test_open_default_uses_windows_default_browser_on_windows(self):
+        wd = mock.MagicMock()
+        wd.return_value.open.return_value = True
+        err = self.run_default_open(wd)
+        wd.assert_called_once_with()
+        self.assertEqual(wd.return_value.open.call_count, 1)
+        self.assertRegex(wd.return_value.open.call_args[0][0], r"^http://127\.0\.0\.1:[0-9]+/#t=[A-Za-z0-9_-]+\Z")
+        self.assertNotIn(MSG_BROWSER_TEXT, err)
+
+    def test_open_default_ignores_browser_variable(self):
+        wd = mock.MagicMock()
+        wd.return_value.open.return_value = True
+        err = self.run_default_open(wd, {"BROWSER": "windows-default"})
+        wd.assert_called_once_with()
+        self.assertEqual(wd.return_value.open.call_count, 1)
+        self.assertNotIn(MSG_BROWSER_TEXT, err)
+
+    def test_open_default_failure_prints_notice(self):
+        for case in ("raises", "false", "ctor"):
+            wd = mock.MagicMock()
+            if case == "raises":
+                wd.return_value.open.side_effect = OSError("x")
+            elif case == "false":
+                wd.return_value.open.return_value = False
+            else:
+                wd.side_effect = RuntimeError("x")
+            err = self.run_default_open(wd)
+            self.assertIn(MSG_BROWSER_TEXT, err, case)
+            wd.assert_called_once_with()
+
+    def test_docstring_says_no_browser_variable_or_registry(self):
+        self.assertIn("BROWSER", us.__doc__)
+        self.assertIn("WindowsDefault", us.__doc__)
+        self.assertNotIn('webbrowser.get("windows-default")', us.__doc__)
+
+    def test_open_outside_windows_opens_nothing_and_keeps_serving(self):
+        out, err = io.StringIO(), io.StringIO()
+        served = []
+        with mock.patch.object(os, "name", "posix"), mock.patch("webbrowser.open") as wb, \
+                mock.patch("webbrowser.get") as wg, \
+                mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+            code = us.main(["--open"], serve=lambda s: served.append(1),
+                           opener=lambda url: self.fail("el opener no debe llamarse fuera de Windows"))
+        self.assertEqual(code, 0)
+        self.assertEqual(served, [1])
+        wb.assert_not_called()
+        wg.assert_not_called()
+        self.assertIn("copie la URL", err.getvalue())
+        self.assertEqual(len(URL_RE.findall(out.getvalue())), 1)
+        self.assertNotIn("#t=", err.getvalue())
+
+    def test_open_browser_notice_when_opener_returns_false_or_raises(self):
+        with mock.patch.object(os, "name", "nt"):
+            self.assertEqual(self.run_main(["--open"], opener=lambda url: False), 0)
+            self.assertIn(MSG_BROWSER_TEXT, self.err)
+            self.assertEqual(self.run_main(["--open"], opener=lambda url: True), 0)
+            self.assertNotIn(MSG_BROWSER_TEXT, self.err)
+
+    def test_open_docstring_warns_about_command_line(self):
+        doc = us.__doc__
+        self.assertIn("linea de comandos", doc)
+        self.assertIn("administradores", doc)
+
+    def test_default_never_opens_browser(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("webbrowser.open") as wb, mock.patch.object(sys, "stdout", out), \
+                mock.patch.object(sys, "stderr", err):
+            self.assertEqual(us.main([], serve=lambda s: None), 0)
+        wb.assert_not_called()
+
+    def test_open_failure_does_not_stop_server(self):
+        def boom(url):
+            raise OSError("fallo-navegador " + url)
+
+        with mock.patch.object(os, "name", "nt"):
+            self.assertEqual(self.run_main(["--open"], opener=boom), 0)
+        self.assertNotIn("fallo-navegador", self.err + self.out)
+        self.assertEqual(len(URL_RE.findall(self.out)), 1)
+
+    def test_server_really_answers_inside_serve(self):
+        def serve(server):
+            t = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+            t.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+                conn.request("GET", "/", headers={"Host": "127.0.0.1:%d" % server.server_address[1]})
+                self.seen["status"] = conn.getresponse().status
+                conn.close()
+            finally:
+                server.shutdown()
+                t.join(5)
+
+        self.assertEqual(self.run_main([], serve=serve), 0)
+        self.assertEqual(self.seen["status"], 200)
+
+
+class Panels(MainCase):
+    def test_powershell_path_is_fixed_not_which(self):
+        root = r"C:\fake\win"
+        want = ntpath.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        with mock.patch.object(shutil, "which", side_effect=AssertionError("no which")):
+            path, reason = us.resolve_powershell(os_name="nt", environ={"SystemRoot": root},
+                                                 isfile=lambda p: p == want)
+            self.assertEqual((path, reason), (want, None))
+            path, reason = us.resolve_powershell(os_name="nt", environ={"SystemRoot": root}, isfile=lambda p: False)
+            self.assertIsNone(path)
+            self.assertTrue(reason)
+            path, reason = us.resolve_powershell(os_name="nt", environ={}, isfile=lambda p: True)
+            self.assertIsNone(path)
+            self.assertTrue(reason)
+            path, reason = us.resolve_powershell(os_name="nt", environ={"SystemRoot": "rel"}, isfile=lambda p: True)
+            self.assertIsNone(path)
+            self.assertIsNone(us.resolve_powershell(os_name="nt", environ={"SystemRoot": r"\Windows"},
+                                                    isfile=lambda p: True)[0])
+
+    def test_posix_never_looks_for_pwsh(self):
+        def isfile(p):
+            raise AssertionError("no se debe buscar pwsh en POSIX: " + p)
+
+        for name in ("posix", "java"):
+            path, reason = us.resolve_powershell(os_name=name, environ={"SystemRoot": r"C:\Windows"}, isfile=isfile)
+            self.assertIsNone(path)
+            self.assertEqual(reason, us.MSG_NO_POWERSHELL)
+
+    def test_system_root_must_be_drive_letter_form(self):
+        good = r"C:\Windows"
+        want = ntpath.join(good, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        self.assertEqual(us.resolve_powershell(os_name="nt", environ={"SystemRoot": good},
+                                               isfile=lambda p: p == want), (want, None))
+        self.assertIsNone(us.resolve_powershell(os_name="nt", environ={"SystemRoot": r"d:\Win dows"},
+                                                isfile=lambda p: True)[1])
+        bad = (r"\Windows", r"\\h\s", r"\\?\UNC\h\s", r"\\.\pipe\x", "C:\\Windows\n", "C:\\Win\ndows",
+               "C:\\Win\x01dows", "C:\\Win\x7fdows", "C:Windows", "C:/Windows", "Windows", r"rel\x", r"1:\Windows",
+               "\u00c9:\\Windows", "C:\\Windows\r", r"\\?\C:\Windows", r"C:\Win*dows", r"C:\Win?dows",
+               "C:\\Win\0dows", "", None, 5)
+        for root in bad:
+            path, reason = us.resolve_powershell(os_name="nt", environ={"SystemRoot": root}, isfile=lambda p: True)
+            self.assertEqual((path, reason), (None, us.MSG_NO_POWERSHELL), repr(root))
+
+    def test_system_root_rejects_traversal_streams_and_odd_separators(self):
+        for root in ("C:\\Windows\\..\\x", "C:\\..", "C:\\Windows:ads", "C:\\Windows::$DATA", "C:\\\\\\\\",
+                     "C:\\\\x", "C:\\Windows\\\\x", "C:\\Windows/x", "C:\\%windir%", "C:\\Win%dows", "C:\\a:b"):
+            path, reason = us.resolve_powershell(os_name="nt", environ={"SystemRoot": root}, isfile=lambda p: True)
+            self.assertEqual((path, reason), (None, us.MSG_NO_POWERSHELL), repr(root))
+
+    def test_system_root_plain_forms_stay_valid(self):
+        for root in ("C:\\Windows", "c:\\windows", "C:\\", "C:\\Windows\\", "C:\\Win..dows", "D:\\a.b\\c"):
+            path, reason = us.resolve_powershell(os_name="nt", environ={"SystemRoot": root}, isfile=lambda p: True)
+            self.assertIsNone(reason, repr(root))
+            self.assertTrue(path.endswith("powershell.exe"), repr(root))
+
+    def test_no_powershell_disables_dryrun_with_reason(self):
+        self.assertEqual(self.run_main([], powershell=(None, "motivo de prueba")), 0)
+        panels = self.seen["server"].config.panels
+        self.assertEqual(panels["dryrun"], {"enabled": False, "reason": "motivo de prueba"})
+
+    def test_powershell_present_enables_dryrun(self):
+        self.assertEqual(self.run_main([], powershell=("C:\\fijo\\powershell.exe", None)), 0)
+        cfg = self.seen["server"].config
+        self.assertEqual(cfg.panels["dryrun"], {"enabled": True, "reason": None})
+        self.assertEqual(cfg.powershell, "C:\\fijo\\powershell.exe")
+
+    def test_no_claude_dir_disables_report(self):
+        self.assertEqual(self.run_main([], powershell=(None, "x")), 0)
+        panels = self.seen["server"].config.panels
+        for key in ("report_global", "report_project"):
+            self.assertFalse(panels[key]["enabled"], key)
+            self.assertTrue(panels[key]["reason"], key)
+
+    def test_claude_dir_without_project_dir_only_global(self):
+        self.assertEqual(self.run_main(["--claude-dir", self.base], powershell=(None, "x")), 0)
+        panels = self.seen["server"].config.panels
+        self.assertEqual(panels["report_global"], {"enabled": True, "reason": None})
+        self.assertFalse(panels["report_project"]["enabled"])
+        self.assertTrue(panels["report_project"]["reason"])
+
+    def test_both_dirs_enable_both(self):
+        self.assertEqual(self.run_main(["--claude-dir", self.base, "--project-dir", self.base],
+                                       powershell=(None, "x")), 0)
+        panels = self.seen["server"].config.panels
+        self.assertTrue(panels["report_global"]["enabled"] and panels["report_project"]["enabled"])
+
+    def test_project_dir_without_claude_dir_disables_both(self):
+        self.assertEqual(self.run_main(["--project-dir", self.base], powershell=(None, "x")), 0)
+        panels = self.seen["server"].config.panels
+        self.assertFalse(panels["report_global"]["enabled"])
+        self.assertFalse(panels["report_project"]["enabled"])
+
+    def test_reasons_are_fixed_without_paths(self):
+        self.assertEqual(self.run_main(["--claude-dir", self.base], powershell=(None, "x")), 0)
+        text = json.dumps(self.seen["server"].config.panels)
+        self.assertNotIn(os.path.basename(self.base), text)
+
+    def test_default_resolver_runs_without_error(self):
+        self.assertEqual(self.run_main([]), 0)
+        self.assertIn(self.seen["server"].config.panels["dryrun"]["enabled"], (True, False))
+
+
+class CliHardening(MainCase):
+    def last_error_line(self):
+        lines = [ln for ln in self.err.splitlines() if ln.startswith("ui_server.py: error: ")]
+        self.assertEqual(len(lines), 1, self.err)
+        return lines[0][len("ui_server.py: error: "):]
+
+    def test_explicit_flag_argument_is_not_echoed(self):
+        with self.no_server():
+            for opt in ("--open", "--show-paths", "--allow-user-dir"):
+                self.assertEqual(self.run_main([opt + "=secreto1"]), 2, opt)
+                self.assertNotIn("secreto1", self.err + self.out, opt)
+                self.assertEqual(self.last_error_line(), us.MSG_USAGE, opt)
+
+    def test_every_usage_message_is_from_the_closed_list(self):
+        allowed = {us.MSG_PORT, us.MSG_DIR, us.MSG_UNKNOWN_ARGS, us.MSG_USAGE}
+        cases = (["--port", "secreto2"], ["--port"], ["--target"], ["--claude-dir=-secreto3"], ["--target="],
+                 ["secreto4"], ["--secreto5"], ["--secreto6=x"], ["--po=secreto7"], ["--port=secreto8"],
+                 ["--target", "a", "--target", "-secreto9"])
+        with self.no_server():
+            for argv in cases:
+                self.assertEqual(self.run_main(argv), 2, argv)
+                self.assertIn(self.last_error_line(), allowed, argv)
+                self.assertNotIn("secreto", self.err + self.out, argv)
+
+    def test_help_still_works(self):
+        with self.no_server():
+            self.assertEqual(self.run_main(["-h"]), 0)
+        self.assertIn("--open", self.out)
+
+
+class CliEncoding(MainCase):
+    NON_ASCII = "d中文"
+
+    def run_cp1252(self, argv, serve):
+        so = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", write_through=True)
+        se = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", write_through=True)
+        with mock.patch.object(sys, "stdout", so), mock.patch.object(sys, "stderr", se):
+            code = us.main(argv, serve=serve, opener=lambda url: True)
+        return code, so.buffer.getvalue(), se.buffer.getvalue()
+
+    def test_say_without_buffer_falls_back_to_backslashreplace(self):
+        class Narrow:
+            def __init__(self):
+                self.written = []
+                self.flushed = 0
+
+            def write(self, s):
+                s.encode("ascii")  # UnicodeEncodeError ante texto no ASCII
+                self.written.append(s)
+
+            def flush(self):
+                self.flushed += 1
+
+        stream = Narrow()
+        us._say("ruta " + self.NON_ASCII, stream)
+        self.assertEqual(stream.written, ["ruta d\\xe4\\xb8\\xad\\xe6\\x96\\x87\n"])
+        self.assertEqual(stream.flushed, 1)
+        plain = Narrow()
+        us._say("abc", plain)
+        self.assertEqual(plain.written, ["abc\n"])
+
+    def test_say_flushes_text_stream_before_writing_buffer(self):
+        calls = []
+
+        class Buf:
+            def write(self, data):
+                calls.append(("buffer.write", data))
+
+            def flush(self):
+                calls.append(("buffer.flush",))
+
+        class Stream:
+            buffer = Buf()
+
+            def flush(self):
+                calls.append(("flush",))
+
+            def write(self, s):
+                calls.append(("write", s))
+
+        us._say("d" + "中", Stream())
+        self.assertEqual(calls, [("flush",), ("buffer.write", ("d中\n").encode("utf-8")), ("buffer.flush",)])
+
+    def test_show_paths_with_unrepresentable_path_writes_utf8_bytes(self):
+        t = os.path.join(self.base, self.NON_ASCII)
+        os.mkdir(t)
+        code, out, err = self.run_cp1252(["--target", t, "--show-paths"], lambda s: None)
+        self.assertEqual(code, 0, err)
+        self.assertIn(("Ruta del destino: " + os.path.abspath(t)).encode("utf-8"), out)
+        self.assertNotIn(b"UnicodeEncodeError", err)
+        self.assertNotIn(b"Traceback", err)
+
+    def test_cleanup_notice_with_unrepresentable_path(self):
+        made = os.path.join(self.base, "synclayer-ui-" + self.NON_ASCII)
+
+        def mk(*a, **kw):
+            os.mkdir(made)
+            return made
+
+        def serve(server):
+            with open(os.path.join(server.config.target, "ajeno.txt"), "w") as f:
+                f.write("mio")
+
+        with mock.patch.object(tempfile, "mkdtemp", side_effect=mk):
+            code, out, err = self.run_cp1252(["--show-paths"], serve)
+        self.assertEqual(code, 0, err)
+        self.assertIn(made.encode("utf-8"), err)
+        self.assertNotIn(b"Traceback", err)
+        self.assertTrue(os.path.isfile(os.path.join(made, "ajeno.txt")))
+
+    def test_error_path_with_cp1252_streams_never_raises(self):
+        def serve(server):
+            raise RuntimeError("x")
+
+        code, out, err = self.run_cp1252(["--show-paths"], serve)
+        self.assertEqual(code, 1)
+        self.assertIn(b"RuntimeError", err)
+
+    def test_plain_text_stream_without_buffer_still_works(self):
+        self.assertEqual(self.run_main([]), 0)
+        self.assertIn("URL: http://127.0.0.1:", self.out)
+
+
+class CliMessages(MainCase):
+    def test_every_target_reason_has_a_fixed_ascii_text(self):
+        for reason in uc.TARGET_REASONS:
+            text = us.TARGET_ERROR_TEXT.get(reason)
+            self.assertIsInstance(text, str, reason)
+            self.assertTrue(text, reason)
+            text.encode("ascii")
+        self.assertIn("--allow-user-dir", us.TARGET_ERROR_TEXT["user_dir"])
+
+    def test_user_dir_error_mentions_the_flag(self):
+        user = os.path.join(self.home, ".claude")
+        os.mkdir(user)
+        with self.no_server():
+            self.assertEqual(self.run_main(["--target", user]), 1)
+        self.assertIn("--allow-user-dir", self.err)
+        self.assertNotIn(self.home, self.err + self.out)
+
+    def test_missing_target_uses_the_fixed_text(self):
+        with self.no_server():
+            self.assertEqual(self.run_main(["--target", os.path.join(self.base, "no-existe")]), 1)
+        self.assertIn(us.TARGET_ERROR_TEXT["missing"], self.err)
+
+    def test_static_read_failure_is_not_reported_as_busy_port(self):
+        with mock.patch.object(us, "_load_static", side_effect=OSError("secreto-estatico")), self.no_server():
+            self.assertEqual(self.run_main([]), 1)
+        self.assertIn(us.MSG_STATIC, self.err)
+        self.assertNotIn("puerto", self.err)
+        self.assertNotIn("secreto-estatico", self.err + self.out)
+        self.assertNotIn("Traceback", self.err)
+        self.assertFalse(os.path.exists(self.made[0]))
+
+    def test_bind_failure_is_still_busy_port(self):
+        with mock.patch.object(us, "make_server", side_effect=OSError("x")):
+            self.assertEqual(self.run_main([]), 1)
+        self.assertIn(us.MSG_PORT_BUSY, self.err)
+        self.assertNotIn(us.MSG_STATIC, self.err)
+
+
+class CliCloseAndCleanup(MainCase):
+    def interrupting_close(self):
+        real = us.UIServer.server_close
+
+        def close(server):
+            real(server)
+            raise KeyboardInterrupt()
+
+        return mock.patch.object(us.UIServer, "server_close", close)
+
+    def test_second_ctrl_c_in_server_close_still_cleans_and_exits_130(self):
+        with self.interrupting_close():
+            self.assertEqual(self.run_main([]), 130)
+        self.assertFalse(os.path.exists(self.made[0]))
+        self.assertNotIn("Traceback", self.err)
+        self.assertEqual(self.seen["server"].socket.fileno(), -1)
+
+    def test_ctrl_c_in_serve_then_in_close_still_cleans_and_exits_130(self):
+        def serve(server):
+            self.seen["server"] = server
+            raise KeyboardInterrupt()
+
+        with self.interrupting_close():
+            self.assertEqual(self.run_main([], serve=serve), 130)
+        self.assertFalse(os.path.exists(self.made[0]))
+        self.assertNotIn("Traceback", self.err)
+
+    def test_other_error_in_close_does_not_skip_cleanup(self):
+        def close(server):
+            raise RuntimeError("secreto-cierre")
+
+        with mock.patch.object(us.UIServer, "server_close", close):
+            self.assertEqual(self.run_main([]), 0)
+        self.assertFalse(os.path.exists(self.made[0]))
+        self.assertNotIn("secreto-cierre", self.err + self.out)
+        self.seen["server"].socket.close()
+
+    def test_docstring_says_a_killed_process_leaves_the_folder(self):
+        self.assertIn("matado", us.__doc__)
+
+    def test_is_user_dir_uses_same_place_with_realpath_fallback(self):
+        user = os.path.join(self.home, ".claude")
+        os.mkdir(user)
+        self.assertTrue(us._is_user_dir(user))
+        with mock.patch.object(os.path, "samefile", side_effect=OSError("x")):
+            self.assertTrue(us._is_user_dir(user))
+            self.assertTrue(us._is_user_dir(os.path.join(self.home, "x", "..", ".claude")))
+            self.assertFalse(us._is_user_dir(self.home))
+        self.assertFalse(us._is_user_dir(self.home))
+
+    def test_is_user_dir_delegates_to_ui_config(self):
+        with mock.patch.object(uc, "_same_place", return_value=True) as sp:
+            self.assertTrue(us._is_user_dir(self.home))
+        self.assertEqual(sp.call_count, 1)
+
+    def test_cleanup_keeps_everything_when_a_name_is_a_folder(self):
+        d = os.path.join(self.base, "tmpdir")
+        os.mkdir(d)
+        own = os.path.join(d, "." + uc.CONFIG_NAME + "." + "cd" * 8 + ".tmp")
+        with open(own, "w") as f:
+            f.write("x")
+        os.mkdir(os.path.join(d, uc.CONFIG_NAME))
+        self.assertFalse(us._cleanup_temp(d))
+        self.assertTrue(os.path.isfile(own))
+        self.assertTrue(os.path.isdir(os.path.join(d, uc.CONFIG_NAME)))
+
+    def test_cleanup_keeps_everything_when_the_tmp_name_is_a_folder(self):
+        d = os.path.join(self.base, "tmpdir2")
+        os.mkdir(d)
+        with open(os.path.join(d, uc.CONFIG_NAME), "w") as f:
+            f.write("{}\n")
+        os.mkdir(os.path.join(d, "." + uc.CONFIG_NAME + "." + "ef" * 8 + ".tmp"))
+        self.assertFalse(us._cleanup_temp(d))
+        self.assertTrue(os.path.isfile(os.path.join(d, uc.CONFIG_NAME)))
+
+    def test_own_tmp_pattern_matches_the_real_temporary_of_write_config(self):
+        d = os.path.join(self.base, "real")
+        os.mkdir(d)
+        etag = uc.read_config(d).etag
+        # Se fuerza el fallo tras crear el temporal y se impide que write_config lo borre: queda el real.
+        with mock.patch.object(uc, "_replace", return_value=False), \
+                mock.patch.object(uc, "_unlink_temporary", return_value=None):
+            with self.assertRaises(uc.ConfigError):
+                uc.write_config(d, {"level": 3}, etag)
+        names = os.listdir(d)
+        self.assertEqual(len(names), 1, names)
+        self.assertRegex(names[0], us._OWN_TMP.pattern)
+        self.assertTrue(us._OWN_TMP.match(names[0]))
+        self.assertTrue(us._cleanup_temp(d))
+        self.assertFalse(os.path.exists(d))
+
+    def test_cleanup_recognises_a_real_written_config(self):
+        d = os.path.join(self.base, "real2")
+        os.mkdir(d)
+        uc.write_config(d, {"level": 3}, uc.read_config(d).etag)
+        self.assertEqual(os.listdir(d), [uc.CONFIG_NAME])
+        self.assertTrue(us._cleanup_temp(d))
+        self.assertFalse(os.path.exists(d))
+
+
+class CliStatic(unittest.TestCase):
+    def test_no_which_no_host_option_in_source(self):
+        text = read_text(SERVER_FILE)
+        tree = ast.parse(text)
+        attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        self.assertNotIn("which", attrs)
+        self.assertNotIn("--host", text)
+
+    def test_no_job_is_run_by_the_cli(self):
+        text = read_text(SERVER_FILE)
+        self.assertNotIn("run_job", text)
+        self.assertNotIn("subprocess", text)
+
+    def test_cli_is_wired(self):
+        text = read_text(SERVER_FILE)
+        self.assertIn("allow_abbrev=False", text)
+        self.assertIn('__name__ == "__main__"', text)
 
 
 class NoAgentNames(unittest.TestCase):
