@@ -359,6 +359,15 @@ Estados HTTP de T7 (códigos de `ERROR_CODES`; ninguno repite un valor recibido 
   `document.cookie`, script o estilo en línea, atributos `on...=` y `style=`, y cualquier URL externa.
 - El selector de nivel no reproduce la tabla del README (evita una cuarta copia): remite a «Niveles»
   y el `-DryRun` muestra las líneas `Ajuste:`.
+- Plazos de la página (T9): 150 s para el ensayo y 930 s para el reporte (`LIMITS` de `app.js`), es decir, la
+  espera del servidor (120 + 20 s y 900 + 20 s) más 10 s, con `AbortController`. La desigualdad estricta es lo que
+  deja que el 504 `job_hung` del servidor llegue antes que el aborto de la página (`page_timeout`); con plazos
+  iguales ganaba siempre `page_timeout` (medido).
+- Salida de los procesos (T9): además de `textContent`, `fillPre` escapa con la forma ASCII `<U+XXXX>` los controles
+  bidi (U+202A a U+202E, U+2066 a U+2069, U+200E, U+200F, U+061C), NUL y los C0 y C1 salvo salto de línea, retorno y
+  tabulador.
+- Un ensayo hecho antes de guardar la configuración se marca «anterior al guardado» (no se borra); Validar, Guardar y
+  Confirmar quedan deshabilitados mientras corre un trabajo.
 - Ningún texto promete ahorro, calidad ni costo (`promise_hits`).
 - Sin recursos de marca en esta fase (P11). Las pruebas no pueden nombrar `.svg`.
 
@@ -780,7 +789,7 @@ caso 33 corre en Windows PowerShell 5.1 y se salta sin `powershell.exe`. Forma e
   - Proceso: `hector` solo hizo revisión estática en T6, T7 y T8 (su contrato no le permite ejecutar); la parte
     dinámica se cubrió con pruebas reales (`anubis` en T7; `salomon` y `sindri` en Edge headless en T8).
 
-#### T9. Paneles de ensayo y de reporte — tamaño S
+#### T9. Paneles de ensayo y de reporte — tamaño S — HECHA (2026-12-01)
 
 - **Objetivo:** botones y salida de `-DryRun` (código de salida con su significado, stdout y stderr)
   y del reporte (tipo, idioma, ventana), con los estados deshabilitado, ocupado y tiempo agotado.
@@ -792,6 +801,36 @@ caso 33 corre en Windows PowerShell 5.1 y se salta sin `powershell.exe`. Forma e
   que puede tardar minutos.
 - **Dependencias:** T7, T8.
 - **Revisa:** `salomon`.
+- **Resultado:** `tools/ui_static/index.html`, `app.js` y `app.css` con los paneles de Ensayo (`POST /api/dryrun`,
+  cuerpo `{}`) y de Reporte (`kind`, `lang`, `since`, `until`, `all`), y `tests/test_ui_static.py` ampliado (85
+  pruebas; casos 38, 40 y 41). Suite acotada: 436 pruebas con `test_ui_server`, `test_ui_api` y `test_rename`, OK.
+  Revisada por `salomon` en tres rondas sin Critical ni Important; `hector` solo en estático. `salomon` y `sindri`
+  comprobaron la página con clics reales en Edge headless (CDP desde node), incluidos un ensayo real y un reporte real
+  contra carpetas temporales (Edge aguantó un reporte de 315 s). Cambios frente al plan: plazos de la página 150 y 930
+  s (3.8); escape de caracteres de control en la salida; ensayo marcado «anterior al guardado» tras guardar; el
+  panel de proyecto solo existe si el servidor lo habilita; «todo el historial» excluye las fechas y avisa de que puede
+  tardar minutos; `since` mayor que `until` se rechaza en la página. Los Minor de T8 se cerraron aquí.
+- **Notas de revisión de T9 (para T10 y el cierre):**
+  - T10 documenta los límites: Firefox corta una respuesta a los 300 s por defecto (sin verificar; Edge sí aguantó un
+    reporte de 315 s); lectores de pantalla reales, otros navegadores, el plazo en vivo de 150 y 930 s, la rama de
+    enlace simbólico de Configuración (no se pudo crear sin privilegio), el ensayo con PowerShell real y el reporte
+    real contra datos reales (V1 del propietario) sin verificar.
+  - Pasos V1 nuevos para los paneles: (1) clic real en Ensayo contra un destino temporal: código 0 o 3 según el
+    destino y el foco vuelve al botón; (2) lector de pantalla: «Ejecutando...», «Terminado.» y el aviso de «todo el
+    historial»; (3) reporte global, de proyecto, en inglés y con fechas, con un `--claude-dir` real; (4) ventana
+    estrecha y tema oscuro; (5) arrancar sin `--claude-dir` y sin PowerShell: botones apagados con su motivo; (6) dos
+    pestañas: la segunda ve «hay otro trabajo en curso»; (7) servidor colgado: «reinicia el servidor».
+  - Hallazgo de proceso: `hector` solo hizo revisión estática en T6, T7, T8 y T9 (su contrato no le permite
+    ejecutar); la parte dinámica la cubrieron `anubis` (T7) y `salomon` y `sindri` en Edge headless (T8, T9).
+  - Hallazgo de proceso: los scripts que reescriben archivos con `open(..., 'w')` convierten LF en CRLF en Windows y
+    la herramienta Write convierte los `\u00xx` de `app.js`: tras cada edición, verificar ASCII y ausencia de `\r`.
+  - Hallazgo de proceso: el primer pase de pruebas de T9 dejó unas diez mutaciones que pasaban la suite y controles
+    tautológicos; los verificadores anclados ejecutan ahora el verificador sobre el mutante.
+  - Backlog aparte (no es de la Fase 7): cuatro líneas con caracteres bidi o de control literales en archivos de fases
+    anteriores: `hooks/agent_guard.py` línea 55 (U+0001 y U+001F en un comentario; es un archivo gestionado, así que
+    cambiarlo exige regenerar el manifiesto con `python -B tools/build_manifest.py`), `tests/test_install.py` línea
+    3454 (U+202E) y `tests/test_usage_report.py` líneas 7106 y 7109 (U+202E). Pasarlos a escapes ASCII en una tarea
+    aparte y extender `NoHiddenChars` a todo `tests/` y `hooks/` cuando se corrijan. Anotado en el backlog.
 
 ### Fase D: documentación y cierre
 

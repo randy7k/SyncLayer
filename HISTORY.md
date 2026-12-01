@@ -7,6 +7,48 @@
 Dos cambios del propietario en `README.md`: la tabla del catálogo de agentes gana la columna «Por qué ese nombre», con una
 nota sobre los nombres mnemotécnicos, y se añade la sección «Índice» con enlaces a las secciones del documento.
 
+### Añadido (Fase 7, T9)
+
+T9, paneles de Ensayo y de Reporte de uso en la página de la UI local (2026-12-01), con el alcance ampliado de los Minor de
+T8. `tools/ui_static/index.html`, `app.js` y `app.css`. Ensayo: `POST /api/dryrun` con cuerpo `{}`. Reporte: `kind`,
+`lang`, `since`, `until` y `all`; la opción «proyecto» solo existe si el panel `report_project` está habilitado; «todo el
+historial» excluye las fechas y avisa de que puede tardar minutos; las fechas `AAAA-MM-DD` se validan en la página con la
+misma regla que `tools/ui_jobs.py` (años bisiestos incluidos) y `since` mayor que `until` se rechaza antes de llamar.
+Estados: panel deshabilitado con su motivo (`PANEL_REASONS`, atado por una prueba a las cadenas `MSG_NO_*` del servidor),
+409 `busy` («hay otro trabajo en curso»), `job_hung_busy` («reinicia el servidor»), 504 `job_timeout` y `job_hung`, 502
+`output_truncated` y el aviso «salida recortada» (`cut`). El código de salida solo tiene el significado de las tablas del
+README (ensayo 0 a 4, reporte 0 a 3); uno desconocido sale como «sin significado documentado». Un solo trabajo a la vez,
+también entre dos pestañas (el servidor es la autoridad); `aria-busy`, `aria-live`, `role="status"` en los códigos y el
+foco vuelve al botón solo si el usuario no lo movió. Validar, Guardar y Confirmar quedan deshabilitados mientras corre un
+trabajo y la salida del ensayo se marca «anterior al guardado» tras guardar.
+Cambiado (plazos): los plazos de la página pasan de 140 y 920 s a 150 y 930 s (`LIMITS` de `app.js`: 150000 y 930000 ms),
+es decir, la espera del servidor (120 + 20 y 900 + 20 s) más 10 s, con `AbortController`. La desigualdad estricta es lo
+que deja que el 504 `job_hung` gane a `page_timeout`: con plazos iguales a la espera del servidor, `page_timeout` salía
+siempre (medido).
+Hallazgo (caracteres bidi): la salida de los procesos puede traer controles bidi o de control, y el repositorio es
+público (patrón «Trojan Source»). `fillPre` escapa con la forma ASCII `<U+XXXX>` los bidi (U+202A a U+202E, U+2066 a
+U+2069, U+200E, U+200F, U+061C), NUL y los C0 y C1 salvo salto de línea, retorno y tabulador; `runJob` envuelve la llamada
+con `Promise.resolve().then(call)`. La prueba `NoHiddenChars` escanea `tools/ui_static/*`, `tools/ui_*.py` y
+`tests/test_ui_*.py` en busca de esos caracteres literales; las pruebas usan escapes ASCII. El escaneo encontró cuatro
+líneas de fases anteriores con caracteres literales (`hooks/agent_guard.py` línea 55, `tests/test_install.py` línea 3454
+y `tests/test_usage_report.py` líneas 7106 y 7109): quedan como candidata del backlog, no se tocaron.
+Pruebas: `tests/test_ui_static.py` pasa a 85 pruebas (casos 38, 40 y 41 ampliados; el caso 40 exige igualdad exacta entre
+el conjunto método y ruta de `app.js` y `API_ROUTES`). Los verificadores anclados llevan control de mutación que ejecuta el
+verificador sobre el mutante (el primer pase dejó unas diez mutaciones que pasaban la suite y controles tautológicos). El
+guardián del token exige la línea exacta `opts.headers["X-SyncLayer-Token"] = token;` una sola vez y `if (m) { token =
+m[1]; }` una sola vez más una lista blanca con las cadenas vaciadas: da falsos positivos ante refactors legítimos a
+propósito, y su mensaje dice qué línea falta. Dos pruebas ejecutan `validDate` y `visibleEscapes` aisladas con node (se
+saltan sin node: el recuento de saltadas cambia en una máquina sin node). Suite acotada: 436 pruebas con `test_ui_server`,
+`test_ui_api` y `test_rename`, OK.
+Revisada por `salomon` en tres rondas sin Critical ni Important; `hector` solo en estático (su contrato no le permite
+ejecutar); `salomon` y `sindri` comprobaron la página con clics reales en Edge headless (CDP desde node), incluidos un
+ensayo real y un reporte real contra carpetas temporales (Edge aguantó un reporte de 315 s).
+Límites: Firefox corta una respuesta a los 300 s por defecto (sin verificar); lectores de pantalla reales, otros
+navegadores, el plazo en vivo de 150 y 930 s, la rama de enlace simbólico de Configuración (no se pudo crear sin
+privilegio), el ensayo con PowerShell real y el reporte real contra datos reales (V1 del propietario) sin verificar. Las
+notas para T10 están en el plan. Línea de tiempo: fase 7 en 9 de 11 (81,82 %, mostrado 82 %), frente C en 2 de 2 (100 %) y
+global en (6 × 100 + 100 × 9 ÷ 11) ÷ 7 = 681,82 ÷ 7 = 97,40 %, mostrado 97 %.
+
 ### Añadido (Fase 7, T8)
 
 T8, página base y panel de configuración de la UI local (2026-12-01). `tools/ui_static/index.html`, `app.js` y `app.css`

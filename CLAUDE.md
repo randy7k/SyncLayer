@@ -575,7 +575,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
-- UI local (Fase 7, T1 a T8; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
+- UI local (Fase 7, T1 a T9; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
   sin red de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). `validate_config` y
   `serialize_config` son puras (T1). Desde T2 el módulo también lee y graba el archivo (`read_config`,
   `write_config`) y juzga el destino (`check_target`); la E/S es leer `install-manifest.json` (`read_manifest`: roles y
@@ -794,7 +794,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `Popen` y la asignación, medida en 0,35 a 0,62 ms; con el Job real el control murió en 1,5 s; con la asignación
     parcheada el hilo quedó bloqueado en la cola de `run_job` mientras vivió el nieto: ≥17 s y hasta 110 s) deja al
     servidor sin trabajos hasta que muera: 409 `job_hung_busy`; la página lo traduce a «reinicia el servidor» (`ERRORS`
-    de T8; T9 lo muestra en los paneles de ensayo y de reporte). `_dir_problem` solo mira el último componente (una junction intermedia a UNC no se
+    de T8; los paneles de ensayo y de reporte de T9 lo muestran). `_dir_problem` solo mira el último componente (una junction intermedia a UNC no se
     detecta) y hay TOCTOU entre validar y usar (rutas de la CLI del propio usuario, fuera del modelo de amenazas 3.3). El
     pico de memoria por trabajo está acotado, pero hay búferes de hasta 32 MiB en bytes antes de recortar. Rama POSIX
     (`killpg`, `start_new_session`), venv real, PowerShell 7 y una estampida contra el tope de 16 conexiones sin
@@ -821,7 +821,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     Guardar y Recargar mientras `pending` y lleva un contador `generation`: la respuesta de una carga vieja se
     descarta. Los problemas de campo salen junto al campo, con el texto del catálogo y nunca el valor recibido.
   - T8, catálogos: `TEXTS`, `ERRORS` y `REASONS` (escapes `\u00xx`; el archivo es ASCII). `ERRORS` tiene un mensaje
-    por cada código de `ERROR_CODES` de `tools/ui_server.py` (42, incluidos los del ensayo y del reporte, que usa T9); una
+    por cada código de `ERROR_CODES` de `tools/ui_server.py` (42, incluidos los del ensayo y del reporte, que usan los paneles de T9); una
     prueba lo exige y un código desconocido cae en un texto fijo con el estado HTTP. `REASONS` cubre todos los motivos
     de `tools/ui_config.py`: algunos nunca viajan a la página, pero se exigen por contrato. Toda salida entra con
     `textContent`.
@@ -843,8 +843,54 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `sindri` a mano, fue de mejor esfuerzo y no es una prueba. Clics reales, lector de pantalla y otros navegadores sin
     verificar (V1 del propietario). `hector` solo hizo revisión estática (su contrato no le permite ejecutar), igual
     que en T6 y T7. La URL con `#t=` queda en el historial global del navegador antes de que corra el script (dentro del
-    perfil del mismo usuario, fuera del modelo de amenazas 3.3; se documenta en T10). Los Minor abiertos pasan a T9 (el
-    plan los lista).
+    perfil del mismo usuario, fuera del modelo de amenazas 3.3; se documenta en T10). Los Minor abiertos de T8 se
+    cerraron en T9 (abajo).
+  - T9, paneles: `index.html`, `app.js` y `app.css` ganan los paneles de Ensayo y de Reporte de uso (siguen siendo ASCII y
+    solo `textContent`). Ensayo: `POST /api/dryrun` con cuerpo `{}`. Reporte: `POST /api/report` con `kind`, `lang`,
+    `since`, `until` y `all` (`reportBody` envía solo esas claves y omite las vacías). La opción «proyecto» solo existe si
+    `report_project` está habilitado en `/api/state` (`buildReportForm`). «Todo el historial» excluye las fechas y avisa de
+    que puede tardar minutos. Las fechas `AAAA-MM-DD` se validan en la página (`validDate`) con la misma regla que
+    `tools/ui_jobs.py`, años bisiestos incluidos y sin año 0; `since` mayor que `until` se rechaza en la página (`bad_window`).
+  - T9, estados: un panel deshabilitado muestra su motivo traducido con `PANEL_REASONS`, que mapea los textos fijos del
+    servidor (`MSG_NO_*` de `tools/ui_server.py`) a claves de `TEXTS`; una prueba ata las cadenas (un motivo desconocido
+    cae en `panel_reason_unknown`). Se traducen: 409 `busy` («hay otro trabajo en curso»), `job_hung_busy` («reinicia el
+    servidor»), 504 `job_timeout` y `job_hung`, 502 `output_truncated` y `cut` («salida recortada»). El código de salida
+    tiene significado SOLO de las tablas del README (ensayo 0 a 4, reporte 0 a 3: `dryrun_exit_N` y `report_exit_N` de
+    `TEXTS`); un código desconocido sale «sin significado documentado».
+  - T9, un solo trabajo y accesibilidad: `jobRunning` impide un segundo trabajo en la página y el candado del servidor lo
+    impide entre dos pestañas (el servidor es la autoridad: la segunda ve «hay otro trabajo en curso»). `aria-busy` en el
+    panel que corre, `aria-live="polite"` en el estado y `role="status"` en los códigos. El foco vuelve al botón solo si el
+    usuario no lo movió (`focusIsFree`). Validar, Guardar y Confirmar quedan deshabilitados mientras corre un trabajo y
+    la salida del ensayo se marca «anterior al guardado» tras guardar (`markDryrunStale`; no se borra). `runJob` envuelve
+    la llamada con `Promise.resolve().then(call)`.
+  - T9, plazos de la página: `LIMITS` = 150000 ms (ensayo) y 930000 ms (reporte) con `AbortController`, es decir, la
+    espera del servidor (120 + 20 s y 900 + 20 s) más 10 s. La desigualdad ESTRICTA es lo que deja que el 504 `job_hung`
+    del servidor gane a `page_timeout` (medido: con plazos iguales `page_timeout` salía siempre). Si cambias los plazos
+    del servidor (`DRYRUN_TIMEOUT`, `REPORT_TIMEOUT`, `JOB_MARGIN`), sube los de la página en la misma medida.
+  - T9, salida de los procesos: `fillPre` pasa el texto por `visibleEscapes`, que escapa con la forma ASCII `<U+XXXX>`
+    los controles bidi (U+202A a U+202E, U+2066 a U+2069, U+200E, U+200F, U+061C), NUL y los C0 y C1 salvo `\n`, `\r` y
+    `\t`. Motivo: la salida puede traer texto elegido por un modelo y el repositorio es público (patrón «Trojan Source»).
+  - T9, pruebas: `tests/test_ui_static.py` (85 pruebas; 436 con `test_ui_server`, `test_ui_api` y `test_rename`, OK). Se
+    ampliaron los casos 38, 40 y 41. El caso 40 exige igualdad exacta entre el conjunto método y ruta de `app.js` y
+    `API_ROUTES`. Los verificadores anclados llevan control de mutación que EJECUTA el verificador sobre el mutante
+    (lección: el primer pase tenía unas diez mutaciones que pasaban la suite y controles tautológicos). El guardián del
+    token exige la línea exacta `opts.headers["X-SyncLayer-Token"] = token;` una sola vez y `if (m) { token = m[1]; }`
+    una sola vez, más una lista blanca con las cadenas vaciadas: da falsos positivos ante refactors legítimos a
+    propósito, y su mensaje dice qué línea falta. Dos pruebas ejecutan `validDate` y `visibleEscapes` aisladas con node y
+    se saltan si no hay node (el recuento de saltadas cambia en una máquina sin node). `NoHiddenChars` escanea
+    `tools/ui_static/*`, `tools/ui_*.py` y `tests/test_ui_*.py` en busca de caracteres bidi, de ancho cero y de control
+    literales: las pruebas usan escapes ASCII (no escribas U+202E literal; cítalo como texto). El plan, «Notas de
+    revisión de T9», trae las cuatro líneas de fases anteriores que aún los tienen (backlog).
+  - T9, proceso y edición: `hector` solo hizo revisión estática en T6 a T9; la parte dinámica la cubrieron `anubis` (T7)
+    y `salomon` y `sindri` con clics reales en Edge headless (T8, T9). Los scripts que reescriben archivos con
+    `open(..., 'w')` convierten LF en CRLF en Windows y la herramienta Write convierte los `\u00xx` de `app.js`: tras
+    cada edición, verifica que el archivo sigue siendo ASCII y sin `\r`.
+  - T9, límites y abiertos (detalle en las «Notas de revisión de T9» del plan): Firefox corta una respuesta a los 300 s
+    por defecto (sin verificar; Edge sí aguantó un reporte de 315 s), lectores de pantalla reales, otros navegadores, el
+    plazo en vivo de 150 y 930 s, la rama de enlace simbólico de Configuración (no se pudo crear sin privilegio), el
+    ensayo con PowerShell real y el reporte real contra datos reales (V1 del propietario) sin verificar. En Edge headless
+    sí se probaron un ensayo real y un reporte real contra carpetas temporales (mejor esfuerzo, no es una prueba de la
+    suite).
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
@@ -886,7 +932,7 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T8 hechas: 8 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T9 hechas: 9 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
 implementarse (T10). Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

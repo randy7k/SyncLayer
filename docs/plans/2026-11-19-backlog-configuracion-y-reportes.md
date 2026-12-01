@@ -157,6 +157,19 @@ en el frontmatter de los agentes (de ahí viene la guarda) y renombran los agent
 verificó que el plugin haga hash ni dry-run. La necesidad de una interfaz se cubre con la Fase 7 (UI local),
 plan `docs/plans/2026-11-30-fase7-ui-local.md`.
 
+## Candidata (2026-12-01): caracteres bidi y de control literales en archivos de fases anteriores
+
+**Motivo.** El repositorio es público y un carácter bidi o de control literal en el código permite el patrón
+«Trojan Source» (el texto que se lee no es el que se ejecuta). En la Fase 7 (T9) se añadió el escaneo
+`NoHiddenChars` de `tests/test_ui_static.py` sobre `tools/ui_static/*`, `tools/ui_*.py` y `tests/test_ui_*.py`; al
+escanear el resto aparecieron cuatro líneas de fases anteriores.
+
+**Qué hacer (tarea corta y aparte; sin estimación asignada).** Pasarlas a escapes ASCII: `hooks/agent_guard.py` línea
+55 (U+0001 y U+001F en un comentario; es un archivo gestionado, así que cambiarlo exige regenerar el manifiesto con
+`python -B tools/build_manifest.py` y reinstalar la copia en `~/.claude/hooks/`), `tests/test_install.py` línea 3454
+(U+202E) y `tests/test_usage_report.py` líneas 7106 y 7109 (U+202E). Después, extender `NoHiddenChars` a todo
+`tests/` y `hooks/`.
+
 ## Orden sugerido
 
 1. Terminar el instalador (la configuración se apoya en él).
