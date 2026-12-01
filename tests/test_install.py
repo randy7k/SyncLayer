@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aliases_ref as ar  # noqa: E402
 import build_manifest as bm  # noqa: E402
 import levels_ref as lr  # noqa: E402
+import managed_ref as mr  # noqa: E402
 import names as nm  # noqa: E402
 import plans_ref as pr  # noqa: E402
 import rename_ref as rr  # noqa: E402
@@ -358,6 +359,20 @@ class StaticChecks(unittest.TestCase):
         self.assertNotIn(r"\Z", ps_pattern)
         # Python usa \Z para lo que .NET llama \z; el resto debe ser identico.
         self.assertEqual(ps_pattern[:-2] + r"\Z", bm.ALLOWED.pattern)
+
+    def test_f8t2_case1_allowed_pattern_accepts_the_new_paths_and_rejects_look_alikes(self):
+        # Fase 8, T2: la expresion de install.ps1 (con \\z de .NET traducido a \\Z de Python) acepta las rutas nuevas y
+        # rechaza las parecidas; es la misma que ALLOWED (test_allowed_pattern_matches_generator lo vigila).
+        text = self.raw.decode("ascii").replace(chr(13) + chr(10), chr(10))
+        m = re.search(r"^\$AllowedPattern = '(.*)'$", text, re.M)
+        self.assertIsNotNone(m)
+        ps = re.compile(m.group(1)[:-2] + chr(92) + "Z")
+        for p in mr.NEW_PATHS:
+            self.assertTrue(ps.match(p), p)
+            self.assertTrue(bm.ALLOWED.match(p), p)
+        for p in mr.NOT_ALLOWED_PATHS:
+            self.assertIsNone(ps.match(p), repr(p))
+            self.assertIsNone(bm.ALLOWED.match(p), repr(p))
 
     def test_f4t3_dest_max_length_is_derived_from_the_alias_rule(self):
         # El tope de dest (74) = "agents/" + alias de hasta 64 (letra inicial + {0,63}) + ".md". Se deriva de la regex
@@ -1085,7 +1100,7 @@ class InstallCases:
         code, out, err = self.run_install("-DryRun")
         self.assertEqual(code, 0, out + err)
         st = self.states(out)
-        self.assertEqual(len(st), 12)
+        self.assertEqual(len(st), mr.MANAGED_FILES)
         self.assertEqual(set(st.values()), {"NUEVO"})
         self.assertFalse(any(p.startswith(("docs/brand", "tests", "tools")) for p in st))
         self.assertFalse(os.path.exists(self.target))
@@ -1304,7 +1319,7 @@ class InstallCases:
                      for d, _s, fs in os.walk(self.target) for f in fs)
         want = sorted([e["path"] for e in json.loads(raw)["files"]] + ["synclayer-manifest.json"])
         self.assertEqual(got, want)
-        self.assertEqual(len(want), 13)
+        self.assertEqual(len(want), mr.INSTALLED_TREE)
         self.assertFalse(os.path.exists(os.path.join(self.target, "docs", "brand")))
         self.assertFalse(os.path.exists(os.path.join(self.target, "tests")))
         for entry in json.loads(raw)["files"]:
@@ -3163,7 +3178,7 @@ class InstallCases:
                 got = sorted(os.path.relpath(os.path.join(d, f), self.target).replace("\\", "/")
                              for d, _s, fs in os.walk(self.target) for f in fs)
                 self.assertEqual(got, sorted(list(files) + ["synclayer-manifest.json", self.CONFIG]))
-                self.assertEqual(len(files), 12)
+                self.assertEqual(len(files), mr.MANAGED_FILES)
                 manifest = {e["path"]: e["sha256"] for e in json.loads(read(ROOT, "install-manifest.json"))["files"]}
                 modifiable = ["agents/%s.md" % a for a in agents]
                 self.assertEqual(len([r for r in files if r in modifiable]), 6)
@@ -3328,7 +3343,7 @@ class InstallCases:
                 if level != 5:
                     self.set_level(level)
                 out, err = self.install_ok()
-                self.assertIn("Verificado: 12 archivo(s) escritos coinciden con %s." % what, out.splitlines())
+                self.assertIn("Verificado: %d archivo(s) escritos coinciden con %s." % (mr.MANAGED_FILES, what), out.splitlines())
                 shutil.rmtree(self.target)
                 # Paso 7: los bytes escritos no son los esperados (inyectado antes de la escritura): exit 4.
                 self.make_level_source()
@@ -6311,8 +6326,8 @@ class InstallCases:
                 self.assertEqual(len(ajustes), len(level_agents))
                 for role in ar.roles():
                     self.assertFalse([l for l in ajustes if l.startswith("Ajuste: agents/%s.md " % role)], role)
-                self.assertIn("Verificado: 12 archivo(s) escritos coinciden con lo esperado para el nivel %d y los alias."
-                              % level, lines)
+                self.assertIn("Verificado: %d archivo(s) escritos coinciden con lo esperado para el nivel %d y los alias."
+                              % (mr.MANAGED_FILES, level), lines)
                 self.assertEqual(read(self.target, "hooks/agent_guard.py"), files["hooks/agent_guard.py"])
 
     def test_f4t6_case41_alias_then_level_equals_level_then_alias(self):
@@ -6347,7 +6362,7 @@ class InstallCases:
 
     def test_f4t6_case42_real_repository_nine_aliases_levels_5_and_3(self):
         files = self.f4t6_repo_files()
-        self.assertEqual(len(files), 12)
+        self.assertEqual(len(files), mr.MANAGED_FILES)
         table = dict(self.ALIAS_NINE)
         texts = ["agents/%s.md" % r for r in ar.roles()] + ["rules/agentes.md", "docs/agentes.md"]
         for level in (5, 3):
@@ -6362,7 +6377,7 @@ class InstallCases:
                 self.assert_alias_installed(files, level, table)
                 tree = self.f4_tree(self.target)
                 tree.pop(self.CONFIG)
-                self.assertEqual(len(tree), 13, sorted(tree))
+                self.assertEqual(len(tree), mr.INSTALLED_TREE, sorted(tree))
                 self.assertEqual(sorted(p for p in tree if p.startswith("agents/")),
                                  sorted("agents/%s.md" % a for a in table.values()))
                 for role in ar.roles():
@@ -6387,8 +6402,8 @@ class InstallCases:
                     for i in range(1, close):
                         if not src[i].startswith(("name:", "description:")):
                             self.assertEqual(dst[i], src[i], (role, i))
-                self.assertIn("Verificado: 12 archivo(s) escritos coinciden con lo esperado para el nivel %d y los alias."
-                              % level, out.splitlines())
+                self.assertIn("Verificado: %d archivo(s) escritos coinciden con lo esperado para el nivel %d y los alias."
+                              % (mr.MANAGED_FILES, level), out.splitlines())
 
     def test_f4t6_case43_dryrun_with_aliases_lists_aliases_and_dest_rows_and_writes_nothing(self):
         files = self.f4t6_nine_sample()
@@ -6408,8 +6423,8 @@ class InstallCases:
         for role in ar.roles():
             self.assertEqual(st["agents/%s.md" % table[role]], "NUEVO")
             self.assertNotIn("agents/%s.md" % role, st)
-        self.assertEqual(len(st), 12)
-        self.assertIn("Resumen: NUEVO=12 IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0", lines)
+        self.assertEqual(len(st), mr.MANAGED_FILES)
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % mr.MANAGED_FILES, lines)
         ajustes = [l for l in lines if l.startswith("Ajuste:")]
         self.assertEqual(len(ajustes), 6)
         for role in lr.read_ps_list("LevelAgents"):
@@ -6437,7 +6452,7 @@ class InstallCases:
             with self.subTest(level=level, aliases=len(aliases), what=what):
                 self.f4t6_prepare(files, aliases, level)
                 out, err = self.install_ok()
-                self.assertIn("Verificado: 12 archivo(s) escritos coinciden con %s." % what, out.splitlines())
+                self.assertIn("Verificado: %d archivo(s) escritos coinciden con %s." % (mr.MANAGED_FILES, what), out.splitlines())
                 # Paso 7: bytes distintos de los esperados: exit 4 y el mismo texto
                 self.f4t6_prepare(files, aliases, level)
                 try:
@@ -8014,7 +8029,7 @@ class InstallCases:
                                           err.replace("\r\n", "\n") + "\n")
                         else:
                             out, err = self.install_ok()
-                            self.assertIn("Verificado: 12 archivo(s) escritos coinciden con %s." % what, out.splitlines())
+                            self.assertIn("Verificado: %d archivo(s) escritos coinciden con %s." % (mr.MANAGED_FILES, what), out.splitlines())
                     finally:
                         shutil.copyfile(SCRIPT, os.path.join(self.src, "install.ps1"))
 
@@ -8059,7 +8074,7 @@ class InstallCases:
         self.assert_plans_installed(files, PLANS_DIR, level=3, aliases=table)
         tree = self.f4_tree(self.target)
         tree.pop(self.CONFIG)
-        self.assertEqual(len(tree), 13, sorted(tree))
+        self.assertEqual(len(tree), mr.INSTALLED_TREE, sorted(tree))
         manifest = json.loads(read(self.src, "install-manifest.json"))
         hook_sha = {f["path"]: f["sha256"] for f in manifest["files"]}["hooks/agent_guard.py"]
         self.assertEqual(bm.canonical_sha256(tree["hooks/agent_guard.py"]), hook_sha)
@@ -8079,8 +8094,8 @@ class InstallCases:
             hooks = [i for i in range(1, close) if src[i].startswith("hooks:")]
             if hooks:
                 self.assertEqual(dst[hooks[0]:close], src[hooks[0]:close], role)
-        self.assertIn("Verificado: 12 archivo(s) escritos coinciden con lo esperado para el nivel 3, los alias y la "
-                      "carpeta de planes.", out.splitlines())
+        self.assertIn("Verificado: %d archivo(s) escritos coinciden con lo esperado para el nivel 3, los alias y la "
+                      "carpeta de planes." % mr.MANAGED_FILES, out.splitlines())
 
     def test_f5t3_dryrun_with_a_folder_lists_the_line_and_writes_nothing(self):
         files = self.f5t3_source()
@@ -8273,7 +8288,7 @@ class InstallCases:
                 self.assert_plans_installed(files, folder, level=level, aliases=table)
                 tree = self.f4_tree(self.target)
                 tree.pop(self.CONFIG)
-                self.assertEqual(len(tree), 13, sorted(tree))
+                self.assertEqual(len(tree), mr.INSTALLED_TREE, sorted(tree))
                 for rel, data in files.items():
                     dest = ar.dest_for(rel, table)
                     for order in orders:
@@ -8588,7 +8603,7 @@ class InstallCases:
         files = self.f5t4_repo()
         out, err = self.install_ok()
         self.assertEqual(self.f4t7_by_state(out, "NUEVO"), sorted(files))
-        self.assertEqual(len(files), 12)
+        self.assertEqual(len(files), mr.MANAGED_FILES)
         self.assertFalse([k for k, v in self.states(out).items() if v != "NUEVO"])
         self.assertEqual(self.f4t7_avisos(err), [])
         for rel, data in rr.repo_texts().items():
@@ -8598,7 +8613,7 @@ class InstallCases:
             self.assertFalse(os.path.exists(os.path.join(self.target, "agents", old + ".md")), old)
         manifest = {f["path"]: f["sha256"] for f in json.loads(read(ROOT, "install-manifest.json").decode("utf-8"))["files"]}
         self.assertEqual(bm.canonical_sha256(read(self.target, "hooks/agent_guard.py")), manifest["hooks/agent_guard.py"])
-        self.assertIn("Verificado: 12 archivo(s) escritos coinciden con el manifiesto.", out.splitlines())
+        self.assertIn("Verificado: %d archivo(s) escritos coinciden con el manifiesto." % mr.MANAGED_FILES, out.splitlines())
         self.assert_state()
 
     def test_f6t7_case19_update_over_a_simulated_old_installation(self):
@@ -8665,7 +8680,7 @@ class InstallCases:
         self.assertEqual(self.f4t7_by_state(out, "NUEVO"), [])
         # con las dos tablas inversas una a otra, lo que se escribiria es lo que ya hay: los doce salen IGUAL
         self.assertEqual(set(self.states(out).values()), {"IGUAL"})
-        self.assertEqual(len(self.states(out)), 12)
+        self.assertEqual(len(self.states(out)), mr.MANAGED_FILES)
         self.assertEqual(self.f4t7_avisos(err), [])
         self.assertEqual(len([l for l in out.splitlines() if l.startswith("Alias:")]), 8)
         for rel in old:
@@ -8695,6 +8710,161 @@ class InstallCases:
                     self.assertNotIn("Copiado", out)
                     self.assertEqual(snapshot(self.target), before)
                     self.assertEqual(sorted(os.listdir(self.tmp)), listing)
+
+    # --- Fase 8, T2: lista permitida ampliada y rutas de dos carpetas (skills/<nombre>/SKILL.md) ---
+    # El repositorio aun no instala estas rutas: el origen es sintetico (SAMPLE mas dos skills y el lanzador).
+
+    F8_SKILL = mr.SKILL_PATHS[0]
+    F8_SKILL2 = mr.SKILL_PATHS[-1]
+    F8_LAUNCHER = mr.LAUNCHER_PATH
+
+    def f8t2_files(self, skill=b"skill uno\n"):
+        files = dict(SAMPLE)
+        files[self.F8_SKILL] = skill
+        files[self.F8_SKILL2] = b"skill dos\n"
+        files[self.F8_LAUNCHER] = b"print('lanzador')\n"
+        return files
+
+    def test_f8t2_case1_dotnet_regex_of_the_script_accepts_new_paths_and_rejects_look_alikes(self):
+        # La expresion se evalua con .NET (no solo traducida a Python): \\z no acepta el salto de linea final.
+        with open(SCRIPT, "rb") as f:
+            text = f.read().decode("ascii").replace(chr(13) + chr(10), chr(10))
+        pattern = re.search(r"^\$AllowedPattern = '(.*)'$", text, re.M).group(1)
+
+        def lit(path):
+            return "'" + path.replace(chr(10), "' + [char]10 + '") + "'"
+
+        paths = list(mr.NEW_PATHS) + list(mr.NOT_ALLOWED_PATHS)
+        script = "$p = '%s'; " % pattern + "; ".join("if ([regex]::IsMatch(%s, $p)) { 'Y' } else { 'N' }" % lit(x) for x in paths)
+        cmd = [self.exe, "-NoProfile", "-NonInteractive", "-Command", script]
+        proc = subprocess.run(cmd, cwd=self.tmp, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        got = proc.stdout.decode("ascii").split()
+        self.assertEqual(got, ["Y"] * len(mr.NEW_PATHS) + ["N"] * len(mr.NOT_ALLOWED_PATHS))
+
+    def test_f8t2_case2_two_folder_paths_are_installed_backed_up_and_verified(self):
+        files = self.f8t2_files()
+        self.make_source(files)
+        code, out, err = self.run_install("-DryRun")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.states(out), {rel: "NUEVO" for rel in files})
+        self.assertFalse(os.path.exists(self.target))
+        out, err = self.install_ok()
+        for rel, data in files.items():
+            self.assertEqual(read(self.target, rel), data, rel)
+        self.assertIn("Verificado: %d archivo(s) escritos coinciden con el manifiesto." % len(files), out.splitlines())
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % len(files), out.splitlines())
+        self.assertEqual(self.leftover_temps(), [])
+        self.assert_state(5)
+        # reinstalar lo mismo: todo IGUAL, no se escribe nada
+        before = snapshot(self.target)
+        out, err = self.install_ok()
+        self.assertEqual(set(self.states(out).values()), {"IGUAL"})
+        self.assertEqual(snapshot(self.target), before)
+        # una skill cambia en el origen: ACTUALIZAR, la version vieja va al respaldo con su ruta de dos carpetas
+        new = self.f8t2_files(skill=b"skill uno, version dos\n")
+        self.make_source(new)
+        backup = os.path.join(self.tmp, "respaldo")
+        out, err = self.install_ok("-BackupDir", backup)
+        self.assertEqual(self.states(out)[self.F8_SKILL], "ACTUALIZAR")
+        self.assertEqual(self.states(out)[self.F8_SKILL2], "IGUAL")
+        self.assertEqual(read(backup, self.F8_SKILL), b"skill uno\n")
+        self.assertEqual(read(self.target, self.F8_SKILL), b"skill uno, version dos\n")
+        saved = self.f4_tree(backup)
+        saved.pop(self.STATE)   # el estado cambia con la skill: tambien se respalda
+        self.assertEqual(saved, {self.F8_SKILL: b"skill uno\n"})
+        # solo se verifica lo escrito: la skill
+        self.assertIn("Verificado: 1 archivo(s) escritos coinciden con el manifiesto.", out.splitlines())
+        self.assert_state(5)
+
+    def test_f8t2_case2_a_file_where_a_folder_should_be_exit1_and_nothing_written(self):
+        files = self.f8t2_files()
+        self.make_source(files)
+        first, second = self.F8_SKILL.split("/")[:2]
+        for label, blocker in (("primer nivel", first), ("segundo nivel", first + "/" + second)):
+            for mode in (["-DryRun"], []):
+                with self.subTest(blocker=label, mode=mode):
+                    shutil.rmtree(self.target, ignore_errors=True)
+                    write(self.target, blocker, b"soy un archivo")
+                    before = snapshot(self.target)
+                    code, out, err = self.run_install(*mode)
+                    self.assertEqual(code, 1, out + err)
+                    self.assertTrue(err.isascii(), repr(err))
+                    self.assertIn(os.path.join(*blocker.split("/")), err)
+                    self.assertIn("es un archivo y deberia ser una carpeta", err)
+                    self.assertNotIn("Copiado", out)
+                    self.assertEqual(snapshot(self.target), before)
+                    self.assertFalse(os.path.exists(os.path.join(self.target, "synclayer-manifest.json")))
+                    self.assertFalse(os.path.exists(os.path.join(self.target, "agents")))
+
+    def test_f8t2_case2_reparse_point_in_an_intermediate_folder_exit1_and_nothing_outside(self):
+        files = self.f8t2_files()
+        self.make_source(files)
+        first, second = self.F8_SKILL.split("/")[:2]
+        for label, folder in (("primer nivel", first), ("segundo nivel", first + "/" + second)):
+            with self.subTest(folder=label):
+                shutil.rmtree(self.target, ignore_errors=True)
+                shutil.rmtree(self.outside, ignore_errors=True)
+                os.makedirs(self.target)
+                if "/" in folder:
+                    os.makedirs(os.path.join(self.target, first))
+                link = os.path.join(self.target, *folder.split("/"))
+                self.make_link_dir(link, self.outside)
+                try:
+                    before = snapshot(self.outside)
+                    self.assert_reparse_rejected(expect_in_err=second if "/" in folder else first,
+                                                 outside_before=before)
+                    self.assertEqual(os.listdir(self.outside), [])
+                    self.assertFalse(os.path.exists(os.path.join(self.target, "synclayer-manifest.json")))
+                finally:
+                    os.rmdir(link)
+
+    def test_f8t2_case2_reparse_point_in_the_backup_of_a_two_folder_path_exit1(self):
+        files = self.f8t2_files()
+        self.make_source(files)
+        self.install_ok()
+        self.make_source(self.f8t2_files(skill=b"skill uno, version dos\n"))
+        backup = os.path.join(self.tmp, "respaldo")
+        first, second = self.F8_SKILL.split("/")[:2]
+        os.makedirs(os.path.join(backup, first))
+        link = os.path.join(backup, first, second)
+        self.make_link_dir(link, self.outside)
+        self.addCleanup(lambda: os.path.isdir(link) and os.rmdir(link))
+        before_t = snapshot(self.target)
+        self.assert_reparse_rejected("-BackupDir", backup, outside_before=snapshot(self.outside))
+        self.assertEqual(os.listdir(self.outside), [])
+        self.assertEqual(snapshot(self.target), before_t)
+
+    def test_f8t2_case3_schema3_state_with_a_skill_whose_dest_differs_is_absent_never_actualizar(self):
+        old_files = self.f8t2_files(skill=b"skill vieja\n")
+        new_files = self.f8t2_files(skill=b"skill nueva\n")
+        self.make_source(new_files)
+        other = mr.SKILL_PATHS[1]
+        self.assertNotIn(other, new_files)
+        control = None
+        for name, dests in (("control: dest igual al path", None), ("dest distinto en la skill", {self.F8_SKILL: other}),
+                            ("dest distinto en el lanzador", {self.F8_LAUNCHER: mr.SKILL_PATHS[2]})):
+            with self.subTest(case=name):
+                shutil.rmtree(self.target, ignore_errors=True)
+                for rel, data in old_files.items():
+                    write(self.target, rel, data)
+                self.write_state(old_files, schema=3, dests=dests)
+                before = snapshot(self.target)
+                code, out, err = self.run_install("-DryRun")
+                st = self.states(out)
+                if dests is None:
+                    control = st
+                    self.assertEqual(code, 0, out + err)
+                    self.assertEqual(st[self.F8_SKILL], "ACTUALIZAR")
+                    continue
+                self.assertEqual(code, 3, out + err)
+                self.assertEqual(st[self.F8_SKILL], "MODIFICADO")
+                self.assertNotIn("ACTUALIZAR", set(st.values()))
+                self.assertNotIn("HUERFANO", set(st.values()))
+                self.assert_clean_unreadable_warning(err)
+                self.assertEqual(snapshot(self.target), before)
+        self.assertIsNotNone(control)
 
 
 def f4t6_normalize_paths(text, pairs):

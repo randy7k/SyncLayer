@@ -724,6 +724,28 @@ Tamaños: S, M, L como en la Fase 7.
   regenerar; el manifiesto no cambia; ninguna aserción cambió de valor.
 - **Dependencias:** paso previo. **Revisa:** `salomon` y `hector` (rutas de escritura en el destino).
 
+- **Notas de T2 (HECHA, 2026-12-01; `sindri`, revisada por `salomon` y `hector`):**
+  - `$AllowedPattern` y `ALLOWED` ganan las dos alternativas cerradas (doce skills y `synclayer/launcher.py`); siguen siendo la
+    misma expresión salvo `\z` frente a `\Z`. El repositorio todavía no las instala y el manifiesto no cambió.
+  - `_GUARDED_PREFIXES` y la consulta `git ls-files` NO cambian hasta T11 (una prueba lo fija:
+    `test_guarded_prefixes_stay_as_before_until_t11`; en T11 hay que invertirla). El caso 5 de 3.11 queda para T11.
+  - La ruta de dos carpetas pasa por los Pasos 4 a 9 sin cambiar la lógica del instalador (carpetas intermedias, `Find-Reparse`
+    en cada componente, respaldo, archivo donde debía haber carpeta, estado con `dest` distinto de `path`: ausente).
+  - `tests/managed_ref.py` (nuevo): `MANAGED_FILES = 12`, `TRANSFORMED_TEXTS = 11`, `STATE_FILES = 1`, `INSTALLED_TREE = 13`,
+    más las rutas nuevas. Literales a propósito; sin cambiar el valor de ninguna aserción. `tests/test_manifest.py`
+    (`ManagedCountLiterals`) escanea los literales 12 y 13 (texto, bytes y enteros; control de mutación que ejecuta el
+    verificador sobre mutantes) en `COUNT_FILES`; el 11 sólo se vigila como entero (en los textos choca con «11 de 11»).
+  - `salomon`: aprobado, sin Critical ni Important; seis Minor corregidos (motivo del caso 2, `dest` del lanzador en el caso 3,
+    `TRANSFORMED_TEXTS` usado, `test_phase7_docs.py` en `COUNT_FILES`, escaneo de `bytes`, documentación). `hector` (sólo
+    estático): sin Critical, High ni Medium; dos Low: la carrera entre comprobar y crear carpetas ahora abarca dos carpetas
+    (ya existía con `agents/`; se anota en «Límites del instalador» en T12) y las tablas `@{}` de `Read-State` y
+    `Get-ManifestEntries` no distinguen mayúsculas (hoy seguro porque la regex fija las mayúsculas; comentario junto a
+    `$AllowedPattern`: no admitir `[A-Za-z]` ni `IgnoreCase` sin pasarlas a `Dictionary` ordinal).
+  - Pruebas: `tests.test_install` completo, 800 pruebas OK (389 saltadas), antes de los seis ajustes de la revisión; tras ellos,
+    `tests.test_manifest`, `test_plans`, `test_rename`, `test_phase5_docs`, `test_phase7_docs`, `test_aliases` y `test_levels`
+    (268 OK) y `StaticChecks` más los casos `f8t2` (26 OK). `python -B tools/build_manifest.py --check` sale con 0.
+  - No verificado: pwsh 7; el efecto de instalar skills en un Claude Code real (V0).
+
 #### T3. Puntero `synclayer-source.json` — tamaño M — revisión de seguridad
 
 - **Objetivo:** contrato de 3.4.

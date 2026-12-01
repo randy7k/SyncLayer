@@ -21,6 +21,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
+import managed_ref as mr  # noqa: E402
 import names as nm  # noqa: E402
 import rename_ref as rr  # noqa: E402
 from test_phase5_docs import read_text, section  # noqa: E402
@@ -423,7 +424,7 @@ class Case44Manifest(unittest.TestCase):
         with open(os.path.join(ROOT, "install-manifest.json"), "rb") as f:
             data = json.loads(f.read().decode("utf-8"))
         files = data.get("files", data)
-        self.assertEqual(len(files), 12)
+        self.assertEqual(len(files), mr.MANAGED_FILES)
         self.assertEqual(len([p for p in (e if isinstance(e, str) else e.get("path") for e in files)
                               if p.startswith("agents/")]), len(nm.ROLES))
 

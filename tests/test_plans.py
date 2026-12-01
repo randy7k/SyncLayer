@@ -15,6 +15,7 @@ sys.path.insert(0, HERE)
 
 import aliases_ref as ar  # noqa: E402
 import levels_ref as lr  # noqa: E402
+import managed_ref as mr  # noqa: E402
 import plans_ref as pr  # noqa: E402
 from names import (ANALYST, DEBUGGER, DEVELOPER, PLANNER, QA, RESEARCHER, REVIEWER, SECURITY,  # noqa: E402
                    WRITER)
@@ -85,7 +86,7 @@ class Inventory(unittest.TestCase):
 
     def test_case2_inventory_of_the_repository(self):
         files = repo_files()
-        self.assertEqual(len(files), 12)
+        self.assertEqual(len(files), mr.MANAGED_FILES)
         self.assertEqual(pr.inventory_problems(files), [])
         for rel in THREE_FILES:
             self.assertEqual(files[rel].decode("iso-8859-1").count("docs/plans"), 1, rel)
@@ -122,7 +123,7 @@ class Inventory(unittest.TestCase):
 
     def test_case2_no_other_segment_before_plans_in_the_managed_texts(self):
         files = {rel: pr.repo_bytes(rel) for rel in text_paths()}
-        self.assertEqual(len(files), 11)
+        self.assertEqual(len(files), mr.TRANSFORMED_TEXTS)
         self.assertEqual(pr.segment_problems(files), [])
 
     def test_case2_a_role_plans_form_fails_the_segment_check(self):

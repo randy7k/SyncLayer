@@ -1,8 +1,10 @@
+import ast
 import contextlib
 import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +17,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import build_manifest as bm  # noqa: E402
+import managed_ref as mr  # noqa: E402
 import names  # noqa: E402  (fuente unica de los nombres de rol)
 
 GIT = shutil.which("git")
@@ -87,6 +90,106 @@ class Allowed(unittest.TestCase):
         for p in ["agents/console.md", "agents/com10.md", "agents/lpt10.md", "agents/lpt.md",
                   "agents/nul-x.md", "agents/auxiliar.md"]:
             self.assertTrue(bm.ALLOWED.match(p), p)
+
+
+class AllowedPhase8Paths(unittest.TestCase):
+    """Fase 8, T2, caso 1 (lado Python): ALLOWED acepta las rutas nuevas aunque git ls-files aun no las liste."""
+
+    def test_accepts_the_new_paths(self):
+        self.assertEqual(len(set(mr.NEW_PATHS)), len(mr.NEW_PATHS))
+        self.assertEqual(len(mr.SKILL_PATHS), len(mr.SKILL_PREFIXES) * len(mr.SKILL_VERBS))
+        for p in mr.NEW_PATHS:
+            self.assertTrue(bm.ALLOWED.match(p), p)
+
+    def test_rejects_look_alikes(self):
+        for p in mr.NOT_ALLOWED_PATHS:
+            self.assertIsNone(bm.ALLOWED.match(p), repr(p))
+
+    def test_the_old_twelve_are_still_accepted(self):
+        for p in TWELVE:
+            self.assertTrue(bm.ALLOWED.match(p), p)
+
+    def test_build_manifest_accepts_a_two_folder_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            rel = mr.SKILL_PATHS[0]
+            os.makedirs(os.path.dirname(os.path.join(d, *rel.split("/"))))
+            with open(os.path.join(d, *rel.split("/")), "wb") as f:
+                f.write(b"x\n")
+            manifest = bm.build_manifest(d, [rel])
+            self.assertEqual([e["path"] for e in manifest["files"]], [rel])
+
+    def test_guarded_prefixes_stay_as_before_until_t11(self):
+        # skills/ y synclayer/ entran en _GUARDED_PREFIXES y en la consulta de git en T11, con el repositorio.
+        self.assertEqual(bm._GUARDED_PREFIXES, ("agents/", "rules/", "hooks/"))
+
+
+# Caso 4 (Fase 8, T2): los conteos de archivos gestionados salen de tests/managed_ref.py, no de literales.
+# Se vigilan los valores vigentes de MANAGED_FILES, INSTALLED_TREE y TRANSFORMED_TEXTS (hoy 12, 13 y 11), sin
+# escribirlos aqui. Se miran enteros, textos y constantes bytes (decodificadas en latin-1). En los textos solo
+# los dos primeros: '11 de 11 unidades' de los planes no es un conteo de archivos.
+COUNT_FILES = ("test_install.py", "test_manifest.py", "test_phase5_docs.py", "test_phase7_docs.py", "test_plans.py",
+               "test_rename.py")
+COUNT_NUMBERS = (mr.MANAGED_FILES, mr.INSTALLED_TREE, mr.TRANSFORMED_TEXTS)
+# El numero como palabra suelta en un texto; no cuenta el que sigue a una letra, un punto, un corchete o un guion
+# (`[char]13` del script de pruebas es un retorno de carro, no un conteo).
+COUNT_TEXT = re.compile(r"(?<![\w.\[\]-])(%s)(?![\w.])" % "|".join(str(n) for n in COUNT_NUMBERS[:2]))
+
+
+def count_literal_lines(source):
+    """Lineas con un entero igual a un conteo o un texto con ese numero suelto. Se ignora el argumento de chr()."""
+    tree = ast.parse(source)
+    skip = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "chr":
+            skip.update(id(a) for a in node.args)
+    hits = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and id(node) not in skip:
+            value = node.value
+            if isinstance(value, bytes):
+                value = value.decode("latin-1")
+            if (type(value) is int and value in COUNT_NUMBERS) or (isinstance(value, str) and COUNT_TEXT.search(value)):
+                hits.append(node.lineno)
+    return sorted(hits)
+
+
+class ManagedCountLiterals(unittest.TestCase):
+    def test_no_count_literals_remain_in_the_touched_tests(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        for name in COUNT_FILES:
+            with self.subTest(file=name):
+                with open(os.path.join(here, name), "rb") as f:
+                    self.assertEqual(count_literal_lines(f.read().decode("utf-8")), [], name)
+
+    def test_the_scan_catches_mutants_and_skips_legitimate_numbers(self):
+        # Control de mutacion: el verificador se EJECUTA sobre cada mutante. Los mutantes se arman con los valores
+        # vigentes (sin escribirlos como literal, que esta misma prueba vigila).
+        m, t = mr.MANAGED_FILES, mr.INSTALLED_TREE
+        mutants = [
+            "self.assertEqual(len(paths), %d)\n" % m,
+            "self.assertEqual(len(tree), %d, sorted(tree))\n" % t,
+            "self.assertIn('Verificado: %d archivo(s) escritos', out)\n" % m,
+            "self.assertIn('Resumen: NUEVO=%d IGUAL=0', lines)\n" % m,
+            "x = 'hay %d archivos'\n" % t,
+            "n = %d\n" % m,
+            "self.assertEqual(len(files), %d)\n" % mr.TRANSFORMED_TEXTS,
+            "x = b'hay %d archivos'\n" % t,
+            "self.assertIn(b'NUEVO=%d', raw)\n" % m,
+        ]
+        for src in mutants:
+            with self.subTest(mutant=src):
+                self.assertEqual(count_literal_lines(src), [1])
+        clean = [
+            "self.assertEqual(len(paths), mr.MANAGED_FILES)\n",
+            "text.replace(chr(%d) + chr(10), chr(10))\n" % t,
+            "x = 'throw [char]%d + [char]10'\n" % t,
+            "x = 'caso1 y v1.%d y a%d y %d0 y 3-%d'\n" % (m, m, m, m),
+            "n = %d%d\n" % (m, m),
+            "x = b'caso1 y a%d y %d0'\n" % (m, m),
+        ]
+        for src in clean:
+            with self.subTest(clean=src):
+                self.assertEqual(count_literal_lines(src), [])
 
 
 class Render(unittest.TestCase):
@@ -382,7 +485,7 @@ class RealRepo(unittest.TestCase):
         self.assertEqual(paths, bm.managed_files(ROOT),
                          "install-manifest.json no lista los mismos archivos que git ls-files. "
                          + self.REGEN)
-        self.assertEqual(len(paths), 12)
+        self.assertEqual(len(paths), mr.MANAGED_FILES)
         self.assertEqual(sum(p.startswith("agents/") for p in paths), 9)
 
     def test_manifest_hashes_match_working_tree(self):

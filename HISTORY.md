@@ -2,6 +2,16 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 8, T2)
+
+- T2: `install.ps1` (`$AllowedPattern`) y `tools/build_manifest.py` (`ALLOWED`) aceptan las doce skills
+  `skills/(sl|synclayer)-<comando>/SKILL.md` y `synclayer/launcher.py` (alternativas cerradas); el repositorio aún no las
+  instala y el manifiesto no cambia. Primera ruta gestionada con dos carpetas, cubierta por pruebas (carpetas intermedias,
+  puntos de reanálisis, respaldo, archivo donde debía haber carpeta, estado con `dest` distinto de `path`). Los conteos 12 y 13
+  de las pruebas salen de `tests/managed_ref.py`. Revisada por `salomon` (sin Critical ni Important; seis Minor corregidos) y
+  `hector` (sin Critical, High ni Medium; dos Low documentados). Avance de la fase: 2 de 13 (2 ÷ 13 = 15,38 %); global
+  (700 + 15,38) ÷ 8 = 89,42 %.
+
 ### Añadido (Fase 8, T1)
 
 - T1 (investigación, sin cambios de código): `HUERFANO=8` y después `HUERFANO=0` no es un defecto; el estado nuevo sólo nombra las rutas del manifiesto actual, así que desde la segunda corrida no hay aviso aunque los archivos viejos sigan en el destino. D7: sin cambio de código; README refuerza la frase y la detección por disco queda en el backlog. Avance de la fase: 1 de 13 (1 ÷ 13 = 7,69 %); global (700 + 7,69) ÷ 8 = 88,46 %.

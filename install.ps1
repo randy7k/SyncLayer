@@ -64,13 +64,16 @@ $ErrorActionPreference = 'Stop'
 # hoy el repositorio instala doce archivos, pero el patron acepta cualquier agente nuevo. Misma
 # regex que ALLOWED de tools/build_manifest.py, pero con \z: en .NET \Z y $ aceptan un salto de
 # linea final. El lookahead excluye los nombres reservados de Windows (con, prn, aux, nul,
-# com0-9, lpt0-9).
+# com0-9, lpt0-9). Desde la Fase 8 (T2) suma dos alternativas cerradas: las doce skills
+# skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply)/SKILL.md y synclayer/launcher.py.
+# Las mayusculas de cada caracter estan fijas: las tablas @{} de Read-State y Get-ManifestEntries no distinguen
+# mayusculas, asi que no se admite [A-Za-z] ni IgnoreCase sin pasarlas antes a Dictionary ordinal.
 #
 # Codigos de salida por fase (inconsistencia documentada, T6 la recoge en el README): un punto de
 # reanalisis hallado al clasificar o al respaldar (antes de escribir en el destino) da exit 1; uno
 # hallado al copiar, al verificar o al escribir el estado (ya se escribio algo, o se pudo escribir
 # fuera) da exit 4. Igual con un archivo bloqueado: antes de escribir es exit 1; al escribir, 4.
-$AllowedPattern = '^(agents/(?!(con|prn|aux|nul|com[0-9]|lpt[0-9])\.)[a-z0-9_-]+\.md|rules/agentes\.md|hooks/agent_guard\.py|docs/agentes\.md)\z'
+$AllowedPattern = '^(agents/(?!(con|prn|aux|nul|com[0-9]|lpt[0-9])\.)[a-z0-9_-]+\.md|rules/agentes\.md|hooks/agent_guard\.py|docs/agentes\.md|skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply)/SKILL\.md|synclayer/launcher\.py)\z'
 $StateName = 'synclayer-manifest.json'
 $ManifestName = 'install-manifest.json'
 # Tamano maximo del estado previo que se interpreta (entrada no confiable): el de doce archivos son
@@ -894,7 +897,7 @@ function Get-PlansDirProblem($Value) {
 
 # Bytes del estado con esquema 2 (o 3, ver abajo): ASCII, LF, sangria de dos espacios y salto final. Coinciden byte a
 # byte con json.dumps(obj, indent=2, ensure_ascii=True) + LF de Python con este orden de claves
-# (ConvertTo-Json de 5.1 da otro formato). Las rutas son [a-z0-9_/.-] por AllowedPattern: no se escapa nada.
+# (ConvertTo-Json de 5.1 da otro formato). Las rutas son [A-Za-z0-9_/.-] por AllowedPattern (hay mayusculas en SKILL.md): no se escapa nada.
 # Funcion pura de manifiesto, hashes escritos, nivel y rutas de destino: reinstalar sin cambios no reescribe el
 # estado. Con la identidad ($DestRel igual al rol en todas las entradas) escribe el esquema 2 de siempre; si algun
 # destino difiere del rol, el esquema 3: la misma entrada mas dest en TODAS (igual a path en las que no tienen alias).

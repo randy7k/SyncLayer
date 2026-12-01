@@ -19,6 +19,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import aliases_ref as ar  # noqa: E402
+import managed_ref as mr  # noqa: E402
 import names  # noqa: E402  (fuente unica de los nombres de rol)
 import plans_ref as pr  # noqa: E402
 from test_aliases import INVENTORY  # noqa: E402
@@ -341,8 +342,8 @@ class ManagedFilesAfterDocs(unittest.TestCase):
 
     def test_case46_still_twelve_managed_files(self):
         paths = pr.managed_paths()
-        self.assertEqual(len(paths), 12)
-        self.assertEqual(len(set(paths)), 12)
+        self.assertEqual(len(paths), mr.MANAGED_FILES)
+        self.assertEqual(len(set(paths)), mr.MANAGED_FILES)
 
     def test_case46_roles_inventory_unchanged(self):
         texts = {rel: ar.repo_text(rel) for rel in ar.text_files()}

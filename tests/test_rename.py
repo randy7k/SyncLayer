@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "assets", "brand", "src")
 
 import aliases_ref as ar  # noqa: E402
 import levels_ref as lr  # noqa: E402
+import managed_ref as mr  # noqa: E402
 import names as nm  # noqa: E402  (fuente unica de los nombres de rol vivos)
 import rename_ref as rr  # noqa: E402
 import test_aliases as ta  # noqa: E402  (INVENTORY: recuentos de las formas de cada rol)
@@ -165,7 +166,7 @@ class ManagedTexts(unittest.TestCase):
         self.expected = rr.repo_texts()
 
     def test_case4_eleven_texts_with_the_new_paths_as_keys(self):
-        self.assertEqual(len(self.expected), 11)
+        self.assertEqual(len(self.expected), mr.TRANSFORMED_TEXTS)
         self.assertEqual(sorted(self.expected), sorted(
             ["agents/%s.md" % PLANNER] + ["agents/%s.md" % n for n in NEW_NAMES]
             + ["rules/agentes.md", "docs/agentes.md"]))
@@ -260,7 +261,7 @@ class AssumptionsFiveToSeven(unittest.TestCase):
         agents = [p for p in paths if p.startswith("agents/")]
         self.assertEqual(agents[0], "agents/anubis.md")
         self.assertEqual(agents, ["agents/%s.md" % n for n in sorted(NEW_NAMES + [PLANNER])])
-        self.assertEqual(len(paths), 12)
+        self.assertEqual(len(paths), mr.MANAGED_FILES)
 
     def test_case6_assumption6_read_ps_list_reads_an_empty_list(self):
         for text in ("$LegacyRoles = @()\n", "$LegacyRoles = @()\r\n", "x\n$LegacyRoles = @()\nz\n"):

@@ -226,7 +226,13 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   el hash. El instalador escribe en el destino los bytes canónicos (LF).
 - `AllowedPattern` de `install.ps1` y `ALLOWED` de `tools/build_manifest.py` son la misma regex,
   pero el script usa `\z` (en .NET `\Z` y `$` aceptan un salto de línea final). Una prueba las
-  compara. Acepta cualquier `agents/<nombre>.md`, no una lista cerrada de nombres.
+  compara. Acepta cualquier `agents/<nombre>.md`, no una lista cerrada de nombres; desde la Fase 8 (T2) suma dos alternativas
+  CERRADAS (las doce `skills/(sl|synclayer)-<comando>/SKILL.md` y `synclayer/launcher.py`) que el repositorio aún no instala:
+  `_GUARDED_PREFIXES` y `git ls-files` no cambian hasta T11 (una prueba lo fija). Los conteos de archivos de las pruebas salen de
+  `tests/managed_ref.py` (literales a propósito; `ManagedCountLiterals` de `tests/test_manifest.py` los escanea): al cambiar el
+  número de archivos gestionados se cambia ahí, una sola vez. Las mayúsculas de la regex están fijas: las tablas `@{}` de
+  `Read-State` y `Get-ManifestEntries` no distinguen mayúsculas, así que no se admite `[A-Za-z]` ni `IgnoreCase` sin pasarlas
+  antes a `Dictionary` ordinal.
 - Nombres de los agentes y su contrato con las pruebas (Fase 6, plan
   `docs/plans/2026-11-27-fase6-renombrado-de-agentes.md`; fase cerrada (T1 a T10 y el cierre, 2026-11-30); el efecto con
   los nombres nuevos en un Claude Code real NO está verificado: G1, no lo documentes como probado):
