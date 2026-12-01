@@ -14,9 +14,11 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -27,10 +29,12 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import names as nm  # noqa: E402
 import plans_ref as pr  # noqa: E402
+import test_ui_jobs as tuj  # noqa: E402
 import test_ui_server as tus  # noqa: E402
 import ui_config as uc  # noqa: E402
 import ui_jobs as uj  # noqa: E402
 import ui_server as us  # noqa: E402
+import usage_synth as usyn  # noqa: E402
 
 SERVER_FILE = os.path.join(ROOT, "tools", "ui_server.py")
 INSTALL = os.path.join(ROOT, "install.ps1")
@@ -775,6 +779,10 @@ class NoDiskPaths(ApiCase):
                         # desconocida (etag no es clave de validate, dryrun ni report). En save va un etag valido
                         # para que, si la clave de ruta se aceptara, el guardado llegara a escribir.
                         body = {key: other, "etag": uc.ETAG_ABSENT} if path == "/api/config/save" else {key: other}
+                        if path == "/api/report":
+                            # T7: con kind y lang validos, para que un 400 nazca de la clave de ruta y no de que
+                            # falten kind o lang (si la ruta aceptara la clave, el 400 desapareceria).
+                            body.update({"kind": "global", "lang": "es"})
                         status, obj, data = self.put(path, body)
                         self.assertEqual((status, obj), (400, {"ok": False, "error": "bad_request"}))
                         self.assertNotIn(os.path.basename(other).encode("ascii"), data)
@@ -1128,6 +1136,923 @@ class InstallerAccepts(ApiCase):
                 self.assertEqual((status, obj["error"]), (400, "invalid_config"), obj)
                 self.assertEqual(self.read_file(), before)
                 self.assertEqual(sorted(os.listdir(self.dest)), [CONFIG])
+
+
+# ----------------------------------------------------------------- T7: POST /api/dryrun y POST /api/report (casos 34 a 36)
+
+PS_FAKE = os.path.join(os.path.abspath(os.sep), "ps dir", "powershell.exe")
+REPORT_SCRIPT = os.path.join(ROOT, "tools", "usage_report.py")
+OK_RESULT = uj.JobResult(0, "out", "err", False, False)
+MARK = "Zq9marker"
+
+
+class FakeRunner(object):
+    """Ejecutor falso con la firma de run_job: cuenta llamadas, anota los argumentos y mide la concurrencia."""
+
+    def __init__(self, result=OK_RESULT, hook=None):
+        self.calls = []
+        self.result = result
+        self.hook = hook
+        self.guard = threading.Lock()
+        self.active = 0
+        self.max_active = 0
+
+    def __call__(self, argv, timeout, max_bytes, env=None, cwd=None):
+        with self.guard:
+            self.calls.append({"argv": list(argv), "timeout": timeout, "max_bytes": max_bytes, "env": env,
+                               "cwd": cwd})
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        try:
+            if self.hook is not None:
+                return self.hook()
+            return self.result
+        finally:
+            with self.guard:
+                self.active -= 1
+
+
+def make_link(link, target):
+    """Enlace simbolico o, en Windows, junction; None si no se puede crear (la prueba se salta)."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError, AttributeError):
+        pass
+    if os.name == "nt":
+        try:
+            import _winapi
+            _winapi.CreateJunction(target, link)
+            return True
+        except (OSError, ImportError, AttributeError):
+            pass
+    return False
+
+
+class JobCase(ApiCase):
+    def start_jobs(self, runner=None, ps=True, claude=True, project=True, panels="auto", **cfg):
+        base = tempfile.mkdtemp(prefix="synclayer-test-ui-")
+        self.addCleanup(shutil.rmtree, base, True)
+        self.base = base
+        self.claude = os.path.join(base, "claude home")
+        self.project = os.path.join(base, "mi proyecto")
+        os.makedirs(self.claude)
+        os.makedirs(self.project)
+        claude_dir = self.claude if claude else None
+        project_dir = self.project if project else None
+        powershell = PS_FAKE if ps else None
+        if panels == "auto":
+            panels = us._panels(claude_dir, project_dir, powershell, None if ps else us.MSG_NO_POWERSHELL)
+        self.runner = runner if runner is not None else FakeRunner()
+        return self.start_api(runner=self.runner, panels=panels, claude_dir=claude_dir, project_dir=project_dir,
+                              powershell=powershell, **cfg)
+
+    def dry(self, body=None):
+        return self.put("/api/dryrun", {} if body is None else body)
+
+    def rep(self, **body):
+        return self.put("/api/report", body)
+
+    def runs(self):
+        return self.runner.calls
+
+    def assert_free_and_idle(self):
+        self.assertFalse(self.server.job_lock.locked())
+
+    def assert_error(self, status, obj, want_status, code, extra=None):
+        want = {"ok": False, "error": code}
+        if extra is not None:
+            want.update(extra)
+        self.assertEqual((status, obj), (want_status, want))
+        self.assertIn(code, us.ERROR_CODES)
+
+
+# ---- caso 34: POST /api/dryrun
+
+
+class DryRunApi(JobCase):
+    def test_case34_returns_code_stdout_and_stderr_of_the_runner(self):
+        self.start_jobs(FakeRunner(uj.JobResult(3, "salida", "fallo", False, False)))
+        status, obj, _ = self.dry()
+        self.assertEqual((status, obj), (200, {"ok": True, "code": 3, "stdout": "salida", "stderr": "fallo",
+                                               "cut": False}))
+        self.assertEqual(len(self.runs()), 1)
+        call = self.runs()[0]
+        self.assertEqual(call["argv"], uj.build_dryrun_argv(PS_FAKE, os.path.join(ROOT, "install.ps1"), self.target))
+        self.assertEqual((call["timeout"], call["max_bytes"]), (uj.DRYRUN_TIMEOUT, uj.MAX_STREAM_BYTES))
+        self.assert_free_and_idle()
+
+    def test_case34_the_argv_is_the_fixed_list_with_dryrun_last(self):
+        self.start_jobs()
+        self.dry()
+        argv = self.runs()[0]["argv"]
+        self.assertEqual(argv[-1], "-DryRun")
+        for banned in ("-Force", "-BackupDir"):
+            self.assertNotIn(banned, argv)
+        self.assertEqual(argv[argv.index("-Target") + 1], self.target)
+        self.assertEqual(argv[0], PS_FAKE)
+
+    def test_case34_exit_codes_come_back_as_they_are(self):
+        for code in (0, 1, 2, 3, 4, 255):
+            with self.subTest(code=code):
+                self.start_jobs(FakeRunner(uj.JobResult(code, "o", "e", False, False)))
+                status, obj, _ = self.dry()
+                self.assertEqual((status, obj["ok"], obj["code"]), (200, True, code))
+                self.assert_free_and_idle()
+
+    def test_case34_a_body_other_than_empty_is_400_and_nothing_runs(self):
+        self.start_jobs()
+        for body in ({"level": 1}, {"x": 1}, {"kind": "global"}, {"dry_run": False}):
+            with self.subTest(body=body):
+                self.assert_error(*self.dry(body)[:2], 400, "bad_request")
+        for raw in (b"[]", b"null", b"1", b'"x"'):
+            with self.subTest(raw=raw):
+                self.assert_error(*self.put("/api/dryrun", raw=raw)[:2], 400, "bad_request")
+        self.assertEqual(self.runs(), [])
+
+    def test_case34_busy_is_409_and_runs_nothing(self):
+        self.start_jobs()
+        self.assertTrue(self.server.job_lock.acquire(False))
+        try:
+            self.assert_error(*self.dry()[:2], 409, "busy")
+        finally:
+            self.server.job_lock.release()
+        self.assertEqual(self.runs(), [])
+        self.assertEqual(self.dry()[0], 200)
+
+    def test_case34_a_timeout_is_504_whatever_the_exit_code_says(self):
+        # Un proceso matado por el plazo deja code 1 (o None): se mira timed_out ANTES de interpretar code.
+        for code in (0, 1, 2, None):
+            with self.subTest(code=code):
+                self.start_jobs(FakeRunner(uj.JobResult(code, "algo", "otro", True, False)))
+                status, obj, data = self.dry()
+                self.assert_error(status, obj, 504, "job_timeout")
+                self.assertNotIn(b"algo", data)
+                self.assert_free_and_idle()
+
+    def test_case34_truncated_output_is_502_whatever_the_exit_code_says(self):
+        for code in (0, 1, None):
+            with self.subTest(code=code):
+                self.start_jobs(FakeRunner(uj.JobResult(code, "x", "y", False, True)))
+                self.assert_error(*self.dry()[:2], 502, "output_truncated")
+                self.assert_free_and_idle()
+        self.start_jobs(FakeRunner(uj.JobResult(1, "x", "y", True, True)))
+        self.assert_error(*self.dry()[:2], 504, "job_timeout")  # el plazo manda sobre el tope
+
+    def test_case34_a_disabled_panel_is_409_with_its_reason_and_runs_nothing(self):
+        self.start_jobs(ps=False)
+        self.assert_error(*self.dry()[:2], 409, "panel_disabled", {"reason": us.MSG_NO_POWERSHELL})
+        self.assertEqual(self.runs(), [])
+        # panel habilitado pero sin ruta de PowerShell: no se lanza nada
+        panels = {"dryrun": {"enabled": True, "reason": None}}
+        self.start_jobs(ps=False, panels=panels)
+        self.assert_error(*self.dry()[:2], 409, "panel_disabled", {"reason": None})
+        # ruta presente pero panel deshabilitado
+        panels = {"dryrun": {"enabled": False, "reason": us.MSG_NO_POWERSHELL}}
+        self.start_jobs(panels=panels)
+        self.assert_error(*self.dry()[:2], 409, "panel_disabled", {"reason": us.MSG_NO_POWERSHELL})
+        self.assertEqual(self.runs(), [])
+
+    def test_case34_the_reason_is_only_ever_one_of_the_fixed_texts(self):
+        leak = "SECRETQ7 " + os.path.join(self.home, "leak")
+        self.start_jobs(ps=False, panels={"dryrun": {"enabled": False, "reason": leak}})
+        status, obj, data = self.dry()
+        self.assert_error(status, obj, 409, "panel_disabled", {"reason": None})
+        self.assertNotIn(b"SECRETQ7", data)
+
+    def test_case34_runner_failures_are_a_fixed_error_without_text(self):
+        boom = [uj.JobError("spawn"), RuntimeError("SECRETQ7 " + os.path.join("C:\\", "leak")), OSError("SECRETQ7"),
+                ValueError("SECRETQ7")]
+        for exc in boom:
+            with self.subTest(exc=type(exc).__name__):
+                def hook(exc=exc):
+                    raise exc
+
+                self.start_jobs(FakeRunner(hook=hook))
+                status, obj, data = self.dry()
+                self.assert_error(status, obj, 500, "job_failed")
+                self.assertNotIn(b"SECRETQ7", data)
+                self.assert_free_and_idle()
+                self.assertEqual(self.get("/api/state")[0], 200)
+
+    def test_case34_a_result_that_is_not_a_jobresult_is_a_fixed_error(self):
+        bad = [(0, "a", "b", False, False), {"code": 0}, None, "x", 0,
+               uj.JobResult("0", "a", "b", False, False), uj.JobResult(True, "a", "b", False, False),
+               uj.JobResult(1.0, "a", "b", False, False), uj.JobResult(0, b"a", "b", False, False),
+               uj.JobResult(0, "a", None, False, False), uj.JobResult(0, "a", "b", 1, False),
+               uj.JobResult(0, "a", "b", False, 0), uj.JobResult(None, "a", "b", False, False)]
+        for result in bad:
+            with self.subTest(result=repr(result)):
+                self.start_jobs(FakeRunner(result))
+                self.assert_error(*self.dry()[:2], 500, "job_failed")
+                self.assert_free_and_idle()
+
+    def test_case34_the_output_is_text_inside_json_and_is_not_interpreted(self):
+        evil = "<script>alert(1)</script>\x00\x1b[31m </pre> \\u0041 \u00e9\u4e2d\U0001f600 **x** [a](b)"
+        self.start_jobs(FakeRunner(uj.JobResult(0, evil, evil[::-1], False, False)))
+        status, headers, data = self.post("/api/dryrun", {})
+        self.assertEqual(status, 200)
+        data.decode("ascii")  # la salida va escapada: ningun byte no ASCII en el cuerpo
+        obj = json.loads(data.decode("ascii"))
+        self.assertEqual((obj["stdout"], obj["stderr"]), (evil, evil[::-1]))
+        hm = tus.header_map(headers)
+        self.assertEqual(hm["content-type"], [us.JSON_TYPE])
+        self.assertEqual(hm["x-content-type-options"], ["nosniff"])
+
+    def test_case34_the_response_text_is_capped_and_says_so(self):
+        self.assertEqual(us.RESPONSE_TEXT_CAP, 512 * 1024)
+        self.start_jobs(FakeRunner(uj.JobResult(0, "a" * 80, "b" * 10, False, False)))
+        self.assertEqual(self.server.text_cap, us.RESPONSE_TEXT_CAP)
+        self.server.text_cap = 50
+        status, obj, _ = self.dry()
+        self.assertEqual((status, obj), (200, {"ok": True, "code": 0, "stdout": "a" * 50, "stderr": "b" * 10,
+                                               "cut": True}))
+        self.server.text_cap = 80
+        self.assertIs(self.dry()[1]["cut"], False)
+        self.server.text_cap = 79
+        self.assertIs(self.dry()[1]["cut"], True)
+        self.server.text_cap = 9
+        self.assertEqual(self.dry()[1]["stderr"], "b" * 9)
+
+    def test_case34_a_big_real_sized_output_survives_s6_s7_and_the_headers(self):
+        big = "x\u00e9\n" * (us.RESPONSE_TEXT_CAP // 3 + 500)
+        self.start_jobs(FakeRunner(uj.JobResult(0, big, big, False, False)))
+        status, headers, data = self.post("/api/dryrun", {})
+        self.assertEqual(status, 200)
+        obj = json.loads(data.decode("ascii"))
+        self.assertEqual((len(obj["stdout"]), obj["cut"]), (us.RESPONSE_TEXT_CAP, True))
+        self.assertEqual(int(tus.header_map(headers)["content-length"][0]), len(data))
+        self.assertIn("content-security-policy", tus.header_map(headers))
+        self.assertEqual(self.get("/api/state")[0], 200)
+
+    def test_case34_the_job_env_is_minimal_and_explicit(self):
+        extra = {"PYTHONPATH": "pp", "PYTHONHOME": "ph", "PSModulePath": "pm", "BROWSER": "br",
+                 "SECRET_TOKEN_Q7": "tk", "PYTHONSTARTUP": "ps", "PYTHONINSPECT": "1"}
+        with mock.patch.dict(os.environ, extra):
+            self.start_jobs()
+            self.dry()
+        env = self.runs()[0]["env"]
+        self.assertIs(type(env), dict)
+        allowed = set(n.upper() for n in us.JOB_ENV_NAMES) | {"PATH"}
+        self.assertLessEqual(set(k.upper() for k in env), allowed)
+        for name in list(extra) + ["PYTHONUTF8", "PYTHONIOENCODING"]:
+            self.assertNotIn(name.upper(), set(k.upper() for k in env), name)
+        for key, value in env.items():
+            self.assertIs(type(key), str)
+            self.assertIs(type(value), str)
+        self.assertEqual(env.get("HOME"), self.home)
+        self.assertEqual(env.get("USERPROFILE"), self.home)
+        for key, value in env.items():
+            if key.upper() != "PATH":
+                self.assertEqual(value, os.environ.get(key), key)
+        self.assertNotEqual(env.get("PATH"), os.environ.get("PATH"))
+        if os.name == "nt":
+            root = os.environ["SystemRoot"]
+            self.assertEqual(env["PATH"], os.path.join(root, "System32") + os.pathsep + root)
+        self.assertIsNone(os.environ.get("PYTHONPATH"))  # el parche de la prueba ya se deshizo
+
+    def test_case34_the_env_is_built_by_a_pure_function_of_the_environment(self):
+        win = "C:" + chr(92) + "Windows"
+        fake = {"HOME": "h", "USERPROFILE": "u", "TEMP": "t", "TMP": "t2", "SystemRoot": win,
+                "PYTHONPATH": "x", "PATH": "mala", "BROWSER": "b", "OTRA": "y"}
+        env = us._job_env(fake, "nt")
+        self.assertEqual(env, {"SystemRoot": win, "TEMP": "t", "TMP": "t2", "HOME": "h", "USERPROFILE": "u",
+                               "PATH": win + chr(92) + "System32;" + win})
+        posix = us._job_env({"HOME": "/h", "PATH": "/evil", "PYTHONPATH": "x", "TMPDIR": "/t"}, "posix")
+        self.assertEqual(posix, {"HOME": "/h", "TMPDIR": "/t", "PATH": "/usr/bin:/bin"})
+        self.assertEqual(us._job_env({}, "posix"), {"PATH": "/usr/bin:/bin"})
+        # un valor que no es texto o lleva NUL no pasa
+        self.assertEqual(us._job_env({"HOME": "a" + chr(0) + "b", "TEMP": 5, "TMP": "ok", "TMPDIR": ""}, "posix"),
+                         {"TMP": "ok", "PATH": "/usr/bin:/bin"})
+
+    def test_case34_the_cwd_is_a_neutral_absolute_folder(self):
+        self.start_jobs()
+        self.dry()
+        cwd = self.runs()[0]["cwd"]
+        self.assertTrue(os.path.isabs(cwd) and os.path.isdir(cwd))
+        for path in (self.target, self.claude, self.project, ROOT):
+            self.assertNotEqual(os.path.normcase(cwd), os.path.normcase(path))
+
+    def test_case34_the_target_comes_from_the_server_config_only(self):
+        self.start_jobs()
+        self.dry()
+        other = tempfile.mkdtemp(prefix="synclayer-test-ui-")
+        self.addCleanup(shutil.rmtree, other, True)
+        self.server.config.target = other
+        self.dry()
+        targets = [c["argv"][c["argv"].index("-Target") + 1] for c in self.runs()]
+        self.assertEqual(targets, [self.target, other])
+
+
+# ---- caso 35: POST /api/report
+
+
+class ReportApi(JobCase):
+    WINDOWS = ((None, None, False), ("2026-03-01", None, False), (None, "2026-03-31", False),
+               ("2026-03-01", "2026-03-31", False), (None, None, True))
+
+    def body(self, kind, lang, since=None, until=None, all_time=False):
+        body = {"kind": kind, "lang": lang}
+        if since is not None:
+            body["since"] = since
+        if until is not None:
+            body["until"] = until
+        if all_time:
+            body["all"] = True
+        return body
+
+    def test_case35_every_valid_combination_builds_the_argv_of_the_constructor(self):
+        self.start_jobs()
+        seen = 0
+        for kind in uj.KINDS:
+            for lang in uj.LANGS:
+                for since, until, all_time in self.WINDOWS:
+                    with self.subTest(kind=kind, lang=lang, since=since, until=until, all=all_time):
+                        status, obj, _ = self.rep(**self.body(kind, lang, since, until, all_time))
+                        self.assertEqual((status, obj["ok"], obj["code"]), (200, True, 0))
+                        seen += 1
+                        argv = self.runs()[-1]["argv"]
+                        self.assertEqual(argv, uj.build_report_argv(
+                            sys.executable, REPORT_SCRIPT, kind, self.claude,
+                            self.project if kind == "project" else None, lang, since, until, all_time))
+                        self.assertIn("--stdout", argv)
+                        self.assertNotIn("--show-paths", argv)
+        self.assertEqual((seen, len(self.runs())), (20, 20))
+        self.assertEqual(self.runs()[0]["timeout"], uj.REPORT_TIMEOUT)
+        self.assertEqual(self.runs()[0]["max_bytes"], uj.MAX_STREAM_BYTES)
+
+    def test_case35_the_response_has_code_text_and_the_cut_mark(self):
+        self.start_jobs(FakeRunner(uj.JobResult(2, "texto", "mal", False, False)))
+        self.assertEqual(self.rep(kind="global", lang="en")[:2],
+                         (200, {"ok": True, "code": 2, "stdout": "texto", "stderr": "mal", "cut": False}))
+
+    def test_case35_exit_codes_0_1_2_and_3_come_back_as_they_are(self):
+        for code in (0, 1, 2, 3):
+            with self.subTest(code=code):
+                self.start_jobs(FakeRunner(uj.JobResult(code, "o", "e", False, False)))
+                status, obj, _ = self.rep(kind="global", lang="es")
+                self.assertEqual((status, obj["ok"], obj["code"]), (200, True, code))
+                self.assert_free_and_idle()
+
+    def invalid_bodies(self):
+        good = {"kind": "global", "lang": "es"}
+        cases = []
+        for label, value in (("None", None), ("otro", MARK), ("mayuscula", "Global"), ("espacio", "global "),
+                             ("entero", 5), ("lista", ["global"]), ("dict", {"a": 1}), ("vacio", ""), ("bool", True)):
+            cases.append(("kind " + label, dict(good, kind=value), "bad_kind"))
+        cases.append(("kind ausente", {"lang": "es"}, "bad_kind"))
+        for label, value in (("None", None), ("otro", MARK), ("mayuscula", "ES"), ("region", "en-US"),
+                             ("entero", 1), ("lista", ["es"]), ("vacio", "")):
+            cases.append(("lang " + label, dict(good, lang=value), "bad_lang"))
+        cases.append(("lang ausente", {"kind": "global"}, "bad_lang"))
+        bad_dates = (None, "", MARK, "2026-02-30", "2026-13-01", "2026-00-10", "2026-1-01", "2026-01-1", "2026-01-01\n",
+                     " 2026-01-01", "2026-01-01 ", "2026-01-01T00:00:00", "20260101", 20260101, True, ["2026-01-01"],
+                     "\u0662\u0660\u0662\u0666-01-01", "0000-01-01", "-2026-01-01", "2026/01/01")
+        for key in ("since", "until"):
+            for value in bad_dates:
+                cases.append(("%s %r" % (key, value), dict(good, **{key: value}), "bad_date"))
+        for value in (None, "true", "yes", 1, 0, "", [True], {"a": 1}, "False"):
+            cases.append(("all %r" % (value,), dict(good, **{"all": value}), "bad_all"))
+        cases.append(("all con since", dict(good, **{"all": True, "since": "2026-01-01"}), "bad_window"))
+        cases.append(("all con until", dict(good, **{"all": True, "until": "2026-01-01"}), "bad_window"))
+        cases.append(("all con ambas", dict(good, **{"all": True, "since": "2026-01-01", "until": "2026-01-31"}),
+                      "bad_window"))
+        return cases
+
+    def test_case35_invalid_parameters_are_400_without_running_anything(self):
+        self.start_jobs()
+        for label, body, code in self.invalid_bodies():
+            with self.subTest(label):
+                status, obj, data = self.put("/api/report", body)
+                self.assert_error(status, obj, 400, code)
+                self.assertNotIn(MARK.encode("ascii"), data)
+                self.assert_free_and_idle()
+        self.assertEqual(self.runs(), [])
+
+    def test_case35_all_false_is_the_same_as_absent_and_with_dates_is_fine(self):
+        self.start_jobs()
+        self.assertEqual(self.rep(kind="global", lang="es", **{"all": False})[0], 200)
+        self.assertEqual(self.rep(kind="global", lang="es", since="2026-01-01", **{"all": False})[0], 200)
+        self.assertNotIn("--all", self.runs()[1]["argv"])
+
+    def test_case35_parameters_are_validated_before_the_panels(self):
+        # Con el panel deshabilitado, un parametro invalido sigue siendo 400 (nunca se llega a mirar el panel).
+        self.start_jobs(claude=False)
+        for label, body, code in self.invalid_bodies():
+            with self.subTest(label):
+                self.assert_error(*self.put("/api/report", body)[:2], 400, code)
+        self.assertEqual(self.runs(), [])
+
+    def test_case35_extra_and_path_keys_are_400(self):
+        self.start_jobs()
+        for key in PATH_KEYS + ("show_paths", "stdout", "out", "extra"):
+            with self.subTest(key=key):
+                self.assert_error(*self.rep(kind="global", lang="es", **{key: self.claude})[:2], 400, "bad_request")
+        self.assertEqual(self.runs(), [])
+
+    def test_case35_project_without_project_dir_is_409_and_global_still_works(self):
+        self.start_jobs(project=False)
+        self.assert_error(*self.rep(kind="project", lang="es")[:2], 409, "panel_disabled",
+                          {"reason": us.MSG_NO_PROJECT_DIR})
+        self.assertEqual(self.runs(), [])
+        status, obj, _ = self.rep(kind="global", lang="es")
+        self.assertEqual((status, obj["ok"]), (200, True))
+        self.assertEqual(len(self.runs()), 1)
+
+    def test_case35_without_claude_dir_both_reports_are_409(self):
+        self.start_jobs(claude=False)
+        for kind in uj.KINDS:
+            with self.subTest(kind=kind):
+                self.assert_error(*self.rep(kind=kind, lang="es")[:2], 409, "panel_disabled",
+                                  {"reason": us.MSG_NO_CLAUDE_DIR})
+        self.assertEqual(self.runs(), [])
+
+    def test_case35_a_panel_enabled_without_its_path_runs_nothing(self):
+        panels = dict((k, {"enabled": True, "reason": None}) for k in PANEL_KEYS)
+        self.start_jobs(claude=False, project=False, panels=panels)
+        for kind in uj.KINDS:
+            self.assert_error(*self.rep(kind=kind, lang="es")[:2], 409, "panel_disabled", {"reason": None})
+        self.start_jobs(project=False, panels=panels)
+        self.assert_error(*self.rep(kind="project", lang="es")[:2], 409, "panel_disabled", {"reason": None})
+        self.assertEqual(self.runs(), [])
+
+    def test_case35_a_disabled_global_panel_blocks_global_but_not_project_and_vice_versa(self):
+        panels = {"dryrun": {"enabled": False, "reason": None},
+                  "report_global": {"enabled": False, "reason": us.MSG_NO_CLAUDE_DIR},
+                  "report_project": {"enabled": True, "reason": None}}
+        self.start_jobs(panels=panels)
+        self.assert_error(*self.rep(kind="global", lang="es")[:2], 409, "panel_disabled",
+                          {"reason": us.MSG_NO_CLAUDE_DIR})
+        self.assertEqual(self.rep(kind="project", lang="es")[0], 200)
+
+    def test_case35_global_never_carries_the_project_dir(self):
+        self.start_jobs()
+        self.server.config.project_dir = "-no es una ruta"  # no se usa en global: ni se valida ni se pasa
+        self.assertEqual(self.rep(kind="global", lang="es")[0], 200)
+        argv = self.runs()[0]["argv"]
+        self.assertNotIn("--project-dir", argv)
+        self.assertNotIn("-no es una ruta", argv)
+
+    def test_case35_timeout_truncation_and_failures_map_like_the_dryrun(self):
+        for result, status, code in ((uj.JobResult(1, "a", "b", True, False), 504, "job_timeout"),
+                                     (uj.JobResult(None, "a", "b", True, False), 504, "job_timeout"),
+                                     (uj.JobResult(0, "a", "b", False, True), 502, "output_truncated"),
+                                     (uj.JobResult(None, "a", "b", False, False), 500, "job_failed")):
+            with self.subTest(code=code):
+                self.start_jobs(FakeRunner(result))
+                self.assert_error(*self.rep(kind="global", lang="es")[:2], status, code)
+                self.assert_free_and_idle()
+
+    def test_case35_busy_is_409_and_a_failure_of_the_runner_is_fixed(self):
+        self.start_jobs()
+        self.assertTrue(self.server.job_lock.acquire(False))
+        try:
+            self.assert_error(*self.rep(kind="global", lang="es")[:2], 409, "busy")
+        finally:
+            self.server.job_lock.release()
+        self.assertEqual(self.runs(), [])
+        for exc in (uj.JobError("job"), RuntimeError("SECRETQ7")):
+            def hook(exc=exc):
+                raise exc
+
+            self.start_jobs(FakeRunner(hook=hook))
+            status, obj, data = self.rep(kind="global", lang="es")
+            self.assert_error(status, obj, 500, "job_failed")
+            self.assertNotIn(b"SECRETQ7", data)
+            self.assert_free_and_idle()
+
+    def test_case35_the_dirs_come_from_the_server_config_only(self):
+        self.start_jobs()
+        self.rep(kind="project", lang="es")
+        other = tempfile.mkdtemp(prefix="synclayer-test-ui-")
+        self.addCleanup(shutil.rmtree, other, True)
+        self.server.config.claude_dir = other
+        self.rep(kind="project", lang="es")
+        dirs = [c["argv"][c["argv"].index("--claude-dir") + 1] for c in self.runs()]
+        self.assertEqual(dirs, [self.claude, other])
+
+
+# ---- (c) --claude-dir y --project-dir se validan al usarlos
+
+
+class JobDirs(JobCase):
+    def bad_values(self):
+        return [("relativa", os.path.join("rel", "dir")), ("guion", "-x"), ("nul", os.path.join(self.base, "a\0b")),
+                ("control", os.path.join(self.base, "a\nb")), ("tab", os.path.join(self.base, "a\tb")),
+                ("unc", "\\\\host\\share\\x"), ("unc barras", "//host/share/x"),
+                ("unc extendida", "\\\\?\\UNC\\host\\share"), ("vacia", ""), ("entero", 5), ("lista", [self.base]),
+                ("bytes", self.base.encode("ascii", "replace"))]
+
+    def test_a_bad_dir_is_a_fixed_409_and_touches_nothing(self):
+        self.start_jobs()
+        for kind, attr, code in (("global", "claude_dir", "invalid_claude_dir"),
+                                 ("project", "claude_dir", "invalid_claude_dir"),
+                                 ("project", "project_dir", "invalid_project_dir")):
+            for label, value in self.bad_values():
+                with self.subTest(kind=kind, attr=attr, value=label):
+                    good = getattr(self.server.config, attr)
+                    setattr(self.server.config, attr, value)
+                    try:
+                        with mock.patch.object(os, "lstat", wraps=os.lstat) as spy:
+                            status, obj, data = self.rep(kind=kind, lang="es")
+                        self.assert_error(status, obj, 409, code)
+                        # solo se consulta la otra carpeta (la valida): la ruta no valida nunca llega al disco
+                        touched = [c.args[0] for c in spy.call_args_list]
+                        self.assertEqual([p for p in touched if p != self.claude], [],
+                                         "se toco el disco con una ruta no valida")
+                        self.assertNotIn(b"host", data)
+                    finally:
+                        setattr(self.server.config, attr, good)
+        self.assertEqual(self.runs(), [])
+        self.assert_free_and_idle()
+
+    def test_a_missing_dir_or_a_file_is_refused(self):
+        self.start_jobs()
+        gone = os.path.join(self.base, "no existe")
+        a_file = os.path.join(self.base, "archivo.txt")
+        with open(a_file, "wb") as f:
+            f.write(b"x")
+        for value in (gone, a_file):
+            with self.subTest(value=os.path.basename(value)):
+                self.server.config.claude_dir = value
+                status, obj, data = self.rep(kind="global", lang="es")
+                self.assert_error(status, obj, 409, "invalid_claude_dir")
+                self.assertNotIn(b"existe", data)
+                self.assertNotIn(b"archivo", data)
+        self.server.config.claude_dir = self.claude
+        for value in (gone, a_file):
+            self.server.config.project_dir = value
+            self.assert_error(*self.rep(kind="project", lang="es")[:2], 409, "invalid_project_dir")
+        self.assertEqual(self.runs(), [])
+        self.server.config.project_dir = self.project
+        self.assertEqual(self.rep(kind="project", lang="es")[0], 200)
+
+    def test_a_link_or_junction_is_refused(self):
+        self.start_jobs()
+        link = os.path.join(self.base, "enlace")
+        if not make_link(link, self.claude):
+            self.skipTest("no se pueden crear enlaces ni junctions aqui")
+        self.server.config.claude_dir = link
+        self.assert_error(*self.rep(kind="global", lang="es")[:2], 409, "invalid_claude_dir")
+        self.server.config.claude_dir = self.claude
+        self.server.config.project_dir = link
+        self.assert_error(*self.rep(kind="project", lang="es")[:2], 409, "invalid_project_dir")
+        self.assertEqual(self.runs(), [])
+        # el enlace no se borra con una carpeta real ni se sigue: sigue siendo enlace
+        self.assertTrue(os.path.islink(link) or os.path.exists(link))
+
+    def test_both_dirs_bad_reports_the_claude_dir_first(self):
+        self.start_jobs()
+        self.server.config.claude_dir = os.path.join(self.base, "no existe")
+        self.server.config.project_dir = os.path.join(self.base, "tampoco")
+        self.assert_error(*self.rep(kind="project", lang="es")[:2], 409, "invalid_claude_dir")
+
+    def test_the_dir_check_function_is_a_closed_set_of_reasons(self):
+        self.start_jobs()
+        self.assertIsNone(us._dir_problem(self.claude))
+        got = set(us._dir_problem(v) for _, v in self.bad_values())
+        got.add(us._dir_problem(os.path.join(self.base, "no existe")))
+        self.assertLessEqual(got, set(us.DIR_PROBLEMS))
+        self.assertNotIn(None, got)
+
+
+# ---- S10: candado de trabajos, plazo propio y abandono
+
+
+class JobLocks(JobCase):
+    def wait_until(self, cond, seconds=10.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if cond():
+                return True
+            time.sleep(0.01)
+        return cond()
+
+    def test_two_simultaneous_requests_give_one_200_and_one_409(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        runner = FakeRunner(hook=lambda: (release.wait(30), OK_RESULT)[1])
+        self.start_jobs(runner)
+        barrier = threading.Barrier(2)
+        results, errors = [], []
+
+        def run():
+            try:
+                barrier.wait(10)
+                results.append(self.dry()[:2])
+            except BaseException as exc:
+                errors.append(type(exc).__name__)
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for t in threads:
+            t.start()
+        # el perdedor responde enseguida (409) mientras el ganador sigue ocupado
+        self.assertTrue(self.wait_until(lambda: len(results) == 1))
+        self.assertEqual(results[0], (409, {"ok": False, "error": "busy"}))
+        release.set()
+        for t in threads:
+            t.join(30)
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(r[0] for r in results), [200, 409])
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(runner.max_active, 1)
+        self.assert_free_and_idle()
+
+    def test_a_dryrun_and_a_report_never_run_at_the_same_time(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        runner = FakeRunner(hook=lambda: (release.wait(30), OK_RESULT)[1])
+        self.start_jobs(runner)
+        first = []
+        t = threading.Thread(target=lambda: first.append(self.dry()[0]))
+        t.start()
+        self.assertTrue(self.wait_until(lambda: len(runner.calls) == 1))
+        self.assert_error(*self.rep(kind="global", lang="es")[:2], 409, "busy")
+        self.assert_error(*self.dry()[:2], 409, "busy")
+        release.set()
+        t.join(30)
+        self.assertEqual(first, [200])
+        self.assertEqual((len(runner.calls), runner.max_active), (1, 1))
+        self.assertEqual(self.rep(kind="global", lang="es")[0], 200)
+
+    def test_other_routes_keep_serving_while_a_job_runs(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        runner = FakeRunner(hook=lambda: (release.wait(30), OK_RESULT)[1])
+        self.start_jobs(runner)
+        t = threading.Thread(target=self.dry)
+        t.start()
+        self.assertTrue(self.wait_until(lambda: len(runner.calls) == 1))
+        self.assertEqual(self.get("/api/state")[0], 200)
+        self.assertEqual(self.get("/api/config")[0], 200)
+        release.set()
+        t.join(30)
+
+    def test_the_lock_is_always_released(self):
+        outcomes = [uj.JobResult(0, "a", "b", False, False), uj.JobResult(1, "a", "b", True, False),
+                    uj.JobResult(1, "a", "b", False, True), uj.JobResult(None, "a", "b", False, False), None,
+                    "raise"]
+        self.start_jobs()
+        for i, result in enumerate(outcomes):
+            with self.subTest(i=i):
+                def hook(result=result):
+                    if result == "raise":
+                        raise RuntimeError("x")
+                    return result
+
+                self.runner.hook = hook
+                self.dry()
+                self.assert_free_and_idle()
+        self.runner.hook = None
+        self.assertEqual(self.dry()[0], 200)
+        self.assertEqual(len(self.runner.calls), len(outcomes) + 1)
+
+    def test_a_worker_that_does_not_return_gives_504_and_the_server_keeps_serving(self):
+        # Decision: se espera con join(plazo propio algo mayor que el de run_job). Si el hilo no vuelve: 504 job_hung,
+        # el candado SIGUE tomado (nunca dos procesos hijos a la vez) y se abandona el hilo; se recupera cuando el hilo
+        # termina o pasa abandon_limit (run_job mata el arbol antes de cada espera que puede colgarse).
+        release = threading.Event()
+        self.addCleanup(release.set)
+        runner = FakeRunner(hook=lambda: (release.wait(30), OK_RESULT)[1])
+        self.start_jobs(runner)
+        self.server.job_limits = {"dryrun": (0.05, 0.3), "report": (0.05, 0.3)}
+        t0 = time.monotonic()
+        status, obj, _ = self.dry()
+        self.assert_error(status, obj, 504, "job_hung")
+        self.assertLess(time.monotonic() - t0, 5)
+        self.assertTrue(self.server.job_lock.locked())
+        self.assertEqual(self.get("/api/state")[0], 200)
+        self.assertEqual(self.get("/api/config")[0], 200)
+        # mientras el hilo vive y no vence el limite: 409, sin lanzar un segundo proceso
+        self.assert_error(*self.dry()[:2], 409, "busy")
+        self.assert_error(*self.rep(kind="global", lang="es")[:2], 409, "busy")
+        self.assertEqual(len(runner.calls), 1)
+        # cuando el hilo vuelve, el candado se recupera y el siguiente trabajo corre
+        release.set()
+        thread = self.server.job_abandoned[0]
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        status, obj, _ = self.dry()
+        self.assertEqual((status, obj["ok"]), (200, True))
+        self.assertEqual(len(runner.calls), 2)
+        self.assertIsNone(self.server.job_abandoned)
+        self.assert_free_and_idle()
+
+    def test_the_abandoned_lock_expires_after_its_limit(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        state = {"n": 0}
+
+        def hook():
+            state["n"] += 1
+            if state["n"] == 1:
+                release.wait(30)
+            return OK_RESULT
+
+        runner = FakeRunner(hook=hook)
+        self.start_jobs(runner)
+        self.assertEqual(self.server.abandon_limit, us.ABANDON_LIMIT)
+        self.server.job_limits = {"dryrun": (0.05, 0.2), "report": (0.05, 0.2)}
+        self.server.abandon_limit = 0.5
+        self.assert_error(*self.dry()[:2], 504, "job_hung")
+        self.assert_error(*self.dry()[:2], 409, "busy")
+        time.sleep(0.6)
+        status, obj, _ = self.dry()  # el hilo sigue colgado, pero ya vencio el limite
+        self.assertEqual((status, obj["ok"]), (200, True))
+        self.assertEqual(len(runner.calls), 2)
+        self.assertTrue(self.server.job_abandoned is None)
+        release.set()
+        self.assert_free_and_idle()
+        self.assertEqual(self.dry()[0], 200)
+
+    def test_the_defaults_of_the_limits(self):
+        self.start_jobs()
+        self.assertEqual(self.server.job_limits["dryrun"], (uj.DRYRUN_TIMEOUT, uj.DRYRUN_TIMEOUT + us.JOB_MARGIN))
+        self.assertEqual(self.server.job_limits["report"], (uj.REPORT_TIMEOUT, uj.REPORT_TIMEOUT + us.JOB_MARGIN))
+        self.assertGreater(us.JOB_MARGIN, 0)
+        self.assertGreaterEqual(us.JOB_MARGIN, 15)  # run_job espera hasta 5 s tres veces tras matar el arbol
+        self.assertEqual(us.ABANDON_LIMIT, 60.0)
+
+    def test_a_hung_worker_leaves_no_orphan_process(self):
+        # Ejecutor que lanza el run_job real (un python que duerme 600 s con plazo de 1,5 s) y despues no vuelve. El
+        # servidor responde 504 antes de que el proceso muera; run_job lo mata por su plazo aunque el hilo se abandone.
+        release = threading.Event()
+        self.addCleanup(release.set)
+        pidfile = os.path.join(tempfile.mkdtemp(prefix="synclayer-test-ui-"), "pid.txt")
+        self.addCleanup(shutil.rmtree, os.path.dirname(pidfile), True)
+        code = "import os, time\nopen(%r, 'w').write(str(os.getpid()))\ntime.sleep(600)\n" % pidfile
+        pids = []
+
+        def kill(pid):
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=30)
+            else:
+                try:
+                    os.kill(pid, 9)
+                except OSError:
+                    pass
+
+        def hook():
+            result = uj.run_job([sys.executable, "-B", "-c", code], 1.5, 1 << 20, cwd=self.base)
+            release.wait(30)
+            return result
+
+        runner = FakeRunner(hook=hook)
+        self.start_jobs(runner)
+        self.server.job_limits = {"dryrun": (1.5, 0.4), "report": (1.5, 0.4)}
+        self.assert_error(*self.dry()[:2], 504, "job_hung")
+        self.assertTrue(self.wait_until(lambda: os.path.exists(pidfile) and os.path.getsize(pidfile) > 0, 20))
+        with open(pidfile) as f:
+            pid = int(f.read())
+        pids.append(pid)
+        self.addCleanup(kill, pid)
+        self.assertTrue(tuj.wait_dead(pid, 30), "el proceso hijo sigue vivo tras abandonar el hilo")
+        release.set()
+        self.server.job_abandoned[0].join(30)
+        runner.hook = lambda: OK_RESULT  # el siguiente trabajo ya no lanza otro proceso
+        self.assertEqual(self.dry()[0], 200)
+        self.assertEqual(len(runner.calls), 2)
+
+
+# ---- de punta a punta con procesos reales
+
+REAL_POWERSHELL = us.resolve_powershell()[0]
+NO_REAL_POWERSHELL = "no hay Windows PowerShell en su ruta fija: la prueba real de -DryRun se omite"
+
+
+def tree_snapshot(path):
+    return tuj.snapshot(path)
+
+
+@unittest.skipUnless(REAL_POWERSHELL, NO_REAL_POWERSHELL)
+class RealDryRunEndToEnd(JobCase):
+    def setUp(self):
+        super().setUp()
+        self.base = tempfile.mkdtemp(prefix="synclayer-test-ui-")
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.src = os.path.join(self.base, "origen")
+        self.dest = os.path.join(self.base, "destino")
+        os.makedirs(self.src)
+        os.makedirs(self.dest)
+        shutil.copyfile(INSTALL, os.path.join(self.src, "install.ps1"))
+        shutil.copyfile(os.path.join(ROOT, "install-manifest.json"), os.path.join(self.src, "install-manifest.json"))
+        for rel in pr.managed_paths():
+            dest = os.path.join(self.src, *rel.split("/"))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copyfile(os.path.join(ROOT, *rel.split("/")), dest)
+        panels = us._panels(None, None, REAL_POWERSHELL, None)
+        self.start_api(target=self.dest, powershell=REAL_POWERSHELL, panels=panels)
+        self.server.scripts["install"] = os.path.join(self.src, "install.ps1")
+
+    def test_case34_real_dryrun_writes_nothing_and_comes_back_as_json_text(self):
+        before = {"src": tree_snapshot(self.src), "dest": tree_snapshot(self.dest)}
+        status, obj, _ = self.put("/api/dryrun", {})
+        self.assertEqual(status, 200, obj)
+        self.assertEqual((obj["ok"], obj["code"]), (True, 0), obj)
+        rows = [l for l in obj["stdout"].splitlines() if l.startswith("NUEVO")]
+        self.assertEqual(len(rows), len(pr.managed_paths()), obj["stdout"])
+        self.assertIs(obj["cut"], False)
+        self.assertEqual({"src": tree_snapshot(self.src), "dest": tree_snapshot(self.dest)}, before)
+        self.assertEqual(os.listdir(self.dest), [])
+        self.assert_free_and_idle()
+
+    def test_case34_real_dryrun_with_an_invalid_config_returns_its_exit_code_as_it_is(self):
+        with open(os.path.join(self.dest, CONFIG), "wb") as f:
+            f.write(b'{"level": 9}\n')
+        before = {"src": tree_snapshot(self.src), "dest": tree_snapshot(self.dest)}
+        status, obj, _ = self.put("/api/dryrun", {})
+        self.assertEqual((status, obj["ok"], obj["code"]), (200, True, 1), obj)
+        self.assertIn("level debe ser un entero de 1 a 5", obj["stderr"])
+        self.assertEqual({"src": tree_snapshot(self.src), "dest": tree_snapshot(self.dest)}, before)
+
+
+class RealReportEndToEnd(JobCase):
+    def setUp(self):
+        super().setUp()
+        self.base = tempfile.mkdtemp(prefix="synclayer-test-ui-")
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.tree = usyn.Tree(self.base)
+        self.project = os.path.join(self.base, "mi proyecto")
+        os.makedirs(self.project)
+        folder = usyn.folder_name_for(os.path.abspath(self.project))
+        for i in range(2):
+            self.tree.subagent(folder, "s1", "a%d" % i, [
+                usyn.user("2026-03-05T10:00:00Z"),
+                usyn.assistant("m%d" % i, "2026-03-05T10:00:%02dZ" % (i + 1)),
+            ])
+        panels = us._panels(self.tree.claude_dir, self.project, None, us.MSG_NO_POWERSHELL)
+        self.start_api(claude_dir=self.tree.claude_dir, project_dir=self.project, panels=panels)
+
+    def direct(self, kind, lang, window):
+        cmd = [sys.executable, "-B", REPORT_SCRIPT, kind, "--claude-dir", self.tree.claude_dir]
+        if kind == "project":
+            cmd += ["--project-dir", self.project]
+        cmd += ["--stdout", "--lang", lang] + window
+        proc = subprocess.run(cmd, cwd=self.base, env=tuj.probe_env(self.home), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        return proc.returncode, proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
+
+    def snaps(self):
+        return {"claude": tree_snapshot(self.tree.claude_dir), "project": tree_snapshot(self.project),
+                "home": tree_snapshot(self.home)}
+
+    def test_case35_real_report_equals_the_direct_cli_and_writes_nothing(self):
+        before = self.snaps()
+        for kind, lang in (("global", "es"), ("project", "en")):
+            with self.subTest(kind=kind, lang=lang):
+                status, obj, _ = self.put("/api/report", {"kind": kind, "lang": lang, "since": "2026-03-01",
+                                                          "until": "2026-03-31"})
+                self.assertEqual((status, obj["ok"], obj["code"]), (200, True, 0), obj)
+                code, out, err = self.direct(kind, lang, ["--since", "2026-03-01", "--until", "2026-03-31"])
+                self.assertEqual(code, 0, err)
+                self.assertEqual(obj["stdout"], out)
+                self.assertEqual(obj["stderr"], err)
+                self.assertTrue(obj["stdout"].startswith("<!-- synclayer-usage-report v1 -->"))
+                self.assertIs(obj["cut"], False)
+        status, obj, _ = self.put("/api/report", {"kind": "global", "lang": "en", "all": True})
+        self.assertEqual((status, obj["code"]), (200, 0), obj)
+        self.assertEqual(self.snaps(), before)
+        self.assertFalse(os.path.exists(os.path.join(self.project, ".synclayer")))
+        self.assert_free_and_idle()
+
+
+# ---- estaticas de T7
+
+
+class JobStatic(unittest.TestCase):
+    def test_the_new_error_codes_are_in_the_closed_list(self):
+        for code in ("panel_disabled", "invalid_claude_dir", "invalid_project_dir", "invalid_path", "bad_kind",
+                     "bad_lang", "bad_date", "bad_all", "bad_window", "job_timeout", "job_hung", "output_truncated",
+                     "job_failed"):
+            self.assertIn(code, us.ERROR_CODES)
+        self.assertEqual(len(us.ERROR_CODES), len(set(us.ERROR_CODES)))
+
+    def test_ui_server_only_spawns_through_run_job(self):
+        text = tus.read_text(SERVER_FILE)
+        self.assertEqual(tuj.shell_problems(text), [])
+        tree = ast.parse(text)
+        names = [n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "run_job"]
+        self.assertEqual(len(names), 1, "run_job solo es el ejecutor por defecto")
+        called = set(n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name))
+        self.assertIn("build_dryrun_argv", called)
+        self.assertIn("build_report_argv", called)
+        for bad in ("shell=True", "os.system", "os.popen", "startfile", "Popen", "subprocess"):
+            self.assertNotIn(bad, text)
+
+    def test_the_env_is_never_the_process_environment_as_it_is(self):
+        text = tus.read_text(SERVER_FILE)
+        tree = ast.parse(text)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.keyword) and node.arg == "env":
+                self.assertNotIsInstance(node.value, ast.Constant)  # env=None heredaria PYTHONPATH y PSModulePath
+                self.assertNotEqual(ast.dump(node.value), ast.dump(ast.parse("os.environ", mode="eval").body))
+
+    def test_the_default_limits_are_the_ones_of_the_plan(self):
+        self.assertEqual((uj.DRYRUN_TIMEOUT, uj.REPORT_TIMEOUT, uj.MAX_STREAM_BYTES), (120, 900, 16 * 1024 * 1024))
+        self.assertIn("PATH", us.JOB_ENV_NAMES + ("PATH",))
+        for banned in ("PYTHONPATH", "PYTHONHOME", "PSModulePath", "BROWSER"):
+            self.assertNotIn(banned.upper(), [n.upper() for n in us.JOB_ENV_NAMES])
 
 
 if __name__ == "__main__":

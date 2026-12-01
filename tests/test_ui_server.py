@@ -817,13 +817,15 @@ class ErrorsAndOrder(ServerCase):
         self.assertEqual(runs, [["x"]])
         self.assertEqual(self.server.runner, runner)
 
-    def test_default_placeholders_not_implemented(self):
-        # T6 reemplazo los manejadores de configuracion (los cubre tests/test_ui_api.py): quedan de relleno los de T7.
+    def test_default_job_handlers_are_real_and_need_their_panels(self):
+        # T7 reemplazo los de relleno (los cubre tests/test_ui_api.py): sin paneles (ServerConfig vacio) no se lanza
+        # nada y la respuesta es 409 panel_disabled, ya no 501.
         self.start()
-        for path in ("/api/dryrun", "/api/report"):
-            status, _, body = self.post(path, {})
-            self.assertIn(status, (501,), path)
-            self.assertEqual(json.loads(body.decode("ascii")), {"ok": False, "error": "not_implemented"})
+        for path, body in (("/api/dryrun", {}), ("/api/report", {"kind": "global", "lang": "es"})):
+            status, _, data = self.post(path, body)
+            self.assertEqual(status, 409, path)
+            self.assertEqual(json.loads(data.decode("ascii")),
+                             {"ok": False, "error": "panel_disabled", "reason": None})
 
     def test_http_server_thread_cleanup(self):
         quiet = mock.patch.object(sys, "stderr", io.StringIO())
@@ -889,6 +891,11 @@ class Logging(ServerCase):
 class Locks(ServerCase):
     def test_job_lock_held_gives_409(self):
         self.start()
+        # Los manejadores reales validan el cuerpo y miran el panel ANTES del candado (T7): aqui se prueba el candado
+        # (S10) con manejadores que entran directamente a run_exclusive.
+        real = dict(self.server.handlers)
+        for path in ("/api/dryrun", "/api/report"):
+            self.server.handlers[path] = lambda server, body: us.run_exclusive(server, lambda: (200, {"ok": True}))
         self.assertTrue(self.server.job_lock.acquire(blocking=False))
         try:
             for path in ("/api/dryrun", "/api/report"):
@@ -897,7 +904,11 @@ class Locks(ServerCase):
                 self.assertEqual(json.loads(body.decode("ascii")), {"ok": False, "error": "busy"})
         finally:
             self.server.job_lock.release()
-        self.assertEqual(self.post("/api/dryrun", {})[0], 501)
+        self.assertEqual(self.post("/api/dryrun", {})[0], 200)
+        # Liberado el candado, la ruta real responde por su panel (sin paneles: panel_disabled), ya no "busy".
+        self.server.handlers.update(real)
+        status, _, body = self.post("/api/dryrun", {})
+        self.assertEqual((status, json.loads(body.decode("ascii"))["error"]), (409, "panel_disabled"))
 
     def test_only_one_job_at_a_time_over_http(self):
         self.start()
@@ -1974,9 +1985,25 @@ class CliStatic(unittest.TestCase):
         self.assertNotIn("--host", text)
 
     def test_no_job_is_run_by_the_cli(self):
+        # T7: ui_server importa los constructores y run_job de ui_jobs, y SOLO de ahi (sin subprocess ni os.system);
+        # main() y sus ayudantes de arranque no los usan: el unico uso de run_job es el ejecutor por defecto.
         text = read_text(SERVER_FILE)
-        self.assertNotIn("run_job", text)
         self.assertNotIn("subprocess", text)
+        tree = ast.parse(text)
+        imports = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
+        from_jobs = [n for n in imports if isinstance(n, ast.ImportFrom) and n.module == "ui_jobs"]
+        self.assertEqual(len(from_jobs), 1)
+        self.assertEqual(from_jobs[0].level, 0)
+        self.assertEqual(sorted(a.name for a in from_jobs[0].names),
+                         sorted(("build_dryrun_argv", "build_report_argv", "run_job", "JobArgError",
+                                 "JobResult", "DRYRUN_TIMEOUT", "REPORT_TIMEOUT", "MAX_STREAM_BYTES")))
+        self.assertTrue(all(a.asname is None for a in from_jobs[0].names))
+        self.assertFalse([n for n in imports if isinstance(n, ast.Import) and any(a.name == "ui_jobs" for a in n.names)])
+        funcs = dict((n.name, n) for n in tree.body if isinstance(n, ast.FunctionDef))
+        for name in ("main", "build_parser", "resolve_powershell", "_panels", "_cleanup_temp", "_open_url",
+                     "_start_url", "_say", "_default_serve"):
+            used = set(n.id for n in ast.walk(funcs[name]) if isinstance(n, ast.Name))
+            self.assertFalse(used & {"run_job", "build_dryrun_argv", "build_report_argv"}, name)
 
     def test_cli_is_wired(self):
         text = read_text(SERVER_FILE)

@@ -18,9 +18,9 @@ HTTP/0.9, hay un tope de conexiones simultaneas y un plazo total para leer cada 
   S9 el registro no imprime cabeceras, cuerpos, rutas ni el token;
   S10 un solo trabajo a la vez (409 si hay otro) y los guardados se serializan.
 
-Los manejadores de configuracion (T6: /api/state, /api/config, /api/config/validate y /api/config/save) son reales;
-los de /api/dryrun y /api/report siguen de relleno (501): T7 los reemplaza. Solo biblioteca estandar. El codigo
-es ASCII.
+Los manejadores de configuracion (T6: /api/state, /api/config, /api/config/validate y /api/config/save) y los de
+trabajos (T7: /api/dryrun y /api/report, ver "T7: API de ensayo y de reporte" mas abajo) son reales. Solo biblioteca
+estandar. El codigo es ASCII.
 
 Limites de T5/T6: el servidor usa daemon_threads=True, asi que si se cierra durante un guardado puede quedar un
 `.synclayer-config.json.<hex>.tmp` en --target. El manifiesto de instalacion se lee al arrancar y se recarga en cada
@@ -39,9 +39,8 @@ webbrowser.WindowsDefault().open(url), instanciado directamente: no consulta la 
 navegadores ni webbrowser.get(), y no prueba otros navegadores; fuera de Windows --open no abre nada,
 imprime un aviso fijo y el servidor sigue. Codigos de salida: 0 al cerrar, 1 entorno (carpeta, carpeta de usuario sin
 permiso, puerto ocupado, error no previsto: solo el nombre de la clase), 2 uso incorrecto, 130 con Ctrl+C (un segundo Ctrl+C durante el cierre no salta la limpieza). Un proceso matado (kill, cierre de la
-consola) no ejecuta la limpieza y deja la carpeta temporal synclayer-ui-*. Esta task no
-ejecuta ningun trabajo: los manejadores reales son de T6 y T7. Windows PowerShell se busca por su ruta fija del
-sistema, nunca por PATH.
+consola) no ejecuta la limpieza y deja la carpeta temporal synclayer-ui-*. main() y el arranque no ejecutan ningun
+trabajo (solo lo hacen los manejadores de T7). Windows PowerShell se busca por su ruta fija del sistema, nunca por PATH.
 """
 
 import argparse
@@ -63,6 +62,8 @@ import webbrowser
 import io
 
 import ui_config
+from ui_jobs import (DRYRUN_TIMEOUT, MAX_STREAM_BYTES, REPORT_TIMEOUT, JobArgError, JobResult, build_dryrun_argv,
+                     build_report_argv, run_job)
 
 BIND_HOST = "127.0.0.1"
 MAX_BODY = 65536
@@ -111,7 +112,10 @@ ERROR_CODES = ("bad_request", "unauthorized", "forbidden_host", "forbidden_origi
                # son los motivos de ui_config.ConfigError (CONFIG_ERROR_CODES), siempre sin texto ni rutas.
                "invalid_config", "conflict", "invalid_file", "config_serialize", "config_target", "config_link",
                "config_not_file", "config_unreadable", "config_hardlink", "config_tmp_create", "config_write",
-               "config_replace", "config_changed", "config_manifest", "config_bad_argument")
+               "config_replace", "config_changed", "config_manifest", "config_bad_argument",
+               # T7 (API de ensayo y reporte): todos de codigo fijo, sin texto, rutas ni valores recibidos.
+               "panel_disabled", "invalid_claude_dir", "invalid_project_dir", "invalid_path", "bad_kind", "bad_lang",
+               "bad_date", "bad_all", "bad_window", "job_timeout", "job_hung", "output_truncated", "job_failed")
 # T6: motivo de ui_config.ConfigError (ERROR_REASONS) -> (estado HTTP, codigo). Por clave: nunca se imprime str(exc).
 CONFIG_ERROR_CODES = {
     "serialize": (400, "config_serialize"),
@@ -132,6 +136,30 @@ CONFIG_ERROR_CODES = {
 # T6: tipo de destino tal como lo ve la pagina (lista cerrada; TARGET_KINDS son los textos de consola, en el mismo orden).
 API_TARGET_KINDS = ("temporary", "given", "user_dir")
 API_PANEL_KEYS = ("dryrun", "report_global", "report_project")
+
+# T7: trabajos (plan 3.7). JOB_MARGIN es lo que espera el servidor por encima del plazo de run_job: run_job mata el
+# arbol de procesos y despues espera hasta 3 veces 5 s (proc.wait y dos hilos lectores), asi que 20 s cubren su peor caso
+# normal. ABANDON_LIMIT: si el hilo de un trabajo no vuelve (504 job_hung) el candado se queda tomado hasta que el hilo
+# termina o pasan estos segundos (run_job ya mato el arbol de procesos antes de cualquier espera que pueda colgarse).
+JOB_MARGIN = 20.0
+ABANDON_LIMIT = 60.0
+# Tope por flujo (en caracteres) del texto que viaja en la respuesta; el proceso puede producir hasta 16 MiB por flujo.
+RESPONSE_TEXT_CAP = 512 * 1024
+# Variables de entorno que SI llegan a los procesos hijos (valor tal cual). Nunca PYTHONPATH, PYTHONHOME, PSModulePath,
+# BROWSER ni nada que no este en esta lista cerrada. PATH no se hereda: se arma aparte (solo carpetas del sistema).
+JOB_ENV_NAMES = ("SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "HOMEDRIVE",
+                 "HOMEPATH", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)",
+                 "ProgramW6432", "COMPUTERNAME", "USERNAME", "USERDOMAIN", "PROCESSOR_ARCHITECTURE",
+                 "NUMBER_OF_PROCESSORS", "OS", "PATHEXT", "LANG", "LC_ALL")
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INSTALL_SCRIPT = os.path.join(REPO_ROOT, "install.ps1")
+REPORT_SCRIPT = os.path.join(REPO_ROOT, "tools", "usage_report.py")
+# Motivo de ui_jobs.JobArgError -> (estado HTTP, codigo). Por clave: nunca se imprime str(exc).
+JOB_ARG_ERRORS = {
+    "kind": (400, "bad_kind"), "lang": (400, "bad_lang"), "date": (400, "bad_date"), "all": (400, "bad_all"),
+    "window": (400, "bad_window"), "path": (409, "invalid_path"), "project_dir": (409, "invalid_path"),
+}
+DIR_PROBLEMS = ("bad_path", "unc", "missing", "link", "not_dir")
 _STATUS_CODES = {
     400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 405: "method_not_allowed",
     409: "busy", 411: "length_required", 413: "payload_too_large", 415: "unsupported_media_type",
@@ -225,24 +253,68 @@ class _DeadlineRaw(io.RawIOBase):
         return self._sock.recv_into(b)
 
 
-def run_exclusive(server, func):
-    """S10: un solo trabajo a la vez. Con otro en curso, 409 sin ejecutar func."""
-    if not server.job_lock.acquire(False):
-        return 409, {"ok": False, "error": "busy"}
-    try:
-        return func()
-    finally:
+def _job_acquire(server):
+    """Toma el candado de trabajos sin esperar. Si esta tomado por un trabajo ABANDONADO (su hilo no volvio a tiempo,
+    ver run_exclusive) y ese hilo ya termino o vencio abandon_limit, lo recupera. Verdadero si quedo tomado."""
+    with server.job_meta:
+        if server.job_lock.acquire(False):
+            return True
+        abandoned = server.job_abandoned
+        if abandoned is None:
+            return False
+        thread, since = abandoned
+        if thread.is_alive() and time.monotonic() - since < server.abandon_limit:
+            return False
+        server.job_abandoned = None
         server.job_lock.release()
+        return server.job_lock.acquire(False)
+
+
+def run_exclusive(server, func, wait=None):
+    """S10: un solo trabajo a la vez. Con otro en curso, 409 sin ejecutar func. Sin `wait`, func corre en el hilo de la
+    peticion. Con `wait` (segundos), corre en un hilo aparte y la peticion espera con join(wait): no depende de que
+    func vuelva. Si vence, responde 504 job_hung, abandona el hilo y DEJA EL CANDADO TOMADO (nunca dos procesos hijos a
+    la vez): se recupera en la siguiente peticion cuando el hilo ya termino o pasaron server.abandon_limit segundos.
+    En cualquier otro caso (resultado, excepcion, BaseException del hilo) el candado se libera siempre."""
+    if wait is None:
+        if not server.job_lock.acquire(False):
+            return 409, {"ok": False, "error": "busy"}
+        try:
+            return func()
+        finally:
+            server.job_lock.release()
+    if not _job_acquire(server):
+        return 409, {"ok": False, "error": "busy"}
+    abandoned = False
+    try:
+        box = {}
+
+        def work():
+            try:
+                box["result"] = func()
+            except BaseException:  # el hilo no imprime el traceback (S9): el motivo es un codigo fijo
+                box["failed"] = True
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        thread.join(wait)
+        if thread.is_alive():
+            with server.job_meta:
+                server.job_abandoned = (thread, time.monotonic())
+            abandoned = True
+            return 504, {"ok": False, "error": "job_hung"}
+        if "result" in box:
+            return box["result"]
+        return 500, {"ok": False, "error": "job_failed"}
+    finally:
+        if not abandoned:
+            server.job_lock.release()
 
 
 def save_exclusive(server, func):
     """S10: los guardados se serializan (comprobar el etag y reemplazar el archivo no son atomicos entre si)."""
     with server.save_lock:
         return func()
-
-
-def _not_implemented(server, body):
-    return 501, {"ok": False, "error": "not_implemented"}
 
 
 # --- T6: API de configuracion (plan 3.5 y 3.6) ---
@@ -365,14 +437,180 @@ def _api_save(server, body):
     return save_exclusive(server, lambda: _save(server, body))
 
 
+# --- T7: API de ensayo y de reporte (plan 3.5 y 3.7) ---
+# Estados HTTP: 400 parametro invalido (codigo bad_*), 409 panel deshabilitado / ruta fija invalida / otro trabajo en
+# curso, 502 salida pasada del tope de 16 MiB por flujo, 504 plazo vencido (job_timeout: run_job mato el proceso; job_hung:
+# el hilo no volvio, ver run_exclusive), 500 fallo del lanzamiento (job_failed). Se mira timed_out y truncated ANTES de
+# interpretar code: un proceso matado deja code 1 (o None). Con 200 el codigo de salida va TAL CUAL en `code`: un exit 1,
+# 2 o 3 del reporte o del instalador es una respuesta correcta de la API. La salida de los procesos (stdout, stderr) viaja
+# como TEXTO dentro del JSON, sin interpretarla ni filtrarla (puede traer rutas, como la del destino; la pagina la
+# inserta con textContent), recortada a RESPONSE_TEXT_CAP caracteres por flujo (`cut` lo dice). Las rutas (destino,
+# --claude-dir, --project-dir, PowerShell, scripts) salen SIEMPRE de server.config y de server.scripts: ningun cuerpo trae
+# una ruta. Ningun mensaje repite un valor recibido ni una ruta.
+
+_ABSENT = object()
+
+
+def _job_env(environ=None, os_name=None):
+    """Entorno minimo y explicito de los procesos hijos: solo los nombres de JOB_ENV_NAMES (valor de texto tal cual, sin
+    NUL) mas un PATH propio con carpetas del sistema. No hereda PYTHONPATH, PYTHONHOME, PSModulePath, BROWSER ni nada mas."""
+    environ = os.environ if environ is None else environ
+    os_name = os.name if os_name is None else os_name
+    env = {}
+    for name in JOB_ENV_NAMES:
+        value = environ.get(name)
+        if type(value) is str and value != "" and "\0" not in value:
+            env[name] = value
+    if os_name == "nt":
+        root = env.get("SystemRoot")
+        if root is not None:
+            env["PATH"] = ntpath.join(root, "System32") + ";" + root
+    else:
+        env["PATH"] = "/usr/bin:/bin"
+    return env
+
+
+def _dir_problem(path):
+    """Motivo fijo (de DIR_PROBLEMS) por el que una carpeta de --claude-dir o --project-dir no sirve, o None. Orden: primero
+    la forma (texto, sin controles, sin - inicial, absoluta, no UNC), sin tocar el disco; despues existe, no es enlace ni
+    junction y es carpeta. Una ruta UNC nunca se consulta: provocaria autenticacion SMB saliente."""
+    backslash = chr(92)
+    if type(path) is not str or path == "" or path.startswith("-") or any(ord(c) < 32 or ord(c) == 127 for c in path):
+        return "bad_path"
+    if path[:2].replace("/", backslash) == backslash + backslash:
+        return "unc"
+    if not os.path.isabs(path) or (os.name == "nt" and os.path.splitdrive(path)[0] == ""):
+        return "bad_path"
+    try:
+        info = os.lstat(path)
+    except (OSError, ValueError):
+        return "missing"
+    if ui_config._is_link(info):
+        return "link"
+    if not stat.S_ISDIR(info.st_mode):
+        return "not_dir"
+    return None
+
+
+def _arg_error(reason):
+    status, code = JOB_ARG_ERRORS.get(reason, (400, "bad_request"))
+    return _error(status, code)
+
+
+def _panel_problem(config, key, *paths):
+    """409 panel_disabled si el panel `key` no esta habilitado o falta una de las rutas que necesita; el motivo sale solo
+    si es uno de los textos fijos de arranque (nunca un texto libre). None si se puede seguir."""
+    panels = config.panels if isinstance(config.panels, dict) else {}
+    state = panels.get(key)
+    if isinstance(state, dict) and state.get("enabled") is True and all(p is not None for p in paths):
+        return None
+    reason = state.get("reason") if isinstance(state, dict) else None
+    fixed = (MSG_NO_POWERSHELL, MSG_NO_CLAUDE_DIR, MSG_NO_PROJECT_DIR)
+    out = {"ok": False, "error": "panel_disabled", "reason": reason if type(reason) is str and reason in fixed else None}
+    return 409, out
+
+
+def _job_response(server, result):
+    """Respuesta de un trabajo ya terminado. Antes que code se miran los tipos, timed_out y truncated."""
+    if type(result) is not JobResult:
+        return _error(500, "job_failed")
+    code, out, err, timed_out, truncated = result
+    if (type(out) is not str or type(err) is not str or type(timed_out) is not bool
+            or type(truncated) is not bool):
+        return _error(500, "job_failed")
+    if timed_out:
+        return _error(504, "job_timeout")
+    if truncated:
+        return _error(502, "output_truncated")
+    if type(code) is not int:
+        return _error(500, "job_failed")
+    cap = server.text_cap
+    cut = len(out) > cap or len(err) > cap
+    return 200, {"ok": True, "code": code, "stdout": out[:cap], "stderr": err[:cap], "cut": cut}
+
+
+def _start_job(server, key, argv):
+    """Lanza argv con el ejecutor del servidor (server.runner o run_job) bajo el candado de trabajos."""
+    timeout, wait = server.job_limits[key]
+    runner = server.runner if server.runner is not None else run_job
+    env = _job_env()
+    cwd = os.path.abspath(tempfile.gettempdir())
+
+    def job():
+        try:
+            result = runner(argv, timeout, MAX_STREAM_BYTES, env=env, cwd=cwd)
+        except Exception:  # JobError y cualquier otro fallo: codigo fijo, sin texto de la excepcion
+            return _error(500, "job_failed")
+        return _job_response(server, result)
+
+    return run_exclusive(server, job, wait)
+
+
+def _api_dryrun(server, body):
+    if body != {}:
+        return _error(400, "bad_request")
+    config = server.config
+    problem = _panel_problem(config, "dryrun", config.powershell)
+    if problem is not None:
+        return problem
+    try:
+        argv = build_dryrun_argv(config.powershell, server.scripts["install"], config.target)
+    except JobArgError as exc:
+        return _arg_error(exc.reason)
+    return _start_job(server, "dryrun", argv)
+
+
+def _report_params_problem(params):
+    """Valida los cinco parametros con el MISMO constructor que arma la lista real (rutas de relleno): una sola regla."""
+    kind, lang, since, until, all_time = params
+    place = os.path.abspath(os.sep)
+    try:
+        build_report_argv(place, place, kind, place, place if kind == "project" else None, lang, since, until, all_time)
+    except JobArgError as exc:
+        return _arg_error(exc.reason)
+    return None
+
+
+def _api_report(server, body):
+    since = body.get("since", _ABSENT)
+    until = body.get("until", _ABSENT)
+    # Ausente = sin fecha; un null explicito NO es una fecha (se pasa algo que el constructor rechaza).
+    since = None if since is _ABSENT else (() if since is None else since)
+    until = None if until is _ABSENT else (() if until is None else until)
+    params = (body.get("kind"), body.get("lang"), since, until, body.get("all", False))
+    problem = _report_params_problem(params)
+    if problem is not None:
+        return problem
+    kind, lang, since, until, all_time = params
+    config = server.config
+    if kind == "project":
+        project_dir = config.project_dir
+        problem = _panel_problem(config, "report_project", config.claude_dir, project_dir)
+    else:
+        project_dir = None
+        problem = _panel_problem(config, "report_global", config.claude_dir)
+    if problem is not None:
+        return problem
+    if _dir_problem(config.claude_dir) is not None:
+        return _error(409, "invalid_claude_dir")
+    if project_dir is not None and _dir_problem(project_dir) is not None:
+        return _error(409, "invalid_project_dir")
+    try:
+        argv = build_report_argv(sys.executable, server.scripts["report"], kind, config.claude_dir, project_dir, lang,
+                                 since, until, all_time)
+    except JobArgError as exc:
+        return _arg_error(exc.reason)
+    return _start_job(server, "report", argv)
+
+
 def _default_handlers():
     return {
         "/api/state": _api_state,
         "/api/config": _api_config,
         "/api/config/validate": _api_validate,
         "/api/config/save": _api_save,
-        "/api/dryrun": lambda server, body: run_exclusive(server, lambda: _not_implemented(server, body)),
-        "/api/report": lambda server, body: run_exclusive(server, lambda: _not_implemented(server, body)),
+        "/api/dryrun": _api_dryrun,
+        "/api/report": _api_report,
     }
 
 
@@ -628,6 +866,15 @@ def make_server(config, runner=None, max_connections=MAX_CONNECTIONS, request_de
     server.handlers = _default_handlers()
     server.job_lock = threading.Lock()
     server.save_lock = threading.Lock()
+    # T7: estado de los trabajos. job_abandoned es None o (hilo, instante) del trabajo cuyo hilo no volvio a tiempo;
+    # job_meta protege ese par y la recuperacion del candado. Las pruebas ajustan estos atributos en la instancia.
+    server.job_meta = threading.Lock()
+    server.job_abandoned = None
+    server.job_limits = {"dryrun": (DRYRUN_TIMEOUT, DRYRUN_TIMEOUT + JOB_MARGIN),
+                         "report": (REPORT_TIMEOUT, REPORT_TIMEOUT + JOB_MARGIN)}  # (plazo de run_job, espera total)
+    server.abandon_limit = ABANDON_LIMIT
+    server.text_cap = RESPONSE_TEXT_CAP
+    server.scripts = {"install": INSTALL_SCRIPT, "report": REPORT_SCRIPT}
     return server
 
 
