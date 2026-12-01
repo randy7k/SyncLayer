@@ -5,8 +5,8 @@ El servidor se levanta en 127.0.0.1, puerto 0, dentro de un hilo y se cierra sie
 carpeta temporal y HOME, USERPROFILE, HOMEDRIVE y HOMEPATH tambien: nunca se toca el ~/.claude real ni se crea nada
 en el repositorio. Varias clases lanzan PROCESOS REALES: el caso 33 (InstallerAccepts) y RealDryRunEndToEnd lanzan
 install.ps1 (copiado a un origen temporal) con -DryRun y se saltan sin powershell.exe; RealReportEndToEnd y
-JobLocks.test_a_hung_worker_leaves_no_orphan_process lanzan python (el reporte de uso y un hijo que duerme). Esas
-clases usan un plazo de cliente HTTP mayor. Solo biblioteca estandar.
+JobLocks.test_a_hung_worker_leaves_no_orphan_process lanzan python (el reporte de uso y un hijo que duerme). Solo
+RealDryRunEndToEnd y RealReportEndToEnd usan un plazo de cliente HTTP mayor (CLIENT_TIMEOUT). Solo biblioteca estandar.
 """
 
 import ast
@@ -1483,10 +1483,42 @@ class DryRunApi(JobCase):
             self.assertEqual(pick(venv, base, plain), real)  # run_job exige .exe en Windows
 
     def test_the_report_runs_with_the_chosen_child_python(self):
+        # El interprete del argv sale de _job_python y de nada mas: un ejecutable distinto de sys.executable lo prueba
+        # (con sys.executable de por medio, `build_report_argv(sys.executable, ...)` pasaria igual).
+        exe_dir = tempfile.mkdtemp(prefix="synclayer-test-ui-")
+        self.addCleanup(shutil.rmtree, exe_dir, True)
+        marker_exe = os.path.join(exe_dir, "python-marcador.exe")
+        with open(marker_exe, "wb") as f:
+            f.write(b"x")
+        self.assertNotEqual(os.path.normcase(marker_exe), os.path.normcase(sys.executable))
         self.start_jobs()
-        with mock.patch.object(us, "_job_python", return_value=sys.executable):
-            self.rep(kind="global", lang="es")
-        self.assertEqual(self.runs()[0]["argv"][:3], [sys.executable, "-I", "-B"])
+        with mock.patch.object(us, "_job_python", return_value=marker_exe):
+            self.assertEqual(self.rep(kind="global", lang="es")[0], 200)
+        self.assertEqual(self.runs()[0]["argv"][:3], [marker_exe, "-I", "-B"])
+        self.assertEqual(self.runs()[0]["argv"][0], marker_exe)
+        self.assertNotIn(sys.executable, self.runs()[0]["argv"])
+
+    def test_a_relative_base_executable_is_never_chosen_even_if_it_exists_under_the_cwd(self):
+        # Cubre la condicion isabs de _job_python: el archivo relativo EXISTE bajo el cwd (isfile seria verdadero), y
+        # solo isabs lo descarta. El cwd es temporal y se restaura siempre.
+        cwd_dir = tempfile.mkdtemp(prefix="synclayer-test-ui-")
+        self.addCleanup(shutil.rmtree, cwd_dir, True)
+        rel = os.path.join("rel", "python.exe")
+        os.makedirs(os.path.join(cwd_dir, "rel"))
+        with open(os.path.join(cwd_dir, rel), "wb") as f:
+            f.write(b"x")
+        venv, base = os.path.join(cwd_dir, "venv"), os.path.join(cwd_dir, "base")
+        real = sys.executable
+        old = os.getcwd()
+        os.chdir(cwd_dir)
+        try:
+            self.assertTrue(os.path.isfile(rel) and not os.path.isabs(rel))
+            with mock.patch.object(sys, "prefix", venv), mock.patch.object(sys, "base_prefix", base), \
+                    mock.patch.object(sys, "_base_executable", rel, create=True):
+                self.assertEqual(us._job_python(), real)
+        finally:
+            os.chdir(old)
+        self.assertEqual(os.getcwd(), old)
 
     def test_case34_the_target_comes_from_the_server_config_only(self):
         self.start_jobs()
