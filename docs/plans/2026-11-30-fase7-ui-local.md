@@ -290,7 +290,7 @@ Listas de argumentos, construidas por funciones puras; `subprocess` con `shell=F
 [<powershell.exe absoluto>, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
  '-File', <repo>/install.ps1, '-Target', <target fijado>, '-DryRun']
 
-[sys.executable, '-B', <repo>/tools/usage_report.py, 'project'|'global',
+[<python elegido por _job_python>, '-I', '-B', <repo>/tools/usage_report.py, 'project'|'global',
  '--claude-dir', <fijado>, ['--project-dir', <fijado>], '--stdout', '--lang', 'es'|'en',
  ['--since', AAAA-MM-DD], ['--until', AAAA-MM-DD] | ['--all']]
 ```
@@ -310,12 +310,42 @@ def run_job(argv, timeout, max_bytes, env=None, cwd=None) -> JobResult   # .code
   empezar por `-`.
 - Por qué subproceso y no importar `usage_report`: aísla memoria y tiempo (un `global --all` real
   tardó unos tres minutos), se puede matar y no comparte estado con el servidor.
-- Topes: `-DryRun` 120 s; reporte 900 s; salida de hasta 16 MiB por flujo. Al vencer se mata el
-  proceso y se responde 504. La petición es síncrona (sin cola ni sondeo: una sola persona, un
-  trabajo a la vez).
-- `powershell.exe` se resuelve con `shutil.which` al arrancar; si falta, el panel de `-DryRun` queda
-  deshabilitado con su motivo. Las pruebas inyectan el entorno (`HOME` y `USERPROFILE` temporales) y
-  el ejecutor por parámetro de la fábrica del servidor, nunca por HTTP.
+- Topes: `-DryRun` 120 s; reporte 900 s; salida de hasta 16 MiB por flujo (en la respuesta, 512 K
+  caracteres por flujo, con `cut`). Al vencer se mata el proceso y se responde 504 `job_timeout`. La
+  petición es síncrona (sin cola ni sondeo: una sola persona, un trabajo a la vez) y espera
+  `join(plazo + JOB_MARGIN)` con `JOB_MARGIN` = 20 s: 120 + 20 s el ensayo y 900 + 20 s el reporte. Si
+  el hilo no vuelve, 504 `job_hung`.
+- Candado abandonado (enmienda de T7): si el hilo de un trabajo no volvió, el candado queda tomado y
+  NO se recupera por tiempo; se libera solo cuando ese hilo termina. Mientras viva, las peticiones dan
+  409 `job_hung_busy` (el criterio de aceptación de T7, «nunca dos procesos hijos a la vez», manda).
+  Si queda colgado, se reinicia el servidor.
+- Python del reporte (enmienda de T7): `_job_python` da `sys.executable` y, dentro de un venv,
+  `sys._base_executable` solo si es absoluto, existe y (en Windows) es `.exe`. El argv lleva `-I -B`.
+- `powershell.exe` NO se resuelve con `shutil.which`: se usa la ruta fija de `resolve_powershell` (T5);
+  si falta, el panel de `-DryRun` queda deshabilitado con su motivo. Las pruebas inyectan el entorno
+  (`HOME` y `USERPROFILE` temporales) y el ejecutor por parámetro de la fábrica del servidor, nunca
+  por HTTP.
+- Entorno y cwd de los hijos (enmienda de T7): entorno mínimo (`JOB_ENV_NAMES` más un `PATH` armado
+  con carpetas del sistema; sin `PYTHONPATH`, `PYTHONHOME`, `PSModulePath` ni `BROWSER`) y cwd = raíz
+  del repo.
+
+Estados HTTP de T7 (códigos de `ERROR_CODES`; ninguno repite un valor recibido ni una ruta):
+
+| Estado | Código | Cuándo |
+|--:|---|---|
+| 200 | (`ok`, `code`, `stdout`, `stderr`, `cut`) | El proceso terminó; `code` va tal cual |
+| 400 | `bad_request` | Cuerpo de `/api/dryrun` distinto de `{}` |
+| 400 | `bad_kind`, `bad_lang`, `bad_date`, `bad_all`, `bad_window` | Parámetro inválido del reporte; no se lanza ningún proceso |
+| 409 | `panel_disabled` (con `reason` fijo o `null`) | Panel deshabilitado o falta una ruta de arranque |
+| 409 | `invalid_claude_dir`, `invalid_project_dir`, `invalid_path` | Carpeta fija inválida (UNC, `\\?\`, control, enlace, junction, inexistente); también el destino del ensayo |
+| 409 | `busy` | Hay otro hijo en curso |
+| 409 | `job_hung_busy` | El candado lo tiene un hilo abandonado que sigue vivo |
+| 502 | `output_truncated` | La salida pasó el tope de 16 MiB por flujo |
+| 504 | `job_timeout` | `run_job` venció el plazo y mató el proceso |
+| 504 | `job_hung` | El hilo no volvió dentro de plazo + `JOB_MARGIN` |
+| 500 | `job_failed` | Fallo de lanzamiento, excepción o resultado de tipo inesperado |
+
+`timed_out` y `truncated` se miran antes de `code`.
 
 ### 3.8 La página
 
@@ -397,8 +427,8 @@ Compuerta **I1** (no cuenta como unidad): cerrada, descartada. Ninguna tarea de 
 | 31 | `GET /api/state` | Claves de lista cerrada; roles del manifiesto; no contiene el token | T6 |
 | 32 | Configuración por API | Cargar, validar y guardar; errores por campo sin eco; 409 con `etag` viejo; archivo inválido exige `replace_invalid` | T6 |
 | 33 | Lo que guarda la UI lo acepta el instalador | Matriz (nivel 3; dos alias; carpeta; todo junto; valores por defecto): guardar por API y `-DryRun` real con exit 0 y las líneas esperadas | T6 |
-| 34 | `POST /api/dryrun` | Código, stdout y stderr del ejecutor; cuerpo distinto de `{}`: 400; ocupado: 409; tope de tiempo: 504; deshabilitado: 409 con motivo | T7 |
-| 35 | `POST /api/report` | Parámetros de lista cerrada; inválidos: 400 sin ejecutar; `project` sin `--project-dir`: 409; resultado y códigos 0, 1, 2 y 3 tal cual | T7 |
+| 34 | `POST /api/dryrun` | Código, stdout y stderr del ejecutor; cuerpo distinto de `{}`: 400; ocupado: 409 `busy`; candado abandonado: 409 `job_hung_busy`; tope de tiempo: 504 `job_timeout` o `job_hung`; salida pasada del tope: 502; deshabilitado: 409 `panel_disabled` con motivo | T7 |
+| 35 | `POST /api/report` | Parámetros de lista cerrada; inválidos: 400 sin ejecutar (`bad_kind`, `bad_lang`, `bad_date`, `bad_all`, `bad_window`); `project` sin `--project-dir`: 409 `panel_disabled`; carpetas inválidas: 409; resultado y códigos 0, 1, 2 y 3 tal cual | T7 |
 | 36 | Ninguna ruta acepta rutas de disco | `target`, `path`, `claude_dir`, `project_dir` o `backup_dir` en cualquier cuerpo: 400 | T6, T7 |
 | 37 | Estáticos | Los tres archivos son ASCII y se sirven byte a byte con su tipo; la lista es cerrada | T8 |
 | 38 | Construcciones prohibidas | La lista de 3.8 no aparece en `index.html` ni en `app.js`; control de mutación sobre una copia en memoria | T8, T9 |
@@ -658,7 +688,7 @@ caso 33 corre en Windows PowerShell 5.1 y se salta sin `powershell.exe`. Forma e
     esquivan (`**body`, una copia del cuerpo con otro nombre, `getattr`). (4) Incidente de proceso: un archivo de pruebas
     sin versionar se perdió y se reescribió; lección: versionar al cerrar cada ronda.
 
-#### T7. API de ensayo y de reporte — tamaño M — revisión de seguridad
+#### T7. API de ensayo y de reporte — tamaño M — revisión de seguridad — HECHA (2026-11-30)
 
 - **Objetivo:** `POST /api/dryrun` y `POST /api/report`, con candado y topes.
 - **Archivos:** modificar `tools/ui_server.py`, `tests/test_ui_api.py`.
@@ -671,6 +701,30 @@ caso 33 corre en Windows PowerShell 5.1 y se salta sin `powershell.exe`. Forma e
 - **Revisa:** `salomon` y `hector`.
 - **Nota de revisión de T1:** no serializar excepciones ni su `__context__` hacia HTTP ni registros; envolver
   `read_manifest` (puede lanzar `OSError`, `ValueError` o `UnicodeError`) y devolver un error de código fijo.
+- **Resultado:** `tools/ui_server.py` (`_api_dryrun`, `_api_report`, `_start_job`, `_job_acquire`, `run_exclusive`,
+  `_job_env`, `_job_python`, `_dir_problem`, `_job_response`), cambio en `tools/ui_jobs.py` (`build_report_argv` con
+  `-I -B`), `tests/test_ui_api.py` (125 pruebas) y `tests/test_ui_jobs_dynamic.py` (nuevo, en `PARAMETRIZED`, que pasa a 16
+  archivos). Suite acotada: 554 pruebas, 7 saltadas. Revisada por `salomon` en dos rondas sin Critical ni Important.
+- **Notas de revisión de T7 (para T8, T9 y T10):**
+  - T9: traducir `job_hung_busy` a «reinicia el servidor»; traducir `panel_disabled` (mostrando su `reason` fijo o
+    `null`) y los códigos nuevos (`invalid_claude_dir`, `invalid_project_dir`, `invalid_path`, `bad_*`, `job_timeout`,
+    `job_hung`, `output_truncated`, `job_failed`). Mostrar `stdout` y `stderr` como texto (`textContent`, nunca
+    `innerHTML`): la salida de los procesos viaja tal cual y puede traer rutas. Avisar si `cut` es verdadero.
+  - T10: documentar los límites. (1) Un nieto fuera del Job (carrera `Popen` a asignación de 0,35 a 0,62 ms; con el Job
+    real el control murió en 1,5 s; con la asignación parcheada el hilo quedó bloqueado en la cola de `run_job`
+    mientras vivió el nieto: medido ≥17 s y hasta 110 s) deja al servidor sin trabajos hasta que muera (409
+    `job_hung_busy`); decisión de diseño: fallar cerrado, sin recuperación por tiempo (se quitó `ABANDON_LIMIT`).
+    (2) `_dir_problem` solo mira el último componente (una junction intermedia a UNC no se detecta) y hay TOCTOU
+    entre validar y usar (rutas de la CLI del propio usuario, fuera del modelo 3.3). (3) Pico de memoria por trabajo
+    acotado, con búferes de hasta 32 MiB en bytes antes de recortar (medido: 16 MiB reales, pico de 84,1 MiB de working
+    set y 75,0 MiB privados, límite de la prueba 400 MiB). (4) Rama POSIX (`killpg`, `start_new_session`), venv real,
+    PowerShell 7 y estampida contra el tope de 16 conexiones sin verificar (G1). (5) `PATHEXT` hostil llega al hijo
+    (contrato vigente; se endurece quitándolo de `JOB_ENV_NAMES`). (6) PowerShell añade por sí solo `PSModulePath`,
+    `PSExecutionPolicyPreference` y `.CPL` a `PATHEXT`.
+  - Proceso: `hector` no pudo ejecutar nada en sus dos revisiones (su contrato es de solo lectura), así que la parte
+    dinámica (entorno, socket, salida grande, 30 POST simultáneos, candado abandonado) se hizo con `anubis` y pruebas
+    reales. Medido: 30 POST simultáneos dieron 1 respuesta 200 y 29 respuestas 409, máximo 1 hijo vivo y ningún socket
+    heredado.
 
 ### Fase C: página
 

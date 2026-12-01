@@ -223,10 +223,10 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - `tests/names.py` es la ÚNICA fuente de los nombres para las pruebas (`PLANNER`, `ANALYST`, `RESEARCHER`,
     `DEVELOPER`, `QA`, `REVIEWER`, `SECURITY`, la constante del noveno rol, `WRITER`, `ROLES`, `LEVEL_ROLES`, `FIXED`, `GUARDED` y
     `LEGACY`, que guarda los anteriores como `viejo: nuevo`). Una prueba no lleva un nombre de agente como literal:
-    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (15
+    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (16
     archivos: `test_install.py`, `test_aliases.py`, `aliases_ref.py`, `test_levels.py`, `levels_ref.py`,
     `test_plans.py`, `plans_ref.py`, `test_manifest.py`, `test_phase5_docs.py`, `test_brand_agents.py`,
-    `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_server.py`, `test_ui_api.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
+    `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_server.py`, `test_ui_api.py`, `test_ui_jobs_dynamic.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
     anteriores y sólo queda exento de los vigentes. NO se escanean y usan nombres a propósito:
     `test_usage_report.py` (unos 160 literales, goldens sin regenerar), `usage_synth.py`, `test_agent_guard.py`,
     `test_usage_report_cli.py`, `test_usage_report_perf.py` (usa un nombre anterior a propósito) y `test_phase6_docs.py`. Un archivo de pruebas nuevo que deba ir sin nombres literales
@@ -575,7 +575,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
-- UI local (Fase 7, T1 a T6; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
+- UI local (Fase 7, T1 a T7; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
   sin red de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). `validate_config` y
   `serialize_config` son puras (T1). Desde T2 el módulo también lee y graba el archivo (`read_config`,
   `write_config`) y juzga el destino (`check_target`); la E/S es leer `install-manifest.json` (`read_manifest`: roles y
@@ -680,8 +680,8 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - T4, contrato de los manejadores (para T6 y T7): `server.handlers[ruta](server, cuerpo)` devuelve `(estado, dict)`;
     `cuerpo` es un `dict` en los `POST` y `None` en los `GET`; el resultado se valida (tupla de dos, `int` y `dict`) y
     si no, 500. El manejador ve `server.token`, `server.runner` (el ejecutor inyectable, `None` por defecto),
-    `server.job_lock`, `server.save_lock`, `server.static` y `server.config`. Desde T6 los de configuración son reales (abajo); los de ensayo y reporte siguen de relleno y dan 501
-    `not_implemented` (pasan por `run_exclusive`; el de guardado, por `save_exclusive`). Los
+    `server.job_lock`, `server.save_lock`, `server.static` y `server.config`. Desde T6 los de configuración son reales y desde T7 también los de ensayo y reporte (abajo); los de
+    ensayo y reporte pasan por `run_exclusive`; el de guardado, por `save_exclusive`. Los
     estáticos se leen de memoria al arrancar de la lista cerrada: después no se abre ningún archivo por petición.
   - T4, red y límites de recursos: tope de 16 conexiones simultáneas (`BoundedSemaphore`); las sobrantes reciben 503
     desde el hilo de aceptación, sin hilo nuevo. Plazo total por petición de 10 s para leer línea, cabeceras y cuerpo
@@ -719,12 +719,11 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `/`, `%`, UNC ni `\\?\`) y comprobando que el archivo exista. Fuera de Windows no se busca nada: el panel `-DryRun`
     queda deshabilitado. `_panels` arma `ServerConfig.panels` (`dryrun`, `report_global`, `report_project`, cada uno
     `{"enabled", "reason"}` con motivo fijo); `ServerConfig` lleva además `powershell`. El reporte global exige
-    `--claude-dir`; el de proyecto exige `--claude-dir` y `--project-dir`. `run_job` aún no se importa en `ui_server.py`
-    (lo hace T7).
+    `--claude-dir`; el de proyecto exige `--claude-dir` y `--project-dir`. `run_job` lo importa `ui_server.py` desde T7.
   - T5, pruebas: `tests/test_ui_server.py`, casos 29 y 30 del plan.
   - T5, límites y abiertos (detalle en las «Notas de revisión de T5» del plan): Ctrl+C real, `os.startfile` y el
     navegador real sin verificar (G1/V del propietario); rama POSIX sin verificar. `--claude-dir` y `--project-dir` no
-    se validan al arrancar (T7 debe hacerlo antes de pasarlos a `tools/usage_report.py`). Una subcarpeta o una carpeta
+    se validan al arrancar (T7 los valida en cada petición con `_dir_problem`, antes de pasarlos a `tools/usage_report.py`). Una subcarpeta o una carpeta
     padre de `~/.claude` se acepta como `--target` sin `--allow-user-dir` (decisión de T2 fijada por una prueba;
     `CLAUDE_CONFIG_DIR` no se considera). Con `stdout` o `stderr` en `None` (`pythonw`) lanza `AttributeError`. Un
     proceso matado deja la carpeta temporal. El servidor usa `daemon_threads`: un guardado o trabajo en curso muere al
@@ -756,6 +755,50 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     entre la recarga del manifiesto y la lectura de `write_config`; los análisis estáticos con `ast` de las pruebas son
     defensa en profundidad y se esquivan (`**body`, una copia del cuerpo con otro nombre, `getattr`). Proceso: un
     archivo de pruebas sin versionar se perdió y se reescribió; versiona al cerrar cada ronda.
+  - T7, rutas: `POST /api/dryrun` (cuerpo `{}` exacto) y `POST /api/report` (claves `kind`, `lang`, `since`, `until`,
+    `all`) en `tools/ui_server.py` (`_api_dryrun`, `_api_report`, `_start_job`, `_job_response`). El argv sale solo de
+    `build_dryrun_argv` y `build_report_argv` con rutas fijas de `server.config` y `server.scripts`: ningún cuerpo trae
+    una ruta. `build_report_argv` arma `[python, '-I', '-B', script, ...]` (cambio de T7 en `tools/ui_jobs.py`). El
+    ensayo corre contra PowerShell por su ruta fija (`config.powershell`), no contra `shutil.which`.
+  - T7, rechazos antes de lanzar nada: parámetro inválido 400 sin proceso (`bad_kind`, `bad_lang`, `bad_date`,
+    `bad_all`, `bad_window`); panel deshabilitado 409 `panel_disabled` (con `reason` solo si es uno de los textos fijos
+    de arranque); carpetas inválidas 409 `invalid_claude_dir`, `invalid_project_dir` o `invalid_path` (también el
+    destino del ensayo). `_dir_problem` rechaza ruta no texto, vacía, con `-` inicial o con control, UNC (nunca se
+    consulta), `\\?\`, relativa, inexistente, enlace, junction y lo que no es carpeta.
+  - T7, candado y plazos (S10): un solo hijo a la vez (409 `busy`). El trabajo corre en un hilo y la petición espera
+    `join(plazo de run_job + JOB_MARGIN)` (120 + 20 s el ensayo, 900 + 20 s el reporte; `server.job_limits`). Si
+    `run_job` mata el proceso: 504 `job_timeout`. Si el hilo no vuelve: 504 `job_hung` y el candado queda tomado.
+    Candado abandonado: NO se recupera por tiempo, solo cuando ese hilo terminó; mientras viva, 409 `job_hung_busy`
+    (`_job_acquire`, `_job_busy_code`). Es una decisión de fallar cerrado: el criterio del plan es que nunca haya dos
+    procesos hijos a la vez. Si queda colgado, se reinicia el servidor. Se quitó `ABANDON_LIMIT`; no existe ninguna
+    recuperación por plazo. Cualquier otro final (resultado, excepción, `BaseException` del hilo) libera el candado.
+  - T7, respuestas: 200 `{ok, code, stdout, stderr, cut}` con `code` tal cual (un exit 1, 2 o 3 del reporte es una
+    respuesta correcta). `timed_out` y `truncated` se miran ANTES de `code`: 504 `job_timeout`, 502 `output_truncated`;
+    500 `job_failed` ante un `JobError`, otra excepción o un resultado de tipo inesperado. Tope de respuesta
+    `RESPONSE_TEXT_CAP` = 512 K caracteres por flujo (el proceso puede producir hasta 16 MiB; `cut` lo dice). La salida
+    de los procesos viaja tal cual y puede traer rutas (por ejemplo la del destino): la página debe mostrarla con
+    `textContent`.
+  - T7, entorno y proceso hijo: `_job_env` pasa solo los nombres de `JOB_ENV_NAMES` (valor de texto tal cual, sin NUL)
+    más un `PATH` armado con las carpetas del sistema; sin `PYTHONPATH`, `PYTHONHOME`, `PSModulePath` ni `BROWSER`.
+    PowerShell añade por sí solo `PSModulePath`, `PSExecutionPolicyPreference` y `.CPL` a `PATHEXT`. `PATHEXT` pasa tal
+    cual (contrato vigente; se endurece quitándolo de `JOB_ENV_NAMES`). `_job_python` usa `sys.executable` y, dentro de
+    un venv, `sys._base_executable` solo si es absoluto, existe y (en Windows) es `.exe`. El cwd de los hijos es la raíz
+    del repo (`REPO_ROOT`).
+  - T7, pruebas: `tests/test_ui_api.py` (casos 34 a 36, con ejecutor falso) y `tests/test_ui_jobs_dynamic.py` (nuevo, en
+    `PARAMETRIZED`; procesos reales: entorno del hijo, herencia del socket, salida de 16 MiB, 30 POST simultáneos,
+    candado abandonado con un nieto fuera del Job). Evidencia medida: 16 MiB reales dieron un pico de 84,1 MiB de
+    working set y 75,0 MiB privados en el servidor (límite de la prueba, 400 MiB); 30 POST simultáneos: 1 respuesta 200
+    y 29 respuestas 409, máximo 1 hijo vivo y ningún socket heredado. La revisión de `hector` fue solo estática en dos
+    rondas (su contrato no le permite ejecutar); la parte dinámica la cubrió `anubis` con pruebas reales.
+  - T7, límites y abiertos (detalle en las «Notas de revisión de T7» del plan): un nieto fuera del Job (carrera entre
+    `Popen` y la asignación, medida en 0,35 a 0,62 ms; con el Job real el control murió en 1,5 s; con la asignación
+    parcheada el hilo quedó bloqueado en la cola de `run_job` mientras vivió el nieto: ≥17 s y hasta 110 s) deja al
+    servidor sin trabajos hasta que muera: 409 `job_hung_busy`; la página (T8/T9) debe traducir `job_hung_busy` a
+    «reinicia el servidor». `_dir_problem` solo mira el último componente (una junction intermedia a UNC no se
+    detecta) y hay TOCTOU entre validar y usar (rutas de la CLI del propio usuario, fuera del modelo de amenazas 3.3). El
+    pico de memoria por trabajo está acotado, pero hay búferes de hasta 32 MiB en bytes antes de recortar. Rama POSIX
+    (`killpg`, `start_new_session`), venv real, PowerShell 7 y una estampida contra el tope de 16 conexiones sin
+    verificar (G1). `PATHEXT` hostil llega al hijo.
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
@@ -797,7 +840,7 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T6 hechas: 6 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T7 hechas: 7 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
 implementarse (T10). Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

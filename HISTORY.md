@@ -2,6 +2,37 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 7, T7)
+
+T7, API de ensayo y de reporte de la UI local (2026-11-30). `tools/ui_server.py` implementa `POST /api/dryrun` (cuerpo
+`{}` exacto) y `POST /api/report` (claves `kind`, `lang`, `since`, `until`, `all`; `_api_dryrun`, `_api_report`,
+`_start_job`, `_job_response`). El argv sale solo de `build_dryrun_argv` y `build_report_argv` con rutas fijas de
+`server.config` y `server.scripts`: ningún cuerpo trae una ruta. Un parámetro inválido da 400 sin lanzar proceso
+(`bad_kind`, `bad_lang`, `bad_date`, `bad_all`, `bad_window`); panel deshabilitado, 409 `panel_disabled`; carpetas
+inválidas, 409 `invalid_claude_dir`, `invalid_project_dir` o `invalid_path` (también el destino del ensayo; `_dir_problem`
+rechaza UNC, `\\?\`, caracteres de control, enlaces y junctions). Candado S10: un solo hijo a la vez (409 `busy`). El
+trabajo corre en un hilo con `join(plazo de run_job + JOB_MARGIN)` (120 + 20 s el ensayo, 900 + 20 s el reporte) y
+responde 504 `job_timeout` o `job_hung`; 502 `output_truncated`, 500 `job_failed`, y 200 `{ok, code, stdout, stderr,
+cut}` con `timed_out` y `truncated` mirados antes de `code`. Entorno mínimo de los hijos (`JOB_ENV_NAMES` más un `PATH`
+armado; sin `PYTHONPATH`, `PYTHONHOME`, `PSModulePath` ni `BROWSER`), `sys._base_executable` como Python dentro de un
+venv, cwd en la raíz del repo y tope de respuesta de 512 K caracteres por flujo (`cut`).
+Decisión de diseño: un candado abandonado (el hilo del trabajo no volvió) falla cerrado. NO se recupera por tiempo,
+solo cuando ese hilo termina; mientras viva, 409 `job_hung_busy`, y si queda colgado se reinicia el servidor. Se quitó
+`ABANDON_LIMIT`. Criterio del plan: nunca dos procesos hijos a la vez.
+Cambio en `tools/ui_jobs.py`: `build_report_argv` ahora arma `[python, '-I', '-B', script, ...]` (modo aislado, sin
+bytecode). Pruebas: `tests/test_ui_api.py` (125 pruebas; casos 34 a 36) y `tests/test_ui_jobs_dynamic.py` (nuevo, con
+procesos reales: entorno del hijo, herencia del socket, salida de 16 MiB, 30 POST simultáneos y candado abandonado con
+un nieto fuera del Job). Medido: 16 MiB reales dieron un pico de 84,1 MiB de working set y 75,0 MiB privados en el
+servidor (límite de la prueba, 400 MiB); 30 POST simultáneos dieron 1 respuesta 200 y 29 respuestas 409, con un máximo de
+1 hijo vivo y ningún socket heredado. `PARAMETRIZED` de `tests/test_rename.py` pasa a 16 archivos. Suite acotada: 554
+pruebas, 7 saltadas. Revisada por `salomon` en dos rondas sin Critical ni Important; `hector` solo pudo hacer revisión
+estática (dos veces; su contrato no le permite ejecutar) y la parte dinámica la cubrió `anubis` con pruebas reales.
+Límites: un nieto fuera del Job (carrera entre `Popen` y la asignación, de 0,35 a 0,62 ms) deja al servidor sin trabajos
+hasta que muera (409 `job_hung_busy`); `_dir_problem` solo mira el último componente y hay TOCTOU entre validar y usar;
+los búferes pueden llegar a 32 MiB en bytes antes de recortar; rama POSIX, venv real, PowerShell 7 y estampida contra el
+tope de 16 conexiones sin verificar (G1). Las notas para T8, T9 y T10 están en el plan. Línea de tiempo: fase 7 en 7 de
+11 (63,64 %), frente B en 4 de 4 (100 %) y global en (6 × 100 + 100 × 7 ÷ 11) ÷ 7 = 663,64 ÷ 7 = 94,81 %, mostrado 95 %.
+
 ### Añadido (Fase 7, T6)
 
 T6, API de configuración de la UI local (2026-11-30). `tools/ui_server.py` implementa `GET /api/state`,
