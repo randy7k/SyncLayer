@@ -1,10 +1,12 @@
-"""Pruebas de la API de configuracion de la UI local (Fase 7, T6): casos 31, 32, 33 y 36 del plan
-docs/plans/2026-11-30-fase7-ui-local.md (secciones 3.4, 3.5 y 3.6).
+"""Pruebas de la API de la UI local (Fase 7, T6 y T7): casos 31 a 36 del plan docs/plans/2026-11-30-fase7-ui-local.md
+(secciones 3.4 a 3.7): configuracion (31 a 33 y 36), ensayo (34) y reporte (35), mas el candado de trabajos.
 
 El servidor se levanta en 127.0.0.1, puerto 0, dentro de un hilo y se cierra siempre. El destino es siempre una
-carpeta temporal y HOME y USERPROFILE tambien: nunca se toca el ~/.claude real ni se crea nada en el repositorio. El
-caso 33 lanza install.ps1 (copiado a un origen temporal) con -DryRun y se salta sin powershell.exe. Solo biblioteca
-estandar.
+carpeta temporal y HOME, USERPROFILE, HOMEDRIVE y HOMEPATH tambien: nunca se toca el ~/.claude real ni se crea nada
+en el repositorio. Varias clases lanzan PROCESOS REALES: el caso 33 (InstallerAccepts) y RealDryRunEndToEnd lanzan
+install.ps1 (copiado a un origen temporal) con -DryRun y se saltan sin powershell.exe; RealReportEndToEnd y
+JobLocks.test_a_hung_worker_leaves_no_orphan_process lanzan python (el reporte de uso y un hijo que duerme). Esas
+clases usan un plazo de cliente HTTP mayor. Solo biblioteca estandar.
 """
 
 import ast
@@ -174,7 +176,9 @@ class ApiCase(tus.ServerCase):
     def setUp(self):
         home = tempfile.mkdtemp(prefix="synclayer-test-ui-home-")
         self.addCleanup(shutil.rmtree, home, True)
-        env = mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home})
+        drive, tail = os.path.splitdrive(home)
+        env = mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": home, "HOMEDRIVE": drive,
+                                           "HOMEPATH": tail or home})
         env.start()
         self.addCleanup(env.stop)
         self.home = home
@@ -1374,6 +1378,17 @@ class DryRunApi(JobCase):
         self.server.text_cap = 9
         self.assertEqual(self.dry()[1]["stderr"], "b" * 9)
 
+    def test_case34_cut_is_true_when_only_one_of_the_two_streams_goes_over_the_cap(self):
+        self.start_jobs(FakeRunner(uj.JobResult(0, "abc", "x" * 6, False, False)))
+        self.server.text_cap = 5  # stdout <= tope, stderr > tope
+        status, obj, _ = self.dry()
+        self.assertEqual((status, obj), (200, {"ok": True, "code": 0, "stdout": "abc", "stderr": "x" * 5,
+                                               "cut": True}))
+        self.runner.result = uj.JobResult(0, "y" * 6, "abc", False, False)  # stdout > tope, stderr <= tope
+        self.assertEqual(self.dry()[1], {"ok": True, "code": 0, "stdout": "y" * 5, "stderr": "abc", "cut": True})
+        self.runner.result = uj.JobResult(0, "abcde", "vwxyz", False, False)  # justo en el tope: sin recorte
+        self.assertIs(self.dry()[1]["cut"], False)
+
     def test_case34_a_big_real_sized_output_survives_s6_s7_and_the_headers(self):
         big = "x\u00e9\n" * (us.RESPONSE_TEXT_CAP // 3 + 500)
         self.start_jobs(FakeRunner(uj.JobResult(0, big, big, False, False)))
@@ -1425,13 +1440,53 @@ class DryRunApi(JobCase):
         self.assertEqual(us._job_env({"HOME": "a" + chr(0) + "b", "TEMP": 5, "TMP": "ok", "TMPDIR": ""}, "posix"),
                          {"TMP": "ok", "PATH": "/usr/bin:/bin"})
 
-    def test_case34_the_cwd_is_a_neutral_absolute_folder(self):
+    def test_case34_the_cwd_is_the_repo_folder_and_never_a_shared_temp_folder(self):
+        # .NET y PowerShell buscan DLL en el cwd: no puede ser una carpeta temporal compartida (endurecimiento del hijo).
         self.start_jobs()
         self.dry()
-        cwd = self.runs()[0]["cwd"]
-        self.assertTrue(os.path.isabs(cwd) and os.path.isdir(cwd))
-        for path in (self.target, self.claude, self.project, ROOT):
-            self.assertNotEqual(os.path.normcase(cwd), os.path.normcase(path))
+        self.rep(kind="global", lang="es")
+        for call in self.runs():
+            cwd = call["cwd"]
+            self.assertTrue(os.path.isabs(cwd) and os.path.isdir(cwd))
+            self.assertEqual(os.path.normcase(cwd), os.path.normcase(ROOT))
+            self.assertEqual(os.path.normcase(cwd), os.path.normcase(os.path.dirname(os.path.dirname(
+                os.path.abspath(us.__file__)))))
+            self.assertNotEqual(os.path.normcase(cwd), os.path.normcase(os.path.abspath(tempfile.gettempdir())))
+            for path in (self.target, self.claude, self.project):
+                self.assertNotEqual(os.path.normcase(cwd), os.path.normcase(path))
+
+    def test_the_child_python_is_the_base_interpreter_inside_a_venv(self):
+        exe_dir = tempfile.mkdtemp(prefix="synclayer-test-ui-")
+        self.addCleanup(shutil.rmtree, exe_dir, True)
+        base_exe = os.path.join(exe_dir, "python.exe")
+        with open(base_exe, "wb") as f:
+            f.write(b"x")
+        venv, base = os.path.join(exe_dir, "venv"), os.path.join(exe_dir, "base")
+        real = sys.executable
+
+        def pick(prefix, base_prefix, base_executable):
+            with mock.patch.object(sys, "prefix", prefix), mock.patch.object(sys, "base_prefix", base_prefix), \
+                    mock.patch.object(sys, "_base_executable", base_executable, create=True):
+                return us._job_python()
+
+        self.assertEqual(pick(venv, base, base_exe), base_exe)  # venv: el interprete base, sin el redirector
+        self.assertEqual(pick(base, base, base_exe), real)  # sin venv: sys.executable
+        self.assertEqual(pick(venv, base, os.path.join("rel", "python.exe")), real)  # no absoluto
+        self.assertEqual(pick(venv, base, os.path.join(exe_dir, "no existe.exe")), real)  # no existe
+        self.assertEqual(pick(venv, base, exe_dir), real)  # no es archivo
+        self.assertEqual(pick(venv, base, None), real)
+        self.assertEqual(pick(venv, base, 5), real)
+        if os.name == "nt":
+            plain = os.path.join(exe_dir, "python.txt")
+            with open(plain, "wb") as f:
+                f.write(b"x")
+            self.assertEqual(pick(venv, base, plain), real)  # run_job exige .exe en Windows
+
+    def test_the_report_runs_with_the_chosen_child_python(self):
+        self.start_jobs()
+        with mock.patch.object(us, "_job_python", return_value=sys.executable):
+            self.rep(kind="global", lang="es")
+        self.assertEqual(self.runs()[0]["argv"][:3], [sys.executable, "-I", "-B"])
 
     def test_case34_the_target_comes_from_the_server_config_only(self):
         self.start_jobs()
@@ -1473,7 +1528,7 @@ class ReportApi(JobCase):
                         seen += 1
                         argv = self.runs()[-1]["argv"]
                         self.assertEqual(argv, uj.build_report_argv(
-                            sys.executable, REPORT_SCRIPT, kind, self.claude,
+                            us._job_python(), REPORT_SCRIPT, kind, self.claude,
                             self.project if kind == "project" else None, lang, since, until, all_time))
                         self.assertIn("--stdout", argv)
                         self.assertNotIn("--show-paths", argv)
@@ -1707,6 +1762,55 @@ class JobDirs(JobCase):
         self.server.config.project_dir = os.path.join(self.base, "tampoco")
         self.assert_error(*self.rep(kind="project", lang="es")[:2], 409, "invalid_claude_dir")
 
+    # ---- el destino del ensayo pasa por la misma comprobacion
+
+    def test_a_bad_target_is_a_fixed_409_invalid_path_and_runs_nothing(self):
+        self.start_jobs()
+        for label, value in self.bad_values():
+            with self.subTest(value=label):
+                self.server.config.target = value
+                with mock.patch.object(os, "lstat", wraps=os.lstat) as spy:
+                    status, obj, data = self.dry()
+                self.assert_error(status, obj, 409, "invalid_path")
+                for call in spy.call_args_list:
+                    arg = call.args[0] if call.args else None
+                    self.assertFalse(isinstance(arg, str) and arg[:2] in ("\\\\", "//"),
+                                     "lstat recibio una ruta UNC")
+                self.assertNotIn(b"host", data)
+        self.assertEqual(self.runs(), [])
+        self.assert_free_and_idle()
+
+    def test_a_missing_or_file_target_is_refused_without_running(self):
+        self.start_jobs()
+        a_file = os.path.join(self.base, "archivo.txt")
+        with open(a_file, "wb") as f:
+            f.write(b"x")
+        for value in (os.path.join(self.base, "no existe"), a_file):
+            self.server.config.target = value
+            self.assert_error(*self.dry()[:2], 409, "invalid_path")
+        self.assertEqual(self.runs(), [])
+        self.server.config.target = self.target
+        self.assertEqual(self.dry()[0], 200)
+
+    def test_a_target_that_became_a_link_or_junction_is_refused(self):
+        self.start_jobs()
+        link = os.path.join(self.base, "enlace")
+        if not make_link(link, self.target):
+            self.skipTest("no se pueden crear enlaces ni junctions aqui")
+        self.server.config.target = link
+        self.assert_error(*self.dry()[:2], 409, "invalid_path")
+        self.assertEqual(self.runs(), [])
+        self.assertTrue(os.path.islink(link) or os.path.exists(link))
+
+    def test_an_argument_error_of_the_constructor_reaches_invalid_path_over_http(self):
+        # Con el panel habilitado, una ruta de PowerShell que el constructor rechaza (relativa) llega a 409 invalid_path.
+        self.start_jobs()
+        self.assertTrue(self.server.config.panels["dryrun"]["enabled"])
+        self.server.config.powershell = os.path.join("rel", "powershell.exe")
+        self.assert_error(*self.dry()[:2], 409, "invalid_path")
+        self.assertEqual(self.runs(), [])
+        self.assert_free_and_idle()
+
     def test_the_dir_check_function_is_a_closed_set_of_reasons(self):
         self.start_jobs()
         self.assertIsNone(us._dir_problem(self.claude))
@@ -1809,8 +1913,8 @@ class JobLocks(JobCase):
 
     def test_a_worker_that_does_not_return_gives_504_and_the_server_keeps_serving(self):
         # Decision: se espera con join(plazo propio algo mayor que el de run_job). Si el hilo no vuelve: 504 job_hung,
-        # el candado SIGUE tomado (nunca dos procesos hijos a la vez) y se abandona el hilo; se recupera cuando el hilo
-        # termina o pasa abandon_limit (run_job mata el arbol antes de cada espera que puede colgarse).
+        # el candado SIGUE tomado (nunca dos procesos hijos a la vez) y se abandona el hilo; se recupera SOLO cuando el
+        # hilo termina (nunca por tiempo).
         release = threading.Event()
         self.addCleanup(release.set)
         runner = FakeRunner(hook=lambda: (release.wait(30), OK_RESULT)[1])
@@ -1823,13 +1927,13 @@ class JobLocks(JobCase):
         self.assertTrue(self.server.job_lock.locked())
         self.assertEqual(self.get("/api/state")[0], 200)
         self.assertEqual(self.get("/api/config")[0], 200)
-        # mientras el hilo vive y no vence el limite: 409, sin lanzar un segundo proceso
-        self.assert_error(*self.dry()[:2], 409, "busy")
-        self.assert_error(*self.rep(kind="global", lang="es")[:2], 409, "busy")
+        # mientras el hilo vive: 409 con el codigo del estado abandonado, sin lanzar un segundo proceso
+        self.assert_error(*self.dry()[:2], 409, "job_hung_busy")
+        self.assert_error(*self.rep(kind="global", lang="es")[:2], 409, "job_hung_busy")
         self.assertEqual(len(runner.calls), 1)
         # cuando el hilo vuelve, el candado se recupera y el siguiente trabajo corre
         release.set()
-        thread = self.server.job_abandoned[0]
+        thread = self.server.job_abandoned
         thread.join(10)
         self.assertFalse(thread.is_alive())
         status, obj, _ = self.dry()
@@ -1838,7 +1942,9 @@ class JobLocks(JobCase):
         self.assertIsNone(self.server.job_abandoned)
         self.assert_free_and_idle()
 
-    def test_the_abandoned_lock_expires_after_its_limit(self):
+    def test_the_abandoned_lock_never_expires_by_time_and_only_the_end_of_the_thread_frees_it(self):
+        # Decision (fallar cerrado): un candado abandonado NO se recupera por plazo. Con el hilo vivo, 409 para siempre
+        # y nunca dos ejecuciones a la vez; cuando el hilo termina, la siguiente peticion lo recupera.
         release = threading.Event()
         self.addCleanup(release.set)
         state = {"n": 0}
@@ -1851,19 +1957,61 @@ class JobLocks(JobCase):
 
         runner = FakeRunner(hook=hook)
         self.start_jobs(runner)
-        self.assertEqual(self.server.abandon_limit, us.ABANDON_LIMIT)
+        self.assertFalse(hasattr(us, "ABANDON_LIMIT"))
+        self.assertFalse(hasattr(self.server, "abandon_limit"))
         self.server.job_limits = {"dryrun": (0.05, 0.2), "report": (0.05, 0.2)}
-        self.server.abandon_limit = 0.5
         self.assert_error(*self.dry()[:2], 504, "job_hung")
-        self.assert_error(*self.dry()[:2], 409, "busy")
-        time.sleep(0.6)
-        status, obj, _ = self.dry()  # el hilo sigue colgado, pero ya vencio el limite
-        self.assertEqual((status, obj["ok"]), (200, True))
-        self.assertEqual(len(runner.calls), 2)
-        self.assertTrue(self.server.job_abandoned is None)
+        thread = self.server.job_abandoned
+        for _ in range(3):
+            time.sleep(0.4)  # mucho mas que el plazo propio (0,2 s): por tiempo no se recupera
+            self.assertTrue(thread.is_alive())
+            self.assert_error(*self.dry()[:2], 409, "job_hung_busy")
+            self.assert_error(*self.rep(kind="global", lang="es")[:2], 409, "job_hung_busy")
+        self.assertTrue(self.server.job_lock.locked())
+        self.assertEqual((len(runner.calls), runner.max_active), (1, 1))
         release.set()
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        status, obj, _ = self.dry()  # el hilo termino: se recupera
+        self.assertEqual((status, obj["ok"]), (200, True))
+        self.assertEqual((len(runner.calls), runner.max_active), (2, 1))
+        self.assertIsNone(self.server.job_abandoned)
         self.assert_free_and_idle()
         self.assertEqual(self.dry()[0], 200)
+
+    def test_concurrent_recoveries_of_a_finished_abandoned_lock_let_only_one_through(self):
+        # Varios hilos intentan recuperar a la vez un candado abandonado cuyo hilo ya termino: solo uno lo toma. El
+        # "hilo" abandonado tarda un poco en responder is_alive() para ensanchar la ventana entre leer el estado y
+        # liberar el candado: sin job_meta, dos recuperadores lo liberan y lo toman los dos.
+        class SlowDone(object):
+            def is_alive(self):
+                time.sleep(0.02)
+                return False
+
+        self.start_jobs()
+        for round_ in range(15):
+            self.server.job_lock = threading.Lock()
+            self.assertTrue(self.server.job_lock.acquire(False))
+            self.server.job_abandoned = SlowDone()
+            barrier = threading.Barrier(8)
+            got, errors = [], []
+
+            def attempt():
+                try:
+                    barrier.wait(10)
+                    got.append(us._job_acquire(self.server))
+                except BaseException as exc:
+                    errors.append(type(exc).__name__)
+
+            threads = [threading.Thread(target=attempt) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(30)
+            self.assertEqual(errors, [], round_)
+            self.assertEqual(got.count(True), 1, "ronda %d: %r" % (round_, got))
+            self.assertEqual(len(got), 8)
+            self.assertIsNone(self.server.job_abandoned)
 
     def test_the_defaults_of_the_limits(self):
         self.start_jobs()
@@ -1871,7 +2019,6 @@ class JobLocks(JobCase):
         self.assertEqual(self.server.job_limits["report"], (uj.REPORT_TIMEOUT, uj.REPORT_TIMEOUT + us.JOB_MARGIN))
         self.assertGreater(us.JOB_MARGIN, 0)
         self.assertGreaterEqual(us.JOB_MARGIN, 15)  # run_job espera hasta 5 s tres veces tras matar el arbol
-        self.assertEqual(us.ABANDON_LIMIT, 60.0)
 
     def test_a_hung_worker_leaves_no_orphan_process(self):
         # Ejecutor que lanza el run_job real (un python que duerme 600 s con plazo de 1,5 s) y despues no vuelve. El
@@ -1909,7 +2056,7 @@ class JobLocks(JobCase):
         self.addCleanup(kill, pid)
         self.assertTrue(tuj.wait_dead(pid, 30), "el proceso hijo sigue vivo tras abandonar el hilo")
         release.set()
-        self.server.job_abandoned[0].join(30)
+        self.server.job_abandoned.join(30)
         runner.hook = lambda: OK_RESULT  # el siguiente trabajo ya no lanza otro proceso
         self.assertEqual(self.dry()[0], 200)
         self.assertEqual(len(runner.calls), 2)
@@ -1925,8 +2072,26 @@ def tree_snapshot(path):
     return tuj.snapshot(path)
 
 
+def repo_snapshot():
+    """(ruta relativa, tamano, mtime_ns) de cada archivo del repositorio salvo .git y __pycache__: los hijos corren con
+    el repositorio como cwd y no deben escribir nada ahi."""
+    out = []
+    for folder, dirs, files in os.walk(ROOT):
+        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
+        for name in files:
+            path = os.path.join(folder, name)
+            try:
+                info = os.lstat(path)
+            except OSError:
+                continue
+            out.append((os.path.relpath(path, ROOT), info.st_size, info.st_mtime_ns))
+    return sorted(out)
+
+
 @unittest.skipUnless(REAL_POWERSHELL, NO_REAL_POWERSHELL)
 class RealDryRunEndToEnd(JobCase):
+    CLIENT_TIMEOUT = 60  # procesos reales: la suite cargada tarda mas que los 10 s de las demas pruebas
+
     def setUp(self):
         super().setUp()
         self.base = tempfile.mkdtemp(prefix="synclayer-test-ui-")
@@ -1947,8 +2112,10 @@ class RealDryRunEndToEnd(JobCase):
 
     def test_case34_real_dryrun_writes_nothing_and_comes_back_as_json_text(self):
         before = {"src": tree_snapshot(self.src), "dest": tree_snapshot(self.dest)}
+        repo_before = repo_snapshot()
         status, obj, _ = self.put("/api/dryrun", {})
         self.assertEqual(status, 200, obj)
+        self.assertEqual(repo_snapshot(), repo_before, "el hijo escribio en la carpeta del repositorio (su cwd)")
         self.assertEqual((obj["ok"], obj["code"]), (True, 0), obj)
         rows = [l for l in obj["stdout"].splitlines() if l.startswith("NUEVO")]
         self.assertEqual(len(rows), len(pr.managed_paths()), obj["stdout"])
@@ -1968,6 +2135,8 @@ class RealDryRunEndToEnd(JobCase):
 
 
 class RealReportEndToEnd(JobCase):
+    CLIENT_TIMEOUT = 60  # procesos reales: la suite cargada tarda mas que los 10 s de las demas pruebas
+
     def setUp(self):
         super().setUp()
         self.base = tempfile.mkdtemp(prefix="synclayer-test-ui-")
@@ -1999,6 +2168,7 @@ class RealReportEndToEnd(JobCase):
 
     def test_case35_real_report_equals_the_direct_cli_and_writes_nothing(self):
         before = self.snaps()
+        repo_before = repo_snapshot()
         for kind, lang in (("global", "es"), ("project", "en")):
             with self.subTest(kind=kind, lang=lang):
                 status, obj, _ = self.put("/api/report", {"kind": kind, "lang": lang, "since": "2026-03-01",
@@ -2013,6 +2183,7 @@ class RealReportEndToEnd(JobCase):
         status, obj, _ = self.put("/api/report", {"kind": "global", "lang": "en", "all": True})
         self.assertEqual((status, obj["code"]), (200, 0), obj)
         self.assertEqual(self.snaps(), before)
+        self.assertEqual(repo_snapshot(), repo_before, "el hijo escribio en la carpeta del repositorio (su cwd)")
         self.assertFalse(os.path.exists(os.path.join(self.project, ".synclayer")))
         self.assert_free_and_idle()
 
@@ -2023,8 +2194,8 @@ class RealReportEndToEnd(JobCase):
 class JobStatic(unittest.TestCase):
     def test_the_new_error_codes_are_in_the_closed_list(self):
         for code in ("panel_disabled", "invalid_claude_dir", "invalid_project_dir", "invalid_path", "bad_kind",
-                     "bad_lang", "bad_date", "bad_all", "bad_window", "job_timeout", "job_hung", "output_truncated",
-                     "job_failed"):
+                     "bad_lang", "bad_date", "bad_all", "bad_window", "job_timeout", "job_hung", "job_hung_busy",
+                     "output_truncated", "job_failed"):
             self.assertIn(code, us.ERROR_CODES)
         self.assertEqual(len(us.ERROR_CODES), len(set(us.ERROR_CODES)))
 
@@ -2050,7 +2221,10 @@ class JobStatic(unittest.TestCase):
 
     def test_the_default_limits_are_the_ones_of_the_plan(self):
         self.assertEqual((uj.DRYRUN_TIMEOUT, uj.REPORT_TIMEOUT, uj.MAX_STREAM_BYTES), (120, 900, 16 * 1024 * 1024))
-        self.assertIn("PATH", us.JOB_ENV_NAMES + ("PATH",))
+        # PATH no se hereda: _job_env lo arma aparte, asi que no debe estar en la lista de nombres heredados.
+        self.assertNotIn("PATH", [n.upper() for n in us.JOB_ENV_NAMES])
+        # Defensa en profundidad: esta prueba estatica solo mira la lista de nombres; el comportamiento real del entorno
+        # (nada heredado fuera de la lista, PATH propio) lo fija test_case34_the_job_env_is_minimal_and_explicit.
         for banned in ("PYTHONPATH", "PYTHONHOME", "PSModulePath", "BROWSER"):
             self.assertNotIn(banned.upper(), [n.upper() for n in us.JOB_ENV_NAMES])
 

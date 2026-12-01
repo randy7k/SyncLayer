@@ -62,6 +62,8 @@ def read_text(path):
 class ServerCase(unittest.TestCase):
     """Base: levanta un servidor por prueba y lo cierra siempre."""
 
+    CLIENT_TIMEOUT = 10  # segundos del cliente HTTP; las pruebas con procesos reales lo suben
+
     def start(self, runner=None, **kw):
         tmp = tempfile.mkdtemp(prefix="synclayer-test-ui-")
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -103,7 +105,7 @@ class ServerCase(unittest.TestCase):
     def req(self, method, path, headers=(), body=None, host="default", token="default", raw_headers=False):
         """Peticion con http.client. headers: lista de (nombre, valor) (se permiten repetidos).
         host: 'default', None (omitir), una cadena o una lista. token: 'default', None o cadena."""
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.CLIENT_TIMEOUT)
         try:
             conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             if host == "default":

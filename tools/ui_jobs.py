@@ -127,7 +127,8 @@ def build_report_argv(python, script, kind, claude_dir, project_dir, lang, since
         _check_date(until)
     if all_time and (since is not None or until is not None):
         raise JobArgError("window")
-    argv = [python, "-B", script, kind, "--claude-dir", claude_dir]
+    # -I: modo aislado (ni PYTHONPATH ni sitio de usuario ni la carpeta del script en sys.path); -B: sin bytecode.
+    argv = [python, "-I", "-B", script, kind, "--claude-dir", claude_dir]
     if kind == "project":
         argv += ["--project-dir", project_dir]
     argv += ["--stdout", "--lang", lang]

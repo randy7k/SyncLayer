@@ -115,7 +115,8 @@ ERROR_CODES = ("bad_request", "unauthorized", "forbidden_host", "forbidden_origi
                "config_replace", "config_changed", "config_manifest", "config_bad_argument",
                # T7 (API de ensayo y reporte): todos de codigo fijo, sin texto, rutas ni valores recibidos.
                "panel_disabled", "invalid_claude_dir", "invalid_project_dir", "invalid_path", "bad_kind", "bad_lang",
-               "bad_date", "bad_all", "bad_window", "job_timeout", "job_hung", "output_truncated", "job_failed")
+               "bad_date", "bad_all", "bad_window", "job_timeout", "job_hung", "job_hung_busy", "output_truncated",
+               "job_failed")
 # T6: motivo de ui_config.ConfigError (ERROR_REASONS) -> (estado HTTP, codigo). Por clave: nunca se imprime str(exc).
 CONFIG_ERROR_CODES = {
     "serialize": (400, "config_serialize"),
@@ -139,10 +140,10 @@ API_PANEL_KEYS = ("dryrun", "report_global", "report_project")
 
 # T7: trabajos (plan 3.7). JOB_MARGIN es lo que espera el servidor por encima del plazo de run_job: run_job mata el
 # arbol de procesos y despues espera hasta 3 veces 5 s (proc.wait y dos hilos lectores), asi que 20 s cubren su peor caso
-# normal. ABANDON_LIMIT: si el hilo de un trabajo no vuelve (504 job_hung) el candado se queda tomado hasta que el hilo
-# termina o pasan estos segundos (run_job ya mato el arbol de procesos antes de cualquier espera que pueda colgarse).
+# normal. Si el hilo de un trabajo no vuelve (504 job_hung, p. ej. stream.close bloqueado por un nieto fuera del Job de
+# run_job) el candado queda tomado hasta que ESE HILO termine o se reinicie el servidor: no se recupera por tiempo,
+# porque criterio del plan es que nunca haya dos procesos hijos a la vez. Mientras tanto, 409 job_hung_busy.
 JOB_MARGIN = 20.0
-ABANDON_LIMIT = 60.0
 # Tope por flujo (en caracteres) del texto que viaja en la respuesta; el proceso puede producir hasta 16 MiB por flujo.
 RESPONSE_TEXT_CAP = 512 * 1024
 # Variables de entorno que SI llegan a los procesos hijos (valor tal cual). Nunca PYTHONPATH, PYTHONHOME, PSModulePath,
@@ -255,27 +256,33 @@ class _DeadlineRaw(io.RawIOBase):
 
 def _job_acquire(server):
     """Toma el candado de trabajos sin esperar. Si esta tomado por un trabajo ABANDONADO (su hilo no volvio a tiempo,
-    ver run_exclusive) y ese hilo ya termino o vencio abandon_limit, lo recupera. Verdadero si quedo tomado."""
+    ver run_exclusive) y ese hilo YA TERMINO, lo recupera; con el hilo vivo nunca (no hay recuperacion por tiempo).
+    Verdadero si quedo tomado. Todo bajo job_meta: con varias recuperaciones a la vez solo una toma el candado."""
     with server.job_meta:
         if server.job_lock.acquire(False):
             return True
-        abandoned = server.job_abandoned
-        if abandoned is None:
-            return False
-        thread, since = abandoned
-        if thread.is_alive() and time.monotonic() - since < server.abandon_limit:
+        thread = server.job_abandoned
+        if thread is None or thread.is_alive():
             return False
         server.job_abandoned = None
         server.job_lock.release()
         return server.job_lock.acquire(False)
 
 
+def _job_busy_code(server):
+    """Codigo del 409 cuando el candado esta tomado: job_hung_busy si lo tiene un hilo abandonado, busy si no."""
+    with server.job_meta:
+        return "busy" if server.job_abandoned is None else "job_hung_busy"
+
+
 def run_exclusive(server, func, wait=None):
-    """S10: un solo trabajo a la vez. Con otro en curso, 409 sin ejecutar func. Sin `wait`, func corre en el hilo de la
-    peticion. Con `wait` (segundos), corre en un hilo aparte y la peticion espera con join(wait): no depende de que
-    func vuelva. Si vence, responde 504 job_hung, abandona el hilo y DEJA EL CANDADO TOMADO (nunca dos procesos hijos a
-    la vez): se recupera en la siguiente peticion cuando el hilo ya termino o pasaron server.abandon_limit segundos.
-    En cualquier otro caso (resultado, excepcion, BaseException del hilo) el candado se libera siempre."""
+    """S10: un solo trabajo a la vez. Con otro en curso, 409 sin ejecutar func. Con `wait` (segundos; lo usan todas las
+    rutas reales), func corre en un hilo aparte y la peticion espera con join(wait): no depende de que func vuelva. Si
+    vence, responde 504 job_hung, abandona el hilo y DEJA EL CANDADO TOMADO: nunca dos procesos hijos a la vez. Si
+    run_job no vuelve (stream.close bloqueado por un nieto fuera del Job) el candado queda tomado hasta que ese hilo
+    termine o se reinicie el servidor; no hay recuperacion por tiempo y las peticiones siguientes dan 409 job_hung_busy.
+    En cualquier otro caso (resultado, excepcion, BaseException del hilo) el candado se libera siempre.
+    La rama sin `wait` (func en el hilo de la peticion, sin abandono) es SOLO PARA PRUEBAS: ninguna ruta real la usa."""
     if wait is None:
         if not server.job_lock.acquire(False):
             return 409, {"ok": False, "error": "busy"}
@@ -284,7 +291,7 @@ def run_exclusive(server, func, wait=None):
         finally:
             server.job_lock.release()
     if not _job_acquire(server):
-        return 409, {"ok": False, "error": "busy"}
+        return 409, {"ok": False, "error": _job_busy_code(server)}
     abandoned = False
     try:
         box = {}
@@ -300,7 +307,7 @@ def run_exclusive(server, func, wait=None):
         thread.join(wait)
         if thread.is_alive():
             with server.job_meta:
-                server.job_abandoned = (thread, time.monotonic())
+                server.job_abandoned = thread
             abandoned = True
             return 504, {"ok": False, "error": "job_hung"}
         if "result" in box:
@@ -529,12 +536,29 @@ def _job_response(server, result):
     return 200, {"ok": True, "code": code, "stdout": out[:cap], "stderr": err[:cap], "cut": cut}
 
 
+def _job_python():
+    """Python de los hijos. En un venv (sys.prefix != sys.base_prefix) sys.executable es un redirector que lanza el
+    interprete base como otro proceso hijo: se usa sys._base_executable, solo si es una ruta absoluta de un archivo que
+    existe (en Windows, .exe). Si no, sys.executable."""
+    exe = sys.executable
+    if sys.prefix != sys.base_prefix:
+        try:
+            base = sys._base_executable
+        except AttributeError:
+            base = None
+        if (type(base) is str and base != "" and os.path.isabs(base) and os.path.isfile(base)
+                and (os.name != "nt" or base.lower().endswith(".exe"))):
+            return base
+    return exe
+
+
 def _start_job(server, key, argv):
     """Lanza argv con el ejecutor del servidor (server.runner o run_job) bajo el candado de trabajos."""
     timeout, wait = server.job_limits[key]
     runner = server.runner if server.runner is not None else run_job
     env = _job_env()
-    cwd = os.path.abspath(tempfile.gettempdir())
+    # cwd = la carpeta del repo: .NET y PowerShell buscan DLL en el cwd, y una carpeta temporal compartida no sirve.
+    cwd = REPO_ROOT
 
     def job():
         try:
@@ -553,6 +577,9 @@ def _api_dryrun(server, body):
     problem = _panel_problem(config, "dryrun", config.powershell)
     if problem is not None:
         return problem
+    # El destino pasa por la misma comprobacion que --claude-dir: nunca UNC (SMB saliente), ni enlace, ni inexistente.
+    if _dir_problem(config.target) is not None:
+        return _error(409, "invalid_path")
     try:
         argv = build_dryrun_argv(config.powershell, server.scripts["install"], config.target)
     except JobArgError as exc:
@@ -596,7 +623,7 @@ def _api_report(server, body):
     if project_dir is not None and _dir_problem(project_dir) is not None:
         return _error(409, "invalid_project_dir")
     try:
-        argv = build_report_argv(sys.executable, server.scripts["report"], kind, config.claude_dir, project_dir, lang,
+        argv = build_report_argv(_job_python(), server.scripts["report"], kind, config.claude_dir, project_dir, lang,
                                  since, until, all_time)
     except JobArgError as exc:
         return _arg_error(exc.reason)
@@ -866,13 +893,13 @@ def make_server(config, runner=None, max_connections=MAX_CONNECTIONS, request_de
     server.handlers = _default_handlers()
     server.job_lock = threading.Lock()
     server.save_lock = threading.Lock()
-    # T7: estado de los trabajos. job_abandoned es None o (hilo, instante) del trabajo cuyo hilo no volvio a tiempo;
-    # job_meta protege ese par y la recuperacion del candado. Las pruebas ajustan estos atributos en la instancia.
+    # T7: estado de los trabajos. job_abandoned es None o el hilo del trabajo que no volvio a tiempo (su candado se
+    # recupera solo cuando ese hilo termina); job_meta protege ese valor y la recuperacion del candado. Las pruebas
+    # ajustan estos atributos en la instancia.
     server.job_meta = threading.Lock()
     server.job_abandoned = None
     server.job_limits = {"dryrun": (DRYRUN_TIMEOUT, DRYRUN_TIMEOUT + JOB_MARGIN),
                          "report": (REPORT_TIMEOUT, REPORT_TIMEOUT + JOB_MARGIN)}  # (plazo de run_job, espera total)
-    server.abandon_limit = ABANDON_LIMIT
     server.text_cap = RESPONSE_TEXT_CAP
     server.scripts = {"install": INSTALL_SCRIPT, "report": REPORT_SCRIPT}
     return server

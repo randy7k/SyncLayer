@@ -181,12 +181,18 @@ class ReportArgv(unittest.TestCase):
     def test_case15_the_list_is_the_one_of_the_plan(self):
         self.assertEqual(
             self.build("project", "en", "2026-03-01", "2026-03-31"),
-            [self.PY, "-B", self.SCRIPT, "project", "--claude-dir", self.CLAUDE, "--project-dir", self.PROJECT,
+            [self.PY, "-I", "-B", self.SCRIPT, "project", "--claude-dir", self.CLAUDE, "--project-dir", self.PROJECT,
              "--stdout", "--lang", "en", "--since", "2026-03-01", "--until", "2026-03-31"])
         self.assertEqual(
             self.build("global", "es", all_time=True),
-            [self.PY, "-B", self.SCRIPT, "global", "--claude-dir", self.CLAUDE, "--stdout", "--lang", "es",
+            [self.PY, "-I", "-B", self.SCRIPT, "global", "--claude-dir", self.CLAUDE, "--stdout", "--lang", "es",
              "--all"])
+
+    def test_case15_the_child_python_runs_isolated_and_without_bytecode(self):
+        # Endurecimiento del hijo: -I (sin PYTHONPATH, sin sitio de usuario, sin la carpeta del script en sys.path) y -B.
+        for kind in ("project", "global"):
+            argv = self.build(kind)
+            self.assertEqual(argv[:4], [self.PY, "-I", "-B", self.SCRIPT])
 
     def test_case15_every_valid_combination_builds_and_parses_with_the_real_cli_parser(self):
         windows = [(None, None, False), ("2026-03-01", None, False), (None, "2026-03-31", False),
@@ -202,7 +208,7 @@ class ReportArgv(unittest.TestCase):
             self.assertEqual("--all" in argv, all_time)
             self.assertEqual("--since" in argv, since is not None)
             self.assertEqual("--until" in argv, until is not None)
-            args = ur._build_parser().parse_args(argv[3:])
+            args = ur._build_parser().parse_args(argv[4:])
             self.assertEqual((args.stdout, args.lang, args.since is None, args.all),
                              (True, lang, since is None, all_time))
         self.assertEqual(count, 20)
