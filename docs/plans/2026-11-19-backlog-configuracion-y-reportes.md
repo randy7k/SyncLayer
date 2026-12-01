@@ -179,6 +179,16 @@ rama `feat/ui-local`: 11 de 11 unidades); la Fase 9 crea su rama después de cer
 - **Fase 8: comandos `/sl-*` globales** (13 unidades). Plan: `docs/plans/2026-12-01-fase8-comandos-sl.md`.
 - **Fase 9: nivel por proyecto** (5 unidades). Plan: `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`.
 
+## Candidata de T1 de la Fase 8 (2026-12-01): avisar de los archivos con nombre anterior sin depender del estado
+
+`HUERFANO=0` desde la segunda corrida no significa que no queden archivos `agents/<anterior>.md` (el estado nuevo no los nombra).
+Candidata (tamaño S, sin implementar; el propietario decidió no hacerla en la Fase 8): en el Paso 5, para cada par de `$LegacyRoles`,
+si `agents/<anterior>.md` existe, no es un destino actual y no salió ya como `HUERFANO`, avisar por stderr sin sumar al `Resumen`;
+el archivo nunca se abre, respalda ni borra. Costo: unas 15 a 25 líneas en `install.ps1`, prueba roja y cambio del caso 19, README y
+`HISTORY.md`. Riesgos: falsos positivos con nombres anteriores que son palabras comunes (un agente propio del usuario podría llamarse igual), ruido sin
+desactivación, `File.Exists` sin distinguir mayúsculas en Windows, y cambia la salida que verán la UI local y los comandos `/sl-*`.
+Los alias sustituidos siguen dependiendo del estado.
+
 ## Pendientes del cierre de la Fase 7 (2026-12-01)
 
 Hallazgos Minor del cierre de la Fase 7 (`hector`, solo estático, y `salomon` sobre el cambio completo; ninguno Critical ni

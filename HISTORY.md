@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 8, T1)
+
+- T1 (investigación, sin cambios de código): `HUERFANO=8` y después `HUERFANO=0` no es un defecto; el estado nuevo sólo nombra las rutas del manifiesto actual, así que desde la segunda corrida no hay aviso aunque los archivos viejos sigan en el destino. D7: sin cambio de código; README refuerza la frase y la detección por disco queda en el backlog. Avance de la fase: 1 de 13 (1 ÷ 13 = 7,69 %); global (700 + 7,69) ÷ 8 = 88,46 %.
+
 ### Añadido (Fase 8, inicio)
 
 - Fase 7 (UI local) integrada en `main` con fast-forward, sin push.

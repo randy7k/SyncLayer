@@ -693,6 +693,21 @@ Tamaños: S, M, L como en la Fase 7.
   el comportamiento documentado?»; propuesta con su costo, lista para que el propietario decida (D7).
 - **Dependencias:** ninguna. **Revisa:** la sesión principal.
 
+- **Notas de T1 (HECHA, 2026-12-01; `sherlock`, sólo lectura, reproducción en destino temporal; revisó la sesión principal):**
+  - Causa confirmada (supuesto 13): los `HUERFANO` salen sólo del estado previo `synclayer-manifest.json`; el Paso 9 lo
+    reescribe sólo con las rutas del manifiesto actual. Desde la segunda corrida el estado no nombra `agents/<anterior>.md`:
+    sin huérfano y sin aviso. Los archivos siguen en el disco. Control: con el estado anterior restaurado a mano y el mismo
+    disco, `-DryRun` vuelve a dar `HUERFANO=8` y los ocho avisos (un `-DryRun` no consume los huérfanos: no escribe el estado).
+  - Respuesta: **no es un defecto**; es el comportamiento documentado (`README.md`, «Qué ve quien reinstala», fila «Segunda
+    corrida», y «Límites del instalador») y lo fija `test_f6t7_case19_...` en `tests/test_install.py`. Hipótesis descartadas: que el
+    instalador borre o mueva los archivos; que la detección dependa del disco o de `$LegacyRoles`; un estado ilegible.
+  - Decisión D7 (propietario, 2026-12-01): **sin cambio de código** en esta fase. Se refuerza la frase del README
+    («`HUERFANO=0` no significa que no haya archivos viejos») y la detección por disco (aviso por stderr si existe
+    `agents/<anterior>.md`, sin depender del estado) queda en el backlog con sus riesgos: falsos positivos con nombres
+    genéricos, ruido sin desactivación, `File.Exists` sin distinguir mayúsculas en Windows. T1 cuenta como unidad; siguen 13.
+  - No verificado: el `~/.claude` real del propietario (la causa se reprodujo en un destino temporal) y a qué agente delega
+    Claude Code con los dos archivos presentes (G1).
+
 #### T2. Lista permitida, rutas de dos carpetas y conteos centralizados — tamaño M — revisión de seguridad
 
 - **Objetivo:** el instalador y el generador del manifiesto aceptan las 13 rutas nuevas, sin que el
@@ -962,8 +977,7 @@ Si la decisión pendiente sobre T1 (D7) añade una tarea, las unidades cambian.
 
 ### 6.2 Lo que sigue abierto
 
-- **Resultado de T1 (D7):** si la investigación muestra un defecto, el propietario decide si se
-  corrige en esta fase (una unidad más, con prueba roja) o en una tarea aparte.
+- **Resultado de T1 (D7):** resuelto (2026-12-01): no era un defecto; sin cambio de código; la candidata queda en el backlog.
 - **V0** (propietario): si se corre antes de T10. No bloquea.
 - Ninguna otra decisión de diseño está abierta.
 
