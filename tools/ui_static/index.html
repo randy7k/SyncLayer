@@ -52,6 +52,62 @@
       <button id="btn-cancel" type="button" data-t="btn_cancel"></button>
     </div>
   </section>
+  <section id="panel-dryrun" aria-labelledby="h-dryrun" aria-busy="false">
+    <h2 id="h-dryrun" data-t="dryrun_title"></h2>
+    <p data-t="dryrun_intro"></p>
+    <p id="dryrun-off" class="hint panel-off" hidden></p>
+    <div class="actions">
+      <button id="btn-dryrun" type="button" class="primary" data-t="btn_dryrun"></button>
+    </div>
+    <p id="dryrun-status" class="status" role="status" aria-live="polite"></p>
+    <p id="dryrun-code" class="job-code"></p>
+    <p id="dryrun-cut" class="warning" role="alert" data-t="cut_warning" hidden></p>
+    <h3 data-t="out_stdout"></h3>
+    <pre id="dryrun-stdout" class="output"></pre>
+    <h3 data-t="out_stderr"></h3>
+    <pre id="dryrun-stderr" class="output"></pre>
+  </section>
+  <section id="panel-report" aria-labelledby="h-report" aria-busy="false">
+    <h2 id="h-report" data-t="report_title"></h2>
+    <p data-t="report_intro"></p>
+    <p id="report-off" class="hint panel-off" hidden></p>
+    <div class="field">
+      <label for="f-report-kind" data-t="report_kind_label"></label>
+      <select id="f-report-kind"></select>
+      <p id="report-project-off" class="hint panel-off" hidden></p>
+    </div>
+    <div class="field">
+      <label for="f-report-lang" data-t="report_lang_label"></label>
+      <select id="f-report-lang">
+        <option value="es" data-t="report_lang_es"></option>
+        <option value="en" data-t="report_lang_en"></option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="f-report-since" data-t="report_since_label"></label>
+      <input id="f-report-since" type="text" autocomplete="off" spellcheck="false" maxlength="10" aria-describedby="hint-report-dates">
+    </div>
+    <div class="field">
+      <label for="f-report-until" data-t="report_until_label"></label>
+      <input id="f-report-until" type="text" autocomplete="off" spellcheck="false" maxlength="10" aria-describedby="hint-report-dates">
+      <p id="hint-report-dates" class="hint" data-t="report_dates_hint"></p>
+    </div>
+    <div class="field check">
+      <input id="f-report-all" type="checkbox" aria-describedby="report-all-warning">
+      <label for="f-report-all" data-t="report_all_label"></label>
+    </div>
+    <p id="report-all-warning" class="warning" role="alert" data-t="report_all_warning" hidden></p>
+    <div class="actions">
+      <button id="btn-report" type="button" class="primary" data-t="btn_report"></button>
+    </div>
+    <p id="report-status" class="status" role="status" aria-live="polite"></p>
+    <p id="report-code" class="job-code"></p>
+    <p id="report-cut" class="warning" role="alert" data-t="cut_warning" hidden></p>
+    <h3 data-t="out_stdout"></h3>
+    <pre id="report-stdout" class="output"></pre>
+    <h3 data-t="out_stderr"></h3>
+    <pre id="report-stderr" class="output"></pre>
+  </section>
 </main>
 </body>
 </html>

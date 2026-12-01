@@ -1,4 +1,5 @@
-/* synclayer ui: pagina base y panel de configuracion (Fase 7, T8). Sin dependencias ni recursos externos.
+/* synclayer ui: pagina base, panel de configuracion (T8) y paneles de ensayo y reporte (T9). Sin dependencias ni
+   recursos externos.
    Los textos van en tres catalogos con escapes unicode (el archivo es ASCII). Toda salida entra con textContent. */
 "use strict";
 (function () {
@@ -17,6 +18,7 @@
     level_hint: "Consulta la secci\u00f3n \u00abNiveles\u00bb del README para ver qu\u00e9 cambia en cada nivel.",
     level_default: "Por defecto (%s)",
     plans_label: "Carpeta de planes (plans_dir)",
+    plans_name: "Carpeta de planes",
     plans_hint: "Vac\u00edo = la carpeta por defecto (%s). Letras min\u00fasculas, n\u00fameros, guion y guion bajo, hasta cuatro niveles separados por barra.",
     aliases_legend: "Alias de agentes",
     aliases_hint: "Un campo por rol. Vac\u00edo = sin alias. Un alias no puede coincidir con un rol ni con un agente integrado de Claude Code.",
@@ -41,7 +43,48 @@
     no_token: "Falta el token en la direcci\u00f3n. Abre la direcci\u00f3n completa que imprimi\u00f3 el servidor al arrancar.",
     unknown_error: "Error no reconocido (estado %s).",
     unknown_reason: "motivo no reconocido",
-    load_failed: "No se pudo cargar la configuraci\u00f3n."
+    load_failed: "No se pudo cargar la configuraci\u00f3n.",
+    dryrun_title: "Ensayo (-DryRun)",
+    dryrun_intro: "Ejecuta install.ps1 con -DryRun sobre el destino: muestra lo que har\u00eda el instalador sin escribir nada. Es la comprobaci\u00f3n definitiva de la configuraci\u00f3n guardada.",
+    btn_dryrun: "Ejecutar el ensayo",
+    report_title: "Reporte de uso",
+    report_intro: "Genera el reporte de uso de subagentes y lo muestra aqu\u00ed; no escribe ning\u00fan archivo.",
+    report_kind_label: "Tipo de reporte",
+    report_kind_global: "Global",
+    report_kind_project: "Proyecto",
+    report_project_off: "El reporte de proyecto no est\u00e1 disponible: %s",
+    report_lang_label: "Idioma del reporte",
+    report_lang_es: "Espa\u00f1ol",
+    report_lang_en: "Ingl\u00e9s",
+    report_since_label: "Desde (AAAA-MM-DD)",
+    report_until_label: "Hasta (AAAA-MM-DD)",
+    report_dates_hint: "Vac\u00edo = el valor por defecto de la herramienta. Fechas UTC con el formato AAAA-MM-DD.",
+    report_all_label: "Todo el historial (sin fechas)",
+    report_all_warning: "Todo el historial puede tardar varios minutos. No cierres la p\u00e1gina mientras corre.",
+    btn_report: "Generar el reporte",
+    out_stdout: "Salida",
+    out_stderr: "Errores (stderr)",
+    running_dryrun: "Ejecutando el ensayo...",
+    running_report: "Generando el reporte...",
+    job_done: "Terminado.",
+    exit_line: "C\u00f3digo de salida %s:",
+    exit_unknown: "C\u00f3digo %s: sin significado documentado.",
+    cut_warning: "Salida recortada: se muestra solo el principio de cada flujo.",
+    page_timeout: "La p\u00e1gina dej\u00f3 de esperar la respuesta. El servidor puede seguir trabajando: espera un momento antes de reintentar.",
+    panel_off: "Panel deshabilitado: %s",
+    panel_reason_no_powershell: "No se encontr\u00f3 Windows PowerShell en su ruta del sistema.",
+    panel_reason_no_claude_dir: "El servidor se arranc\u00f3 sin --claude-dir.",
+    panel_reason_no_project_dir: "El servidor se arranc\u00f3 sin --project-dir.",
+    panel_reason_unknown: "No se indic\u00f3 el motivo.",
+    dryrun_exit_0: "Sin problemas, incluido \u00abnada que hacer\u00bb. No se escribi\u00f3 nada.",
+    dryrun_exit_1: "Uso o entorno: la configuraci\u00f3n o el destino no son v\u00e1lidos, o hubo un error no previsto. No se escribi\u00f3 nada.",
+    dryrun_exit_2: "El origen no coincide con el manifiesto. No se escribi\u00f3 nada.",
+    dryrun_exit_3: "Hay archivos modificados a mano en el destino: una instalaci\u00f3n real pedir\u00eda -Force. No se escribi\u00f3 nada.",
+    dryrun_exit_4: "Fall\u00f3 la copia, la verificaci\u00f3n posterior o la escritura del estado.",
+    report_exit_0: "El reporte se gener\u00f3.",
+    report_exit_1: "Fall\u00f3 el entorno o los datos (por ejemplo, una carpeta que no existe).",
+    report_exit_2: "Uso incorrecto de la herramienta: par\u00e1metros no v\u00e1lidos.",
+    report_exit_3: "Esquema desconocido o demasiados archivos da\u00f1ados."
   };
 
   /* Un mensaje por codigo de error del servidor (ERROR_CODES), incluidos los del ensayo y el reporte. */
@@ -88,6 +131,13 @@
     job_hung_busy: "Un proceso anterior sigue sin terminar: reinicia el servidor.",
     output_truncated: "La salida super\u00f3 el tope permitido y se descart\u00f3.",
     job_failed: "No se pudo ejecutar el proceso."
+  };
+
+  /* Los textos fijos de arranque que el servidor manda en `reason` de un panel (ui_server, MSG_NO_*) -> clave de TEXTS. */
+  var PANEL_REASONS = {
+    "no se encontro Windows PowerShell en su ruta fija del sistema": "panel_reason_no_powershell",
+    "falta --claude-dir": "panel_reason_no_claude_dir",
+    "falta --project-dir": "panel_reason_no_project_dir"
   };
 
   /* Motivos de problema de configuracion, de lectura, de error y de destino (ui_config). Una misma clave sirve a
@@ -143,6 +193,16 @@
   var generation = 0;
   var fields = {};
   var roleOrder = [];
+  var jobRunning = false;
+  /* Plazo de la pagina por trabajo (ms): mayor que el del servidor (120 y 900 s) mas su margen de 20 s. */
+  var LIMITS = { dryrun: 140000, report: 920000 };
+  /* Identificadores del DOM de cada panel de trabajo y prefijo de sus significados de codigo de salida. */
+  var VIEWS = {
+    dryrun: { panel: "panel-dryrun", button: "btn-dryrun", status: "dryrun-status", code: "dryrun-code",
+      cut: "dryrun-cut", out: "dryrun-stdout", err: "dryrun-stderr", exit: "dryrun_exit_", running: "running_dryrun" },
+    report: { panel: "panel-report", button: "btn-report", status: "report-status", code: "report-code",
+      cut: "report-cut", out: "report-stdout", err: "report-stderr", exit: "report_exit_", running: "running_report" }
+  };
 
   function $(id) { return document.getElementById(id); }
   function own(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
@@ -158,7 +218,10 @@
     return res.body !== null && typeof res.body.error === "string" ? res.body.error : "";
   }
   function failureText(res) {
-    if (res.status === 0) { return TEXTS.network_error; }
+    if (res.status === 0) { return res.aborted === true ? TEXTS.page_timeout : TEXTS.network_error; }
+    if (errorCode(res) === "panel_disabled") {
+      return ERRORS.panel_disabled + " " + panelReasonText(res.body.reason);
+    }
     return errorText(errorCode(res), res.status);
   }
   function isOk(res) { return res.status === 200 && res.body !== null && res.body.ok === true; }
@@ -170,25 +233,37 @@
     if (location.hash !== "") { history.replaceState(null, "", location.pathname); }
   }
 
-  /* Unica puerta de red: devuelve siempre {status, body}; status 0 = fallo de red; body null si no es un objeto JSON. */
-  function api(method, path, body) {
+  /* Unica puerta de red: devuelve siempre {status, body}; status 0 = fallo de red (aborted: la pagina agoto su plazo);
+     body null si no es un objeto JSON. limitMs es el plazo de la pagina; sin el, la peticion no vence. */
+  function api(method, path, body, limitMs) {
     var opts = { method: method, headers: {}, cache: "no-store", credentials: "omit", redirect: "error" };
+    var controller = new AbortController();
+    var timedOut = false;
+    var timer = null;
+    opts.signal = controller.signal;
     opts.headers["X-SyncLayer-Token"] = token;
     if (method === "POST") {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body === undefined ? {} : body);
     }
+    if (typeof limitMs === "number") {
+      timer = setTimeout(function () { timedOut = true; controller.abort(); }, limitMs);
+    }
+    function done() { if (timer !== null) { clearTimeout(timer); } }
     return fetch(path, opts).then(function (resp) {
       return resp.text().then(function (raw) {
+        done();
         var parsed = null;
         try { parsed = JSON.parse(raw); } catch (e) { parsed = null; }
         if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) { parsed = null; }
         return { status: resp.status, body: parsed };
       }, function () {
-        return { status: 0, body: null };
+        done();
+        return { status: 0, body: null, aborted: timedOut };
       });
     }, function () {
-      return { status: 0, body: null };
+      done();
+      return { status: 0, body: null, aborted: timedOut };
     });
   }
 
@@ -201,9 +276,10 @@
   function refreshButtons() {
     $("btn-validate").disabled = pending || !loaded;
     $("btn-save").disabled = pending || !loaded || blocked;
-    $("btn-reload").disabled = pending;
+    $("btn-reload").disabled = pending || token === "";
     $("btn-confirm").disabled = pending;
     $("btn-cancel").disabled = pending;
+    refreshJobs();
   }
   function setPending(value) { pending = value; refreshButtons(); }
 
@@ -340,6 +416,8 @@
   /* Etiqueta de un problema del archivo (sin campo): el nombre del campo se muestra solo como texto. */
   function problemLabel(name) {
     if (name === "aliases") { return TEXTS.aliases_legend; }
+    if (name === "level") { return TEXTS.level_label; }
+    if (name === "plans_dir") { return TEXTS.plans_name; }
     if (typeof name === "string" && (own(fields, name) || /^aliases\.[A-Za-z0-9_-]{1,64}$/.test(name))) { return name; }
     return TEXTS.config_title;
   }
@@ -417,6 +495,7 @@
       state = st.body;
       showTarget(state.target !== null && typeof state.target === "object" ? state.target : {});
       buildForm(state);
+      buildReportForm();
       if (!isOk(cf)) {
         loaded = false;
         blocked = false;
@@ -453,11 +532,14 @@
       $("btn-reload").focus();
       return;
     }
-    if (code === "config_not_file" || code === "config_link" || code === "config_unreadable") {
+    if (code === "config_not_file" || code === "config_link" || code === "config_unreadable" ||
+        code === "config_hardlink" || code === "config_target") {
       blocked = true;
       hideConfirm();
       refreshButtons();
+      $("file-state").textContent = TEXTS.file_blocked;
       setStatus(TEXTS.file_blocked + " " + failureText(res), "error");
+      $("status").focus();
       return;
     }
     if (code === "invalid_file") {
@@ -480,7 +562,7 @@
   }
 
   function save(replace) {
-    if (blocked) { setStatus(TEXTS.file_blocked, "error"); return; }
+    if (blocked) { setStatus(TEXTS.file_blocked, "error"); $("status").focus(); return; }
     var data = readForm();
     data.etag = etag;
     data.replace_invalid = replace === true;
@@ -494,6 +576,7 @@
         fileStatus = "valido";
         $("file-state").textContent = TEXTS.file_valido;
         setStatus(TEXTS.save_ok, "ok");
+        $("status").focus();
         return;
       }
       handleFailure(res);
@@ -501,9 +584,187 @@
   }
 
   function requestSave() {
-    if (blocked) { setStatus(TEXTS.file_blocked, "error"); return; }
+    if (blocked) { setStatus(TEXTS.file_blocked, "error"); $("status").focus(); return; }
     if (fileStatus === "invalido") { clearProblems(); showConfirm(); return; }
     save(false);
+  }
+
+  /* --- Paneles de ensayo y de reporte (T9): un solo trabajo a la vez --- */
+
+  function fillPre(id, text) {
+    $(id).textContent = text;
+  }
+
+  function setJobStatus(view, message, kind) {
+    $(view.status).textContent = message;
+    $(view.status).className = "status " + kind;
+  }
+
+  function clearView(view) {
+    fillPre(view.out, "");
+    fillPre(view.err, "");
+    $(view.code).textContent = "";
+    $(view.cut).hidden = true;
+    setJobStatus(view, "", "info");
+  }
+
+  function showOff(id, text) {
+    $(id).textContent = text;
+    $(id).hidden = text === "";
+  }
+
+  /* El estado de un panel sale de /api/state (panels); sin estado cargado, deshabilitado y sin motivo. */
+  function panelState(key) {
+    var panels = state !== null && state.panels !== null && typeof state.panels === "object" ? state.panels : {};
+    var item = own(panels, key) ? panels[key] : null;
+    if (item === null || typeof item !== "object") { return { enabled: false, reason: null }; }
+    return { enabled: item.enabled === true, reason: typeof item.reason === "string" ? item.reason : null };
+  }
+
+  function panelReasonText(reason) {
+    if (typeof reason === "string" && own(PANEL_REASONS, reason)) { return TEXTS[PANEL_REASONS[reason]]; }
+    return TEXTS.panel_reason_unknown;
+  }
+
+  function reportKind() { return $("f-report-kind").value === "project" ? "project" : "global"; }
+  function reportPanelKey() { return reportKind() === "project" ? "report_project" : "report_global"; }
+
+  /* Habilita o deshabilita los dos botones y los controles del reporte: con un trabajo en curso, nada de lo que
+     lanza otro trabajo queda activo; con un panel deshabilitado, su boton queda apagado y su motivo visible. */
+  function refreshJobs() {
+    var dry = panelState("dryrun");
+    var rep = panelState(reportPanelKey());
+    var project = panelState("report_project");
+    var all = $("f-report-all").checked;
+    $("btn-dryrun").disabled = jobRunning || !dry.enabled;
+    $("btn-report").disabled = jobRunning || !rep.enabled;
+    $("f-report-kind").disabled = jobRunning;
+    $("f-report-lang").disabled = jobRunning;
+    $("f-report-all").disabled = jobRunning;
+    $("f-report-since").disabled = jobRunning || all;
+    $("f-report-until").disabled = jobRunning || all;
+    $("report-all-warning").hidden = !$("f-report-all").checked;
+    showOff("dryrun-off", state !== null && !dry.enabled ? fmt(TEXTS.panel_off, panelReasonText(dry.reason)) : "");
+    showOff("report-off", state !== null && !rep.enabled ? fmt(TEXTS.panel_off, panelReasonText(rep.reason)) : "");
+    showOff("report-project-off", state !== null && panelState("report_global").enabled && !project.enabled ?
+      fmt(TEXTS.report_project_off, panelReasonText(project.reason)) : "");
+  }
+
+  function setJobRunning(value, panelId) {
+    jobRunning = value;
+    ["panel-dryrun", "panel-report"].forEach(function (id) {
+      $(id).setAttribute("aria-busy", value && id === panelId ? "true" : "false");
+    });
+    refreshJobs();
+  }
+
+  /* La opcion de proyecto solo existe si el servidor dice que el panel esta habilitado. */
+  function buildReportForm() {
+    var select = $("f-report-kind");
+    var previous = select.value;
+    select.textContent = "";
+    var option = document.createElement("option");
+    option.value = "global";
+    option.textContent = TEXTS.report_kind_global;
+    select.appendChild(option);
+    if (panelState("report_project").enabled) {
+      option = document.createElement("option");
+      option.value = "project";
+      option.textContent = TEXTS.report_kind_project;
+      select.appendChild(option);
+    }
+    select.value = previous;
+    if (select.value !== previous) { select.value = "global"; }
+  }
+
+  /* El significado sale solo del catalogo: un codigo que no esta ahi muestra el numero y nada mas. */
+  function exitText(prefix, code) {
+    if (code === null) { return fmt(TEXTS.exit_unknown, "?"); }
+    var key = prefix + String(code);
+    if (own(TEXTS, key)) { return fmt(TEXTS.exit_line, code) + " " + TEXTS[key]; }
+    return fmt(TEXTS.exit_unknown, code);
+  }
+
+  function showJobResult(view, res) {
+    if (!isOk(res)) {
+      setJobStatus(view, failureText(res), "error");
+      return;
+    }
+    var body = res.body;
+    var code = typeof body.code === "number" && Math.floor(body.code) === body.code ? body.code : null;
+    fillPre(view.out, typeof body.stdout === "string" ? body.stdout : "");
+    fillPre(view.err, typeof body.stderr === "string" ? body.stderr : "");
+    $(view.cut).hidden = body.cut !== true;
+    $(view.code).textContent = exitText(view.exit, code);
+    setJobStatus(view, TEXTS.job_done, code === 0 ? "ok" : "error");
+  }
+
+  function runJob(view, call) {
+    if (jobRunning) { return; }
+    clearView(view);
+    setJobRunning(true, view.panel);
+    setJobStatus(view, TEXTS[view.running], "info");
+    call().then(function (res) {
+      showJobResult(view, res);
+    }).catch(function () {
+      setJobStatus(view, fmt(TEXTS.unknown_error, 0), "error");
+    }).finally(function () {
+      setJobRunning(false, view.panel);
+      $(view.button).focus();
+    });
+  }
+
+  function startDryrun() {
+    runJob(VIEWS.dryrun, function () { return api("POST", "/api/dryrun", {}, LIMITS.dryrun); });
+  }
+
+  /* Misma regla que el servidor (ui_jobs): AAAA-MM-DD estricto y una fecha real (el ano 0 no existe). */
+  function validDate(value) {
+    var m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(value);
+    if (m === null) { return false; }
+    var y = parseInt(m[1], 10);
+    var mo = parseInt(m[2], 10);
+    var d = parseInt(m[3], 10);
+    if (y < 1) { return false; }
+    var dt = new Date(0);
+    dt.setUTCFullYear(y, mo - 1, d);
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+  }
+
+  /* Solo las claves cerradas del servidor; una vacia no se envia; con todo el historial no hay fechas. */
+  function reportBody() {
+    var body = {};
+    body.kind = reportKind();
+    body.lang = $("f-report-lang").value === "en" ? "en" : "es";
+    if ($("f-report-all").checked) {
+      body.all = true;
+    } else {
+      var since = $("f-report-since").value;
+      var until = $("f-report-until").value;
+      if (since !== "") { body.since = since; }
+      if (until !== "") { body.until = until; }
+    }
+    return body;
+  }
+
+  function startReport() {
+    if (jobRunning) { return; }
+    var all = $("f-report-all").checked;
+    var ids = ["f-report-since", "f-report-until"];
+    ids.forEach(function (id) { $(id).removeAttribute("aria-invalid"); });
+    if (!all) {
+      for (var i = 0; i < ids.length; i += 1) {
+        var value = $(ids[i]).value;
+        if (value !== "" && !validDate(value)) {
+          $(ids[i]).setAttribute("aria-invalid", "true");
+          clearView(VIEWS.report);
+          setJobStatus(VIEWS.report, ERRORS.bad_date, "error");
+          $(ids[i]).focus();
+          return;
+        }
+      }
+    }
+    runJob(VIEWS.report, function () { return api("POST", "/api/report", reportBody(), LIMITS.report); });
   }
 
   function init() {
@@ -514,6 +775,10 @@
     $("btn-reload").addEventListener("click", load);
     $("btn-confirm").addEventListener("click", function () { save(true); });
     $("btn-cancel").addEventListener("click", function () { hideConfirm(); $("btn-save").focus(); });
+    $("btn-dryrun").addEventListener("click", startDryrun);
+    $("btn-report").addEventListener("click", startReport);
+    $("f-report-all").addEventListener("change", refreshJobs);
+    $("f-report-kind").addEventListener("change", refreshJobs);
     refreshButtons();
     if (token === "") { setStatus(TEXTS.no_token, "error"); return; }
     load();

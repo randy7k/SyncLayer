@@ -109,6 +109,27 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .confirm { margin-top: 1rem; padding: 0.75rem 1rem; border: 2px solid var(--danger); border-radius: 0.4rem; }
 
+h3 { margin: 1rem 0 0.25rem; font-size: 1rem; }
+.check { display: flex; align-items: center; gap: 0.5rem; }
+.check label { display: inline; margin: 0; }
+.panel-off { font-weight: 600; }
+.job-code { margin: 0.25rem 0; font-weight: 600; }
+pre.output {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  max-height: 28rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.9rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 0.3rem;
+}
+section[aria-busy="true"] { border-color: var(--accent); border-width: 2px; }
+.status.info { color: var(--muted); }
+
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
 @media (max-width: 40rem) {

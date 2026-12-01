@@ -7,6 +7,7 @@ toca ~/.claude ni se crea nada en el repositorio. Solo biblioteca estandar.
 """
 
 import glob
+import html
 import http.client
 import io
 import os
@@ -26,6 +27,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import names as nm  # noqa: E402
 import test_levels as tl  # noqa: E402  (la misma lista PROMISE_PATTERNS)
 import ui_config as uc  # noqa: E402
+import ui_jobs as uj  # noqa: E402
 import ui_server as us  # noqa: E402
 
 STATIC_DIR = os.path.join(ROOT, "tools", "ui_static")
@@ -50,10 +52,19 @@ def read_text(name):
 
 
 def unescape(text):
-    """El texto con los escapes de cuatro cifras (barra, u) y de dos (barra, x) resueltos: app.js es ASCII y sus textos
-    reales llevan tildes; un nombre escrito con escapes tampoco debe esconderse de las pruebas."""
-    pattern = re.escape(chr(92)) + r"(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))"
-    return re.sub(pattern, lambda m: chr(int(m.group(1) or m.group(2), 16)), text)
+    """El texto con los escapes de cuatro cifras (barra, u), de llaves (barra, u, llave) y de dos (barra, x) resueltos:
+    app.js es ASCII y sus textos reales llevan tildes; un nombre escrito con escapes tampoco debe esconderse."""
+    pattern = re.escape(chr(92)) + r"(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))"
+
+    def one(m):
+        cp = int(m.group(1) or m.group(2) or m.group(3), 16)
+        return chr(cp) if cp <= 0x10FFFF else m.group(0)
+    return re.sub(pattern, one, text)
+
+
+def deobfuscate(text):
+    """Escapes de JavaScript y entidades HTML (&#115; y &#x73;) resueltos: lo que el navegador acabaria viendo."""
+    return html.unescape(unescape(text))
 
 
 def static_bytes_problems(data):
@@ -81,8 +92,9 @@ def strip_js_comments(js):
 
 
 def strip_js_strings(js):
-    """El texto con el contenido de las cadenas de comillas dobles vaciado."""
-    return re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', js)
+    """El texto con el contenido de las cadenas de comillas dobles y simples vaciado (conserva las comillas)."""
+    pattern = r'"(?:[^"\\\n]|\\.)*"' + "|" + r"'(?:[^'\\\n]|\\.)*'"
+    return re.sub(pattern, lambda m: m.group(0)[0] * 2, js)
 
 
 def token_problems(js):
@@ -97,7 +109,7 @@ def token_problems(js):
         problems.append("no lee location.hash")
     if "#t=" not in code:
         problems.append("sin patron #t=")
-    if not re.search(r"history\.replaceState\(", code):
+    if not re.search(r"history\.replaceState\(", bare):  # con las cadenas vaciadas: dentro de una cadena no cuenta
         problems.append("sin replaceState real")
     if len(re.findall(r"\bvar token\b", code)) != 1:
         problems.append("var token no unica")
@@ -113,6 +125,16 @@ def token_problems(js):
     for line in code.split("\n"):
         if re.search(r"\btoken\b", line) and re.search(r'"[^"]*(/api|\?|&)[^"]*"', line):
             problems.append("token junto a una URL: " + line.strip())
+    # Lista blanca: cada aparicion de la variable (con las cadenas vaciadas) es una de estas formas y nada mas: asignarle, el
+    # encabezado o compararla con la cadena vacia. Asi
+    # encodeURIComponent(token), [token].join(""), f(token) o una asignacion a otra variable se detectan sin listarlas.
+    allowed = (r'var token = ""', r"\btoken = (?!=)", r'\[""\] = token;', r'\btoken === ""', r'\btoken !== ""')
+    for line in bare.split("\n"):
+        rest = line
+        for form in allowed:
+            rest = re.sub(form, " ", rest)
+        if re.search(r"\btoken\b", rest):
+            problems.append("token fuera de las formas permitidas: " + line.strip())
     for forbidden in ("localStorage", "sessionStorage", "document.cookie", "location.search", "URLSearchParams",
                       "document.URL", "document.referrer", "window.name", "indexedDB", "caches."):
         if forbidden in code:
@@ -150,6 +172,242 @@ def block_values(js, name):
     return [] if body is None else re.findall(r'^\s+[a-z0-9_]+: ("(?:[^"\\]|\\.)*")', body, re.M)
 
 
+def fn_body(code, name):
+    """Texto de `function NAME(...) { ... }` (cierre con dos espacios de sangria) o cadena vacia."""
+    m = re.search(r"function " + name + r"\(.*?\n  \}\n", code, re.S)
+    return "" if m is None else m.group(0)
+
+
+# --- verificadores de T8 que T9 amplia: cada uno devuelve la lista de problemas y tiene control de mutacion ---
+
+def blocked_problems(js):
+    """(a) el calculo de `blocked` de applyConfig: solo con archivo invalido y solo por un motivo estructural."""
+    code = strip_js_comments(js)
+    m = re.search(r'blocked = status === "invalido" && \(([^;]*)\);', code)
+    if m is None:
+        return ["el calculo de blocked no es `status === \"invalido\" && (...)`"]
+    problems = []
+    for needle in ('etag === "ilegible"', 'body.reason === "link"', 'body.reason === "not_file"',
+                   'body.reason === "unreadable"'):
+        if needle not in m.group(1):
+            problems.append("blocked no mira " + needle)
+    return problems
+
+
+def generation_problems(js):
+    """(b) load(): `generation += 1` antes de `var mine = generation`, y `.finally(` solo suelta el pendiente si la
+    generacion sigue siendo la propia."""
+    body = fn_body(strip_js_comments(js), "load")
+    problems = []
+    if not re.search(r"generation \+= 1;\s*var mine = generation;", body):
+        problems.append("falta generation += 1 antes de var mine = generation")
+    tail = body.split(".finally(")[1] if ".finally(" in body else ""
+    if not re.search(r"if \(mine === generation\) \{ setPending\(false\); \}", tail):
+        problems.append("el finally no compara mine === generation")
+    return problems
+
+
+def focus_problems(js):
+    """(d) el foco va al primer campo con error en el orden del documento (bucle ascendente) y cada campo con error
+    se describe con su mensaje (describe(field, true)) ademas de su pista (field.hint)."""
+    code = strip_js_comments(js)
+    problems = []
+    body = fn_body(code, "showProblems")
+    if "var order = fieldOrder();" not in body:
+        problems.append("showProblems no usa fieldOrder()")
+    if not re.search(r"for \(var i = 0; i < order\.length; i \+= 1\) \{", body):
+        problems.append("el bucle de foco no es ascendente")
+    if not re.search(r'candidate\.input\.getAttribute\("aria-invalid"\) === "true"\) \{\s*candidate\.input\.focus\(\);\s*break;',
+                     body):
+        problems.append("el foco no va al primer campo invalido con break")
+    if "describe(field, true);" not in body:
+        problems.append("showProblems no llama a describe(field, true)")
+    if "describe(field, false);" not in fn_body(code, "clearProblems"):
+        problems.append("clearProblems no llama a describe(field, false)")
+    if "describe(fields[key], false)" not in fn_body(code, "buildForm"):
+        problems.append("buildForm no describe los campos")
+    desc = fn_body(code, "describe")
+    if "ids.push(field.hint);" not in desc:
+        problems.append("describe no suma field.hint")
+    if "ids.push(field.error.id);" not in desc:
+        problems.append("describe no suma el mensaje de error")
+    return problems
+
+
+def focus_state_problems(js, html_text):
+    """(h) tras bloquear o guardar el foco no se pierde (va a #status, con tabindex=-1) y el estado del archivo
+    dice file_blocked tras un bloqueo; (j) config_hardlink y config_target tambien bloquean."""
+    code = strip_js_comments(js)
+    problems = []
+    if not re.search(r'<p id="status"[^>]*tabindex="-1"', html_text):
+        problems.append("#status sin tabindex=-1")
+    fail = fn_body(code, "handleFailure")
+    branches = re.findall(r"if \(((?:code === \"[a-z_]+\"(?:\s*\|\|\s*)?)+)\) \{\n(.*?)\n    \}", fail, re.S)
+    blocking = [b for b in branches if "config_link" in b[0]]
+    if len(blocking) != 1:
+        problems.append("handleFailure no tiene la rama de bloqueo")
+    else:
+        codes = sorted(re.findall(r'"([a-z_]+)"', blocking[0][0]))
+        wanted = ["config_hardlink", "config_link", "config_not_file", "config_target", "config_unreadable"]
+        if codes != wanted:
+            problems.append("la rama de bloqueo cubre %r" % codes)
+        for needle in ("blocked = true;", '$("file-state").textContent = TEXTS.file_blocked;', '$("status").focus();'):
+            if needle not in blocking[0][1]:
+                problems.append("la rama de bloqueo no tiene " + needle)
+    if not re.search(r'setStatus\(TEXTS\.save_ok, "ok"\);\s*\$\("status"\)\.focus\(\);', fn_body(code, "save")):
+        problems.append("tras guardar el foco no va a #status")
+    for fn in ("save", "requestSave"):
+        if not re.search(r'setStatus\(TEXTS\.file_blocked, "error"\);\s*\$\("status"\)\.focus\(\);', fn_body(code, fn)):
+            problems.append(fn + " no mueve el foco tras bloquear")
+    return problems
+
+
+def label_problems(js):
+    """(i) un problema del archivo se rotula con el nombre humano del campo, no con la clave."""
+    body = fn_body(strip_js_comments(js), "problemLabel")
+    problems = []
+    if not re.search(r'name === "level"\) \{ return TEXTS\.level_label; \}', body):
+        problems.append("level no usa TEXTS.level_label")
+    if not re.search(r'name === "plans_dir"\) \{ return TEXTS\.plans_name; \}', body):
+        problems.append("plans_dir no usa TEXTS.plans_name")
+    if body.find("TEXTS.level_label") > body.find("own(fields"):
+        problems.append("la clave se devuelve antes que su nombre humano")
+    return problems
+
+
+def reload_problems(js):
+    """(k) sin token Recargar queda deshabilitado."""
+    body = fn_body(strip_js_comments(js), "refreshButtons")
+    if not re.search(r'\$\("btn-reload"\)\.disabled = pending \|\| token === "";', body):
+        return ["Recargar no se deshabilita sin token"]
+    return []
+
+
+# --- T9: paneles de ensayo y de reporte ---
+
+def job_problems(js, html_text):
+    """Un solo trabajo a la vez: los dos botones y los controles del reporte se deshabilitan mientras corre uno; el
+    estado ocupado se anuncia (aria-busy en la pagina, aria-live en el html) y se suelta siempre en finally."""
+    code = strip_js_comments(js)
+    problems = []
+    if not re.search(r"^  var jobRunning = false;$", code, re.M):
+        problems.append("falta var jobRunning")
+    refresh = fn_body(code, "refreshJobs")
+    for ident in ("btn-dryrun", "btn-report", "f-report-kind", "f-report-lang", "f-report-all", "f-report-since",
+                  "f-report-until"):
+        if not re.search(r'\$\("' + ident + r'"\)\.disabled = [^;]*\bjobRunning\b', refresh):
+            problems.append("refreshJobs no deshabilita %s con jobRunning" % ident)
+    run = fn_body(code, "runJob")
+    guard = run.find("if (jobRunning) { return; }")
+    start = run.find("setJobRunning(true")
+    call = run.find("call()")
+    if guard < 0 or not (guard < start < call):
+        problems.append("runJob: guarda, setJobRunning(true) y la llamada fuera de orden")
+    tail = run.split(".finally(")[1] if ".finally(" in run else ""
+    if "setJobRunning(false" not in tail:
+        problems.append("runJob no suelta jobRunning en finally")
+    if '"aria-busy"' not in fn_body(code, "setJobRunning"):
+        problems.append("setJobRunning no marca aria-busy")
+    for ident in ("dryrun-status", "report-status"):
+        if not re.search(r'<p id="' + ident + r'"[^>]*role="status"[^>]*aria-live="polite"', html_text):
+            problems.append(ident + " sin role=status y aria-live")
+    return problems
+
+
+def deadline_problems(js):
+    """El plazo de la pagina (AbortController) es mayor que el del servidor: 140 s el ensayo y 920 s el reporte."""
+    code = strip_js_comments(js)
+    problems = []
+    if len(re.findall(r"new AbortController\(\)", code)) != 1:
+        problems.append("falta un AbortController unico")
+    for needle in ("opts.signal = controller.signal;", "controller.abort();", "clearTimeout(timer);"):
+        if needle not in code:
+            problems.append("falta " + needle)
+    m = re.search(r"var LIMITS = \{ dryrun: ([0-9]+), report: ([0-9]+) \};", code)
+    if m is None:
+        problems.append("falta LIMITS")
+    else:
+        dry, rep = int(m.group(1)), int(m.group(2))
+        if dry < (us.DRYRUN_TIMEOUT + us.JOB_MARGIN) * 1000 or dry <= us.DRYRUN_TIMEOUT * 1000:
+            problems.append("el plazo del ensayo no cubre el del servidor")
+        if rep < (us.REPORT_TIMEOUT + us.JOB_MARGIN) * 1000 or rep <= us.REPORT_TIMEOUT * 1000:
+            problems.append("el plazo del reporte no cubre el del servidor")
+        if (dry, rep) != (140000, 920000):
+            problems.append("los plazos acordados son 140 s y 920 s")
+    for needle in ('api("POST", "/api/dryrun", {}, LIMITS.dryrun)',):
+        if needle not in code:
+            problems.append("el ensayo no usa su plazo: " + needle)
+    if not re.search(r'api\("POST", "/api/report", reportBody\(\), LIMITS\.report\)', code):
+        problems.append("el reporte no usa su plazo")
+    return problems
+
+
+def output_problems(js, html_text):
+    """Toda salida entra con textContent: cada <pre> del html se escribe solo por fillPre (textContent), y las
+    escrituras a un elemento de id dinamico solo tocan propiedades de una lista cerrada."""
+    code = strip_js_comments(js)
+    problems = []
+    pres = re.findall(r'<pre id="([a-z-]+)"', html_text)
+    if len(pres) < 4:
+        problems.append("faltan <pre>: %r" % pres)
+    if not re.search(r"function fillPre\(id, text\) \{\s*\$\(id\)\.textContent = text;\s*\}", code):
+        problems.append("fillPre no escribe con textContent")
+    views = re.search(r"var VIEWS = \{(.*?)\n  \};", code, re.S)
+    for ident in pres:
+        if views is None or '"' + ident + '"' not in views.group(1):
+            problems.append("el <pre> %s no esta en VIEWS" % ident)
+        if len(re.findall(r'"' + ident + r'"', code)) != 1:
+            problems.append("el <pre> %s se nombra fuera de VIEWS" % ident)
+    shown = fn_body(code, "showJobResult")
+    if "fillPre(view.out, " not in shown or "fillPre(view.err, " not in shown:
+        problems.append("la salida no pasa por fillPre")
+    for prop in re.findall(r"\$\((?!\")[^)]*\)\.(\w+)\s*=(?!=)", code):
+        if prop not in ("textContent", "className", "hidden", "disabled"):
+            problems.append("propiedad no permitida en un elemento dinamico: " + prop)
+    for forbidden in ("innerText", ".append(", ".prepend(", ".replaceChildren(", "createTextNode"):
+        if forbidden in code:
+            problems.append("construccion prohibida: " + forbidden)
+    return problems
+
+
+def report_body_problems(js):
+    """El cuerpo de /api/report: solo las claves cerradas del servidor; las vacias se omiten; con `all` no hay fechas."""
+    code = strip_js_comments(js)
+    body = fn_body(code, "reportBody")
+    problems = []
+    if not re.search(r"var body = \{\};", body):
+        problems.append("el cuerpo no parte de {}")
+    keys = set(re.findall(r"\bbody\.([a-z_]+)\s*=", body))
+    if keys != set(us.API_ROUTES["/api/report"][1]):
+        problems.append("claves del cuerpo: %r" % sorted(keys))
+    for key in ("since", "until"):
+        if not re.search(r'if \(' + key + r' !== ""\) \{ body\.' + key + r' = ' + key + r'; \}', body):
+            problems.append(key + " vacia no se omite")
+    if not re.search(r"if \(\$\(\"f-report-all\"\)\.checked\) \{\s*body\.all = true;\s*\} else \{", body):
+        problems.append("con todo el historial no se excluyen las fechas")
+    if re.search(r"\bbody\.all = false", body):
+        problems.append("all falso se envia")
+    return problems
+
+
+def date_rule_problems(js):
+    """Las fechas del reporte se validan con la misma regla que el servidor: AAAA-MM-DD estricto y fecha real."""
+    code = strip_js_comments(js)
+    body = fn_body(code, "validDate")
+    problems = []
+    server = uj._DATE_RE.pattern  # ^[0-9]{4}-[0-9]{2}-[0-9]{2}\Z
+    page = r"^([0-9]{4})-([0-9]{2})-([0-9]{2})$"
+    if server.replace(chr(92) + "Z", "$") != "^[0-9]{4}-[0-9]{2}-[0-9]{2}$":
+        problems.append("la regla del servidor cambio")
+    if "/" + page + "/" not in body:
+        problems.append("la regla de la pagina no es la del servidor")
+    for needle in ("if (y < 1) { return false; }", "setUTCFullYear(y, mo - 1, d)", "getUTCFullYear() === y",
+                   "getUTCMonth() === mo - 1", "getUTCDate() === d"):
+        if needle not in body:
+            problems.append("validDate: falta " + needle)
+    return problems
+
+
 # --- caso 38: lista prohibida de 3.8 (patron, ejemplo que debe detectarse) ---
 
 # Cada entrada: nombre, patron (se busca en el texto tal cual) y un ejemplo malo que el patron debe encontrar.
@@ -173,6 +431,10 @@ FORBIDDEN = [
     ("setAttribute style", r"setAttribute\(\s*[\"']style", "el.setAttribute('style', 'a:b');"),
     ("setAttribute on...", r"setAttribute\(\s*[\"']on", "el.setAttribute('onclick', 'f()');"),
     ("setAttribute href/src/action", r"setAttribute\(\s*[\"'](href|src|action)", "el.setAttribute('href', u);"),
+    ("setAttribute formaction/xlink", r"setAttribute\(\s*[\"'](formaction|xlink)", "el.setAttribute('formaction', u);"),
+    ("xlink:href", r"xlink\s*:\s*href", "<use xlink:href=\"#a\">"),
+    ("corchetes on...", r"\[\s*[\"']on[a-z]+[\"']\s*\]\s*=(?!=)", "el[\"onclick\"] = f;"),
+    ("corchetes href/src/action", r"\[\s*[\"'](href|src|action|formaction)[\"']\s*\]\s*=(?!=)", "a['href'] = u;"),
     ("propiedad href/src/action", r"\.(href|src|action)\s*=(?!=)", "a.href = u;"),
     ("atributo on...=", r"[\s.]on[a-z]+\s*=(?!=)", "<button onclick=\"f()\">"),
     ("propiedad on...=", r"[\s.]on[a-z]+\s*=(?!=)", "el.onclick = f;"),
@@ -360,7 +622,7 @@ class NoAgentNames(unittest.TestCase):
         self.assertGreaterEqual(len(names), 17)
         for path in name_scanned_files():
             with open(path, "rb") as f:
-                text = unescape(f.read().decode("utf-8"))  # un nombre escrito con escapes tampoco se esconde
+                text = deobfuscate(f.read().decode("utf-8"))  # escapes y entidades tampoco esconden un nombre
             self.assertEqual(name_hits(text, names), [], os.path.basename(path))
             self.assertEqual(word_hits(text, names), [], os.path.basename(path))
 
@@ -385,6 +647,22 @@ class NoAgentNames(unittest.TestCase):
                 mutated = read_text("app.js") + '\nvar x = "' + escaped + '";\n'
                 self.assertEqual(name_hits(unescape(mutated), [name]), [name], escaped)
                 self.assertEqual(word_hits(unescape(mutated), [name]), [name], escaped)
+
+    def test_mutation_braced_escape_and_html_entities_are_found_after_deobfuscating(self):
+        # (e) la forma con llaves del escape de JavaScript y las entidades HTML numericas (decimal y hexadecimal)
+        # tampoco esconden un nombre, ni en app.js ni en index.html.
+        bs = chr(92)
+        for name in all_names():
+            first = ord(name[0])
+            forms = (bs + "u{%x}" % first + name[1:], "&#%d;" % first + name[1:], "&#x%x;" % first + name[1:],
+                     "&#X%X;" % first + name[1:])
+            for escaped in forms:
+                self.assertEqual(name_hits(escaped, [name]), [], escaped)  # a simple vista no esta
+                for fname in ("app.js", "index.html"):
+                    mutated = read_text(fname) + "\n" + escaped + "\n"
+                    self.assertEqual(name_hits(deobfuscate(mutated), [name]), [name], (fname, escaped))
+                    self.assertEqual(word_hits(deobfuscate("x " + escaped + " y"), [name]), [name], escaped)
+                    self.assertEqual(name_hits(read_text(fname), [name]), [], fname)
 
 
 # --- caso 41 ---
@@ -468,7 +746,7 @@ class AppJs(unittest.TestCase):
         self.assertEqual(strip_js_comments('a /* b */ "c // d" // e\nf'), 'a  "c // d" \nf')
 
     def test_api_wrapper_sets_content_type_only_for_post(self):
-        m = re.search(r"function api\(method, path, body\) \{(.*?)\n  \}\n", self.js, re.S)
+        m = re.search(r"function api\(method, path, body, limitMs\) \{(.*?)\n  \}\n", self.js, re.S)
         self.assertIsNotNone(m)
         wrapper = m.group(1)
         self.assertIn('"Content-Type"', wrapper)
@@ -512,12 +790,15 @@ class AppJs(unittest.TestCase):
         # un rol viene del servidor: ni id, ni htmlFor, ni name, ni setAttribute de esos se arman con el
         code = strip_js_comments(self.js)
         pattern = r"(\.id\s*=|htmlFor\s*=|\.name\s*=|setAttribute\(\s*\"(id|for|name)\")"
+        roles = r"\broles?\b|info\.roles"  # el rol suelto, los roles o la lista del estado
         lines = [l for l in code.split("\n") if re.search(pattern, l)]
         self.assertGreaterEqual(len(lines), 3)
         for line in lines:
-            self.assertIsNone(re.search(r"\brole\b", line), line)
-        self.assertIsNotNone(re.search(pattern, 'input.id = "f-alias-" + role;'))
-        self.assertIsNotNone(re.search(r"\brole\b", 'input.id = "f-alias-" + role;'))
+            self.assertIsNone(re.search(roles, line), line)
+        for sample in ('input.id = "f-alias-" + role;', 'input.id = "f-alias-" + info.roles[i];',
+                       'label.htmlFor = "f-" + roles[i];', 'err.id = "e-" + roles;'):
+            self.assertIsNotNone(re.search(pattern, sample), sample)
+            self.assertIsNotNone(re.search(roles, sample), sample)
 
     def test_aliases_object_has_no_prototype(self):
         # un rol llamado como la propiedad de prototipo no puede perder su alias: el objeto no tiene prototipo
@@ -558,11 +839,11 @@ class AppJs(unittest.TestCase):
 
     def test_api_survives_a_body_read_failure(self):
         code = strip_js_comments(self.js)
-        m = re.search(r"function api\(method, path, body\) \{(.*?)\n  \}\n", code, re.S)
+        m = re.search(r"function api\(method, path, body, limitMs\) \{(.*?)\n  \}\n", code, re.S)
         self.assertIsNotNone(m)
         wrapper = m.group(1)
         self.assertEqual(len(re.findall(r"status: 0", wrapper)), 2)  # red caida y cuerpo cortado
-        self.assertRegex(wrapper, r"(?s)resp\.text\(\)\.then\(function \(raw\) \{.*?\}, function \(\) \{\s*return \{ status: 0, body: null \};")
+        self.assertRegex(wrapper, r"(?s)resp\.text\(\)\.then\(function \(raw\) \{.*?\}, function \(\) \{\s*done\(\);\s*return \{ status: 0, body: null, aborted: timedOut \};")
 
     def test_confirmation_focus_is_not_on_the_destructive_button(self):
         code = strip_js_comments(self.js)
@@ -596,6 +877,290 @@ class AppJs(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertIn("TEXTS.aliases_legend", m.group(0))
         self.assertIn("return name", m.group(0))
+
+
+def mutate(js, old, new):
+    """Copia en memoria de app.js con `old` cambiado por `new`; `old` tiene que existir (una mutacion real)."""
+    if old not in js:
+        raise AssertionError("la mutacion no encuentra su ancla: %r" % old)
+    return js.replace(old, new, 1)
+
+
+def readme_exit_codes():
+    """Codigos de la tabla de salida del instalador en README.md (columnas Codigo, Significado, Se escribio algo)."""
+    with open(os.path.join(ROOT, "README.md"), "rb") as f:
+        text = f.read().decode("utf-8").replace("\r\n", "\n")
+    m = re.search(r"\| Código \| Significado \| ¿Se escribió algo\? \|\n\|[-| ]+\|\n((?:\| [0-9] \|[^\n]*\n)+)", text)
+    return None if m is None else sorted(int(c) for c in re.findall(r"^\| ([0-9]) \|", m.group(1), re.M))
+
+
+# --- caso 40 y paneles de T9 ---
+
+class Panels(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.js = read_text("app.js")
+        cls.html = read_text("index.html")
+
+    def test_case40_every_server_route_is_used_and_every_used_route_exists(self):
+        # Coherencia inversa: el conjunto de (metodo, ruta) de app.js es EXACTAMENTE la tabla del servidor.
+        calls = re.findall(r'\bapi\(\s*"([A-Z]+)"\s*,\s*"(/api/[^"]*)"', self.js)
+        used = sorted(set((method, path) for method, path in calls))
+        table = sorted((method, path) for path, (method, _keys) in us.API_ROUTES.items())
+        self.assertEqual(used, table)
+        for path in re.findall(r'"(/api[^"]*)"', self.js):
+            self.assertIn(path, us.API_ROUTES)
+        # control de mutacion: una ruta de mas, una de menos o un metodo cambiado rompen la igualdad
+        for old, new in (('"/api/dryrun"', '"/api/dryrun2"'), ('"/api/report"', '"/api/state"'),
+                         ('api("POST", "/api/dryrun"', 'api("GET", "/api/dryrun"')):
+            mutated = mutate(self.js, old, new)
+            got = sorted(set(re.findall(r'\bapi\(\s*"([A-Z]+)"\s*,\s*"(/api/[^"]*)"', mutated)))
+            self.assertNotEqual(got, table, old)
+
+    def test_dryrun_body_is_the_empty_object(self):
+        calls = re.findall(r'\bapi\("POST", "/api/dryrun", ([^,]*),', self.js)
+        self.assertEqual(calls, ["{}"])
+        self.assertEqual(us.API_ROUTES["/api/dryrun"][1], frozenset())
+        mutated = mutate(self.js, 'api("POST", "/api/dryrun", {}', 'api("POST", "/api/dryrun", { target: "x" }')
+        self.assertNotEqual(re.findall(r'\bapi\("POST", "/api/dryrun", ([^,]*),', mutated), ["{}"])
+
+    def test_report_body_has_only_the_closed_keys_and_omits_the_empty_ones(self):
+        self.assertEqual(report_body_problems(self.js), [])
+        mutations = (
+            mutate(self.js, "body.lang = ", "body.target = $(\"f-report-lang\").value; body.lang = "),
+            mutate(self.js, "if (since !== \"\") { body.since = since; }", "body.since = since;"),
+            mutate(self.js, "if (until !== \"\") { body.until = until; }", "body.until = until;"),
+            mutate(self.js, "body.all = true;", "body.all = false;"),
+            mutate(self.js, "var body = {};", "var body = { all: false };"),
+        )
+        for mutated in mutations:
+            self.assertNotEqual(report_body_problems(mutated), [], mutated[-60:])
+
+    def test_dates_use_the_server_rule(self):
+        self.assertEqual(date_rule_problems(self.js), [])
+        self.assertEqual(uj._DATE_RE.pattern, "^[0-9]{4}-[0-9]{2}-[0-9]{2}" + chr(92) + "Z")
+        for old, new in (("([0-9]{2})$/", "([0-9]{2})/"),
+                         ("if (y < 1) { return false; }", ""), ("getUTCDate() === d", "true"),
+                         ("([0-9]{2})-([0-9]{2})$", "([0-9]{1,2})-([0-9]{2})$")):
+            self.assertNotEqual(date_rule_problems(mutate(self.js, old, new)), [], old)
+
+    def test_every_output_goes_through_textcontent(self):
+        self.assertEqual(output_problems(self.js, self.html), [])
+        for old, new in (("$(id).textContent = text;", "$(id).innerText = text;"),
+                         ("$(id).textContent = text;", "$(id).value = text;"),
+                         ("fillPre(view.out, typeof body.stdout", "fillOut(view.out, typeof body.stdout"),
+                         ("$(view.status).className", "$(view.status).title")):
+            self.assertNotEqual(output_problems(mutate(self.js, old, new), self.html), [], new)
+        self.assertNotEqual(output_problems(self.js + '\n$(view.out).append(x);\n', self.html), [])
+        # un <pre> nuevo que la pagina no conoce tambien se detecta
+        extra = self.html.replace("</main>", '<pre id="otra-salida"></pre></main>')
+        self.assertNotEqual(output_problems(self.js, extra), [])
+        # y el reporte (texto que puede traer lo que elige un modelo) nunca entra como HTML
+        self.assertEqual(forbidden_hits(self.js), [])
+
+    def test_page_deadlines_and_abort_controller(self):
+        self.assertEqual(deadline_problems(self.js), [])
+        for old, new in (("dryrun: 140000", "dryrun: 100000"), ("report: 920000", "report: 900000"),
+                         ("controller.abort();", ""), ("opts.signal = controller.signal;", ""),
+                         ("LIMITS.report)", "undefined)"), ("clearTimeout(timer);", "")):
+            self.assertNotEqual(deadline_problems(mutate(self.js, old, new)), [], old)
+
+    def test_buttons_are_disabled_while_a_job_runs(self):
+        self.assertEqual(job_problems(self.js, self.html), [])
+        mutations = (
+            mutate(self.js, "if (jobRunning) { return; }", ""),
+            mutate(self.js, '$("btn-dryrun").disabled = jobRunning || !dry.enabled;', '$("btn-dryrun").disabled = !dry.enabled;'),
+            mutate(self.js, '$("f-report-kind").disabled = jobRunning;', '$("f-report-kind").disabled = false;'),
+            mutate(self.js, "setJobRunning(false, view.panel);", ""),
+            mutate(self.js, '"aria-busy"', '"aria-label"'),
+        )
+        for mutated in mutations:
+            self.assertNotEqual(job_problems(mutated, self.html), [], mutated[-60:])
+        self.assertNotEqual(job_problems(self.js, self.html.replace('aria-live="polite"', "")), [])
+
+    def test_panel_state_comes_from_the_state_and_reasons_are_the_server_texts(self):
+        code = strip_js_comments(self.js)
+        for key in us.API_PANEL_KEYS:
+            self.assertIn('"' + key + '"', code, key)
+        self.assertIn("state.panels", code)
+        self.assertIn("panelState(", code)
+        reasons = block_of(self.js, "PANEL_REASONS")
+        self.assertIsNotNone(reasons)
+        for message in (us.MSG_NO_POWERSHELL, us.MSG_NO_CLAUDE_DIR, us.MSG_NO_PROJECT_DIR):
+            self.assertIn('"' + message + '": "', reasons, message)
+        keys = set(block_keys(self.js, "TEXTS"))
+        for target in re.findall(r': "(panel_reason_[a-z_]+)"', reasons):
+            self.assertIn(target, keys)
+        self.assertEqual(len(re.findall(r': "panel_reason_[a-z_]+"', reasons)), 3)
+        self.assertIn("panel_reason_unknown", keys)
+        # panel_disabled muestra su motivo; el boton queda deshabilitado con el motivo visible
+        self.assertRegex(code, r'errorCode\(res\) === "panel_disabled"')
+        self.assertRegex(code, r"panelReasonText\(res\.body\.reason\)")
+        self.assertIn('id="dryrun-off"', self.html)
+        self.assertIn('id="report-off"', self.html)
+        self.assertIn("fmt(TEXTS.panel_off, ", code)
+
+    def test_report_project_only_when_the_panel_is_enabled(self):
+        code = strip_js_comments(self.js)
+        body = fn_body(code, "buildReportForm")
+        self.assertRegex(body, r'if \(panelState\("report_project"\)\.enabled\) \{')
+        self.assertIn('option.value = "project"', body)
+        self.assertEqual(body.count('"project"'), 1)  # no hay otro camino que agregue la opcion
+        self.assertEqual(self.html.count('value="project"'), 0)
+        self.assertIn('option.value = "global"', body)
+        mutated = mutate(code, 'if (panelState("report_project").enabled) {', "if (true) {")
+        self.assertNotRegex(fn_body(mutated, "buildReportForm"), r'if \(panelState\("report_project"\)\.enabled\)')
+
+    def test_exit_codes_have_the_documented_meanings_only(self):
+        keys = block_keys(self.js, "TEXTS")
+        dry = sorted(int(k[len("dryrun_exit_"):]) for k in keys if k.startswith("dryrun_exit_"))
+        self.assertEqual(dry, readme_exit_codes())  # los de README, ni uno mas
+        self.assertEqual(dry, [0, 1, 2, 3, 4])
+        rep = sorted(int(k[len("report_exit_"):]) for k in keys if k.startswith("report_exit_"))
+        self.assertEqual(rep, [0, 1, 2, 3])
+        values = dict(zip(keys, block_values(self.js, "TEXTS")))
+        self.assertIn("-Force", unescape(values["dryrun_exit_3"]))
+        self.assertIn("manifiesto", unescape(values["dryrun_exit_2"]))
+        # un codigo desconocido solo muestra el numero
+        unknown = unescape(values["exit_unknown"])
+        self.assertIn("%s", unknown)
+        self.assertIn("Código", unknown)
+        code = strip_js_comments(self.js)
+        body = fn_body(code, "exitText")
+        self.assertIn("own(TEXTS, key)", body)
+        self.assertIn("TEXTS.exit_unknown", body)
+
+    def test_states_busy_hung_timeout_truncated_cut_and_bad_parameters_have_fixed_texts(self):
+        errors = dict(zip(block_keys(self.js, "ERRORS"), block_values(self.js, "ERRORS")))
+        self.assertIn("otro trabajo en curso", unescape(errors["busy"]))
+        self.assertIn("reinicia el servidor", unescape(errors["job_hung_busy"]))
+        for code in ("job_timeout", "job_hung", "output_truncated", "bad_kind", "bad_lang", "bad_date", "bad_all",
+                     "bad_window", "job_failed", "panel_disabled"):
+            self.assertIn(code, errors)
+        texts = dict(zip(block_keys(self.js, "TEXTS"), block_values(self.js, "TEXTS")))
+        self.assertIn("recortada", unescape(texts["cut_warning"]).lower())
+        self.assertIn("minutos", unescape(texts["report_all_warning"]))
+        self.assertIn("page_timeout", texts)
+        code = strip_js_comments(self.js)
+        # cut verdadero muestra el aviso; solo cuando cut es exactamente true
+        self.assertRegex(code, r"\$\(view\.cut\)\.hidden = body\.cut !== true;")
+        # el fallo de red y el plazo de la pagina se distinguen
+        self.assertRegex(fn_body(code, "failureText"), r"res\.aborted === true \? TEXTS\.page_timeout : TEXTS\.network_error")
+
+    def test_all_history_warning_and_date_exclusion(self):
+        code = strip_js_comments(self.js)
+        self.assertIn('id="report-all-warning"', self.html)
+        self.assertRegex(self.html, r'<p id="report-all-warning"[^>]*role="alert"[^>]*hidden>')
+        self.assertRegex(code, r'\$\("report-all-warning"\)\.hidden = !\$\("f-report-all"\)\.checked;')
+        self.assertRegex(code, r'\$\("f-report-since"\)\.disabled = jobRunning \|\| all;')
+        self.assertRegex(code, r'\$\("f-report-until"\)\.disabled = jobRunning \|\| all;')
+        self.assertIn('data-t="report_all_warning"', self.html)
+
+    def test_report_dates_are_validated_before_the_request(self):
+        code = strip_js_comments(self.js)
+        body = fn_body(code, "startReport")
+        self.assertRegex(body, r"if \(!all\) \{")
+        self.assertIn("validDate(", body)
+        self.assertLess(body.index("validDate("), body.index("runJob("))
+        self.assertIn("ERRORS.bad_date", body)
+        self.assertIn('"aria-invalid"', body)
+
+    def test_new_texts_have_no_promise_and_ids_exist(self):
+        keys = set(block_keys(self.js, "TEXTS"))
+        for key in re.findall(r'data-t="([a-z_0-9]+)"', self.html):
+            self.assertIn(key, keys, key)
+        ids = set(re.findall(r'\bid="([a-z-]+)"', self.html))
+        for ident in re.findall(r'"((?:dryrun|report)-[a-z]+)"', strip_js_comments(self.js)):
+            self.assertIn(ident, ids, ident)
+        for ident in re.findall(r'\$\("([a-z-]+)"\)', self.js):
+            self.assertIn(ident, ids, ident)
+
+
+class T8Scope(unittest.TestCase):
+    """Los Minor abiertos de T8 que T9 cierra: cada verificador pasa sobre el archivo real y falla con su mutacion."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.js = read_text("app.js")
+        cls.html = read_text("index.html")
+
+    def test_blocked_calculation_is_anchored(self):
+        self.assertEqual(blocked_problems(self.js), [])
+        for old, new in (('blocked = status === "invalido" && (', "blocked = false && ("),
+                         ('blocked = status === "invalido" && (', 'blocked = status === "valido" && ('),
+                         ('blocked = status === "invalido" && (', 'blocked = status !== "invalido" || ('),
+                         ('body.reason === "link" || ', ""), ('etag === "ilegible" || ', "")):
+            self.assertNotEqual(blocked_problems(mutate(self.js, old, new)), [], new)
+
+    def test_generation_guard(self):
+        self.assertEqual(generation_problems(self.js), [])
+        for old, new in (("generation += 1;", "generation = generation;"),
+                         ("var mine = generation;", "var mine = 0;"),
+                         ("if (mine === generation) { setPending(false); }", "setPending(false);"),
+                         ("if (mine === generation) { setPending(false); }", "if (mine !== generation) { setPending(false); }")):
+            self.assertNotEqual(generation_problems(mutate(self.js, old, new)), [], new)
+
+    def test_focus_loop_and_describe_calls(self):
+        self.assertEqual(focus_problems(self.js), [])
+        for old, new in (("for (var i = 0; i < order.length; i += 1) {", "for (var i = order.length - 1; i >= 0; i -= 1) {"),
+                         ("candidate.input.focus();\n        break;", "candidate.input.focus();"),
+                         ("describe(field, true);", "describe(field, false);"),
+                         ("describe(field, false);\n      }", "}"),
+                         ("ids.push(field.hint);", ""),
+                         ("ids.push(field.error.id);", ""),
+                         ("var order = fieldOrder();", "var order = Object.keys(fields);")):
+            self.assertNotEqual(focus_problems(mutate(self.js, old, new)), [], new)
+
+    def test_focus_survives_blocking_and_saving_and_file_state_says_blocked(self):
+        self.assertEqual(focus_state_problems(self.js, self.html), [])
+        for old, new in (('$("file-state").textContent = TEXTS.file_blocked;', ""),
+                         ('setStatus(TEXTS.save_ok, "ok");\n        $("status").focus();', 'setStatus(TEXTS.save_ok, "ok");'),
+                         ('code === "config_hardlink"', 'code === "config_x"'),
+                         ('code === "config_target"', 'code === "config_x"'),
+                         ("blocked = true;\n      hideConfirm();", "blocked = false;\n      hideConfirm();")):
+            self.assertNotEqual(focus_state_problems(mutate(self.js, old, new), self.html), [], new)
+        self.assertNotEqual(focus_state_problems(self.js, self.html.replace(' tabindex="-1"', "")), [])
+
+    def test_hardlink_and_target_also_block(self):
+        fail = fn_body(strip_js_comments(self.js), "handleFailure")
+        self.assertIn('"config_hardlink"', fail)
+        self.assertIn('"config_target"', fail)
+        for code in ("config_hardlink", "config_target"):
+            self.assertIn(code, us.ERROR_CODES)
+        mutated = fn_body(strip_js_comments(self.js).replace('code === "config_target"', 'code === "config_x"'), "handleFailure")
+        self.assertNotIn('"config_target"', mutated)
+
+    def test_problem_labels_are_human(self):
+        self.assertEqual(label_problems(self.js), [])
+        texts = dict(zip(block_keys(self.js, "TEXTS"), block_values(self.js, "TEXTS")))
+        self.assertEqual(unescape(texts["plans_name"]), '"Carpeta de planes"')
+        self.assertEqual(unescape(texts["level_label"]), '"Nivel de esfuerzo"')
+        for old, new in (('if (name === "level") { return TEXTS.level_label; }', ""),
+                         ('if (name === "plans_dir") { return TEXTS.plans_name; }', ""),
+                         ("TEXTS.plans_name", "name")):
+            self.assertNotEqual(label_problems(mutate(self.js, old, new)), [], new)
+
+    def test_reload_is_disabled_without_token(self):
+        self.assertEqual(reload_problems(self.js), [])
+        for old, new in (('pending || token === "";', "pending;"), ('pending || token === "";', 'pending || token !== "";')):
+            self.assertNotEqual(reload_problems(mutate(self.js, old, new)), [], new)
+
+    def test_token_heuristic_is_stricter(self):
+        # (f) la lista blanca de usos del token, y replaceState dentro de una cadena no cuenta
+        self.assertEqual(token_problems(self.js), [])
+        call = 'history.replaceState(null, "", location.pathname);'
+        for mutated in (self.js + '\nvar a = encodeURIComponent(token);\n',
+                        self.js + '\nvar b = [token].join("");\n',
+                        self.js + '\nvar c = token;\n',
+                        self.js + '\nsend(token);\n',
+                        self.js.replace(call, 'var s = "history.replaceState(";'),
+                        self.js.replace(call, "var s = 'history.replaceState(';")):
+            self.assertNotEqual(token_problems(mutated), [], mutated[-70:])
+        # lo inofensivo sigue pasando
+        for mutated in (self.js + '\nif (token === "") { return; }\n',
+                        self.js + '\nvar d = "token";\n',
+                        self.js + "\n/* token = 1 */\n"):
+            self.assertEqual(token_problems(mutated), [], mutated[-70:])
 
 
 # --- catalogos ---
