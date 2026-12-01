@@ -728,7 +728,7 @@ caso 33 corre en Windows PowerShell 5.1 y se salta sin `powershell.exe`. Forma e
 
 ### Fase C: página
 
-#### T8. Página base y panel de configuración — tamaño M
+#### T8. Página base y panel de configuración — tamaño M — HECHA (2026-12-01)
 
 - **Objetivo:** la página real: lectura del token, envoltura de `fetch`, cabecera con el destino y
   formulario de configuración (cargar, validar, guardar, conflicto, archivo inválido).
@@ -742,6 +742,43 @@ caso 33 corre en Windows PowerShell 5.1 y se salta sin `powershell.exe`. Forma e
   temporal, anotada en su reporte; la definitiva es V1).
 - **Dependencias:** T6.
 - **Revisa:** `salomon`; `hector` sobre `app.js` (manejo del token e inserción en el DOM).
+- **Resultado:** `tools/ui_static/index.html`, `app.js` y `app.css` reales; `tests/test_ui_static.py` (nuevo, 44
+  pruebas, casos 37, 38, 39 y 41; estáticas, sin motor de JavaScript) y `tests/test_rename.py` (`PARAMETRIZED` pasa a 17
+  archivos con `test_ui_static.py`). Suite acotada: 395 pruebas con `test_ui_server`, `test_ui_api` y `test_rename`, OK.
+  Revisada por `salomon` en dos rondas sin Critical ni Important y por `hector` solo en estático (su contrato no le
+  permite ejecutar). `salomon` y `sindri` comprobaron la página en Edge headless con servidores propios en siete
+  escenarios (mejor esfuerzo; no es una prueba de la suite).
+- **Notas de revisión de T8 (para T9 y T10):**
+  - T9 (alcance ampliado con los Minor abiertos de `salomon`), pruebas: (i) la prueba del estado estructural no
+    vigila el cálculo de `blocked` (anclar con la regex `blocked = status === "invalido" && (`); vigilar la guarda
+    `generation` (exigir `generation += 1` antes de `var mine = generation` y `if (mine === generation)` en
+    `.finally(`); el patrón de ids con el rol debe ser `\broles?\b|info\.roles`; anclar el bucle de foco ascendente y
+    las llamadas a `describe(field, true)` y al empuje de `field.hint`; resolver `\u{73}` y las entidades HTML
+    `&#115;` en `index.html` antes de buscar nombres; heurística del token más estricta (`encodeURIComponent(token)`,
+    `[token].join`, `replaceState` dentro de una cadena); patrones prohibidos `setAttribute("formaction")`,
+    `xlink:href` y `el["onclick"]=`.
+  - T9, `app.js`: tras bloquear el guardado o tras guardar con éxito el foco se pierde (moverlo a `#status`, que
+    tiene `tabindex=-1`) y `file-state` debe decir `file_blocked`; `problemLabel` muestra «level» y «plans_dir» en
+    vez de «Nivel de esfuerzo» y «Carpeta de planes»; `config_hardlink` y `config_target` también son permanentes
+    (marcar `blocked`); con el token ausente Recargar queda habilitado.
+  - T9, además: paneles de ensayo y de reporte según el plan; traducir `job_hung_busy` («reinicia el servidor»);
+    `panel_disabled` con su `reason`; mostrar `cut`; avisar de que `--all` puede tardar minutos; salida con
+    `textContent`; caso 40.
+  - T10: documentar los límites: sin pruebas de ejecución de JavaScript en la suite (la comprobación en Edge headless
+    con CDP y node fue manual y de mejor esfuerzo, no es una prueba); clics reales, lector de pantalla y otros
+    navegadores sin verificar (V1); la URL con `#t=` queda en el historial global del navegador antes de que corra el
+    script (dentro del perfil del mismo usuario, fuera del modelo 3.3); recargar la página pierde el token (mensaje
+    `no_token`). Lista de pasos manuales de V1 del propietario: (1) arrancar `python -B tools/ui_server.py --target
+    <carpeta temporal vacía>` y abrir la URL en Edge o Chrome; (2) la barra queda sin `#t=...` y la cabecera muestra
+    el tipo y la ruta; (3) con todo vacío, Validar y Guardar crea `{}`; (4) nivel 3, `plans_dir` `docs/x` y un alias:
+    guardar; luego un `plans_dir` inválido (`A/b`): el error sale junto al campo; (5) cambiar un byte del archivo a
+    mano y guardar sin recargar: «el archivo cambió, recarga»; (6) con un archivo `{no json`: recargar, Guardar pide
+    confirmación; Cancelar no cambia nada y Reemplazar guarda; (7) con `--allow-user-dir` y un destino de usuario, el
+    aviso es visible; tema oscuro y ventana estrecha; consola sin errores de CSP; (8) teclado (Tab, foco visible) y
+    lector de pantalla; (9) F5 pierde el token y muestra el mensaje claro. El índice del README debe sumar la sección
+    «UI local» cuando T10 la cree.
+  - Proceso: `hector` solo hizo revisión estática en T6, T7 y T8 (su contrato no le permite ejecutar); la parte
+    dinámica se cubrió con pruebas reales (`anubis` en T7; `salomon` y `sindri` en Edge headless en T8).
 
 #### T9. Paneles de ensayo y de reporte — tamaño S
 

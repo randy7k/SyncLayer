@@ -2,6 +2,40 @@
 
 ## [Sin publicar]
 
+### Cambiado (README: columna de nombres e índice)
+
+Dos cambios del propietario en `README.md`: la tabla del catálogo de agentes gana la columna «Por qué ese nombre», con una
+nota sobre los nombres mnemotécnicos, y se añade la sección «Índice» con enlaces a las secciones del documento.
+
+### Añadido (Fase 7, T8)
+
+T8, página base y panel de configuración de la UI local (2026-12-01). `tools/ui_static/index.html`, `app.js` y `app.css`
+dejan de ser marcadores y pasan a ser la página real (solo ASCII, sin recursos externos ni scripts o estilos en línea, con
+la CSP de S7). El token sale de `location.hash` (`#t=<token>`), queda solo en memoria, se quita de la barra con
+`history.replaceState` y viaja únicamente en `X-SyncLayer-Token`. `api()` es la única puerta de red (`credentials: "omit"`,
+`redirect: "error"`, `cache: "no-store"`) y devuelve `{status, body}`, con `status` 0 ante un fallo de red. El panel de
+Configuración carga `/api/state` y `/api/config`, muestra el tipo y la ruta del destino (con aviso si es la carpeta de
+usuario), genera un campo de alias por rol con `id` por índice, y trata un campo vacío como clave ausente. Validar y
+Guardar (con `etag`) usan la API de T6; si el archivo actual es inválido, Guardar pide una confirmación con el foco en
+Cancelar y `replace_invalid` solo es `true` tras confirmar; si el archivo es estructural (enlace, no es archivo,
+ilegible) queda el estado bloqueado, con Guardar deshabilitado y sin confirmación; el conflicto 409 pide recargar.
+`load()` deshabilita los botones mientras carga y descarta la respuesta de una carga vieja (contador `generation`). Los
+catálogos `ERRORS` (42 códigos de `ERROR_CODES`) y `REASONS` (todos los motivos de `tools/ui_config.py`) traducen los
+errores sin repetir el valor recibido; toda salida entra con `textContent`.
+Pruebas: `tests/test_ui_static.py` (nuevo, 44 pruebas, casos 37, 38, 39 y 41; estáticas, sin motor de JavaScript): ASCII
+sobre bytes y sobre texto con CRLF normalizado a LF (con `core.autocrlf` git deja CRLF al hacer checkout y una prueba que
+exigía LF falló; no se añadió `.gitattributes`), lista de construcciones prohibidas con control de mutación, nombres de
+agente con escapes resueltos, promesas y rutas de `app.js` dentro de `API_ROUTES`. `PARAMETRIZED` de `tests/test_rename.py`
+pasa a 17 archivos. Suite acotada: 395 pruebas (`test_ui_static`, `test_ui_server`, `test_ui_api` y `test_rename`), OK.
+Revisada por `salomon` en dos rondas sin Critical ni Important y por `hector` solo en estático (su contrato no le permite
+ejecutar); `salomon` y `sindri` comprobaron la página en Edge headless con servidores propios en siete escenarios, de
+mejor esfuerzo y no como prueba de la suite.
+Límites: sin pruebas de ejecución de JavaScript en la suite; clics reales, lector de pantalla y otros navegadores sin
+verificar (V1 del propietario); la URL con `#t=` queda en el historial global del navegador antes de que corra el script
+(se documenta en T10); recargar la página pierde el token. Las notas para T9 (con los Minor abiertos) y T10 están en el
+plan. Línea de tiempo: fase 7 en 8 de 11 (72,73 %, mostrado 73 %), frente C en 1 de 2 (50 %) y global en
+(6 × 100 + 100 × 8 ÷ 11) ÷ 7 = 672,73 ÷ 7 = 96,10 %, mostrado 96 %.
+
 ### Añadido (Fase 7, T7)
 
 T7, API de ensayo y de reporte de la UI local (2026-11-30). `tools/ui_server.py` implementa `POST /api/dryrun` (cuerpo

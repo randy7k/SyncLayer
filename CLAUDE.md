@@ -223,10 +223,10 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - `tests/names.py` es la ÚNICA fuente de los nombres para las pruebas (`PLANNER`, `ANALYST`, `RESEARCHER`,
     `DEVELOPER`, `QA`, `REVIEWER`, `SECURITY`, la constante del noveno rol, `WRITER`, `ROLES`, `LEVEL_ROLES`, `FIXED`, `GUARDED` y
     `LEGACY`, que guarda los anteriores como `viejo: nuevo`). Una prueba no lleva un nombre de agente como literal:
-    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (16
+    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (17
     archivos: `test_install.py`, `test_aliases.py`, `aliases_ref.py`, `test_levels.py`, `levels_ref.py`,
     `test_plans.py`, `plans_ref.py`, `test_manifest.py`, `test_phase5_docs.py`, `test_brand_agents.py`,
-    `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_server.py`, `test_ui_api.py`, `test_ui_jobs_dynamic.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
+    `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_server.py`, `test_ui_api.py`, `test_ui_jobs_dynamic.py`, `test_ui_static.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
     anteriores y sólo queda exento de los vigentes. NO se escanean y usan nombres a propósito:
     `test_usage_report.py` (unos 160 literales, goldens sin regenerar), `usage_synth.py`, `test_agent_guard.py`,
     `test_usage_report_cli.py`, `test_usage_report_perf.py` (usa un nombre anterior a propósito) y `test_phase6_docs.py`. Un archivo de pruebas nuevo que deba ir sin nombres literales
@@ -575,7 +575,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
-- UI local (Fase 7, T1 a T7; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
+- UI local (Fase 7, T1 a T8; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
   sin red de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). `validate_config` y
   `serialize_config` son puras (T1). Desde T2 el módulo también lee y graba el archivo (`read_config`,
   `write_config`) y juzga el destino (`check_target`); la E/S es leer `install-manifest.json` (`read_manifest`: roles y
@@ -654,7 +654,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `PSModulePath`). `run_job` acepta cualquier `.exe` absoluto: solo se le pasa la salida de los constructores. Rama
     POSIX y PowerShell 7 sin verificar.
   - T4, servidor: `tools/ui_server.py` (solo biblioteca estándar, ASCII) es la capa de red; los tres estáticos están en
-    `tools/ui_static/` (`index.html`, `app.js`, `app.css`, marcadores de posición ASCII hasta T8). La fábrica es
+    `tools/ui_static/` (`index.html`, `app.js`, `app.css`: marcadores de posición ASCII en T4 a T7; desde T8 son la página real, ver «T8, página»). La fábrica es
     `make_server(config, runner=None, max_connections=16, request_deadline=10.0)`: devuelve el servidor ya ligado a
     `127.0.0.1` y al puerto de `config`, sin arrancarlo (`serve_forever` lo llama quien lo usa; las pruebas usan el
     puerto 0). `ServerConfig(target, claude_dir, project_dir, port)` son los datos fijos del arranque (puerto entero de
@@ -793,12 +793,58 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - T7, límites y abiertos (detalle en las «Notas de revisión de T7» del plan): un nieto fuera del Job (carrera entre
     `Popen` y la asignación, medida en 0,35 a 0,62 ms; con el Job real el control murió en 1,5 s; con la asignación
     parcheada el hilo quedó bloqueado en la cola de `run_job` mientras vivió el nieto: ≥17 s y hasta 110 s) deja al
-    servidor sin trabajos hasta que muera: 409 `job_hung_busy`; la página (T8/T9) debe traducir `job_hung_busy` a
-    «reinicia el servidor». `_dir_problem` solo mira el último componente (una junction intermedia a UNC no se
+    servidor sin trabajos hasta que muera: 409 `job_hung_busy`; la página lo traduce a «reinicia el servidor» (`ERRORS`
+    de T8; T9 lo muestra en los paneles de ensayo y de reporte). `_dir_problem` solo mira el último componente (una junction intermedia a UNC no se
     detecta) y hay TOCTOU entre validar y usar (rutas de la CLI del propio usuario, fuera del modelo de amenazas 3.3). El
     pico de memoria por trabajo está acotado, pero hay búferes de hasta 32 MiB en bytes antes de recortar. Rama POSIX
     (`killpg`, `start_new_session`), venv real, PowerShell 7 y una estampida contra el tope de 16 conexiones sin
     verificar (G1). `PATHEXT` hostil llega al hijo.
+  - T8, página: `tools/ui_static/index.html`, `app.js` y `app.css` ya son la página real (solo ASCII, sin recursos
+    externos, sin scripts ni estilos en línea: la CSP de S7 no los admite). `app.js` es una sola función autoejecutada
+    en modo estricto. El token sale de `location.hash` (`#t=<token>`), vive solo en una variable en memoria, se quita de
+    la barra con `history.replaceState` y viaja únicamente en la cabecera `X-SyncLayer-Token`. `api(método, ruta,
+    cuerpo)` es la única puerta de red (`fetch` con `credentials: "omit"`, `redirect: "error"`, `cache: "no-store"`) y
+    devuelve siempre `{status, body}`: `status` 0 es un fallo de red y `body` es `null` si la respuesta no es un objeto
+    JSON. `Content-Type` solo va en `POST`. Recargar la página (F5) pierde el token: la página muestra el mensaje
+    `no_token` y no llama al servidor.
+  - T8, panel de Configuración: carga `/api/state` y `/api/config` a la vez. Cabecera con el tipo y la ruta del destino
+    (de `/api/state`); con `target.kind` `user_dir` muestra un aviso. Un campo vacío es una clave ausente (`level`,
+    `plans_dir`, `aliases`: el instalador usa su valor por defecto). Los campos de alias salen de los roles de
+    `/api/state` y sus `id` llevan el índice (`f-alias-<i>`, `err-alias-<i>`), nunca el rol; el objeto `aliases` que se
+    envía se crea con `Object.create(null)` (un rol llamado `__proto__` conserva su alias). Validar llama a
+    `/api/config/validate`; Guardar, a `/api/config/save` con el `etag` leído y `replace_invalid`. Si el archivo actual
+    es inválido, Guardar pide una confirmación de reemplazo con el foco en Cancelar y `replace_invalid` es `true` solo
+    tras confirmar. Estado `blocked`: si el archivo es estructural (`invalido` con `etag` `ilegible` o motivo `link`,
+    `not_file` o `unreadable`; también si el guardado responde `config_not_file`, `config_link` o `config_unreadable`)
+    Guardar queda deshabilitado y no hay confirmación, porque el servidor nunca reemplaza esos destinos. Conflicto: el
+    error `conflict` dice «el archivo cambió, recarga» y lleva el foco a Recargar. `load()` deshabilita Validar,
+    Guardar y Recargar mientras `pending` y lleva un contador `generation`: la respuesta de una carga vieja se
+    descarta. Los problemas de campo salen junto al campo, con el texto del catálogo y nunca el valor recibido.
+  - T8, catálogos: `TEXTS`, `ERRORS` y `REASONS` (escapes `\u00xx`; el archivo es ASCII). `ERRORS` tiene un mensaje
+    por cada código de `ERROR_CODES` de `tools/ui_server.py` (42, incluidos los del ensayo y del reporte, que usa T9); una
+    prueba lo exige y un código desconocido cae en un texto fijo con el estado HTTP. `REASONS` cubre todos los motivos
+    de `tools/ui_config.py`: algunos nunca viajan a la página, pero se exigen por contrato. Toda salida entra con
+    `textContent`.
+  - T8, ASCII y edición: `app.js`, `index.html` y `app.css` son ASCII puro, con los acentos como `\u00xx` en `app.js`.
+    La herramienta de escritura convierte esos escapes en caracteres reales: tras cada edición comprueba que el archivo
+    sigue siendo ASCII. Si se rompe, reescribe `app.js` con un script de Python y `chr(92)` para la barra.
+  - T8, pruebas: `tests/test_ui_static.py` (44 pruebas, casos 37, 38, 39 y 41 del plan, en `PARAMETRIZED`) son
+    ESTÁTICAS: leen los archivos como texto, sin motor de JavaScript. ASCII sobre bytes y sobre el texto normalizado de
+    CRLF a LF (con `core.autocrlf` git deja CRLF al hacer checkout o merge y una prueba que exigía LF falló; no se añadió
+    `.gitattributes`). Lista prohibida con control de mutación: `innerHTML`, `eval`, almacenamiento del navegador,
+    cookies, `script` y `style` en línea, atributos `on...=` y `style=`, URLs externas, `setAttribute` de `on`, `href`,
+    `src` o `action`, y asignaciones a `.href`, `.src` o `.action`. Nombres de agente (vigentes y anteriores) buscados
+    con los escapes ya resueltos. Promesas (`PROMISE_PATTERNS` de `tests/test_levels.py`) en los textos. Las rutas
+    `/api/` de `app.js` deben estar en `API_ROUTES`. La comprobación del token es una heurística, defensa en
+    profundidad y esquivable. Además fijan la estructura de `app.js` (ids sin el rol, objeto sin prototipo, estado
+    bloqueado, `load()` con `pending` y `generation`, foco).
+  - T8, límites y abiertos (detalle en las «Notas de revisión de T8» del plan): no hay pruebas de ejecución de
+    JavaScript en la suite; la comprobación en Edge headless (con CDP y node, siete escenarios) la hicieron `salomon` y
+    `sindri` a mano, fue de mejor esfuerzo y no es una prueba. Clics reales, lector de pantalla y otros navegadores sin
+    verificar (V1 del propietario). `hector` solo hizo revisión estática (su contrato no le permite ejecutar), igual
+    que en T6 y T7. La URL con `#t=` queda en el historial global del navegador antes de que corra el script (dentro del
+    perfil del mismo usuario, fuera del modelo de amenazas 3.3; se documenta en T10). Los Minor abiertos pasan a T9 (el
+    plan los lista).
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
@@ -840,7 +886,7 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T7 hechas: 7 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T8 hechas: 8 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
 implementarse (T10). Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

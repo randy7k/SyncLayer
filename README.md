@@ -21,6 +21,44 @@ La orquestación tiene forma de estrella: sólo la sesión principal decide a qu
 llamar y le pregunta al usuario. Los agentes no se delegan trabajo entre sí y no
 pueden hacer preguntas al usuario.
 
+## Índice
+
+- [Requisitos](#requisitos)
+- [Estructura](#estructura)
+- [Assets de marca](#assets-de-marca)
+- [Instalación](#instalación)
+  - [Dos copias, sin sincronización automática](#dos-copias-sin-sincronización-automática)
+- [Uso](#uso)
+  - [Flujos por tamaño](#flujos-por-tamaño)
+- [Catálogo](#catálogo)
+- [Hook de seguridad: `hooks/agent_guard.py`](#hook-de-seguridad-hooksagent_guardpy)
+  - [Límites](#límites)
+- [Límites del instalador](#límites-del-instalador)
+- [Niveles](#niveles)
+  - [Elegir el nivel](#elegir-el-nivel)
+  - [Qué fija el nivel y qué no](#qué-fija-el-nivel-y-qué-no)
+  - [Qué puede anular el nivel](#qué-puede-anular-el-nivel)
+  - [Cambiar de nivel, ediciones a mano y `-Force`](#cambiar-de-nivel-ediciones-a-mano-y--force)
+- [Alias](#alias)
+  - [Formato](#formato)
+  - [Reglas del alias](#reglas-del-alias)
+  - [Qué se renombra y qué no](#qué-se-renombra-y-qué-no)
+  - [Probar, aplicar, cambiar y quitar](#probar-aplicar-cambiar-y-quitar)
+- [Carpeta de planes (`plans_dir`)](#carpeta-de-planes-plans_dir)
+- [Perfiles por proyecto](#perfiles-por-proyecto)
+  - [Desactivar un agente](#desactivar-un-agente)
+  - [Lo que no se configura y por qué](#lo-que-no-se-configura-y-por-qué)
+- [Nombres anteriores](#nombres-anteriores)
+  - [Qué ve quien reinstala](#qué-ve-quien-reinstala)
+  - [Lo que queda fuera del repositorio](#lo-que-queda-fuera-del-repositorio)
+  - [Límites](#límites-1)
+- [Reporte de uso](#reporte-de-uso)
+- [Límites del reporte de uso](#límites-del-reporte-de-uso)
+- [Pruebas](#pruebas)
+- [Mantenimiento](#mantenimiento)
+- [Licencia](#licencia)
+- [Línea de tiempo y avance](#línea-de-tiempo-y-avance)
+
 ## Requisitos
 
 - Claude Code (las verificaciones se hicieron con 2.1.310).
@@ -302,17 +340,20 @@ Resumen de las reglas (detalle en [`rules/agentes.md`](rules/agentes.md)):
 
 ## Catálogo
 
-| Agente | Rol | Modelo | Herramientas |
-|---|---|---|---|
-| `heimdall` | Analista de proyecto, sólo lectura | `haiku` | Read, Grep, Glob |
-| `hermes` | Investigación en fuentes oficiales | `sonnet` | WebSearch, WebFetch, Read, Grep, Glob |
-| `atlas` | Planificador y arquitecto | `claude-fable-5-2` | Read, Grep, Glob, Write |
-| `sindri` | Desarrollador | `sonnet` | Read, Edit, Write, Grep, Glob, Bash |
-| `anubis` | QA | `sonnet` | Read, Grep, Glob, Bash, Edit, Write |
-| `salomon` | Code review independiente | `opus` | Read, Grep, Glob, Bash |
-| `hector` | Seguridad | `opus` | Read, Grep, Glob, Bash |
-| `sherlock` | Causa raíz | `opus` | Read, Grep, Glob, Bash |
-| `shakespeare` | Documentación | `sonnet` | Read, Grep, Glob, Edit, Write |
+| Agente | Rol | Por qué ese nombre | Modelo | Herramientas |
+|---|---|---|---|---|
+| `heimdall` | Analista de proyecto, sólo lectura | Dios nórdico que vigila el puente Bifröst y lo ve todo desde su puesto: este agente recorre el repositorio y reporta lo que ve, sin tocar nada. | `haiku` | Read, Grep, Glob |
+| `hermes` | Investigación en fuentes oficiales | Mensajero de los dioses griegos: va a buscar información fuera y la trae de vuelta. Este agente consulta la documentación oficial y devuelve los hechos con su fuente. | `sonnet` | WebSearch, WebFetch, Read, Grep, Glob |
+| `atlas` | Planificador y arquitecto | Titán que sostiene el cielo sobre sus hombros: el plan que escribe sostiene el resto del trabajo. Es el único nombre que no cambió. | `claude-fable-5-2` | Read, Grep, Glob, Write |
+| `sindri` | Desarrollador | Enano herrero de la mitología nórdica, artesano de objetos famosos: este agente fabrica el código, una unidad de trabajo por vez. | `sonnet` | Read, Edit, Write, Grep, Glob, Bash |
+| `anubis` | QA | Dios egipcio que pesaba el corazón del difunto contra una pluma para juzgarlo: este agente pesa la implementación contra los requisitos y las pruebas. | `sonnet` | Read, Grep, Glob, Bash, Edit, Write |
+| `salomon` | Code review independiente | Rey de la tradición bíblica, famoso por juzgar con sabiduría e imparcialidad: este agente revisa el diff sin haber participado en escribirlo. | `opus` | Read, Grep, Glob, Bash |
+| `hector` | Seguridad | Príncipe troyano que defendía las murallas de su ciudad: este agente defiende el cambio frente a fallos de seguridad. | `opus` | Read, Grep, Glob, Bash |
+| `sherlock` | Causa raíz | El detective de Conan Doyle, que parte de la evidencia y no de la corazonada: este agente busca la causa de un fallo con evidencia. | `opus` | Read, Grep, Glob, Bash |
+| `shakespeare` | Documentación | El dramaturgo inglés, maestro de la palabra escrita: este agente deja la documentación del proyecto al día. | `sonnet` | Read, Grep, Glob, Edit, Write |
+
+Los nombres son mnemotécnicos: cada uno evoca la función del agente y no cambia lo que el agente hace. Se
+escriben sin tilde porque son identificadores de archivo, y los alias permiten cambiarlos (ver «Alias»).
 
 La columna de modelo es la del nivel 5, el repositorio tal cual (ver «Niveles»).
 
@@ -1247,21 +1288,21 @@ Sin licencia definida todavía.
 
 ## Línea de tiempo y avance
 
-> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-11-30** (T7 de la Fase 7 cerrada: 7 de 11 unidades; Fase 6 cerrada, 11 de 11).
+> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-01** (T8 de la Fase 7 cerrada: 8 de 11 unidades; Fase 6 cerrada, 11 de 11).
 
-**El proyecto completo va en 95%:** siete fases con el mismo peso, (6 × 100 + 100 × 7 ÷ 11) ÷ 7 = (600 + 63,64) ÷ 7 = 663,64 ÷ 7 = 94,81 %, mostrado 95 % (9 cuadros). La fase 7 va en 7 ÷ 11 = 63,64 %, mostrado 64 % (6 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros) y su frente B en 4 de 4 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
+**El proyecto completo va en 96%:** siete fases con el mismo peso, (6 × 100 + 100 × 8 ÷ 11) ÷ 7 = (600 + 72,73) ÷ 7 = 672,73 ÷ 7 = 96,10 %, mostrado 96 % (9,61 cuadros, 10 cuadros; manda el porcentaje escrito). La fase 7 va en 8 ÷ 11 = 72,73 %, mostrado 73 % (7 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros) y su frente C en 1 de 2 = 50 % (5 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
 
 | Fase | Avance | % | Unidades | Estado |
 |:--|:--|--:|:--|:--|
-| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **95%** | 7 fases | |
+| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **96%** | 7 fases | |
 | 1. Instalador | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 7 de 7 | Cerrada |
 | 2. Reporte de uso de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada |
 | 3. Esfuerzo configurable | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 8 de 8 | Cerrada (G1 pendiente) |
 | 4. Nombres de agentes configurables | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1/V1 pendiente) |
 | 5. Otras configuraciones dinámicas | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1 pendiente) |
 | 6. Renombrado de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (G1 pendiente) |
-| 7. UI local | 🟩🟩🟩🟩🟩🟩⬜⬜⬜⬜ | **64%** | 7 de 11 | T1 a T7 cerradas; plan aprobado; en curso en `feat/ui-local` |
+| 7. UI local | 🟩🟩🟩🟩🟩🟩🟩⬜⬜⬜ | **73%** | 8 de 11 | T1 a T8 cerradas; plan aprobado; en curso en `feat/ui-local` |
 
 La fase 7 se divide en cuatro frentes (núcleo sin red 3 unidades, servidor 4, página 2, documentación y cierre 2); el detalle está en [PLAN.md](PLAN.md) y en el [plan](docs/plans/2026-11-30-fase7-ui-local.md).
 
-**Ahora:** fase 7 (UI local), 7 de 11, con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración) y T7 (API de ensayo y de reporte) cerradas, los frentes A y B completos, y T8 (página base y panel de configuración) en curso; las seis primeras fases están cerradas. Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** T9, T10 y el cierre de la fase 7; tarea aparte de `Get-Prop` (P11).
+**Ahora:** fase 7 (UI local), 8 de 11, con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte) y T8 (página base y panel de configuración) cerradas, los frentes A y B completos, y T9 (paneles de ensayo y de reporte) en curso; las seis primeras fases están cerradas. Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** T10 y el cierre de la fase 7; tarea aparte de `Get-Prop` (P11).
