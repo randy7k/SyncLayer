@@ -100,13 +100,15 @@ def strip_js_strings(js):
 
 
 HEADER_LINE = 'opts.headers["X-SyncLayer-Token"] = token;'
+# La unica asignacion real de la variable: la lee del patron #t= (linea exacta, una sola vez).
+ASSIGN_LINE = "if (m) { token = m[1]; }"
 
 
 def token_problems(js):
     """Heuristica (defensa en profundidad, no una prueba de ausencia de fugas): el fragmento se lee con el patron #t=,
     se quita de la barra con una llamada real a history.replaceState (no en comentarios) y la variable token solo
     llega al encabezado: nunca a una concatenacion, plantilla, URL, cuerpo o texto. Admite alias como
-    `var hash = location.hash;` o un ayudante `setToken`."""
+    `var hash = location.hash;`; la unica asignacion de token es la linea exacta ASSIGN_LINE."""
     problems = []
     code = strip_js_comments(js)
     bare = strip_js_strings(code)
@@ -139,8 +141,10 @@ def token_problems(js):
     # Lista blanca: cada aparicion de la variable (con las cadenas vaciadas, y sin la linea exacta del encabezado) es una
     # de estas formas y nada mas: asignarle o compararla con la cadena vacia. Asi
     # encodeURIComponent(token), [token].join(""), f(token) o una asignacion a otra variable se detectan sin listarlas.
-    bare = strip_js_strings("\n".join(l for l in code.split("\n") if l.strip() != HEADER_LINE))
-    allowed = (r'var token = ""', r"\btoken = (?!=)", r'\btoken === ""', r'\btoken !== ""')
+    if [l.strip() for l in code.split("\n")].count(ASSIGN_LINE) != 1:
+        problems.append("la asignacion del token no es la linea exacta, una sola vez: " + ASSIGN_LINE)
+    bare = strip_js_strings("\n".join(l for l in code.split("\n") if l.strip() not in (HEADER_LINE, ASSIGN_LINE)))
+    allowed = (r'var token = ""', r'\btoken === ""', r'\btoken !== ""')
     for line in bare.split("\n"):
         rest = line
         for form in allowed:
@@ -956,7 +960,7 @@ class AppJs(unittest.TestCase):
         call = 'history.replaceState(null, "", location.pathname);'
         self.assertIn(call, js)
         harmless = (js + "\nvar hash = location.hash;\n",
-                    js + "\nfunction setToken(value) { token = value; }\n",
+                    js + "\nfunction setToken(value) { return value; }\n",
                     js.replace("location.hash", "window.location.hash"))
         for mutated in harmless:
             self.assertEqual(token_problems(mutated), [])
@@ -967,6 +971,7 @@ class AppJs(unittest.TestCase):
             js + '\nvar u = "/api/state?t=" + token;\n',
             js + "\nvar v = token + 1;\n",
             js + "\ntoken += 1;\n",
+            js + "\nfunction setToken(value) { token = value; }\n",
             js + "\nvar w = `/api/${token}`;\n",
             js + "\nvar y = JSON.stringify(token);\n",
             js + "\nvar z = location.search;\n",
@@ -1523,7 +1528,6 @@ class T9Review(unittest.TestCase):
 
     def test_page_deadline_is_strictly_above_the_server_wait(self):
         self.assertEqual(deadline_problems(self.js), [])
-        self.assertGreater(150000, (uj.DRYRUN_TIMEOUT + us.JOB_MARGIN) * 1000)
         for old, new in (("dryrun: 150000", "dryrun: %d" % ((uj.DRYRUN_TIMEOUT + us.JOB_MARGIN) * 1000)),
                          ("report: 930000", "report: %d" % ((uj.REPORT_TIMEOUT + us.JOB_MARGIN) * 1000))):
             self.fails(deadline_problems, old, new)
@@ -1589,6 +1593,12 @@ class T9Review(unittest.TestCase):
         code = strip_js_comments(self.js)
         run = fn_body(code, "runJob")
         self.assertLess(run.index("setJobRunning(true"), run.index("then(call)"))
+        self.assertEqual(button_state_problems(self.js), [])
+        # el mutante: Guardar deja de mirar jobRunning (un trabajo en curso no lo deshabilitaria)
+        self.fails(button_state_problems, '$("btn-save").disabled = pending || jobRunning || !loaded || blocked;',
+                   '$("btn-save").disabled = pending || !loaded || blocked;')
+        # y setJobRunning ya no refresca Validar, Guardar y Confirmar
+        self.fails(button_state_problems, "    refreshButtons();\n  }\n\n  /* La opcion de proyecto solo", "  }\n\n  /* La opcion de proyecto solo")
 
     def test_html_job_code_is_a_live_region_and_job_problems_catch_its_removal(self):
         self.assertEqual(job_problems(self.js, self.html), [])
@@ -1616,7 +1626,7 @@ class T9Review(unittest.TestCase):
     @unittest.skipIf(NODE is None, "sin node: visibleEscapes se vigila solo con las anclas")
     def test_visible_escapes_in_an_isolated_function(self):
         source = escape_source(self.js)
-        cases = ["a‮b", "\x00", "x\x1b[31mred", "⁦x⁩", "؜", "‎‏", "‪‫‬‭",
+        cases = ["a\u202eb", "\x00", "x\x1b[31mred", "\u2066x\u2069", "\u061c", "\u200e\u200f", "\u202a\u202b\u202c\u202d",
                  "\x7f", "\x80\x85\x9f", "\x01\x08\x0b\x0c\x0e\x1f", "<img src=x onerror=alert(1)>", "</pre><script>",
                  "a\nb\r\nc\td", "éñ 中 \U0001f600", "  ", "", "x" * 5000]
         got = run_node(source, "visibleEscapes(x)", cases)
@@ -1649,6 +1659,53 @@ class T9Review(unittest.TestCase):
                      'obj["cualquier"] = token;', 'opts.headers["X-SyncLayer-Token"] = token + "";'):
             self.assertNotEqual(token_problems(self.js + "\n" + leak + "\n"), [], leak)
             self.assertNotEqual(token_problems(self.js.replace(HEADER_LINE, leak)), [], leak)
+        # la unica asignacion real es la linea exacta, una sola vez: las encadenadas o repetidas se detectan
+        self.assertEqual(self.js.count(ASSIGN_LINE), 1)
+        for chained in ("if (m) { document.title = token = m[1]; }", "if (m) { token = document.title = m[1]; }",
+                        "if (m) { token = m[1]; other = token; }", "if (m) { token = m[1] + ''; }",
+                        "if (m) { token = m[1]; } token = token;"):
+            self.assertNotEqual(token_problems(self.js.replace(ASSIGN_LINE, chained)), [], chained)
+        self.assertNotEqual(token_problems(self.js.replace(ASSIGN_LINE, "")), [])
+        self.assertNotEqual(token_problems(self.js + "\n" + ASSIGN_LINE + "\n"), [])
+        self.assertNotEqual(token_problems(self.js + "\ntoken = 'x';\n"), [])
+
+
+# --- caracteres invisibles (Trojan Source): ningun archivo de la UI los lleva literales ---
+
+HIDDEN_RANGES = ((0x202A, 0x202E), (0x2066, 0x2069), (0x200B, 0x200F), (0x061C, 0x061C), (0xFEFF, 0xFEFF),
+                 (0x00, 0x08), (0x0B, 0x0C), (0x0E, 0x1F), (0x7F, 0x9F))
+
+
+def hidden_char_hits(text):
+    """Pares (linea, punto de codigo) de los caracteres bidi, de ancho cero y de control (salvo LF, CR y TAB)."""
+    hits = []
+    for number, line in enumerate(text.split("\n"), 1):
+        for ch in line:
+            cp = ord(ch)
+            if any(lo <= cp <= hi for lo, hi in HIDDEN_RANGES):
+                hits.append((number, "U+%04X" % cp))
+    return hits
+
+
+class NoHiddenChars(unittest.TestCase):
+    def files(self):
+        found = (glob.glob(os.path.join(STATIC_DIR, "*")) + glob.glob(os.path.join(ROOT, "tools", "ui_*.py"))
+                 + glob.glob(os.path.join(HERE, "test_ui_*.py")))
+        self.assertGreaterEqual(len(found), 10)
+        return sorted(found)
+
+    def test_no_bidi_zero_width_or_control_characters_in_ui_files(self):
+        for path in self.files():
+            with open(path, encoding="utf-8", newline="") as handle:
+                text = handle.read()
+            self.assertEqual(hidden_char_hits(text), [], os.path.relpath(path, ROOT))
+
+    def test_the_scan_detects_a_planted_character(self):
+        base = "x = 1\n"
+        for cp in (0x202E, 0x2066, 0x2069, 0x200E, 0x061C, 0x200B, 0xFEFF, 0x1B, 0x85):
+            self.assertEqual(hidden_char_hits(base), [])
+            self.assertEqual(hidden_char_hits(base + "y = '" + chr(cp) + "'\n"), [(2, "U+%04X" % cp)])
+        self.assertEqual(hidden_char_hits("a\tb\r\nc\n"), [])
 
 
 # --- catalogos ---
