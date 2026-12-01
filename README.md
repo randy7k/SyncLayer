@@ -54,6 +54,8 @@ pueden hacer preguntas al usuario.
   - [Límites](#límites-1)
 - [Reporte de uso](#reporte-de-uso)
 - [Límites del reporte de uso](#límites-del-reporte-de-uso)
+- [UI local](#ui-local)
+- [Límites de la UI local](#límites-de-la-ui-local)
 - [Pruebas](#pruebas)
 - [Mantenimiento](#mantenimiento)
 - [Licencia](#licencia)
@@ -75,7 +77,11 @@ SyncLayer/
 ├── install-manifest.json  Manifiesto: los doce archivos que se instalan y su hash
 ├── tools/
 │   ├── build_manifest.py  Genera y comprueba el manifiesto
-│   └── usage_report.py    Reporte de uso de subagentes (se ejecuta desde el clon)
+│   ├── usage_report.py    Reporte de uso de subagentes (se ejecuta desde el clon)
+│   ├── ui_config.py       UI local: leer, validar y escribir synclayer-config.json
+│   ├── ui_jobs.py         UI local: listas de argumentos y ejecución de procesos con topes
+│   ├── ui_server.py       UI local: servidor en 127.0.0.1 y arranque por línea de comandos
+│   └── ui_static/         UI local: la página (index.html, app.js y app.css)
 ├── agents/            Un archivo por agente (frontmatter + prompt)
 │   ├── heimdall.md  hermes.md  atlas.md  sindri.md  anubis.md
 │   └── salomon.md  hector.md  sherlock.md  shakespeare.md
@@ -106,6 +112,13 @@ SyncLayer/
     ├── test_manifest.py
     ├── test_phase5_docs.py  Documentación de la Fase 5 (perfiles por proyecto, carpeta de planes e idioma, casos 44 a 47)
     ├── test_phase6_docs.py  Documentación de la Fase 6 (sección «Nombres anteriores», nombres sin tilde, sin promesas, casos 22 y 23)
+    ├── test_phase7_docs.py  Documentación de la Fase 7 (secciones «UI local» y «Límites de la UI local», casos 42 a 44)
+    ├── test_ui_config.py    UI local: validación, lectura y escritura de la configuración (constantes atadas a install.ps1)
+    ├── test_ui_jobs.py      UI local: listas de argumentos y ejecución de procesos (con PowerShell 5.1 real)
+    ├── test_ui_jobs_dynamic.py  UI local: procesos reales (entorno del hijo, salida de 16 MiB, un solo hijo a la vez)
+    ├── test_ui_server.py    UI local: controles S1 a S10, arranque y paneles
+    ├── test_ui_api.py       UI local: rutas de configuración, ensayo y reporte
+    ├── test_ui_static.py    UI local: la página, comprobaciones estáticas sin motor de JavaScript
     ├── names.py           Nombres vigentes y anteriores de los agentes: única fuente de las pruebas
     ├── rename_ref.py      Tabla del renombrado, textos del repositorio y frontmatter fijado (auxiliar de las pruebas)
     ├── test_rename.py     Renombrado de la Fase 6: tabla, coherencia del repositorio, nombres anteriores, parametrización
@@ -119,6 +132,8 @@ SyncLayer/
     ├── usage_golden_en.json  Salida de referencia del reporte en inglés (mismos escenarios)
     └── usage_synth.py     Transcripciones sintéticas para las pruebas del reporte
 ```
+
+La UI local (ver «UI local») son `tools/ui_config.py`, `tools/ui_jobs.py`, `tools/ui_server.py` y la carpeta `tools/ui_static/`; sus pruebas, `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_jobs_dynamic.py`, `test_ui_server.py`, `test_ui_api.py`, `test_ui_static.py` y `test_phase7_docs.py`. Ninguno de esos archivos se instala en `~/.claude`.
 
 ## Assets de marca
 
@@ -669,7 +684,7 @@ hook). La tabla es un orden razonado, no una medición: no promete ahorro de tok
 ### Elegir el nivel
 
 El archivo es `<Target>/synclayer-config.json` (por defecto `~/.claude/synclayer-config.json`), junto
-al estado del instalador. Es opcional y lo escribes tú a mano; el instalador sólo lo lee, una vez, y
+al estado del instalador. Es opcional: lo editas con un editor de texto o con la UI local (ver «UI local»); el instalador sólo lo lee, una vez, y
 nunca lo crea, edita, respalda ni borra. El campo del nivel (la clave `aliases` está en «Alias»):
 
 ```json
@@ -798,7 +813,7 @@ agentes ni prometen ahorro, calidad ni costo.
 
 ### Formato
 
-La clave `aliases` de `<Target>/synclayer-config.json` (el mismo archivo del nivel; opcional, a mano, el
+La clave `aliases` de `<Target>/synclayer-config.json` (el mismo archivo del nivel; opcional, con editor de texto o con la UI local, el
 instalador sólo lo lee) es un objeto de rol a alias. `level` y `aliases` son opcionales:
 
 ```json
@@ -902,7 +917,7 @@ literal `docs/plans/` por `<carpeta>/` en tres textos gestionados: `agents/atlas
 `docs/agentes.md`. El efecto en un Claude Code real (que `atlas` use la carpeta) no está verificado.
 
 La clave `plans_dir` de `<Target>/synclayer-config.json` (el mismo archivo del nivel y de los alias;
-opcional, a mano, el instalador sólo lo lee, en la misma lectura única) es una cadena con la carpeta donde los
+opcional, con editor de texto o con la UI local, el instalador sólo lo lee, en la misma lectura única) es una cadena con la carpeta donde los
 agentes dejarán los planes:
 
 ```json
@@ -1248,13 +1263,150 @@ reporte lleva estas advertencias en su sección «Cómo leer estos números».
   usuario que plantara uno hacia otro archivo es un riesgo bajo, mitigado porque el lector sólo
   toma claves numéricas, nombres de lista cerrada y exige la firma estructural.
 
+## UI local
+
+Una página en el navegador para editar `synclayer-config.json` (el nivel, los alias y la carpeta de planes), ver el
+ensayo `-DryRun` del instalador y generar el reporte de uso, sin escribir comandos. Es opcional: todo lo que hace la
+página se puede hacer con los comandos de las secciones «Niveles», «Alias», «Carpeta de planes (`plans_dir`)»,
+«Instalación» y «Reporte de uso». Se ejecuta desde el clon (no se instala en `~/.claude/`), es un servidor de
+Python (el panel del reporte lanza otro Python hijo), usa sólo biblioteca estándar y no necesita red.
+
+```
+python -B tools/ui_server.py [--target DIR] [--allow-user-dir] [--claude-dir DIR] [--project-dir DIR]
+                             [--port N] [--open] [--show-paths]
+```
+
+Al arrancar imprime una sola URL, `http://127.0.0.1:<puerto>/#t=<token>`. Ábrela en el navegador (o usa `--open`). No existe
+`--host`: el servidor escucha siempre y sólo en `127.0.0.1`, nunca en otra interfaz.
+
+| Parámetro | Por defecto | Efecto |
+|---|---|---|
+| `--target DIR` | una carpeta temporal nueva `synclayer-ui-*` | Carpeta cuyo `synclayer-config.json` se edita. Sin este parámetro la UI trabaja sobre una carpeta temporal y no toca `~/.claude`; al cerrar, la borra sólo si todo lo que contiene lo creó la sesión. Debe existir y ser una carpeta: se rechaza un archivo, un enlace, una junction o la raíz de una unidad |
+| `--allow-user-dir` | apagado | Permite que `--target` sea `~/.claude`. Sin él, esa carpeta se rechaza (exit 1). Con él, la página muestra un aviso fijo y visible de que edita la carpeta de usuario |
+| `--claude-dir DIR` | ninguno | Carpeta que lee el reporte de uso (sólo lectura). Sin él, el panel del reporte global queda deshabilitado con su motivo |
+| `--project-dir DIR` | ninguno | Proyecto del reporte de proyecto. El reporte de proyecto exige también `--claude-dir` |
+| `--port N` | `0` | `0` (lo elige el sistema) o un número de 1024 a 65535. Un puerto ocupado da exit 1 |
+| `--open` | apagado | Abre la URL con el navegador. Sólo en Windows; en otros sistemas imprime un aviso y no abre nada. La URL, con el token, queda en la línea de comandos del navegador |
+| `--show-paths` | apagado | Permite rutas en los mensajes de la consola. Sin él, el destino sale como `temporal`, `indicado` o `carpeta de usuario` |
+
+Los argumentos desconocidos, `--host` incluido, dan exit 2 con un mensaje fijo que no repite el valor recibido. Códigos de
+salida: 0 normal, 1 error de destino, de los archivos de la página, de puerto ocupado o error no previsto (de éste sólo
+imprime el nombre de la clase), 2 uso incorrecto y 130 con Ctrl+C.
+
+**Los tres paneles.**
+
+- **Configuración.** Muestra el tipo y la ruta del destino, y edita `level` (1 a 5), `aliases` (un campo por rol del
+  manifiesto) y `plans_dir`. Un campo vacío es una clave ausente: el instalador usa su valor por defecto. «Validar» no
+  escribe; «Guardar» valida y escribe el archivo. Guarda con el `etag` leído: si el archivo cambió entre la carga y el
+  guardado (por ejemplo, lo editaste a mano), responde un conflicto y no escribe. Un archivo actual inválido sólo se
+  reemplaza tras una confirmación explícita, y uno que sea enlace, carpeta o ilegible no se reemplaza nunca. Los errores
+  salen junto al campo, con un texto fijo y sin repetir el valor.
+- **Ensayo.** Ejecuta `install.ps1 -DryRun` contra el destino y muestra el código de salida (0 a 4, los de «Instalación»), la
+  salida estándar y la de error. Requiere Windows PowerShell 5.1 en su ruta fija del sistema; sin él, el panel queda
+  deshabilitado. Tras guardar la configuración, la salida anterior se marca «anterior al guardado».
+- **Reporte de uso.** Ejecuta `tools/usage_report.py` con `--stdout` (global o de proyecto), el idioma `es` o `en`, y una
+  ventana de fechas o todo el historial (puede tardar minutos). Muestra el texto del reporte y el código de salida (0 a 3,
+  los de «Reporte de uso»). La opción de proyecto sólo existe si se pasó `--project-dir` y `--claude-dir`.
+
+**Qué hace y qué no.** La UI escribe sólo `synclayer-config.json` dentro del destino (atómico, con temporal en la misma
+carpeta, sin copia de respaldo y, con `--target`, sin borrar nunca el archivo; sin `--target`, al cerrar normalmente se borra
+la carpeta temporal con su `synclayer-config.json`). **Nunca instala:** el ensayo lleva `-DryRun` como elemento
+fijo de la lista de argumentos, sin parámetro para quitarlo, y `-Force` y `-BackupDir` no existen en ninguna ruta; el
+reporte lleva `--stdout` fijo y nunca `--show-paths`. Para instalar, ejecuta `install.ps1` tú mismo (ver «Instalación»).
+Ninguna ruta del navegador acepta una ruta de disco: el destino, `--claude-dir` y `--project-dir` se fijan al arrancar, y
+una clave como `target` o `path` en una petición es un error. El validador de Python es una ayuda para dar el error antes de
+guardar; la autoridad es `install.ps1`, y el ensayo es la comprobación definitiva.
+
+**Seguridad (modelo de amenazas).** Cubre: una página web abierta en tu navegador que intente leer o cambiar la
+configuración (CSRF y lectura cruzada), un dominio que pase a resolver a `127.0.0.1` (DNS rebinding), otro equipo de la red
+y otro usuario del mismo equipo, y valores hostiles escritos en el formulario. No cubre un proceso del mismo usuario, una
+extensión del navegador ni malware local: quien corre como tú ya puede editar esos archivos a mano. Los controles, en orden
+y sin ejecutar nada posterior a un rechazo:
+
+1. Escucha sólo en `127.0.0.1`, con el puerto sin reutilización.
+2. `Host` exacto `127.0.0.1:<puerto>` (`localhost` se rechaza: resuelve primero a `::1` y el servidor sólo escucha IPv4).
+3. Método `GET` o `POST` y una tabla cerrada de rutas, sin cadena de consulta; ninguna ruta de disco sale de la URL.
+4. `Origin` de la propia página en `/api/`, obligatorio en `POST`, y `Sec-Fetch-Site` `same-origin` si viene.
+5. Token de sesión en la cabecera `X-SyncLayer-Token` en `/api/` (uno por proceso, comparación de tiempo constante). El token
+   sale de la URL de arranque: va en el fragmento `#t=`, que el navegador no envía al servidor; la página lo guarda sólo
+   en memoria, lo quita de la barra y nunca usa cookies ni almacenamiento del navegador.
+6. Cuerpo `application/json` de hasta 65 536 bytes, JSON estricto, claves cerradas por ruta.
+
+Además: cabeceras de seguridad (CSP, `nosniff`, sin `Access-Control-*`) en toda respuesta, errores con un código fijo sin
+repetir valores ni rutas, un registro de consola sin cabeceras, cuerpos ni token, un solo proceso hijo a la vez (409 `busy`),
+tope de 16 conexiones y plazo por petición. La salida de los procesos se inserta con `textContent` y se escapan los
+caracteres de control y de dirección de texto.
+
+Los procesos hijos (ensayo y reporte) se lanzan sin shell, con un entorno mínimo y con tope de tiempo (120 s el ensayo, 900
+s el reporte) y de salida (16 MiB por flujo). Detalle de los controles en el plan
+[`docs/plans/2026-11-30-fase7-ui-local.md`](docs/plans/2026-11-30-fase7-ui-local.md) y de lo que no cubre, en «Límites de la
+UI local».
+
+**Quedarse sin la UI.** Es una conveniencia. Si el proceso muere, el token muere con él y la configuración guardada
+con `--target` sigue en su `synclayer-config.json`, que el instalador lee como siempre. Sin `--target`, la carpeta es
+temporal y se borra al cerrar normalmente, con el archivo dentro: usa `--target` para conservarla.
+
+## Límites de la UI local
+
+Lo que la UI local no hace, lo que no se probó y los riesgos que se aceptan. Lo marcado «sin verificar» no se comprobó en una
+máquina real y no debe leerse como probado.
+
+- **Sin pruebas de JavaScript en la suite.** Las pruebas de la página (`tests/test_ui_static.py`) son estáticas: leen
+  `app.js`, `index.html` y `app.css` como texto. Dos de ellas ejecutan funciones sueltas con node y se saltan si no hay
+  node. La comprobación de la página en Edge headless se hizo a mano, de mejor esfuerzo, y no es una prueba.
+- **`http.server` no es un servidor endurecido.** Se acota con un tope de 16 conexiones, un plazo por petición y límites de
+  cabeceras y cuerpo, pero un proceso local puede agotar conexiones por reconexión (denegación de servicio local residual).
+  El 503 por exceso de conexiones es de mejor esfuerzo en Windows.
+- **Validador frente a PowerShell 5.1.** La UI es más estricta que Windows PowerShell 5.1: muestra como inválido un archivo
+  con claves repetidas, comillas simples o `+3` que el instalador aceptaría, y rechaza `NaN` e `Infinity`. El instalador
+  manda: usa el ensayo como comprobación definitiva.
+- **Salida con caracteres no ASCII.** La salida de los procesos puede traer texto elegido por un modelo (nombres de skill).
+  La página la muestra con `textContent` y escapa los controles bidi, NUL y los C0 y C1 como `<U+XXXX>`; el resto de los
+  caracteres no ASCII sale tal cual. Dentro del límite de 512 K caracteres por flujo; lo demás se corta (el panel avisa
+  «salida recortada»).
+- **El token queda en el historial del navegador.** La URL con `#t=<token>` se guarda en el historial global del navegador
+  del mismo usuario antes de que corra el script de la página. El token muere con el proceso: al cerrar el servidor, esa
+  entrada ya no abre nada. Recargar la página (F5) pierde el token, porque sólo vive en memoria: hay que abrir de nuevo la
+  URL que imprimió el servidor.
+- **Un trabajo colgado bloquea los demás.** Si un proceso hijo deja un nieto vivo fuera del control del servidor, el candado
+  de trabajos no se recupera por tiempo: las peticiones de ensayo y de reporte dan 409 `job_hung_busy` («reinicia el servidor»). Es una decisión de
+  fallar cerrado, para no tener nunca dos procesos hijos a la vez.
+- **`daemon_threads`.** Un guardado en curso al cerrar el servidor puede dejar un temporal `.synclayer-config.json.<hex>.tmp`
+  en el destino (la UI nunca borra la configuración). Un proceso matado deja la carpeta temporal por defecto.
+- **Rutas.** Una subcarpeta o una carpeta padre de `~/.claude` se acepta como `--target` sin `--allow-user-dir`;
+  `CLAUDE_CONFIG_DIR` no se considera. `--claude-dir` y `--project-dir` se validan en cada petición, no al arrancar.
+  Queda una ventana entre la comprobación y el uso (TOCTOU); son rutas de tu propia línea de comandos, fuera del modelo de
+  amenazas.
+- **Otros límites aceptados.** `SO_EXCLUSIVEADDRUSE` (Windows) no tiene una prueba propia que falle: es defensa en
+  profundidad sobre `allow_reuse_address`. Con `pythonw` (`stdout` o `stderr` en `None`) el arranque lanza
+  `AttributeError`. Queda una ventana entre la recarga del manifiesto y la lectura de `write_config`, que puede dar un 400
+  `config_serialize`. `_dir_problem` sólo mira el último componente de `--claude-dir` y `--project-dir`: una junction
+  intermedia que apunte a una ruta UNC no se detecta. `PATHEXT` pasa tal cual al proceso hijo, así que un `PATHEXT` hostil
+  le llega. Hay búferes de hasta 32 MiB en bytes antes de recortar la salida a 512 K caracteres por flujo.
+- **Sin verificar: navegador real.** El comportamiento con clics reales en cada navegador, con un lector de pantalla, con
+  Firefox y con el cortafuegos de Windows está sin verificar. Firefox corta una respuesta a los 300 s por defecto (sin
+  verificar), así que un reporte largo podría cortarse allí; Edge aguantó un reporte de 315 s. Los plazos en vivo de la
+  página (150 s el ensayo y 930 s el reporte) tampoco se comprobaron.
+- **Sin verificar: otras plataformas.** La rama POSIX (`killpg`, `O_NOFOLLOW`, modo `0600`) no corre en el equipo de pruebas y
+  está sin verificar; PowerShell 7 también. En POSIX el panel del ensayo queda deshabilitado. También sin verificar: la rama
+  de enlace simbólico del panel de Configuración (no se pudo crear un enlace sin privilegio), el ensayo con PowerShell real
+  desde la página y el reporte contra datos reales.
+- **V1 y V2 del propietario (fuera del conteo de avance).** V1 es la lista manual en un navegador real contra un destino
+  temporal; V2, el uso con `--allow-user-dir` sobre `~/.claude` y un reporte con `--claude-dir` real. El propietario ejercitó
+  la UI real con `--allow-user-dir` sobre su `~/.claude` (guardó el nivel 3 y luego el 5; el ensayo y la instalación con
+  `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló), pero sin una lista de verificación formal: V1 y V2
+  quedan parcialmente ejercitadas y no verificadas como lista.
+- **Efecto en Claude Code real.** Lo que guarda la UI son los mismos valores que escribirías a mano; que los alias, el nivel
+  o la carpeta de planes surtan efecto en Claude Code real está sin verificar (ver «Niveles», «Alias» y «Carpeta de planes
+  (`plans_dir`)»). «Install as app» quedó descartada.
+
 ## Pruebas
 
 ```
 python -B -m unittest discover -s tests
 ```
 
-Recuento medido (HEAD 5373783, corrida del cierre de la Fase 6): 1945 pruebas, 386 saltadas. pwsh no está instalado (sin ningún PowerShell en el PATH se omiten también las de `powershell.exe`) y la rama POSIX del reporte de uso no corre en Windows. Las pruebas del instalador corren contra Windows PowerShell 5.1. Sólo biblioteca estándar, Python 3.12. La suite tarda entre unos 43 y 70 minutos en este equipo: no la corras en paralelo con procesos pesados (hay fallos por memoria, «paging file too small» u OutOfMemory). Las pruebas del instalador usan siempre `-Target` a una carpeta temporal, nunca `~/.claude`. Además se verificó en sesiones
+Recuento medido (HEAD c39e664, suite completa del 2026-12-01 con la Fase 7 hasta T9): 2526 pruebas, 393 saltadas, OK, en 49 min 36 s y sin errores. `tests/test_phase7_docs.py` (T10 de la Fase 7) se agregó después de esa corrida y suma pruebas: el recuento final se mide en el cierre de la Fase 7. pwsh no está instalado (sin ningún PowerShell en el PATH se omiten también las de `powershell.exe`) y la rama POSIX del reporte de uso no corre en Windows. Las pruebas del instalador corren contra Windows PowerShell 5.1. Sólo biblioteca estándar, Python 3.12. La suite tarda entre unos 43 y 70 minutos en este equipo: no la corras en paralelo con procesos pesados (hay fallos por memoria, «paging file too small» u OutOfMemory). Las pruebas del instalador usan siempre `-Target` a una carpeta temporal, nunca `~/.claude`. Además se verificó en sesiones
 reales, con los nombres de antes del renombrado: `git add` bloqueado para el agente de revisión; `Write`
 sobre `src/` bloqueado y sobre `tests/` permitido para el de QA.
 
@@ -1288,21 +1440,21 @@ Sin licencia definida todavía.
 
 ## Línea de tiempo y avance
 
-> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-01** (T9 de la Fase 7 cerrada: 9 de 11 unidades; Fase 6 cerrada, 11 de 11).
+> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-01** (T10 de la Fase 7 cerrada: 10 de 11 unidades; Fase 6 cerrada, 11 de 11).
 
-**El proyecto completo va en 97%:** siete fases con el mismo peso, (6 × 100 + 100 × 9 ÷ 11) ÷ 7 = (600 + 81,82) ÷ 7 = 681,82 ÷ 7 = 97,40 %, mostrado 97 % (9,74 cuadros, 10 cuadros; manda el porcentaje escrito). La fase 7 va en 9 ÷ 11 = 81,82 %, mostrado 82 % (8 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros) y su frente C en 2 de 2 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
+**El proyecto completo va en 99%:** siete fases con el mismo peso, (6 × 100 + 100 × 10 ÷ 11) ÷ 7 = (600 + 90,91) ÷ 7 = 690,91 ÷ 7 = 98,70 %, mostrado 99 % (9,87 cuadros, 10 cuadros; manda el porcentaje escrito). La fase 7 va en 10 ÷ 11 = 90,91 %, mostrado 91 % (9 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 1 de 2 = 50 % (5 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
 
 | Fase | Avance | % | Unidades | Estado |
 |:--|:--|--:|:--|:--|
-| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **97%** | 7 fases | |
+| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **99%** | 7 fases | |
 | 1. Instalador | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 7 de 7 | Cerrada |
 | 2. Reporte de uso de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada |
 | 3. Esfuerzo configurable | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 8 de 8 | Cerrada (G1 pendiente) |
 | 4. Nombres de agentes configurables | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1/V1 pendiente) |
 | 5. Otras configuraciones dinámicas | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1 pendiente) |
 | 6. Renombrado de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (G1 pendiente) |
-| 7. UI local | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | **82%** | 9 de 11 | T1 a T9 cerradas; plan aprobado; en curso en `feat/ui-local` |
+| 7. UI local | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **91%** | 10 de 11 | T1 a T10 cerradas; plan aprobado; en curso en `feat/ui-local` |
 
 La fase 7 se divide en cuatro frentes (núcleo sin red 3 unidades, servidor 4, página 2, documentación y cierre 2); el detalle está en [PLAN.md](PLAN.md) y en el [plan](docs/plans/2026-11-30-fase7-ui-local.md).
 
-**Ahora:** fase 7 (UI local), 9 de 11, con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración) y T9 (paneles de ensayo y de reporte) cerradas, los frentes A, B y C completos, y T10 (documentación) en curso; las seis primeras fases están cerradas. Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** el cierre de la fase 7; tarea aparte de `Get-Prop` (P11).
+**Ahora:** fase 7 (UI local), 10 de 11, con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) cerradas, los frentes A, B y C completos, y el cierre de la fase 7 en curso; las seis primeras fases están cerradas. Planeadas y sin implementar, fuera del conteo: la fase 8 (comandos `/sl-*` globales, 13 unidades) y la fase 9 (nivel por proyecto, 5 unidades), la fase 8 con rama propia tras integrar la fase 7 y la fase 9 con la suya tras cerrar e integrar la fase 8; todavía no suman al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** integrar la fase 7 en `main` y después las fases 8 y 9; tarea aparte de `Get-Prop` (P11).

@@ -9,7 +9,7 @@ python -B -m unittest discover -s tests
 ```
 
 Sólo biblioteca estándar, Python 3.12. Corre siempre Python con `-B` para no generar
-`__pycache__`. La suite: 1945 pruebas, 386 saltadas (HEAD 5373783, corrida del cierre de la Fase 6). pwsh no está instalado, así que sus pruebas se saltan, y la
+`__pycache__`. La suite, medida el 2026-12-01 sobre HEAD c39e664 (Fase 7 hasta T9): 2526 pruebas, 393 saltadas, OK, en 49 min 36 s y sin errores; `tests/test_phase7_docs.py` se agregó después y suma pruebas, así que el recuento final se mide en el cierre de la Fase 7. pwsh no está instalado, así que sus pruebas se saltan, y la
 rama POSIX del reporte de uso (permisos 0600, `fchmod`, FIFO) no corre en Windows. Tarda entre unos 43 y 70 minutos.
 Las pruebas de `install.ps1` corren en esta máquina contra Windows PowerShell 5.1. No la
 corras en paralelo con procesos pesados: da fallos por memoria («paging file too small»,
@@ -52,6 +52,16 @@ python -B tools/usage_report.py global  [--claude-dir DIR] [--since AAAA-MM-DD] 
 Exit 0 correcto, 1 entorno o datos, 2 uso incorrecto, 3 esquema desconocido o demasiados
 archivos dañados. Detalle de parámetros y destinos en `README.md` («Reporte de uso»).
 
+UI local (Fase 7; se ejecuta desde el clon, no se instala). Sin `--target` trabaja sobre una carpeta temporal; pasa
+`--target` a una carpeta temporal en las pruebas y nunca `--allow-user-dir` contra el `~/.claude` real:
+
+```
+python -B tools/ui_server.py [--target DIR] [--allow-user-dir] [--claude-dir DIR] [--project-dir DIR] [--port N] [--open] [--show-paths]
+```
+
+Exit 0 normal, 1 error de destino, de estáticos, de puerto ocupado o inesperado, 2 uso incorrecto, 130 Ctrl+C. Detalle
+en `README.md` («UI local» y «Límites de la UI local»).
+
 Regenerar los assets de marca (necesita `fontTools` y `uharfbuzz`):
 
 ```
@@ -86,7 +96,7 @@ Cuatro piezas, de la más abstracta a la más concreta (la cuarta, el instalador
 
 4. El instalador: `install.ps1` (Windows PowerShell 5.1), `install-manifest.json` (los doce
    archivos gestionados con su hash canónico) y `tools/build_manifest.py` (lo genera y lo
-   comprueba). Lee además `<Target>/synclayer-config.json` (opcional, a mano, sólo `level`, `aliases` y `plans_dir`; ver «Niveles
+   comprueba). Lee además `<Target>/synclayer-config.json` (opcional, a mano o con la UI local, sólo `level`, `aliases` y `plans_dir`; ver «Niveles
    de esfuerzo» y «Alias de agentes» en «Comportamientos no obvios»). En el destino deja el estado `<Target>/synclayer-manifest.json`, con esquema 2 (por
    archivo: hash del origen `sha256`, hash de lo escrito `written` y `level`; con algún alias efectivo, esquema 3, que
    añade `dest`, la ruta real de destino; lee también el esquema 1 y lo migra). Con alias, el agente se escribe en
@@ -223,10 +233,10 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - `tests/names.py` es la ÚNICA fuente de los nombres para las pruebas (`PLANNER`, `ANALYST`, `RESEARCHER`,
     `DEVELOPER`, `QA`, `REVIEWER`, `SECURITY`, la constante del noveno rol, `WRITER`, `ROLES`, `LEVEL_ROLES`, `FIXED`, `GUARDED` y
     `LEGACY`, que guarda los anteriores como `viejo: nuevo`). Una prueba no lleva un nombre de agente como literal:
-    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (17
+    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (18
     archivos: `test_install.py`, `test_aliases.py`, `aliases_ref.py`, `test_levels.py`, `levels_ref.py`,
     `test_plans.py`, `plans_ref.py`, `test_manifest.py`, `test_phase5_docs.py`, `test_brand_agents.py`,
-    `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_server.py`, `test_ui_api.py`, `test_ui_jobs_dynamic.py`, `test_ui_static.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
+    `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_server.py`, `test_ui_api.py`, `test_ui_jobs_dynamic.py`, `test_ui_static.py`, `test_phase7_docs.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
     anteriores y sólo queda exento de los vigentes. NO se escanean y usan nombres a propósito:
     `test_usage_report.py` (unos 160 literales, goldens sin regenerar), `usage_synth.py`, `test_agent_guard.py`,
     `test_usage_report_cli.py`, `test_usage_report_perf.py` (usa un nombre anterior a propósito) y `test_phase6_docs.py`. Un archivo de pruebas nuevo que deba ir sin nombres literales
@@ -440,7 +450,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
 - Fase 5, T8: añade a `docs/agentes.md` el apartado «Cambiar la carpeta de planes» y la viñeta de `--lang` (archivo
   gestionado y transformado: usa `<nombre>` y `<alias>`, sin nombres de rol ni el literal de la carpeta por defecto),
   regenera el manifiesto y agrega el caso 47 a `tests/test_phase5_docs.py` (20 pruebas en el archivo; recuento de la
-  suite: 1945 pruebas, 386 saltadas en la corrida del cierre de la Fase 6). El README ya documentaba `plans_dir` y `--lang` (T3,
+  suite: 1945 pruebas, 386 saltadas en la corrida del cierre de la Fase 6, ya superada: ver «Comandos»). El README ya documentaba `plans_dir` y `--lang` (T3,
   T5, T6, T7); T8 añadió límites, estructura y pruebas. El valor de `plans_dir` nunca es una ruta para el instalador.
   Desde `# Planes:`, `$aliasBytes` lleva alias y carpeta. Las etiquetas del lector en español son identificadores y se
   traducen en la salida, no en origen. Con carpeta efectiva y con alias reales, el efecto en Claude Code real no está
@@ -495,7 +505,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
 - Los comentarios `# Paso N:` de `install.ps1` son un contrato con las pruebas: `patch_script`
   inyecta código justo después de esa línea. No los renombres ni los muevas sin ajustar las
   pruebas.
-- pwsh no está instalado: las pruebas contra pwsh se saltan (1945 pruebas, 386 saltadas en la corrida del cierre de la Fase 6; además no corre la rama POSIX del reporte de uso).
+- pwsh no está instalado: las pruebas contra pwsh se saltan (2526 pruebas, 393 saltadas en la corrida del 2026-12-01 sobre HEAD c39e664, ver «Comandos»; además no corre la rama POSIX del reporte de uso).
 - El instalador: `MODIFICADO` aborta con exit 3 sin `-Force`; copia primero el hook; nunca
   borra; los `HUERFANO` sólo se informan. Un `-Target` o un destino que es punto de reanálisis
   se rechaza. Un `-Target` distinto de `~/.claude` no sirve para uso real: los `hooks:` de los
@@ -575,7 +585,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
-- UI local (Fase 7, T1 a T9; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
+- UI local (Fase 7, T1 a T10; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
   sin red de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). `validate_config` y
   `serialize_config` son puras (T1). Desde T2 el módulo también lee y graba el archivo (`read_config`,
   `write_config`) y juzga el destino (`check_target`); la E/S es leer `install-manifest.json` (`read_manifest`: roles y
@@ -891,6 +901,40 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     ensayo con PowerShell real y el reporte real contra datos reales (V1 del propietario) sin verificar. En Edge headless
     sí se probaron un ensayo real y un reporte real contra carpetas temporales (mejor esfuerzo, no es una prueba de la
     suite).
+  - T10, documentación (hecha; Markdown, la prueba nueva y el ajuste de `PARAMETRIZED` en `tests/test_rename.py`, sin tocar código de `tools/` ni `install.ps1`; `tests/test_phase7_docs.py`, casos 42 a 44, en `PARAMETRIZED`):
+    `README.md` gana las secciones «UI local» (arranque, tabla de parámetros, los tres paneles, qué hace y qué no, modelo de
+    amenazas y los controles en orden) y «Límites de la UI local», sus entradas del «Índice», las filas de «Estructura» y el
+    recuento de «Pruebas»; «Niveles», «Alias» y «Carpeta de planes (`plans_dir`)» ya no dicen que la configuración se
+    escribe solo a mano (la UI local la edita; el instalador sigue sin crearla, editarla ni respaldarla).
+  - T10, contrato con las pruebas: la prueba lee el README por títulos (`## UI local`, `## Límites de la UI local`; con su
+    ancla `#ui-local` y `#límites-de-la-ui-local` en el índice) y exige por regex, sobre el texto con espacios
+    normalizados, las piezas de `UI_REQUIRED` y `LIMITS_REQUIRED` (`no existe` seguido de `--host` entre comillas
+    invertidas, `#t=`, `X-SyncLayer-Token`, `-DryRun` y `-Force` entre comillas invertidas, `carpeta temporal`, `130`, `no ASCII`,
+    `historial del navegador`, `muere con el proceso`, `cortafuegos`, `PowerShell 5.1`, `http.server`, Firefox y 300, `V1`,
+    POSIX), los siete parámetros de la CLI, una marca «no verificado» o «sin verificar» en los límites, ninguna promesa ni
+    porcentaje, ninguna frase de Claude Code real o G1 sin esa marca y ninguna ruta personal. «Estructura» lista los cuatro
+    archivos de `tools/` y los siete de pruebas; «Pruebas» nombra la Fase 7 y no conserva el recuento viejo; la frase
+    «lo escribes tú a mano» y «opcional, a mano» no pueden volver. Sin esos títulos o frases la prueba falla: no los
+    renombres sin ajustarla. `CLAUDE.md` debe traer «T1 a T10», «10 de 11», el comando de arranque, las seis rutas de
+    `API_ROUTES`, los siete parámetros y las piezas del contrato (abajo); no puede conservar el conteo anterior de la fase. `HISTORY.md`,
+    en `[Sin publicar]`, una entrada `### ... Fase 7, T10 ...` con «Fase 7», «UI local» y «T10», sin promesas, porcentajes
+    ni rutas personales (la aritmética del avance va en fracciones, sin el signo de porcentaje). Caso 44: el manifiesto
+    sigue al día (doce archivos): T10 no toca ningún archivo gestionado.
+  - Contrato resumido de la UI local, para quien la toque: las ocho constantes de `ui_config` son copias atadas
+    por prueba a `install.ps1` (caso 1 de `test_ui_config`); el destino, `--claude-dir` y `--project-dir` se fijan al
+    arrancar y ningún cuerpo trae una ruta (una clave `target` o `path` es 400); el ensayo lleva `-DryRun` fijo (sin
+    parámetro para quitarlo; `-Force` y `-BackupDir` no tienen camino) y el reporte lleva `--stdout` fijo y nunca
+    `--show-paths`; los controles de cada petición corren en el orden S1 a S10 y el primero que falla responde sin ejecutar
+    nada más; no se escribe el literal de un SVG (la extensión de imagen vectorial, escrita `.svg` en el contrato) en ninguna prueba salvo
+    `tests/test_brand_agents.py` (`test_rename.py` lo vigila), y por eso `test_phase7_docs.py` la arma con `"sv" + "g"`; las
+    pruebas de la página son estáticas y no ejecutan JavaScript. Ningún nombre de agente como literal en `test_phase7_docs.py`:
+    los anteriores salen de `rename_ref`.
+  - Hecho del propietario (2026-12-01): ejercitó la UI real con `--allow-user-dir` sobre su `~/.claude` (guardó el nivel 3 y
+    luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
+    parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
+  - Fases planeadas, sin implementar y sin sumar al avance (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`):
+    Fase 8 (comandos `/sl-*` globales, 13 unidades, `docs/plans/2026-12-01-fase8-comandos-sl.md`) y Fase 9 (nivel por
+    proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`), la Fase 8 con rama propia tras integrar la Fase 7 y la Fase 9 con la suya tras cerrar e integrar la Fase 8.
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
@@ -932,7 +976,6 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T9 hechas: 9 de 11 unidades) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas se documentan al
-implementarse (T10). Muestra la aritmética en el resumen del cierre. «Cerrada»
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas: 10 de 11 unidades; falta el cierre) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

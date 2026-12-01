@@ -7,6 +7,30 @@
 Dos cambios del propietario en `README.md`: la tabla del catálogo de agentes gana la columna «Por qué ese nombre», con una
 nota sobre los nombres mnemotécnicos, y se añade la sección «Índice» con enlaces a las secciones del documento.
 
+### Añadido (Fase 7, T10)
+
+T10, documentación de la UI local (2026-12-01); documentación más `tests/test_phase7_docs.py` (nuevo) y el ajuste de `PARAMETRIZED` en `tests/test_rename.py` (pasa a 18 archivos); sin cambios en `tools/`, `install.ps1` ni el manifiesto.
+`README.md`: secciones «UI local» (arranque con `python -B tools/ui_server.py`, tabla de los siete parámetros, los tres
+paneles, qué hace y qué no, modelo de amenazas y los controles en orden) y «Límites de la UI local» (sin pruebas de
+JavaScript, `http.server` no endurecido, validador frente a Windows PowerShell 5.1, salida con caracteres no ASCII, el token
+en el historial del navegador, que muere con el proceso y se pierde al recargar, y lo que queda sin verificar: navegador
+real, lector de pantalla, Firefox con su corte a los 300 s, rama POSIX y PowerShell 7); entradas del índice; «Estructura»
+con `tools/ui_*.py`, `tools/ui_static/` y los siete archivos de pruebas nuevos; «Pruebas» con el recuento medido; la
+configuración ya no se describe como «a mano» (la UI local la edita; el instalador sigue sin crearla, editarla ni
+respaldarla). `CLAUDE.md`: comandos de la UI, contrato con las pruebas (constantes atadas, destino fijado al arrancar,
+`-DryRun` y `--stdout` fijos, S1 a S10, `PARAMETRIZED` con 18 archivos, prohibición del SVG en las pruebas) y T1 a T10
+hechas, 10 de 11.
+Recuento medido: suite completa del 2026-12-01 sobre HEAD c39e664, 2526 pruebas, 393 saltadas, OK, en 49 min 36 s y sin
+errores (reemplaza al recuento de la Fase 6, 1945 pruebas y 386 saltadas). `tests/test_phase7_docs.py` (casos 42 a 44) se
+agregó después de esa corrida y suma pruebas: el recuento final se mide en el cierre.
+Hecho del propietario: probó la UI real con `--allow-user-dir` sobre su `~/.claude` (guardó el nivel 3 y luego el 5; el
+ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan parcialmente
+ejercitadas por él y sin una lista de verificación formal.
+Planeadas, sin implementar y sin sumar al avance: Fase 8 (comandos `/sl-*` globales, 13 unidades) y Fase 9 (nivel por
+proyecto, 5 unidades), la Fase 8 con rama propia tras integrar la Fase 7 y la Fase 9 con la suya tras cerrar e integrar la Fase 8 (ver el backlog).
+Línea de tiempo: fase 7 en 10 de 11 unidades (10 ÷ 11 = 90,91; 9 cuadros), frente D en 1 de 2 y global en (6 × 100 + 100 × 10 ÷
+11) ÷ 7 = (600 + 90,91) ÷ 7 = 690,91 ÷ 7 = 98,70; 10 cuadros; en el README se muestra 99 en la tabla. Queda el cierre.
+
 ### Añadido (Fase 7, T9)
 
 T9, paneles de Ensayo y de Reporte de uso en la página de la UI local (2026-12-01), con el alcance ampliado de los Minor de
