@@ -1,1 +1,57 @@
-<!-- synclayer ui: marcador de la T4, lo reemplaza la T8 -->
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>SyncLayer</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<noscript><p class="notice">Esta pagina necesita JavaScript para funcionar.</p></noscript>
+<header class="top">
+  <h1 data-t="app_title"></h1>
+  <p class="target"><span data-t="target_kind_label"></span> <strong id="target-kind"></strong></p>
+  <p class="target"><span data-t="target_path_label"></span> <code id="target-path"></code></p>
+  <p id="target-warning" class="warning" role="alert" hidden></p>
+</header>
+<main>
+  <p id="status" class="status" role="status" aria-live="polite" tabindex="-1"></p>
+  <section id="panel-config" aria-labelledby="h-config">
+    <h2 id="h-config" data-t="config_title"></h2>
+    <p data-t="config_intro"></p>
+    <p id="file-state" class="file-state"></p>
+    <div class="field">
+      <label for="f-level" data-t="level_label"></label>
+      <select id="f-level"></select>
+      <p class="hint" data-t="level_hint"></p>
+      <p id="err-level" class="field-error" hidden></p>
+    </div>
+    <div class="field">
+      <label for="f-plans" data-t="plans_label"></label>
+      <input id="f-plans" type="text" autocomplete="off" spellcheck="false" maxlength="64">
+      <p id="hint-plans" class="hint"></p>
+      <p id="err-plans" class="field-error" hidden></p>
+    </div>
+    <fieldset id="aliases-box">
+      <legend data-t="aliases_legend"></legend>
+      <p class="hint" data-t="aliases_hint"></p>
+      <div id="aliases"></div>
+      <p id="err-aliases" class="field-error" hidden></p>
+    </fieldset>
+    <ul id="general-errors" class="general-errors" hidden></ul>
+    <div class="actions">
+      <button id="btn-validate" type="button" data-t="btn_validate"></button>
+      <button id="btn-save" type="button" class="primary" data-t="btn_save"></button>
+      <button id="btn-reload" type="button" data-t="btn_reload"></button>
+    </div>
+    <div id="confirm-box" class="confirm" role="alertdialog" aria-labelledby="confirm-text" hidden>
+      <p id="confirm-text" data-t="confirm_text"></p>
+      <button id="btn-confirm" type="button" class="danger" data-t="btn_confirm"></button>
+      <button id="btn-cancel" type="button" data-t="btn_cancel"></button>
+    </div>
+  </section>
+</main>
+</body>
+</html>
