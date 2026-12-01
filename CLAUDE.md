@@ -932,9 +932,10 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Hecho del propietario (2026-12-01): ejercitó la UI real con `--allow-user-dir` sobre su `~/.claude` (guardó el nivel 3 y
     luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
-  - Fases planeadas, sin implementar y sin sumar al avance (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`):
-    Fase 8 (comandos `/sl-*` globales, 13 unidades, `docs/plans/2026-12-01-fase8-comandos-sl.md`) y Fase 9 (nivel por
-    proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`), la Fase 8 con rama propia tras integrar la Fase 7 y la Fase 9 con la suya tras cerrar e integrar la Fase 8.
+  - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 13 unidades,
+    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, 0 de 13 unidades, ya sumada al
+    avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
+    planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con

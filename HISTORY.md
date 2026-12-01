@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 8, inicio)
+
+- Fase 7 (UI local) integrada en `main` con fast-forward, sin push.
+- Rama `feat/comandos-sl` creada desde `main` para la Fase 8 (comandos `/sl-*` globales, plan en
+  `docs/plans/2026-12-01-fase8-comandos-sl.md`). La fase se suma al avance: 0 de 13 unidades, global
+  (7 × 100 + 100 × 0 ÷ 13) ÷ 8 = 87,50 %, mostrado 88 %. `PLAN.md` y la sección «Línea de tiempo y avance» del README lo reflejan.
+
 ### Cambiado (README: columna de nombres e índice)
 
 Dos cambios del propietario en `README.md`: la tabla del catálogo de agentes gana la columna «Por qué ese nombre», con una
