@@ -17,7 +17,7 @@
     level_hint: "Consulta la secci\u00f3n \u00abNiveles\u00bb del README para ver qu\u00e9 cambia en cada nivel.",
     level_default: "Por defecto (%s)",
     plans_label: "Carpeta de planes (plans_dir)",
-    plans_hint: "Vac\u00edo = la carpeta por defecto (%s). Letras min\u00fasculas, n\u00fameros, guion y gui\u00f3n bajo, hasta cuatro niveles separados por barra.",
+    plans_hint: "Vac\u00edo = la carpeta por defecto (%s). Letras min\u00fasculas, n\u00fameros, guion y guion bajo, hasta cuatro niveles separados por barra.",
     aliases_legend: "Alias de agentes",
     aliases_hint: "Un campo por rol. Vac\u00edo = sin alias. Un alias no puede coincidir con un rol ni con un agente integrado de Claude Code.",
     btn_validate: "Validar",
@@ -31,6 +31,7 @@
     file_valido: "Archivo de configuraci\u00f3n le\u00eddo.",
     file_invalido: "El archivo de configuraci\u00f3n actual no es v\u00e1lido; al guardar se reemplazar\u00e1, con confirmaci\u00f3n.",
     file_unknown: "Estado del archivo de configuraci\u00f3n desconocido.",
+    file_blocked: "No se puede reemplazar; revisa el destino.",
     reason_prefix: "Motivo: ",
     validate_ok: "La configuraci\u00f3n es v\u00e1lida para esta p\u00e1gina. El instalador es quien decide: comprueba con un ensayo.",
     save_ok: "Configuraci\u00f3n guardada.",
@@ -138,6 +139,8 @@
   var fileStatus = "";
   var loaded = false;
   var pending = false;
+  var blocked = false;
+  var generation = 0;
   var fields = {};
   var roleOrder = [];
 
@@ -181,6 +184,8 @@
         try { parsed = JSON.parse(raw); } catch (e) { parsed = null; }
         if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) { parsed = null; }
         return { status: resp.status, body: parsed };
+      }, function () {
+        return { status: 0, body: null };
       });
     }, function () {
       return { status: 0, body: null };
@@ -195,7 +200,7 @@
 
   function refreshButtons() {
     $("btn-validate").disabled = pending || !loaded;
-    $("btn-save").disabled = pending || !loaded;
+    $("btn-save").disabled = pending || !loaded || blocked;
     $("btn-reload").disabled = pending;
     $("btn-confirm").disabled = pending;
     $("btn-cancel").disabled = pending;
@@ -225,6 +230,16 @@
     }
   }
 
+  /* La pista del campo siempre lo describe; el mensaje de error se suma solo mientras hay un problema. */
+  function describe(field, withError) {
+    if (field.input === null) { return; }
+    var ids = [];
+    if (field.hint) { ids.push(field.hint); }
+    if (withError) { ids.push(field.error.id); }
+    if (ids.length > 0) { field.input.setAttribute("aria-describedby", ids.join(" ")); }
+    else { field.input.removeAttribute("aria-describedby"); }
+  }
+
   function buildForm(info) {
     var defaults = info.defaults !== null && typeof info.defaults === "object" ? info.defaults : {};
     var select = $("f-level");
@@ -241,9 +256,9 @@
     }
     $("hint-plans").textContent = fmt(TEXTS.plans_hint, defaults.plans_dir);
     fields = {};
-    fields.level = { input: select, error: $("err-level") };
-    fields.plans_dir = { input: $("f-plans"), error: $("err-plans") };
-    fields.aliases = { input: null, error: $("err-aliases") };
+    fields.level = { input: select, error: $("err-level"), hint: "hint-level" };
+    fields.plans_dir = { input: $("f-plans"), error: $("err-plans"), hint: "hint-plans" };
+    fields.aliases = { input: null, error: $("err-aliases"), hint: "hint-aliases" };
     var box = $("aliases");
     box.textContent = "";
     roleOrder = [];
@@ -269,9 +284,10 @@
       row.appendChild(input);
       row.appendChild(err);
       box.appendChild(row);
-      fields["aliases." + role] = { input: input, error: err };
+      fields["aliases." + role] = { input: input, error: err, hint: "hint-aliases" };
       roleOrder.push(role);
     });
+    Object.keys(fields).forEach(function (key) { describe(fields[key], false); });
   }
 
   function fillForm(data) {
@@ -291,7 +307,7 @@
     if (level !== "") { data.level = parseInt(level, 10); }
     var plans = $("f-plans").value;
     if (plans !== "") { data.plans_dir = plans; }
-    var aliases = {};
+    var aliases = Object.create(null);  /* sin prototipo: un rol llamado __proto__ conserva su alias */
     var any = false;
     roleOrder.forEach(function (role) {
       var value = fields["aliases." + role].input.value;
@@ -308,7 +324,7 @@
       field.error.hidden = true;
       if (field.input !== null) {
         field.input.removeAttribute("aria-invalid");
-        field.input.removeAttribute("aria-describedby");
+        describe(field, false);
       }
     });
     var list = $("general-errors");
@@ -317,9 +333,19 @@
   }
 
   /* problems: [[campo, motivo], ...]. Se muestra el texto del catalogo, nunca el valor recibido. */
+  function fieldOrder() {
+    return ["level", "plans_dir"].concat(roleOrder.map(function (role) { return "aliases." + role; }));
+  }
+
+  /* Etiqueta de un problema del archivo (sin campo): el nombre del campo se muestra solo como texto. */
+  function problemLabel(name) {
+    if (name === "aliases") { return TEXTS.aliases_legend; }
+    if (typeof name === "string" && (own(fields, name) || /^aliases\.[A-Za-z0-9_-]{1,64}$/.test(name))) { return name; }
+    return TEXTS.config_title;
+  }
+
   function showProblems(problems, generalOnly) {
     var list = $("general-errors");
-    var focusTarget = null;
     (Array.isArray(problems) ? problems : []).forEach(function (pair) {
       if (!Array.isArray(pair) || pair.length !== 2) { return; }
       var message = reasonText(pair[1]);
@@ -330,23 +356,31 @@
         field.error.hidden = false;
         if (field.input !== null) {
           field.input.setAttribute("aria-invalid", "true");
-          field.input.setAttribute("aria-describedby", field.error.id);
-          if (focusTarget === null) { focusTarget = field.input; }
+          describe(field, true);
         }
         return;
       }
       var item = document.createElement("li");
-      var label = name === "aliases" ? TEXTS.aliases_legend : TEXTS.config_title;
-      item.textContent = label + ": " + message;
+      item.textContent = problemLabel(name) + ": " + message;
       list.appendChild(item);
       list.hidden = false;
     });
-    if (focusTarget !== null) { focusTarget.focus(); }
+    /* El foco va al primer campo con error en el orden del documento, no al primero que llego en la respuesta. */
+    var order = fieldOrder();
+    for (var i = 0; i < order.length; i += 1) {
+      var candidate = fields[order[i]];
+      if (own(fields, order[i]) && candidate.input !== null && candidate.input.getAttribute("aria-invalid") === "true") {
+        candidate.input.focus();
+        break;
+      }
+    }
   }
 
+  /* El foco va a Cancelar: la accion destructiva no queda a un Enter de distancia. */
   function showConfirm() {
+    if (blocked) { return; }
     $("confirm-box").hidden = false;
-    $("btn-confirm").focus();
+    $("btn-cancel").focus();
   }
   function hideConfirm() { $("confirm-box").hidden = true; }
 
@@ -355,8 +389,11 @@
     etag = typeof body.etag === "string" ? body.etag : "";
     loaded = etag !== "";
     fileStatus = status;
+    /* El servidor nunca reemplaza un destino que es enlace, no es archivo o no se puede leer (etag "ilegible"). */
+    blocked = status === "invalido" && (etag === "ilegible" || body.reason === "link" || body.reason === "not_file" ||
+      body.reason === "unreadable");
     var summary = status === "ausente" ? TEXTS.file_ausente : status === "valido" ? TEXTS.file_valido :
-      status === "invalido" ? TEXTS.file_invalido : TEXTS.file_unknown;
+      blocked ? TEXTS.file_blocked : status === "invalido" ? TEXTS.file_invalido : TEXTS.file_unknown;
     if (status === "invalido") { summary += " " + TEXTS.reason_prefix + reasonText(body.reason) + "."; }
     $("file-state").textContent = summary;
     fillForm(status === "invalido" ? null : body.data);
@@ -364,26 +401,39 @@
     refreshButtons();
   }
 
+  /* Mientras carga, Validar, Guardar y Recargar quedan deshabilitados; una respuesta de una carga vieja se descarta. */
   function load() {
+    generation += 1;
+    var mine = generation;
+    setPending(true);
     setStatus(TEXTS.loading, "info");
     hideConfirm();
     clearProblems();
     return Promise.all([api("GET", "/api/state"), api("GET", "/api/config")]).then(function (results) {
+      if (mine !== generation) { return; }
       var st = results[0];
       var cf = results[1];
-      if (!isOk(st)) { loaded = false; refreshButtons(); setStatus(failureText(st), "error"); return; }
+      if (!isOk(st)) { loaded = false; blocked = false; refreshButtons(); setStatus(failureText(st), "error"); return; }
       state = st.body;
       showTarget(state.target !== null && typeof state.target === "object" ? state.target : {});
       buildForm(state);
       if (!isOk(cf)) {
         loaded = false;
+        blocked = false;
         refreshButtons();
         setStatus(TEXTS.load_failed + " " + failureText(cf), "error");
         return;
       }
       applyConfig(cf.body);
       setStatus("", "info");
-    }).catch(onUnexpected);
+    }).catch(function () {
+      if (mine !== generation) { return; }
+      loaded = false;
+      blocked = false;
+      setStatus(fmt(TEXTS.unknown_error, 0), "error");
+    }).finally(function () {
+      if (mine === generation) { setPending(false); }
+    });
   }
 
   function onUnexpected() {
@@ -401,6 +451,13 @@
     if (code === "conflict") {
       setStatus(TEXTS.conflict_text, "error");
       $("btn-reload").focus();
+      return;
+    }
+    if (code === "config_not_file" || code === "config_link" || code === "config_unreadable") {
+      blocked = true;
+      hideConfirm();
+      refreshButtons();
+      setStatus(TEXTS.file_blocked + " " + failureText(res), "error");
       return;
     }
     if (code === "invalid_file") {
@@ -423,6 +480,7 @@
   }
 
   function save(replace) {
+    if (blocked) { setStatus(TEXTS.file_blocked, "error"); return; }
     var data = readForm();
     data.etag = etag;
     data.replace_invalid = replace === true;
@@ -443,6 +501,7 @@
   }
 
   function requestSave() {
+    if (blocked) { setStatus(TEXTS.file_blocked, "error"); return; }
     if (fileStatus === "invalido") { clearProblems(); showConfirm(); return; }
     save(false);
   }

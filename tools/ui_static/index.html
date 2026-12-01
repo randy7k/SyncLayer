@@ -24,19 +24,19 @@
     <p id="file-state" class="file-state"></p>
     <div class="field">
       <label for="f-level" data-t="level_label"></label>
-      <select id="f-level"></select>
-      <p class="hint" data-t="level_hint"></p>
+      <select id="f-level" aria-describedby="hint-level"></select>
+      <p id="hint-level" class="hint" data-t="level_hint"></p>
       <p id="err-level" class="field-error" hidden></p>
     </div>
     <div class="field">
       <label for="f-plans" data-t="plans_label"></label>
-      <input id="f-plans" type="text" autocomplete="off" spellcheck="false" maxlength="64">
+      <input id="f-plans" type="text" autocomplete="off" spellcheck="false" maxlength="64" aria-describedby="hint-plans">
       <p id="hint-plans" class="hint"></p>
       <p id="err-plans" class="field-error" hidden></p>
     </div>
     <fieldset id="aliases-box">
       <legend data-t="aliases_legend"></legend>
-      <p class="hint" data-t="aliases_hint"></p>
+      <p id="hint-aliases" class="hint" data-t="aliases_hint"></p>
       <div id="aliases"></div>
       <p id="err-aliases" class="field-error" hidden></p>
     </fieldset>
