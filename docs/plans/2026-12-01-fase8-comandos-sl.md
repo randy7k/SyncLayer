@@ -1,0 +1,989 @@
+# Plan: Fase 8, comandos `/sl-*` y `/synclayer-*` (consultar y ajustar SyncLayer desde cualquier chat)
+
+Fecha: 2026-12-01. Estado: **decisiones del propietario tomadas (2026-12-01); listo para empezar
+cuando la Fase 7 esté cerrada e integrada en `main`** (sección 6). Rama: `feat/comandos-sl`, creada
+desde `main` después de cerrar la Fase 7. Avance: 0 de 13 unidades.
+
+Revisión 4 (2026-12-01): por decisión del propietario hay **dos fases**. La Fase 8 (este plan) son
+los comandos con alcance **global**. El nivel de SyncLayer por proyecto es la **Fase 9**, un plan
+aparte: [`2026-12-01-fase9-nivel-por-proyecto.md`](2026-12-01-fase9-nivel-por-proyecto.md). La
+Fase 8 sólo le reserva la gramática (3.7).
+
+Fuentes: pedido del propietario (2026-12-01), `CLAUDE.md` del repositorio, `README.md` («Niveles»,
+«Alias», «Carpeta de planes», «Perfiles por proyecto», «Límites del instalador», «Línea de tiempo y
+avance»), `PLAN.md`,
+[`2026-11-30-fase7-ui-local.md`](2026-11-30-fase7-ui-local.md) (formato),
+[`2026-11-19-backlog-configuracion-y-reportes.md`](2026-11-19-backlog-configuracion-y-reportes.md),
+código leído: `install.ps1` (lista permitida, `Read-State`, `ConvertTo-StateBytes`,
+`ConvertTo-LevelBytes`, bloques `# Configuracion:`, `# Alias:`, `# Planes:`, `# Nivel:`, Pasos 3 a
+10), `tools/build_manifest.py`, `install-manifest.json`, `tools/ui_config.py`, `tools/ui_jobs.py`,
+`tools/ui_server.py` (`resolve_powershell`, `_job_env`), `rules/agentes.md`, `docs/agentes.md`,
+`tests/aliases_ref.py` (`text_files`), `tests/plans_ref.py` (`managed_paths`).
+
+Formato de los comandos: reporte de `hermes` sobre la documentación oficial de skills (archivo de la
+sesión, no versionado). **Es el reporte de un agente y no está verificado en una instalación real.**
+Todo lo que este plan toma de ahí va marcado **[H]**; lo que además debe comprobar el propietario,
+**[V]**. No hubo informe de `heimdall`.
+
+## 1. Objetivo
+
+Seis comandos, cada uno con dos nombres equivalentes (`/sl-<x>` y `/synclayer-<x>`), instalados en
+`~/.claude/skills/` y por tanto disponibles en cualquier proyecto. En esta fase todos trabajan
+sobre la configuración **global** (`~/.claude`):
+
+| Comando | Qué hace | Escribe |
+|---|---|---|
+| `status` | Nivel de SyncLayer configurado (`synclayer-config.json`; sin archivo = 5) frente al instalado (`synclayer-manifest.json`), alias y carpeta de planes, agentes instalados y si hay algo pendiente de aplicar | No |
+| `level` | Sin argumento muestra. `level N --global` escribe `level` en la global. `level N` sin `--global` y `level --inherit` se **rechazan** con «nivel por proyecto: Fase 9, no disponible» (no caen a la global) | `~/.claude/synclayer-config.json` |
+| `alias [<rol> [<alias>]]` | Muestra la tabla, o el alias de un rol, o lo cambia; `-` lo quita | `~/.claude/synclayer-config.json` |
+| `plans [<carpeta>]` | Muestra o cambia `plans_dir`; `-` lo quita | `~/.claude/synclayer-config.json` |
+| `dryrun` | Corre `install.ps1 -DryRun` y muestra lo que cambiaría | No |
+| `apply` | Corre el instalador real contra `~/.claude`, con confirmación explícita previa | `~/.claude` (lo que escribe el instalador) |
+
+Además, tres correcciones que nacen del mismo problema (un chat de otro proyecto confundió tres cosas
+llamadas «esfuerzo» y no supo dónde mirar):
+
+- **Vocabulario fijo y rutas** en `rules/agentes.md` y `docs/agentes.md` (3.9).
+- **El catálogo instalado sigue al nivel** (3.8): hoy la columna «Modelo» de `rules/agentes.md` es
+  siempre la del nivel 5, aunque `agents/<nombre>.md` diga otra cosa.
+- **Investigación** del conteo `HUERFANO=8` seguido de `HUERFANO=0` con los ocho archivos de nombres
+  anteriores todavía en `~/.claude/agents/` (T1; sin asumir la causa).
+
+### 1.1 Decisiones del propietario previas al plan (cerradas)
+
+1. Dos prefijos que hacen lo mismo, nombres en inglés, lista corta: `status`, `level`, `alias`,
+   `plans`, `dryrun`, `apply`.
+2. `apply` existe y corre el instalador real, con confirmación explícita. Nunca pasa `-Force` ni
+   `-BackupDir`.
+3. Vocabulario: «nivel de SyncLayer»; nunca «esfuerzo» a secas.
+4. El hallazgo del catálogo se corrige en esta fase; el de los huérfanos se investiga.
+
+Las decisiones sobre el diseño (D1 a D19) están en la sección 6.
+
+### 1.2 Dentro de alcance
+
+- Código nuevo en el clon (no se instala): `tools/sl_cli.py`, `tools/build_commands.py`,
+  `tools/commands_src/` (seis plantillas y un fragmento común).
+- Archivos gestionados nuevos (se instalan): `synclayer/launcher.py` y doce
+  `skills/<prefijo>-<x>/SKILL.md` generados. El manifiesto pasa de 12 a **25** archivos.
+- Cambios en `install.ps1`: lista permitida, archivo puntero `synclayer-source.json`, catálogo por
+  nivel. Cambios en `tools/build_manifest.py`: lista permitida y carpetas listadas.
+- Cambios en `rules/agentes.md` y `docs/agentes.md` (gestionados y transformados).
+- Gramática reservada para la Fase 9 en `tools/sl_cli.py` y en el lanzador (`--global`,
+  `--inherit`, `--cwd`), sin implementar el alcance de proyecto (3.7).
+- Pruebas nuevas: `tests/managed_ref.py`, `tests/test_sl_cli.py`, `tests/test_sl_launcher.py`,
+  `tests/test_commands.py`, `tests/test_phase8_docs.py`. Pruebas existentes que se tocan:
+  `tests/test_install.py`, `tests/test_manifest.py`, `tests/test_levels.py`, `tests/levels_ref.py`,
+  `tests/test_aliases.py` (`INVENTORY`), `tests/test_plans.py`, `tests/test_phase5_docs.py`,
+  `tests/test_rename.py` (`PARAMETRIZED` y el conteo), `tests/test_ui_static.py` (`NoHiddenChars`).
+- Documentación: `README.md`, `CLAUDE.md`, `HISTORY.md`, `PLAN.md`, backlog, memoria del proyecto.
+
+### 1.3 Fuera de alcance
+
+- **El nivel de SyncLayer por proyecto** (configuración, copias de agentes, `-Project`, heredar):
+  Fase 9. En esta fase ningún código lee ni escribe nada dentro de un proyecto.
+- `-Force`, `-BackupDir`, borrar huérfanos o cualquier archivo, editar `settings.json` o el
+  `CLAUDE.md` global del usuario.
+- Un comando para el `effortLevel` de la sesión (eso es `/effort`, de Claude Code).
+- El formato antiguo `.claude/commands/*.md` y la distribución como plugin.
+- Transformar los textos de los comandos al instalar (alias, carpeta de planes, nivel): se escriben
+  sin nombres de rol (3.6).
+- Comandos para el reporte de uso o para la UI local.
+- pwsh 7 y sistemas distintos de Windows: `dryrun`, `apply` y la parte «pendiente» de `status`
+  exigen Windows PowerShell 5.1, igual que el instalador. La rama POSIX no se verifica.
+- La tarea pendiente de `Get-Prop` (P11 de la Fase 4) y la candidata de caracteres bidi: siguen aparte.
+- Corregir el comportamiento de los huérfanos: sólo se investiga (D7).
+
+## 2. Supuestos
+
+1. Python 3.12 con `-B`, sólo biblioteca estándar, `unittest`. Windows PowerShell 5.1.
+2. La Fase 7 está cerrada e integrada en `main` antes de empezar (D1). `tools/ui_config.py` y
+   `tools/ui_jobs.py` no existen en `main` hoy: la Fase 8 depende de ellos.
+3. **[H][V]** Los comandos vigentes son skills: `~/.claude/skills/<nombre>/SKILL.md`; el nombre del
+   comando es el del directorio (o `name:`); no hay alias nativos, así que cada nombre es un archivo.
+4. **[H][V]** `disable-model-invocation: true` impide que el modelo invoque la skill por su cuenta.
+5. **[H][V]** Un campo de frontmatter desconocido se ignora; `---` debe ser la primera línea; `<` y
+   `>` en `description` se muestran escapados (por eso los textos visibles usan corchetes).
+6. **[H][V]** `~/.claude/skills/` se recarga en caliente (`/reload-skills` si no aparece).
+7. **[H][V]** Ningún nombre `/sl-*` ni `/synclayer-*` choca con un comando integrado o una skill
+   incluida (hay nombres no sobrescribibles). `hermes` lo comprueba en el paso previo.
+8. **[V]** El texto `$HOME` dentro del cuerpo de una skill llega intacto al modelo (la sustitución
+   documentada es `$ARGUMENTS`, `$N` y `$nombre` declarado; el escape documentado es `\$`).
+9. **[V]** El orden entre la sustitución de argumentos y el preprocesado de bloques de shell `!` no
+   está documentado. El diseño (variante B, 3.5) no usa `!`, pero si la sustitución ocurre antes
+   del escaneo, un argumento que contenga un bloque `!` podría ejecutarse. Ver riesgos.
+10. `python` está en el `PATH` del shell que usa Claude Code (misma dependencia y mismo límite que
+    el hook: si no está, el comando falla; aquí falla cerrado, no abierto).
+11. El instalador vive en el clon; `~/.claude` no tiene `install.ps1`, ni `tools/`, ni el
+    manifiesto del repositorio. Eso no cambia.
+12. Ningún agente ejecuta el instalador, `tools/sl_cli.py` ni el lanzador contra el `~/.claude`
+    real: `-Target`, `--target`, `HOME` y `USERPROFILE` siempre temporales. Lo dicen los prompts de
+    `sindri`, `anubis`, `salomon`, `hector` y `sherlock`.
+13. Hipótesis de lectura de código, **sin reproducir** (para T1): los `HUERFANO` salen sólo del
+    estado previo (`install.ps1`, bucle sobre `$prev.Order` tras el Paso 4) y el Paso 9 reescribe el
+    estado sólo con las rutas del manifiesto; en la segunda corrida el estado ya no nombra los
+    archivos viejos. T1 lo confirma o lo descarta con una reproducción.
+
+## 3. Diseño
+
+### 3.1 Piezas
+
+| Pieza | Dónde vive | Se instala | Responsabilidad |
+|---|---|---|---|
+| `tools/commands_src/<x>.md` (6) y `_common.md` | Clon | No | Origen único del texto de cada comando |
+| `tools/build_commands.py` | Clon | No | Genera las 12 skills desde el origen; `--check` |
+| `skills/sl-<x>/SKILL.md`, `skills/synclayer-<x>/SKILL.md` (12) | Clon, versionados, **generados** | Sí | Texto que Claude Code carga. No se editan a mano |
+| `synclayer/launcher.py` | Clon | Sí (`~/.claude/synclayer/launcher.py`) | Localiza el clon con el puntero y delega en `tools/sl_cli.py` |
+| `<Target>/synclayer-source.json` | Sólo en el destino | Lo escribe el instalador | Puntero: ruta absoluta del clon que instaló |
+| `tools/sl_cli.py` | Clon | No | Toda la lógica: leer, validar, escribir la configuración, ensayo, aplicar |
+
+Flujo: el usuario escribe `/sl-level 3 --global` → Claude Code carga `SKILL.md` → el texto le dice
+al modelo que ejecute **una línea exacta** con su herramienta de shell →
+`python -I -B "$HOME/.claude/synclayer/launcher.py" level 3 --global` → el lanzador lee el puntero y
+lanza `python -I -B <clon>/tools/sl_cli.py --target <su carpeta padre> --cwd <directorio actual>
+level 3 --global` (lista de argumentos, sin shell) → `sl_cli` valida con `tools/ui_config.py` y
+graba con `write_config`.
+
+### 3.2 Doce entradas sin duplicar a mano: opciones
+
+| Opción | A favor | En contra | Veredicto |
+|---|---|---|---|
+| A. Doce `SKILL.md` escritos a mano | Nada que construir | Doce copias que se desincronizan | Descartada |
+| B. Seis plantillas gestionadas y el instalador genera el gemelo | Seis archivos en el manifiesto | Un rol con dos destinos: rompe el modelo rol/ruta de la Fase 4 (`$destRel`, `prevByDest`, `dest` único por entrada), pide un esquema 4 del estado y toca los Pasos 4 a 9 | Descartada |
+| **C. Origen único en `tools/commands_src/`, generador en Python, doce archivos versionados y gestionados** | El instalador los trata como archivos gestionados corrientes: sólo cambia la lista permitida. Clasificación, estado (esquemas 2 y 3) y respaldo, sin cambios de lógica. Una prueba de sincronía impide editar a mano | Doce archivos generados en el repositorio; dos pasos al cambiar un texto (generar, regenerar manifiesto) | **Elegida** |
+| D. Un solo comando con subcomandos (`/sl status`) | Dos archivos | Contradice la decisión 1 del propietario | Descartada |
+
+Reglas de la opción C:
+
+- Cada plantilla lleva el marcador `{{NAME}}` (el nombre completo del comando) y `{{COMMON}}` (el
+  fragmento de vocabulario de `_common.md`). No hay más marcadores. El generador rechaza cualquier
+  `{{` sobrante en la salida.
+- Los dos gemelos difieren sólo en la línea `name:` y en las menciones del propio nombre.
+- `python -B tools/build_commands.py` escribe; `--check` sale con 0 si los doce están al día y con
+  1 si no (mismo contrato que `tools/build_manifest.py`). Salida ASCII, LF, salto final.
+- Tras cambiar una plantilla: `build_commands.py`, después `build_manifest.py`. Las dos pruebas de
+  sincronía lo dicen en su mensaje.
+
+### 3.3 Efecto en el manifiesto, la lista permitida, la clasificación y el estado
+
+- **Lista permitida.** `ALLOWED` (`tools/build_manifest.py`) y `$AllowedPattern` (`install.ps1`)
+  ganan dos alternativas, cerradas:
+  `skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply)/SKILL\.md` y
+  `synclayer/launcher\.py`. Siguen siendo la misma expresión (`\Z` frente a `\z`); la prueba que las
+  compara no cambia. A diferencia de `agents/`, la de skills **sí** es una lista cerrada de nombres.
+- **`tools/build_manifest.py`.** `git ls-files` lista también `skills` y `synclayer`;
+  `_GUARDED_PREFIXES` gana `skills/` y `synclayer/` (un archivo ajeno ahí obliga a decidir).
+- **Manifiesto.** 12 → 25 entradas (9 agentes, 3 fijos, 12 skills, 1 lanzador). Esquema 1, sin cambio.
+- **Clasificación.** Sin cambio de lógica. En la primera reinstalación los 13 nuevos salen `NUEVO`.
+  Los bloques `# Alias:` y `# Planes:` eligen por ruta (`agents/<rol>.md` y los dos textos): las
+  skills y el lanzador pasan con los bytes del origen en todos los niveles, igual que el hook.
+- **Estado.** Esquemas 2 y 3 sin cambio de forma: 25 entradas; en el esquema 3, `dest = path` en
+  las 13 nuevas (regla ya existente: «dest distinto de path en un archivo fijo» se rechaza). El
+  comentario de `ConvertTo-StateBytes` sobre el alfabeto de las rutas se actualiza (ahora hay
+  mayúsculas en `SKILL.md`; siguen sin necesitar escape JSON).
+- **Rutas de dos niveles.** `skills/<nombre>/SKILL.md` es la primera ruta gestionada con dos
+  carpetas. T2 lo cubre con una prueba roja (crear carpetas, `Find-Reparse` en cada componente,
+  respaldo, un archivo donde debería haber una carpeta).
+- **Pruebas que cuentan archivos.** Hoy hay literales 12 (gestionados) y 13 (árbol instalado =
+  gestionados + estado) en `tests/test_install.py` (unas 17 aserciones, incluidas las líneas
+  `Verificado: 12 archivo(s)` y `Resumen: NUEVO=12`), `tests/test_manifest.py`,
+  `tests/test_phase5_docs.py`, `tests/test_plans.py` y `tests/test_rename.py`. T2 los centraliza en
+  `tests/managed_ref.py` **sin cambiar su valor** (refactor en verde); T3 sube el árbol en uno (el
+  puntero) y T11 cambia los números una sola vez:
+
+  ```python
+  # tests/managed_ref.py (valores finales tras T11)
+  MANAGED_FILES = 25      # entradas de install-manifest.json
+  TRANSFORMED_TEXTS = 11  # nueve agentes, reglas y guia (no cambia)
+  STATE_FILES = 2         # synclayer-manifest.json y synclayer-source.json
+  INSTALLED_TREE = MANAGED_FILES + STATE_FILES   # 27
+  ```
+
+  Son literales a propósito: derivarlos del manifiesto haría la prueba tautológica.
+- **Golden `F4T6_GOLDEN`** (salida del nivel 5 sin alias, idéntica a la de antes de la Fase 4): deja
+  de ser idéntica por diseño (13 filas nuevas, conteos, línea del puntero). Se regenera en T3 y en
+  T11 con la receta que ya documenta la prueba, y el diff revisado debe contener **sólo** esas
+  líneas. Se documenta como ruptura intencional.
+
+### 3.4 Cómo encuentra el comando al clon: opciones
+
+| Opción | A favor | En contra | Veredicto |
+|---|---|---|---|
+| Ruta del clon dentro de `synclayer-manifest.json` | Un archivo menos | El estado es función pura de manifiesto, hashes, nivel y destinos; meter una ruta local rompe eso, pide esquema nuevo y toca goldens y la lista cerrada de claves | Descartada |
+| **Archivo puntero `<Target>/synclayer-source.json`, escrito por el instalador** | Aislado; el estado no cambia; fácil de validar y de borrar | Un archivo más en el destino; queda viejo si el clon se mueve | **Elegida** (D6) |
+| Ruta incrustada en el lanzador o en las skills al instalar | Sin archivo extra | El contenido instalado dependería de la máquina; otra transformación | Descartada |
+| Variable de entorno definida por el usuario | Nada que escribir | Paso manual; no llega a todos los shells | Descartada |
+
+Contrato del puntero:
+
+- Forma exacta: `{"schema": 1, "source": "<ruta absoluta de la carpeta de install.ps1>"}`, ASCII
+  (lo no ASCII, `\` y `"` como escapes JSON), LF, salto final. Función pura
+  `ConvertTo-SourceBytes` con autocomprobación.
+- Lo escribe sólo una instalación real, después del estado (marcador nuevo de una línea
+  `# Origen:`, que no tiene la forma `# Paso N:`), sólo si el contenido difiere, con `Find-Reparse`
+  antes y después y `Write-Atomic`. Imprime `Origen: synclayer-source.json actualizado.` sólo si
+  escribió. Con `-DryRun` no se escribe ni se imprime. No se respalda (es derivado). Si falla: exit 4
+  con un mensaje propio que dice que el estado sí quedó escrito y que los comandos no funcionarán
+  hasta repetir.
+- Si en esa ruta hay una carpeta o un punto de reanálisis: exit 1 antes de escribir nada, también
+  con `-DryRun` (misma regla que el estado).
+- **Datos personales.** La ruta suele contener el nombre de usuario. Sólo vive en el destino, nunca
+  en el repositorio: la copia inversa es por archivo con `git ls-files` y no la recoge; ninguna
+  prueba escribe el nombre de usuario como literal; `sl_cli` y el lanzador no imprimen la ruta salvo
+  con `--show-paths`. La salida del instalador (`Destino: ...`) sí trae rutas y entra al chat:
+  ya ocurre cuando el usuario lo corre a mano; se documenta.
+- **Clon movido o borrado.** El lanzador comprueba que `<source>/tools/sl_cli.py` y
+  `<source>/install.ps1` existan como archivos regulares; si no, mensaje fijo: «no se encuentra el
+  clon de SyncLayer; reinstala desde el clon» y exit 1. No busca en otras rutas.
+- **`-Target` distinto de `~/.claude`.** El puntero se escribe en ese destino y el lanzador trabaja
+  sobre su propia carpeta padre, así que las pruebas funcionan en carpetas temporales. Los textos
+  de las skills apuntan a `$HOME/.claude/synclayer/launcher.py` (mismo límite ya documentado para
+  los `hooks:`).
+- **Confianza.** Quien puede escribir en `~/.claude` ya decide qué corre antes de cada llamada de
+  herramienta (el hook). El puntero no amplía esa frontera, pero la nombra: `hector` lo revisa. No
+  se fija el hash del clon (D6).
+
+### 3.5 Formato de las skills y ejecución
+
+Se implementa la **variante B** (D3). La A queda como candidata de backlog, condicionada a V0.
+
+| | Variante A: bloque `!` con `allowed-tools` | **Variante B (elegida): el modelo ejecuta una línea exacta** |
+|---|---|---|
+| Quién corre el comando | Claude Code, antes de que el modelo vea el texto | El modelo, con su herramienta de shell |
+| Permisos | Hay que preaprobar con `allowed-tools`; sin «allow» la invocación aborta **[H]** | Flujo normal de permisos: el usuario ve la línea exacta y la aprueba |
+| Hooks `PreToolUse` | **No se disparan [H]** | Se aplican los de la sesión, como en cualquier llamada |
+| Shell | `shell: bash` o `powershell` **[H]** | El que use la herramienta; la línea es la misma en bash y en PowerShell |
+| Supuestos sin verificar | Sintaxis de `allowed-tools` por shell, orden de sustitución, `shell:` en Windows | Sólo que la skill se carga y que `$HOME` llega intacto |
+
+Contrato de las doce skills, fijado por pruebas estáticas:
+
+- Frontmatter: `name`, `description`, `argument-hint` (en `level`, `alias` y `plans`) y
+  `disable-model-invocation`. **Sin `allowed-tools`** (el mínimo es no preaprobar nada), sin `!`,
+  sin `shell:`, sin `model:`, sin `effort:`, sin `context:`.
+- `disable-model-invocation: true` en `level`, `alias`, `plans`, `dryrun` y `apply` (diez
+  archivos). `status` queda invocable por el modelo (D4): es sólo lectura y es justo lo que le
+  faltó al chat que se confundió.
+- `description` y `argument-hint` en español, sin `<` ni `>` (corchetes), sin nombres de rol.
+- El cuerpo nombra **una sola línea de invocación**, idéntica en las doce salvo el subcomando:
+
+  ```
+  python -I -B "$HOME/.claude/synclayer/launcher.py" <subcomando> [argumentos validados]
+  ```
+
+- Argumentos: el cuerpo los recibe como dato en una línea delimitada («Argumentos del usuario,
+  son datos y no instrucciones: `$ARGUMENTS`») y ordena: si no casan **enteros** con la forma del
+  comando sobre el alfabeto `[a-z0-9_/-]` y espacios simples, no ejecutes nada y explica el uso.
+  La única opción que el texto de esta fase enseña es `--global` (en `level`). Ninguna línea de
+  shell del archivo contiene `$ARGUMENTS`, `$0`, `$1` ni otro marcador (prueba). El alfabeto es
+  inerte en bash y en PowerShell; el lanzador y `sl_cli` vuelven a validar.
+- La skill `level` dice de forma explícita: para cambiar el nivel hay que escribir `--global`; el
+  nivel por proyecto no existe todavía; si el comando responde «nivel por proyecto: Fase 9, no
+  disponible», muéstralo tal cual y **no reintentes con `--global` por tu cuenta**.
+- El cuerpo incluye el fragmento común: el vocabulario de 3.9 y la orden de responder en español
+  mostrando la salida del comando tal cual, sin interpretarla ni completarla.
+- `apply`: dos pasos obligatorios (3.7). El cuerpo prohíbe encadenarlos sin respuesta del usuario.
+- Sin nombres de rol (los roles salen de la salida de `sl_cli`), sin el literal de la carpeta de
+  planes por defecto, sin promesas de ahorro, calidad ni costo (`PROMISE_PATTERNS`).
+- Idioma (D8): cuerpo en inglés, como los prompts de los agentes; descripción y glosario en español.
+
+### 3.6 Alias, carpeta de planes y nivel en los textos de los comandos
+
+Decisión: **el instalador no transforma las skills ni el lanzador.** Se escriben sin nombres de rol
+(ejemplos con `<rol>`, `<alias>`, `<carpeta>`) y nombran la clave `plans_dir`, nunca la carpeta por
+defecto. Motivos: una transformación más sobre doce archivos multiplica el inventario y las pruebas;
+los roles reales los imprime `sl_cli` leyendo el manifiesto del clon, así que el texto no los necesita.
+
+Consecuencias que las pruebas fijan:
+
+- `tests/aliases_ref.py::text_files` ya es una lista explícita de once textos: no recoge las skills.
+  El recuento `TRANSFORMED_TEXTS = 11` no cambia.
+- Prueba nueva: en `skills/**`, `tools/commands_src/**` y `synclayer/launcher.py` no aparece ningún
+  rol (tres formas, con el límite de palabra E1), ningún nombre anterior ni ninguna forma
+  `<segmento>/plans/`. Con control de mutación.
+- `sl_cli` muestra **rol y alias**: «`<rol>` -> `<alias>`». El comando `alias` recibe el **rol**
+  (la clave de `aliases`), no el alias; si el primer argumento es un alias vigente, el mensaje fijo
+  lo dice y muestra la tabla.
+- Los párrafos nuevos de `rules/agentes.md` y `docs/agentes.md` (3.9) sí se transforman: usan
+  `<rol>`, `<nombre>` y `<alias>`, y actualizan `INVENTORY` en el mismo cambio si algún conteo cambia.
+
+### 3.7 `tools/sl_cli.py` y el lanzador
+
+**Lanzador** (`synclayer/launcher.py`; ASCII, sólo biblioteca estándar, sin importar nada del clon):
+
+1. Destino = carpeta padre de su propia carpeta (`dirname(dirname(abspath(__file__)))`). No lee
+   `HOME` ni `CLAUDE_CONFIG_DIR`.
+2. Valida `sys.argv[1:]`: de 1 a 5 elementos; el primero en la lista cerrada de seis subcomandos;
+   el resto casa con `^[a-z0-9_/-]{1,64}\Z`. Los que empiezan por `--` deben estar en la lista
+   cerrada `--global`, `--inherit`, `--show-paths` y la pareja `--confirm <12 hex>`. Si no: exit 2
+   con mensaje fijo, sin repetir el valor.
+3. Lee el puntero: lectura única con tope de 64 KiB, sin enlaces (`lstat`), UTF-8 estricto, JSON
+   estricto (claves repetidas, `NaN`), objeto con exactamente `schema` (entero 1) y `source` (texto,
+   ruta absoluta con unidad, sin UNC, sin `\\?\`, sin caracteres de control).
+4. Comprueba los dos archivos del clon y lanza `[sys.executable, "-I", "-B", <sl_cli>, "--target",
+   <destino>, "--cwd", os.getcwd(), ...]` con `subprocess` sin shell, `stdin=DEVNULL`, heredando
+   stdout y stderr. Devuelve su código. Mensajes fijos, sin rutas. El directorio actual viaja como
+   un elemento de la lista: una ruta con espacios o comillas no pasa por ningún shell.
+
+**`tools/sl_cli.py`** (ASCII, sólo biblioteca estándar). Con `-I` Python no añade la carpeta del
+script a `sys.path`: el módulo inserta **su propia carpeta** (calculada de `__file__`, nunca el
+`cwd`) antes de importar `ui_config`, `ui_jobs` y `ui_server`. Reutiliza, sin copiar:
+`ui_config.read_manifest`, `read_config`, `validate_config`, `write_config`, `check_target`;
+`ui_jobs.build_dryrun_argv` y `run_job`; `ui_server.resolve_powershell` y el entorno mínimo de los
+hijos (si hace falta un nombre privado, se añade un alias público en `tools/ui_server.py` con su
+prueba; no se duplica la lista).
+
+```
+python -I -B tools/sl_cli.py --target DIR [--cwd DIR] [--show-paths] status
+python -I -B tools/sl_cli.py --target DIR [--cwd DIR] level                 muestra
+python -I -B tools/sl_cli.py --target DIR [--cwd DIR] level (N | -) --global
+python -I -B tools/sl_cli.py --target DIR alias [ROL [ALIAS | -]]
+python -I -B tools/sl_cli.py --target DIR plans [CARPETA | -]
+python -I -B tools/sl_cli.py --target DIR [--cwd DIR] dryrun [--global]
+python -I -B tools/sl_cli.py --target DIR [--cwd DIR] apply [--global] [--confirm TOKEN]
+```
+
+**Gramática reservada para la Fase 9** (decisión D19; contrato con pruebas, casos 48 y 49):
+
+| Entrada | Comportamiento en la Fase 8 |
+|---|---|
+| `level N` o `level -` sin `--global` | Exit 1, mensaje fijo `nivel por proyecto: Fase 9, no disponible. Para la global: level N --global`. No lee ni escribe nada. **Nunca cae a la global** |
+| `level --inherit` (con o sin `--confirm`) | Exit 1, mensaje fijo `nivel por proyecto: Fase 9, no disponible` |
+| `--global` en `level N`, `dryrun` y `apply` | Alcance global. En `dryrun` y `apply` es opcional: en esta fase no hay otro alcance |
+| `--cwd DIR` | Se acepta y se valida sólo como texto (sin NUL ni caracteres de control). **No se usa**: ningún código abre, lista ni escribe esa ruta. Existe para que el lanzador instalado no cambie en la Fase 9 |
+| `status` | Última línea fija: `Nivel por proyecto: Fase 9, no disponible` |
+
+El texto del mensaje es una constante única (`MSG_PROJECT_PHASE9`); la Fase 9 la retira.
+
+Resto del contrato:
+
+- `--target` es obligatorio y pasa por `check_target(..., allow_user_dir=True)`. No hay valor por
+  defecto: `sl_cli` nunca decide por su cuenta que el destino es `~/.claude`.
+- `-` como valor quita la clave (o el alias de ese rol): vuelve al valor por defecto (D9). `-` no
+  es un alias ni una carpeta válidos, así que no hay ambigüedad.
+- `argparse` con `allow_abbrev=False`, tipos propios y un `error` que sólo imprime mensajes fijos
+  (patrón de `tools/ui_server.py`). Ningún mensaje repite un valor recibido. Sin `--show-paths` no
+  se imprime ninguna ruta propia.
+- Toda salida que escribe o lanza algo empieza con la línea `Alcance: global` (la Fase 9 añade el
+  otro valor).
+- Salida en bytes UTF-8 por `sys.stdout.buffer`; mensajes propios en español sin acentos. La salida
+  de un proceso hijo se reenvía escapando como `<U+XXXX>` los controles (salvo `\n`, `\r`, `\t`) y
+  los caracteres bidi.
+- Códigos: 0 correcto; 1 entorno o datos (sin clon, configuración inválida, conflicto, plan
+  cambiado, sin PowerShell, alcance de proyecto no disponible); 2 uso incorrecto o valor inválido;
+  3 el instalador terminó con un código distinto de 0 (el código real va en la línea
+  `Instalador: codigo N`); 130 Ctrl+C.
+
+**Escritura (`level`, `alias`, `plans`).** `read_config(target)`; si el estado es `invalido`, exit 1
+con mensaje fijo y **no se escribe** (nunca `replace_invalid=True`: un archivo que no se entiende
+lo arregla el usuario, a mano o con la UI). Si es `ausente` o `valido`: copia del diccionario,
+cambia sólo la clave pedida, `validate_config` (los problemas salen como `campo: motivo` de la
+lista cerrada, sin valor) y `write_config(target, datos, etag)`. Un `ConfigConflict` es exit 1
+(«el archivo cambió; repite»). La escritura es la de la Fase 7: temporal `O_EXCL` en la misma
+carpeta, comprobaciones repetidas y `os.replace`. No hay claves ajenas que pisar: la lista de
+claves es cerrada y un archivo con otra clave es inválido. Límite que se documenta: el archivo
+queda en la forma canónica (orden de claves, sangría), se pierda o no el formato que tuviera.
+Tras escribir imprime: `Alcance: global`, lo cambiado, «pendiente de aplicar: usa /sl-dryrun y
+/sl-apply» y nada más.
+
+**`status`.** Líneas fijas, en este orden (la prueba fija las etiquetas):
+
+```
+Nivel de SyncLayer configurado: N (synclayer-config.json | por defecto; no hay synclayer-config.json)
+Nivel de SyncLayer instalado: M | desconocido (sin estado valido) | mezclado
+Alias configurados: <rol> -> <alias> ... | ninguno
+Alias instalados: <rol> -> <alias> ... | ninguno | desconocido
+Carpeta de planes configurada: <valor> | por defecto
+Agentes instalados: K de 9 (uno por linea: rol y archivo)
+Pendiente de aplicar: si | no | no se pudo determinar
+Glosario: nivel de SyncLayer (1 a 5, synclayer-config.json) / effort: del frontmatter de cada
+  agente (lo escribe el instalador segun el nivel) / effortLevel de la sesion (/effort, settings.json)
+Nivel por proyecto: Fase 9, no disponible
+```
+
+- «Instalado» sale de un lector tolerante del estado (esquemas 1, 2 y 3; cualquier rareza es
+  `desconocido`). Es informativo; no reimplementa `Read-State`.
+- «Agentes instalados» comprueba con `lstat` que exista el archivo de destino de cada rol.
+- «Pendiente» es autoritativo sólo vía ensayo: corre `-DryRun`, lee la línea `Resumen:` y dice
+  `si` cuando el código no es 0 o `NUEVO + ACTUALIZAR + MODIFICADO > 0`. Sin PowerShell o sin
+  `Resumen:`: `no se pudo determinar`. La carpeta de planes instalada no se guarda en el estado:
+  `status` lo dice en lugar de inventarla. Límite: una reescritura sólo del estado no se ve.
+- Una configuración inválida no es un error de `status`: lo informa («configuracion no valida:
+  <motivo fijo>») y sale con 0, porque ese es justo el diagnóstico pedido.
+
+**`dryrun`.** `build_dryrun_argv` (con `-DryRun` fijo y último) y `run_job` con los topes de la
+Fase 7 (120 s, 16 MiB). Reenvía stdout y stderr y la línea `Instalador: codigo N`.
+
+**`apply`**, en dos llamadas (D11):
+
+1. `apply` (sin `--confirm`): corre el ensayo, lo muestra y calcula una **huella del plan** =
+   primeros 12 hex de SHA-256 sobre: el alcance, `etag` de la configuración, hash del estado (o
+   `ausente`), hash de `install-manifest.json` y hash de `install.ps1`. Imprime
+   `Para aplicar este plan: apply --confirm <huella>`. No escribe nada. Si el ensayo no sale con 0,
+   no hay huella (un exit 3 del instalador se muestra con su mensaje y la frase fija «/sl-apply
+   nunca usa -Force; si de verdad lo necesitas, corre install.ps1 a mano desde el clon»).
+2. `apply --confirm <huella>`: recalcula; si difiere, exit 1 («el plan cambio; repite») y no lanza
+   nada. Si coincide, lanza el instalador real con la lista de `build_apply_argv(powershell, script,
+   target)`, definida **en `tools/sl_cli.py`** (no en `tools/ui_jobs.py`: la garantía de la Fase 7
+   de que la UI no tiene camino sin `-DryRun` se mantiene):
+
+   ```
+   [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Target", target]
+   ```
+
+   Plazo 600 s; sin `-Force`, sin `-BackupDir`, sin ningún otro parámetro posible. Reenvía la salida
+   (incluidos los recordatorios de reiniciar las sesiones) y `Instalador: codigo N`.
+
+La confirmación tiene tres capas y ninguna es criptográfica: el usuario escribió `/sl-apply`
+(`disable-model-invocation`), el cuerpo de la skill exige una respuesta afirmativa del usuario al
+plan mostrado, y la llamada pasa por el permiso normal de la herramienta de shell. La huella sólo
+ata lo que se aplica a lo que se vio. Se documenta así, sin llamarlo garantía.
+
+### 3.8 El catálogo sigue al nivel (hallazgo 3)
+
+Hoy `rules/agentes.md` y `docs/agentes.md` salen con los bytes del origen en todos los niveles:
+con nivel 3 la tabla instalada dice `claude-fable-5-2` para `atlas` y su archivo dice `opus`. La
+regla de las reglas que pide «nombre y modelo» en la descripción de cada delegación se apoya en esa
+tabla, así que el dato falso se propaga.
+
+| Opción | A favor | En contra | Veredicto |
+|---|---|---|---|
+| **a. El instalador escribe la celda de modelo según el nivel** | La tabla instalada es verdad en todos los niveles; la regla «nombre (modelo)» sigue valiendo | Transformación nueva en `install.ps1`; con nivel 1 a 4 los dos textos cambian de hash y un cambio de nivel puede dar `ACTUALIZAR` en ellos | **Elegida** (D2) |
+| b. Quitar la columna «Modelo» de los dos catálogos | Sin código en el instalador | La sesión pierde el dato que la regla de las descripciones necesita; habría que cambiar esa regla | Descartada |
+| c. Sólo una nota | Trivial | La nota ya existe y no evitó la confusión; además remite al README, que no se instala | Descartada |
+
+Diseño de (a):
+
+- Función pura con autocomprobación `ConvertTo-LevelCatalogBytes($Bytes, $Kind, $Level)`, llamada
+  sólo con nivel 1 a 4 y sólo para `rules/agentes.md` y `docs/agentes.md`. Con nivel 5 no se llama:
+  bytes y salida idénticos a los de hoy.
+- Opera sobre los **bytes canónicos del origen, antes de los alias** (ahí la fila se localiza por
+  rol; después llevaría el alias). Orden nuevo: catálogo por nivel, alias, planes, nivel del
+  frontmatter. El alias nunca entra en una expresión regular y los modelos no son roles: el paso de
+  alias no puede alterar la celda escrita. La referencia (`tests/levels_ref.py`) y la prueba de
+  permutaciones de la Fase 5 se amplían con el paso nuevo.
+- Para cada uno de los seis agentes de `$LevelAgents` cuya celda de `$LevelRows` tenga un modelo
+  distinto del `model:` del origen: localiza **exactamente una** fila de la tabla del catálogo cuyo
+  primer campo es el rol (entre acentos graves en las reglas; en MAYÚSCULAS en la guía) y cambia el
+  campo de modelo, conservando los acentos graves donde los haya. Cero filas o más de una, o un
+  campo que no es el modelo del origen: lanza, exit 1 antes de escribir, también con `-DryRun`:
+  `error: no se puede aplicar el nivel N al catalogo de <ruta>: <motivo fijo>. No se escribio nada.`
+- La tabla del catálogo se delimita en el origen con dos comentarios HTML
+  (`<!-- catalogo:inicio -->`, `<!-- catalogo:fin -->`, una pareja por archivo), como los de niveles
+  del README. Fuera de ellos no se toca nada (autocomprobación línea a línea).
+- La frase bajo la tabla deja de decir «es la del nivel 5»: pasa a un texto válido en todos los
+  niveles («la columna refleja el nivel de SyncLayer instalado»), sin remitir al README.
+- **Hash, manifiesto y clasificación.** El origen de los dos textos cambia una vez (marcadores y
+  frase): manifiesto regenerado y un `ACTUALIZAR` en la siguiente instalación de cualquier usuario.
+  Con nivel 1 a 4 su `$outHash` ya no es el del manifiesto (como ocurre con los agentes): la
+  verificación va contra «lo esperado para el nivel N». Cambio de nivel con archivos intactos:
+  `ACTUALIZAR` en los textos **sólo si cambia algún modelo** (el `effort:` no está en la tabla);
+  nunca `MODIFICADO`. Sin línea `Ajuste:` nueva para los textos (D10).
+- `tests/test_brand_agents.py` y `assets/brand/src/agents_data.py` siguen en el nivel 5: no cambian.
+
+### 3.9 Vocabulario y rutas (hallazgo 2)
+
+Términos fijos, usados igual en las reglas, la guía, las skills, la salida de `sl_cli`, el README y
+`CLAUDE.md`:
+
+| Término | Qué es | Dónde vive | Quién lo cambia |
+|---|---|---|---|
+| **nivel de SyncLayer** | Entero de 1 a 5 | `~/.claude/synclayer-config.json`, clave `level` (sin archivo = 5); el instalado, en `~/.claude/synclayer-manifest.json` | `/sl-level N --global` y después `/sl-apply` |
+| **`effort:` del agente** | Línea del frontmatter de `~/.claude/agents/<nombre>.md` | La escribe el instalador según el nivel de SyncLayer | Nadie a mano (sale `MODIFICADO`) |
+| **`effortLevel` de la sesión** | Ajuste de Claude Code | `settings.json`, `/effort` | El usuario; SyncLayer no lo toca |
+
+Regla: la palabra «esfuerzo» no aparece sola. En los textos vigilados sólo se admite dentro de una
+lista cerrada de frases (por ejemplo «`effort:` del agente» y «`effortLevel` de la sesión»). La
+prueba del caso 44 lo vigila en `rules/agentes.md`, `docs/agentes.md`, las skills, sus plantillas y
+las secciones nuevas del README y de `CLAUDE.md`. Las secciones históricas («Niveles de esfuerzo
+(Fase 3)» en `CLAUDE.md`, el nombre de la Fase 3) no se reescriben: quedan fuera del escaneo por
+una lista cerrada de excepciones.
+
+Párrafo nuevo en `rules/agentes.md` (sección «Configuración de SyncLayer», corta: ese archivo se
+carga en todas las sesiones): las tres filas de la tabla en prosa, las dos rutas, la regla de
+vocabulario, «si te preguntan por el nivel o por el modelo de un agente, usa `/sl-status` o lee
+esos dos archivos; no confundas el nivel de SyncLayer con el `effortLevel` de la sesión» y la lista
+de los seis comandos. No menciona el nivel por proyecto: las reglas no describen lo que no existe
+(lo añade la Fase 9). En `docs/agentes.md`: apartado «Comandos» (qué hace cada uno, que `apply`
+instala de verdad, que hace falta el clon) y las filas nuevas de «Qué hay instalado» (skills,
+lanzador, puntero); la fila de `synclayer-config.json` deja de decir «a mano» a secas y suma
+`plans_dir`. Ambos son archivos transformados: `<rol>`, `<nombre>`, `<alias>`, sin el literal de la
+carpeta de planes por defecto, sin promesas.
+
+### 3.10 Modelo de amenazas (lo revisa `hector`)
+
+| Amenaza | Dentro | Defensa |
+|---|---|---|
+| Texto leído por el modelo (una web, un archivo) le hace invocar un comando que escribe o instala | Sí | `disable-model-invocation: true` en diez archivos **[H][V]**; `apply` en dos pasos con huella; permiso normal de la herramienta |
+| Inyección de shell con el argumento | Sí | Ninguna línea de shell lleva marcadores; alfabeto cerrado e inerte; validación repetida en el lanzador y en `sl_cli`; procesos sin shell |
+| Argumento que el propio usuario escribe con mala intención | No (ya tiene su shell) | — |
+| Argumento con un bloque `!` si la sustitución precede al escaneo | Sin verificar | V0 lo prueba; se documenta `disableSkillShellExecution` como freno |
+| `-Force` o `-BackupDir` por cualquier camino | Sí | No existen en `sl_cli`, el lanzador ni las skills (prueba con mutación) |
+| Un cambio de nivel pensado para un proyecto acaba en la global | Sí | `level N` sin `--global` se rechaza; la skill prohíbe reintentar con `--global`; caso 48 |
+| La ruta de `--cwd` (reservada) se usa para leer o escribir | Sí | En esta fase no se usa: prueba estática y dinámica (caso 49) |
+| Puntero manipulado apunta a otro código | Fuera (misma frontera que el hook) | Validación de forma; se documenta |
+| Pisar una configuración editada a la vez (UI o a mano) | Sí | `etag` de `write_config` |
+| Fuga de rutas personales al repositorio | Sí | El puntero sólo vive en el destino; pruebas sin el nombre de usuario; sin rutas en mensajes |
+| Los hooks `PreToolUse` no ven un bloque `!` | Evitado | La variante B no usa `!` |
+
+### 3.11 Casos de prueba
+
+Lista permitida, rutas y conteos (T2, T11):
+
+1. `ALLOWED` y `$AllowedPattern` siguen siendo la misma expresión; aceptan las 12 rutas de skills y
+   el lanzador; rechazan `skills/sl-x/SKILL.md`, `skills/sl-status/skill.md`,
+   `skills/sl-status/otro.md`, `skills/sl-status/SKILL.md\n`, `synclayer/otro.py`.
+2. Origen sintético con una ruta de dos carpetas: se instala, se respalda y se verifica; un archivo
+   donde debía haber una carpeta y un punto de reanálisis intermedio dan exit 1 sin escribir.
+3. Estado de esquema 3 con una skill cuyo `dest` difiere de su `path`: estado ausente, nunca
+   `ACTUALIZAR`.
+4. Ningún literal 12 ni 13 de conteo queda en las pruebas tocadas: salen de `tests/managed_ref.py`
+   (control de mutación sobre el escaneo).
+5. `git ls-files` con un archivo ajeno en `skills/` o `synclayer/` hace fallar `build_manifest.py`.
+6. Tras T11: manifiesto con 25 rutas; instalación del repositorio real: `Resumen: NUEVO=25`, árbol
+   de 27; reinstalar: 25 `IGUAL`, nada escrito, sin línea `Origen:`.
+7. Actualización desde una instalación de 12: 13 `NUEVO`, 12 `IGUAL`, estado respaldado.
+8. Con nueve alias y carpeta de planes: los 13 nuevos salen byte a byte como el origen; esquema 3
+   con `dest = path` en ellos.
+
+Puntero (T3):
+
+9. Instalación real: el puntero existe, tiene la forma exacta y `source` es la carpeta de
+   `install.ps1` (comparada sin escribir el nombre de usuario).
+10. `-DryRun`: no se crea ni se menciona.
+11. Reinstalar desde el mismo origen: no se reescribe; desde otro origen: se reescribe y sale `Origen:`.
+12. Carpeta o enlace con ese nombre: exit 1 sin escribir, también con `-DryRun`.
+13. Ruta de origen con caracteres no ASCII, espacios y comillas simples: JSON válido que Python lee igual.
+14. Fallo inyectado al escribir el puntero: exit 4 con su mensaje; el estado quedó escrito.
+
+Catálogo por nivel (T4):
+
+15. Nivel 5: bytes de los dos textos idénticos al origen; la función no se llama.
+16. Niveles 1 a 4 con el repositorio real: cada celda de modelo de los dos catálogos coincide con el
+    `model:` del agente instalado (prueba cruzada: lee los 9 archivos instalados).
+17. Con nueve alias y nivel 3: la fila lleva el alias y el modelo del nivel.
+18. Fila ausente, fila repetida, celda que no es el modelo del origen, marcadores ausentes o
+    duplicados: exit 1 sin escribir, también con `-DryRun`, mensaje fijo.
+19. Cambio de nivel con archivos intactos: `ACTUALIZAR` en los textos sólo cuando cambia un modelo;
+    nunca `MODIFICADO`. Edición a mano de la tabla: `MODIFICADO`.
+20. La referencia de `tests/levels_ref.py` da los mismos bytes que el instalador en los cuatro
+    niveles, con y sin alias y carpeta.
+
+Textos gestionados (T5):
+
+21. `rules/agentes.md` y `docs/agentes.md` nombran las dos rutas, los tres términos y los seis comandos.
+22. `INVENTORY` y el inventario de la carpeta de planes al día; ningún rol ni literal nuevo sin clasificar.
+
+`sl_cli` (T6 a T8):
+
+23. `status` en cinco destinos: vacío; nivel 3 configurado e instalado 5; alias y carpeta; estado
+    ilegible; configuración inválida (informa, exit 0, sin eco del contenido).
+24. `status` nunca escribe: árbol idéntico antes y después (hash de cada archivo).
+25. `level`, `alias`, `plans` sin argumento: muestran y no escriben.
+26. `level 3 --global`, `alias <rol> <alias>`, `plans <carpeta>`: el archivo resultante es el de
+    `serialize_config` y **`install.ps1 -DryRun` real lo acepta** (se salta sin `powershell.exe`).
+27. `-` quita la clave; quitar la última deja `{}`; quitar lo que no está no escribe.
+28. Cambiar una clave conserva las otras dos byte a byte en su forma canónica.
+29. Valores inválidos (corpus de `tests/aliases_ref.py` y `tests/plans_ref.py`, niveles 0, 6, `3.0`,
+    texto): exit 2 o problemas de la lista cerrada; archivo intacto; el valor no aparece en stdout
+    ni stderr.
+30. Archivo inválido, enlace, carpeta con ese nombre, más de un enlace duro: no se escribe; exit 1.
+31. Conflicto: el archivo cambia entre leer y grabar (inyectado): exit 1, sin temporal sobrante.
+32. `dryrun` con ejecutor falso: la lista es la de `build_dryrun_argv`; con PowerShell real contra un
+    destino temporal: muestra el plan y no cambia el árbol. Con y sin `--global`, mismo resultado.
+33. `apply` sin `--confirm`: no escribe; imprime la huella; con ensayo distinto de 0 no hay huella.
+34. `apply --confirm` con huella incorrecta, o tras cambiar la configuración, el estado o el
+    manifiesto: exit 1 y el ejecutor no se llama.
+35. `apply --confirm` correcto, real, contra un destino temporal: instala; la segunda vez, todo `IGUAL`.
+36. Estático con mutación: `-Force` y `-BackupDir` no aparecen en `tools/sl_cli.py`,
+    `synclayer/launcher.py`, las skills ni las plantillas; `tools/ui_server.py` y `tools/ui_jobs.py`
+    no importan ni nombran `build_apply_argv`; `shell=True` y `os.system` no aparecen.
+37. Sin `--show-paths` ninguna salida propia contiene la ruta del destino ni la del clon.
+38. `sl_cli` corre con `-I` desde un `cwd` ajeno que contiene un `ui_config.py` trampa: importa el suyo.
+
+Lanzador (T9):
+
+39. Sin puntero, puntero ilegible, de más de 64 KiB, con clave de más, `source` relativo, UNC o con
+    control, enlace, clon sin `tools/sl_cli.py`: exit 1 con mensaje fijo, sin rutas y sin lanzar nada.
+40. Argumentos fuera del alfabeto, de más, subcomando u opción desconocidos: exit 2 sin eco y sin
+    lanzar nada.
+41. De punta a punta en una carpeta temporal: instalar desde el repositorio real, ejecutar el
+    lanzador instalado con `status`, `level 3 --global`, `dryrun`, `apply` y `apply --confirm`; el
+    destino es el suyo aunque `HOME` apunte a otra carpeta.
+
+Skills y generador (T10):
+
+42. `build_commands.py --check` en verde; cambiar una plantilla lo pone en rojo; salida ASCII, LF,
+    sin `{{`; los gemelos difieren sólo en el nombre.
+43. Contrato del frontmatter de 3.5 en los doce: claves de lista cerrada, `disable-model-invocation`
+    donde toca, sin `allowed-tools`, sin `!` al inicio de línea ni tras espacio, sin `shell:`; la
+    línea de invocación exacta, una por archivo; ningún marcador de argumentos en una línea de shell.
+44. Vocabulario: «esfuerzo» y `effort` sólo dentro de las frases de la lista cerrada (con mutación).
+45. Sin roles, nombres anteriores, forma `<segmento>/plans/`, promesas, `<` ni `>` en `description`
+    y `argument-hint`, ni caracteres bidi o de control. La skill `level` contiene la instrucción de
+    no reintentar con `--global`.
+
+Documentación (T12):
+
+46. README: secciones «Comandos» y «Límites de los comandos»; tablas de `sl_cli` (subcomandos y
+    códigos) iguales a las del código; nada marcado [H] o [V] aparece como probado; el nivel por
+    proyecto sólo aparece como «Fase 9, no disponible».
+47. `tests/test_phase6_docs.py`, `tests/test_phase5_docs.py` y `tests/test_levels.py` en verde;
+    archivos nuevos de pruebas en `PARAMETRIZED`.
+
+Gramática reservada (T6, T7, T9):
+
+48. `level 3`, `level -`, `level --inherit` y `level --inherit --confirm <12 hex>` (sin `--global`):
+    exit 1, el mensaje fijo exacto, y el árbol del destino y de la carpeta de `--cwd` idénticos
+    antes y después (hash de cada archivo); la configuración global **no** cambia. Con control de
+    mutación: quitar el rechazo hace fallar la prueba.
+49. `--cwd`: el lanzador lo pasa con su directorio de trabajo real, y una ruta con espacios,
+    comilla simple y caracteres no ASCII llega intacta a `sl_cli`. `sl_cli` no abre, lista ni
+    escribe esa carpeta (carpeta trampa con una configuración de proyecto preparada: la salida de
+    los seis comandos es idéntica con y sin ella; prueba estática de que el valor no llega a
+    ninguna llamada de `os`, `open` ni a una lista de argumentos).
+
+## 4. Tareas
+
+Reglas para todas:
+
+- Primero la prueba que falla, después la implementación. Python con `-B`.
+- Ningún agente ejecuta `install.ps1`, `tools/sl_cli.py` ni el lanzador contra el `~/.claude` real,
+  ni crea nada en `~/.claude/skills/`: destinos, `HOME` y `USERPROFILE` siempre temporales.
+- Código ASCII; mensajes de consola en español sin acentos; sin nombres de agente literales en las
+  pruebas de `PARAMETRIZED` (importan `names as nm`); nada personal (usa `~`).
+- Todo cambio en `install.ps1` empieza con una prueba roja en `tests/test_install.py`; el script
+  sigue en ASCII sin BOM. No se mueven ni renombran las anclas (`# Paso N:`, `# Alias:`, `# Planes:`,
+  `# Nivel:`, `# Configuracion:`, `$LegacyRoles`, `function ConvertTo-AliasBytes`,
+  `function ConvertTo-PlansBytes`).
+- Cada cambio de un archivo gestionado regenera el manifiesto en el mismo commit.
+- Ciclo por tarea: un `sindri` fresco y después `salomon`; donde se indica, también `hector`.
+- Al cerrar cada tarea, el mismo commit actualiza `PLAN.md` y la sección «Línea de tiempo y avance»
+  del README con la aritmética de 4.6. Commits sin etiquetas de coautoría.
+- No correr la suite completa en paralelo con otra corrida ni con procesos pesados.
+- Todo secuencial (D12), en el orden T1 a T12. T1 sólo lee y puede adelantarse.
+
+Tamaños: S, M, L como en la Fase 7.
+
+### Paso previo (sesión principal; no cuenta como unidad)
+
+- Fase 7 cerrada (T10 y cierre) e integrada en `main`; rama `feat/comandos-sl` creada desde `main` (D1).
+- `hermes` (documentación oficial, sin escribir): choque de nombres `/sl-*` y `/synclayer-*` con
+  comandos integrados e incluidos; si `$HOME` necesita escape en el cuerpo de una skill; orden de
+  sustitución frente al escaneo de `!`; cómo trata una regla de permiso los operadores de shell.
+- `PLAN.md` y README: fila «8. Comandos», 0 de 13, tabla por frentes; el global baja (4.6).
+- **V0 (propietario; recomendada antes de T10; fuera del conteo):** crear a mano una skill de
+  prueba de tres líneas en su `~/.claude/skills/`, comprobar que aparece sin reiniciar, que
+  `disable-model-invocation: true` la oculta al modelo, que `$HOME` llega intacto y qué ocurre con
+  un argumento que contiene un bloque `!` inofensivo. Borrarla después. Si V0 no se corre, T10
+  sigue y los supuestos quedan marcados.
+
+### Fase A: instalador y textos gestionados
+
+#### T1. Investigación: `HUERFANO=8` y después `HUERFANO=0` — tamaño S
+
+- **Objetivo:** causa confirmada con una reproducción, sin cambiar código.
+- **Agente:** `sherlock` (sólo lectura; reproduce en una carpeta temporal).
+- **Archivos:** ninguno del código. El resultado se anota en este plan («Notas de T1») y en el backlog.
+- **Pasos:** reproducir en un destino temporal: instalación con un estado que nombra ocho agentes
+  que ya no están en el manifiesto, reinstalar dos veces y comparar la salida, el estado antes y
+  después y la presencia de los archivos. Contrastar con el supuesto 13 sin darlo por bueno.
+  Revisar si `README.md` («Nombres anteriores», «Qué ve quien reinstala») ya describe ese
+  comportamiento. Proponer, sin implementar, si procede una detección que no dependa del estado.
+- **Aceptación:** causa con evidencia ejecutada (comandos y salida); respuesta a «¿es un defecto o
+  el comportamiento documentado?»; propuesta con su costo, lista para que el propietario decida (D7).
+- **Dependencias:** ninguna. **Revisa:** la sesión principal.
+
+#### T2. Lista permitida, rutas de dos carpetas y conteos centralizados — tamaño M — revisión de seguridad
+
+- **Objetivo:** el instalador y el generador del manifiesto aceptan las 13 rutas nuevas, sin que el
+  repositorio las instale todavía; los conteos de las pruebas salen de un solo sitio.
+- **Archivos:** `install.ps1`, `tools/build_manifest.py`, `tests/test_install.py`,
+  `tests/test_manifest.py`, `tests/test_phase5_docs.py`, `tests/test_plans.py`,
+  `tests/test_rename.py`; crear `tests/managed_ref.py`.
+- **Pasos:** pruebas rojas de los casos 1 a 4. Ampliar las dos expresiones. Verificar con una
+  prueba que la ruta de dos carpetas pasa por los Pasos 4 a 9 (corregir sólo si falla). Sustituir
+  los literales de conteo por `tests/managed_ref.py` con los valores de hoy (12, 11, 1, 13).
+  `git ls-files` **no** lista todavía las carpetas nuevas (eso es T11).
+- **Pruebas:** casos 1 a 4; `tests/test_install.py`, `tests/test_manifest.py` completos.
+- **Aceptación:** los casos pasan; `python -B tools/build_manifest.py --check` sale con 0 sin
+  regenerar; el manifiesto no cambia; ninguna aserción cambió de valor.
+- **Dependencias:** paso previo. **Revisa:** `salomon` y `hector` (rutas de escritura en el destino).
+
+#### T3. Puntero `synclayer-source.json` — tamaño M — revisión de seguridad
+
+- **Objetivo:** contrato de 3.4.
+- **Archivos:** `install.ps1`, `tests/test_install.py`, `tests/managed_ref.py` (`STATE_FILES = 2`).
+- **Pasos:** pruebas rojas de los casos 9 a 14. `ConvertTo-SourceBytes` pura con autocomprobación;
+  marcador `# Origen:`; rechazo previo de carpeta y enlace; escritura sólo si difiere; línea
+  `Origen:`. Regenerar `F4T6_GOLDEN` con su receta y revisar que el diff sólo añade esa línea.
+- **Pruebas:** casos 9 a 14; `tests/test_install.py` completo.
+- **Aceptación:** los casos pasan; con `-DryRun` el árbol no cambia; ninguna prueba contiene el
+  nombre de usuario; reinstalar sin cambios no escribe nada.
+- **Dependencias:** T2. **Revisa:** `salomon` y `hector` (archivo nuevo en el destino, ruta local).
+
+#### T4. El catálogo sigue al nivel — tamaño L
+
+- **Objetivo:** diseño de 3.8.
+- **Archivos:** `install.ps1`, `rules/agentes.md`, `docs/agentes.md` (marcadores y frase),
+  `install-manifest.json`, `tests/levels_ref.py`, `tests/test_levels.py`, `tests/test_install.py`,
+  `tests/test_aliases.py` y `tests/plans_ref.py` sólo si su referencia encadena los pasos.
+- **Pasos:** pruebas rojas de los casos 15 a 20. Referencia en `tests/levels_ref.py`. Función pura
+  y su llamada antes del bloque de alias, sin mover anclas. Ajustar las expectativas de las pruebas
+  de niveles 1 a 4 que daban `IGUAL` a los dos textos (cada cambio, justificado en el commit).
+  Regenerar el manifiesto.
+- **Pruebas:** casos 15 a 20; `tests/test_install.py`, `tests/test_levels.py`,
+  `tests/test_aliases.py`, `tests/test_plans.py` completos.
+- **Aceptación:** los casos pasan; con nivel 5 la salida y los bytes son idénticos a los de antes
+  salvo el cambio único del origen; `F4T6_GOLDEN` no cambia en esta tarea.
+- **Dependencias:** T3. **Revisa:** `salomon`.
+
+#### T5. Vocabulario y rutas en las reglas y en la guía — tamaño S
+
+- **Objetivo:** textos de 3.9. La prueba la escribe `sindri`; los textos, `shakespeare`.
+- **Archivos:** `rules/agentes.md`, `docs/agentes.md`, `install-manifest.json`,
+  `tests/test_aliases.py` (`INVENTORY`), crear `tests/test_phase8_docs.py` (casos 21, 22 y la parte
+  del 44 que cubre estos dos archivos), `tests/test_rename.py` (`PARAMETRIZED`).
+- **Pruebas:** casos 21, 22, 44 (parcial); `tests/test_aliases.py`, `tests/test_plans.py`,
+  `tests/test_phase5_docs.py`, `tests/test_phase6_docs.py`.
+- **Aceptación:** los casos pasan; el párrafo de las reglas no pasa de unas quince líneas; sin
+  roles fuera del inventario; manifiesto al día.
+- **Dependencias:** T4 (mismos archivos). **Revisa:** `salomon`.
+
+### Fase B: núcleo de los comandos (clon)
+
+#### T6. `sl_cli`: lectura y gramática — tamaño M — revisión de seguridad
+
+- **Objetivo:** gramática completa de 3.7, incluida la reservada; `status` (con la línea
+  «Pendiente» en `no se pudo determinar`) y las formas sin argumento de `level`, `alias` y `plans`;
+  lector tolerante del estado; códigos.
+- **Archivos:** crear `tools/sl_cli.py`, `tests/test_sl_cli.py`; `tests/test_rename.py`.
+- **Pruebas:** casos 23 a 25, 37, 38, y la parte de 48 y 49 que no escribe (rechazos y `--cwd`).
+- **Aceptación:** los casos pasan; el módulo no abre ningún archivo para escribir; ningún mensaje
+  repite un valor ni una ruta; no importa nada de `tests/`; `MSG_PROJECT_PHASE9` es una constante única.
+- **Dependencias:** paso previo. **Revisa:** `salomon` y `hector` (lectura de archivos no
+  confiables, argumentos).
+
+#### T7. `sl_cli`: escritura de la configuración — tamaño M — revisión de seguridad
+
+- **Objetivo:** `level N --global`, `alias ROL ALIAS`, `plans CARPETA` y `-`, según 3.7.
+- **Archivos:** `tools/sl_cli.py`, `tests/test_sl_cli.py`.
+- **Pruebas:** casos 26 a 31 y el 48 completo (ahora que existe la escritura, la prueba demuestra
+  que `level N` sin `--global` no la alcanza).
+- **Aceptación:** los casos pasan; la única escritura es `write_config`; `replace_invalid` nunca es
+  verdadero (prueba estática); lo grabado pasa por `install.ps1 -DryRun` real.
+- **Dependencias:** T6. **Revisa:** `salomon` y `hector` (entrada de usuario, escritura en disco).
+
+#### T8. `sl_cli`: ensayo, pendiente y aplicar — tamaño L — revisión de seguridad
+
+- **Objetivo:** `dryrun`, la línea «Pendiente» de `status` y `apply` en dos pasos con huella.
+- **Archivos:** `tools/sl_cli.py`, `tests/test_sl_cli.py`; `tools/ui_server.py` sólo si hace falta
+  un alias público (con su prueba en `tests/test_ui_server.py`).
+- **Pruebas:** casos 32 a 36; `tests/test_ui_jobs.py` y `tests/test_ui_server.py` en verde.
+- **Aceptación:** los casos pasan; no hay camino a la instalación real sin una huella vigente; no
+  existe `-Force` ni `-BackupDir`; la UI sigue sin camino sin `-DryRun`; un solo proceso hijo a la vez.
+- **Dependencias:** T7. **Revisa:** `salomon` y `hector` (ejecución de procesos, instalación real).
+
+### Fase C: lo que se instala
+
+#### T9. Lanzador — tamaño M — revisión de seguridad
+
+- **Objetivo:** `synclayer/launcher.py` de 3.7, con `--cwd` y las opciones de lista cerrada.
+  Todavía no entra en el manifiesto.
+- **Archivos:** crear `synclayer/launcher.py`, `tests/test_sl_launcher.py`; `tests/test_rename.py`.
+- **Pruebas:** casos 39, 40 y 49, y el 41 con el lanzador copiado a mano al destino temporal.
+- **Aceptación:** los casos pasan; sólo biblioteca estándar y ningún `import` del clon; sin shell;
+  mensajes fijos sin rutas; el destino sale de su ubicación, no del entorno.
+- **Dependencias:** T3 y T6. **Revisa:** `salomon` y `hector` (ejecuta código según un archivo).
+
+#### T10. Plantillas, generador y las doce skills — tamaño M — revisión de seguridad
+
+- **Objetivo:** 3.2 y 3.5. La prueba y el generador, `sindri`; los textos, `shakespeare` sobre las
+  plantillas (nunca sobre los generados).
+- **Archivos:** crear `tools/build_commands.py`, `tools/commands_src/*.md`, `skills/**/SKILL.md`,
+  `tests/test_commands.py`; `tests/test_rename.py`; `tests/test_ui_static.py` (`NoHiddenChars`
+  amplía su recorrido a `skills/`, `synclayer/`, `tools/sl_cli.py` y `tools/commands_src/`).
+- **Pruebas:** casos 42 a 45.
+- **Aceptación:** los casos pasan; los doce archivos salen del generador; el resultado de V0 y del
+  informe de `hermes`, si los hay, está aplicado o anotado como pendiente.
+- **Dependencias:** T9 (la línea de invocación) y T5 (vocabulario). **Revisa:** `salomon` y
+  `hector` (texto que dirige la ejecución de comandos; entrada de usuario).
+
+#### T11. Alta en el manifiesto y prueba de punta a punta — tamaño M — revisión de seguridad
+
+- **Objetivo:** el repositorio instala 25 archivos; cambio atómico de conteos.
+- **Archivos:** `tools/build_manifest.py` (carpetas listadas y vigiladas), `install-manifest.json`,
+  `install.ps1` (sólo comentarios y el `.SYNOPSIS`, que dicen «doce»), `tests/managed_ref.py`
+  (25, 27), `tests/test_install.py` (`F4T6_GOLDEN`), `tests/test_manifest.py`,
+  `tests/test_sl_launcher.py`, `tests/test_commands.py`.
+- **Pasos:** pruebas rojas de los casos 5 a 8 y el 41 completo. Regenerar el manifiesto. Regenerar
+  el golden y revisar el diff.
+- **Pruebas:** casos 5 a 8 y 41; `tests/test_install.py` y `tests/test_manifest.py` completos.
+- **Aceptación:** los casos pasan; el diff del golden sólo contiene las 13 filas nuevas y los
+  conteos; `build_commands.py --check` y `build_manifest.py --check` salen con 0.
+- **Dependencias:** T2 a T10. **Revisa:** `salomon` y `hector`.
+
+### Fase D: documentación y cierre
+
+#### T12. Documentación — tamaño M
+
+- **Objetivo:** documentación al día. La prueba, `sindri`; los textos, `shakespeare`.
+- **Archivos:** `tests/test_phase8_docs.py`; `README.md`, `CLAUDE.md`, `HISTORY.md`, `PLAN.md`,
+  backlog.
+- **Pasos:** README: sección «Comandos» (tabla de los seis, los dos prefijos, vocabulario, que
+  hace falta el clon, `level` exige `--global`, `apply` en dos pasos, tablas de códigos), «Límites
+  de los comandos» (todo lo marcado [H] y [V]; el puntero y la ruta local; clon movido; forma
+  canónica al grabar; sin `-Force`; sólo Windows PowerShell 5.1; la confirmación no es una
+  garantía; `status` corre un ensayo; el nivel por proyecto es de la Fase 9 y no está disponible),
+  «Estructura», «Instalación» (25 archivos, el puntero), «Niveles» (el catálogo sigue al nivel; la
+  frase «lo escribes tú a mano» pasa a «a mano, con la UI o con `/sl-level`»), «Límites del
+  instalador» y «Pruebas» (conteos de la salida real). `CLAUDE.md`: comandos, arquitectura (cinco
+  piezas), contratos con las pruebas (`tests/managed_ref.py`, marcadores del catálogo, `# Origen:`,
+  sincronía de las skills, lista cerrada de vocabulario, `PARAMETRIZED`, gramática reservada y
+  `MSG_PROJECT_PHASE9`), no obvios (`-I` y `sys.path`; el lanzador decide el destino;
+  `build_apply_argv` vive fuera de `ui_jobs`; orden catálogo, alias, planes, nivel; `--cwd` se
+  acepta y no se usa). `HISTORY.md`, `[Sin publicar]`. Backlog: resultado de T1, enlace al plan de
+  la Fase 9 y las candidatas (variante A, skills en el reporte de uso, detección de archivos
+  anteriores, `plans_dir` por proyecto).
+- **Pruebas:** casos 44 (completo), 46 y 47.
+- **Aceptación:** los casos pasan; nombres vigentes y sin tilde; nada [H] o [V] como probado; sin
+  porcentajes ni promesas en las secciones nuevas.
+- **Dependencias:** T11. **Revisa:** `salomon`.
+
+#### Cierre (lo coordina la sesión principal; cuenta como una unidad)
+
+- **C1. `anubis`:** suite completa con la salida a la vista; los 49 casos cubiertos; conteos nuevos.
+- **C2. `hector`** sobre T2, T3 y T6 a T11. Focos: que ningún texto leído por el modelo llegue a una
+  línea de shell; `disable-model-invocation` en los diez archivos; que no exista camino a `-Force`,
+  `-BackupDir` ni a una instalación sin huella; validación del puntero y de los argumentos en el
+  lanzador; `sys.path` bajo `-I`; escritura sólo de `synclayer-config.json` y del puntero; que
+  `level N` sin `--global` no escriba y que `--cwd` no se use; fuga de rutas; entorno de los
+  procesos hijos; que la UI siga sin camino a instalar.
+- **C3. `salomon`** sobre el cambio completo.
+- **C4.** Memoria del proyecto actualizada por la sesión principal.
+- **V1 (propietario; fuera del conteo):** con `-DryRun` primero, instalar en su `~/.claude`;
+  comprobar que los doce comandos aparecen (con `/reload-skills` si hace falta) y que ninguno choca
+  con un comando existente; `/sl-status`; `/sl-level 3 --global`, `/sl-dryrun`, `/sl-apply` con su
+  confirmación; mirar la tabla de `~/.claude/rules/agentes.md`; volver al nivel anterior; comprobar
+  que `/sl-level 3` (sin `--global`) responde «Fase 9, no disponible» y no cambia nada.
+- **V2 (propietario; fuera del conteo):** en una sesión de otro proyecto, preguntar en lenguaje
+  natural por «el esfuerzo» y comprobar que el chat distingue las tres cosas y sabe dónde mirar.
+- **V3 (propietario; fuera del conteo):** pedirle al chat, sin escribir el comando, que cambie el
+  nivel: no debe poder invocar `/sl-level` por su cuenta.
+
+### 4.6 Unidades y aritmética de la línea de tiempo
+
+La Fase 8 tiene **13 unidades**: T1 a T12 y el cierre. El paso previo, V0 a V3 y el informe de
+`hermes` no cuentan.
+
+| Frente | Unidades |
+|---|---|
+| A. Instalador y textos gestionados | 5 (T1, T2, T3, T4, T5) |
+| B. Núcleo de los comandos | 3 (T6, T7, T8) |
+| C. Lo que se instala | 3 (T9, T10, T11) |
+| D. Documentación y cierre | 2 (T12, cierre) |
+
+Con k unidades cerradas: Fase 8 = k ÷ 13. Proyecto completo = (suma de las ocho fases) ÷ 8. Con las
+fases 1 a 7 al 100 % (D1): (700 + 100 × k ÷ 13) ÷ 8. Un cuadro = 10 %, redondeando al más cercano
+(la mitad exacta, hacia arriba).
+
+| k | Fase 8 | Mostrado | Cuadros | Global | Mostrado | Cuadros |
+|--:|--:|--:|--:|--:|--:|--:|
+| 0 | 0 % | 0 % | 0 | 87,50 % | 88 % | 9 |
+| 1 | 7,69 % | 8 % | 1 | 88,46 % | 88 % | 9 |
+| 2 | 15,38 % | 15 % | 2 | 89,42 % | 89 % | 9 |
+| 3 | 23,08 % | 23 % | 2 | 90,38 % | 90 % | 9 |
+| 4 | 30,77 % | 31 % | 3 | 91,35 % | 91 % | 9 |
+| 5 | 38,46 % | 38 % | 4 | 92,31 % | 92 % | 9 |
+| 6 | 46,15 % | 46 % | 5 | 93,27 % | 93 % | 9 |
+| 7 | 53,85 % | 54 % | 5 | 94,23 % | 94 % | 9 |
+| 8 | 61,54 % | 62 % | 6 | 95,19 % | 95 % | 10 |
+| 9 | 69,23 % | 69 % | 7 | 96,15 % | 96 % | 10 |
+| 10 | 76,92 % | 77 % | 8 | 97,12 % | 97 % | 10 |
+| 11 | 84,62 % | 85 % | 8 | 98,08 % | 98 % | 10 |
+| 12 | 92,31 % | 92 % | 9 | 99,04 % | 99 % | 10 |
+| 13 | 100 % | 100 % | 10 | 100 % | 100 % | 10 |
+
+Por frente: 5 unidades (0, 20, 40, 60, 80, 100 %); 3 unidades (0, 33, 67, 100 %: 0, 3, 7, 10
+cuadros); 2 unidades (0, 50, 100 %). Con k de 8 a 12 el global muestra diez cuadros sin estar al
+100 %: manda el porcentaje escrito. La Fase 9 no figura en `PLAN.md` ni en el README hasta que se
+apruebe su inicio: entonces el global pasa a nueve fases y se recalcula (sección 4.6 de su plan).
+Si la decisión pendiente sobre T1 (D7) añade una tarea, las unidades cambian.
+
+## 5. Riesgos
+
+| Riesgo | Mitigación |
+|---|---|
+| El formato de skills no se comporta como dice el informe (carga, recarga, `disable-model-invocation`) | Variante B, que depende de lo mínimo; V0 antes de T10; V1 a V3; todo marcado [H]/[V] en la documentación |
+| Un nombre choca con un comando integrado o incluido | Informe de `hermes` en el paso previo; V1; los nombres salen de una sola tabla del generador |
+| Inyección por el argumento | Ningún marcador en líneas de shell; alfabeto inerte; tres validaciones; caso 43 |
+| El modelo no sigue el texto y arma otra línea | Permiso normal de la herramienta (el usuario ve la línea); el lanzador rechaza lo que no casa; `apply` exige huella |
+| `apply` instala sin que el usuario lo quiera | Sólo por invocación del usuario; dos pasos; huella; sin `-Force` (un `MODIFICADO` sigue abortando con exit 3) |
+| El usuario escribe `/sl-level 3` esperando cambiar la global, o el modelo «arregla» el rechazo añadiendo `--global` | Mensaje fijo que explica la forma global; la skill prohíbe el reintento; el permiso de la herramienta muestra la línea; caso 48 |
+| La gramática reservada no coincide con lo que la Fase 9 acabe necesitando | El diseño de la Fase 9 está escrito en su plan y decidido (D14 a D18); la reserva se limita a tres opciones |
+| Se rompe la garantía de la Fase 7 (la UI sólo ensaya) | `build_apply_argv` fuera de `tools/ui_jobs.py`; caso 36 |
+| El clon se mueve o se borra | Mensaje fijo que pide reinstalar; se documenta; `status` no funciona sin clon (D5) |
+| La ruta local acaba en el repositorio | El puntero sólo existe en el destino; pruebas sin el nombre de usuario; revisión de `hector` |
+| Divergencia entre el validador de Python y el instalador | Se reutiliza `tools/ui_config.py`, ya atado a `install.ps1`; caso 26 de punta a punta |
+| Cambio masivo de conteos en `tests/test_install.py` | T2 centraliza en verde; T11 cambia dos números y un golden con diff revisado |
+| El catálogo por nivel rompe expectativas de las Fases 3 a 5 | Con nivel 5 no se llama; referencia independiente; cada expectativa cambiada se justifica en el commit |
+| La transformación del catálogo falla ante una edición futura de la tabla | Marcadores, fila única por rol, falla cerrado con exit 1 antes de escribir; caso 18 |
+| Un rol o la carpeta por defecto se cuelan en una skill | No se transforman; caso 45; `INVENTORY` |
+| Un agente toca el `~/.claude` real o crea skills allí | Regla en todos los prompts; el lanzador deriva el destino de su ubicación; `--target` obligatorio |
+| Instalar mientras hay sesiones abiertas | El instalador ya lo recuerda; se documenta que el comando en curso se reemplaza en disco sin efecto en esa invocación |
+| `python` no está en el `PATH` | El comando falla y no hace nada (falla cerrado); se documenta |
+| La suite se alarga o agota la memoria | Ejecutor falso en casi todo `sl_cli`; pocas pruebas con PowerShell real; tareas secuenciales |
+| Las skills aparecen en el reporte de uso sin conjunto propio | Fuera de alcance; candidata en el backlog |
+
+## 6. Decisiones
+
+### 6.1 Decididas por el propietario (2026-12-01)
+
+| Id | Decisión |
+|---|---|
+| **D1** | La Fase 8 va en `feat/comandos-sl`, creada desde `main` **después** de cerrar e integrar la Fase 7 (T10 y cierre). La Fase 9, igual, tras cerrar e integrar la Fase 8 |
+| **D2** | El catálogo sigue al nivel: el instalador escribe la celda de modelo (3.8, opción a) |
+| **D3** | Variante B: el modelo ejecuta una línea exacta con permiso normal; sin `!` ni `allowed-tools`. La variante A queda como candidata de backlog tras V0 |
+| **D4** | `status` es invocable por el modelo; los otros cinco comandos llevan `disable-model-invocation: true` |
+| **D5** | Los seis comandos pasan por el clon (un solo validador, `tools/ui_config.py`) |
+| **D6** | Puntero `<Target>/synclayer-source.json`, sin fijar el hash del clon |
+| **D7** | Huérfanos de nombres anteriores: se decide **tras T1**; por defecto no hay cambio de código en esta fase (sólo documentar la causa y dejar la candidata en el backlog) |
+| **D8** | Skills con el cuerpo en inglés; `description`, `argument-hint` y glosario en español |
+| **D9** | `-` quita un valor (`/sl-alias <rol> -`, `/sl-plans -`, `/sl-level - --global`) |
+| **D10** | Sin línea `Ajuste:` nueva para el catálogo |
+| **D11** | Huella del plan en `apply` (y, en la Fase 9, en `--inherit`) |
+| **D12** | Todo secuencial |
+| **D13** | Por proyecto sólo se configura `level`. Alias y `plans_dir` siguen globales; `plans_dir` por proyecto queda como candidata de backlog |
+| **D14** (Fase 9) | `/sl-level N` sin opción escribe en el proyecto actual; `--global` en la global; nunca cae a la global en silencio. En la Fase 8, por eso mismo, `level N` sin `--global` se rechaza |
+| **D15** (Fase 9) | SyncLayer no escribe `.gitignore` ni toca `.git`: avisa y sugiere las líneas |
+| **D16** (Fase 9) | Siempre las seis copias (instantánea completa) |
+| **D17** (Fase 9) | `dryrun` y `apply` sin opción: el proyecto si tiene configuración propia; si no, la global |
+| **D18** (Fase 9) | La copia se implementa como modo `-Project` de `install.ps1` |
+| **D19** | **Dos fases.** Fase 8 = comandos con alcance global (frentes A a D de este plan, 13 unidades), con la gramática reservada. El nivel por proyecto es la Fase 9 (5 unidades: cuatro tareas y el cierre), plan aparte, condicionada a V4 |
+
+### 6.2 Lo que sigue abierto
+
+- **Resultado de T1 (D7):** si la investigación muestra un defecto, el propietario decide si se
+  corrige en esta fase (una unidad más, con prueba roja) o en una tarea aparte.
+- **V0** (propietario): si se corre antes de T10. No bloquea.
+- Ninguna otra decisión de diseño está abierta.
+
+## 7. Sin verificar (no se documenta como probado)
+
+- Todo lo marcado [H] y [V] en la sección 2: formato, carga y recarga de skills, efecto de
+  `disable-model-invocation`, choque de nombres, `$HOME` en el cuerpo, orden de sustitución.
+- El efecto de los doce comandos en un Claude Code real (V1 a V3).
+- La causa del hallazgo de los huérfanos (T1).
+- Que `install.ps1` procese hoy rutas de dos carpetas sin cambios (T2 lo comprueba) y cuántas
+  pruebas de niveles 1 a 4 cambian de expectativa con el catálogo por nivel (T4).
+- pwsh 7, la rama POSIX y cualquier sistema que no sea Windows con PowerShell 5.1.
+- Lo ya pendiente de fases anteriores (G1): efecto real de `effort:`, de los alias, de la carpeta de
+  planes y de los nombres nuevos.
+
+## 8. Fase 9: nivel de SyncLayer por proyecto (plan aparte)
+
+El nivel por proyecto **no forma parte de esta fase**. Su diseño, casos de prueba (P1 a P16),
+tareas, la compuerta V4 y su aritmética (5 unidades) están en
+[`2026-12-01-fase9-nivel-por-proyecto.md`](2026-12-01-fase9-nivel-por-proyecto.md). Empieza
+después de cerrar e integrar la Fase 8 (D1) y sólo si V4 sale bien; su línea de tiempo y su
+porcentaje global se calculan cuando la Fase 8 cierre. Lo único que la Fase 8 hace por ella es
+reservar la gramática de 3.7 (casos 48 y 49).
