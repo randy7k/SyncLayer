@@ -45,7 +45,8 @@
     unknown_reason: "motivo no reconocido",
     load_failed: "No se pudo cargar la configuraci\u00f3n.",
     dryrun_title: "Ensayo (-DryRun)",
-    dryrun_intro: "Ejecuta install.ps1 con -DryRun sobre el destino: muestra lo que har\u00eda el instalador sin escribir nada. Es la comprobaci\u00f3n definitiva de la configuraci\u00f3n guardada.",
+    dryrun_intro: "Ejecuta install.ps1 con -DryRun sobre el destino: muestra lo que har\u00eda el instalador sin escribir nada. Ejec\u00fatalo despu\u00e9s de guardar: solo un resultado posterior al guardado es la comprobaci\u00f3n definitiva de la configuraci\u00f3n guardada.",
+    dryrun_stale: "Este resultado es anterior al guardado de la configuraci\u00f3n: vuelve a ejecutar el ensayo.",
     btn_dryrun: "Ejecutar el ensayo",
     report_title: "Reporte de uso",
     report_intro: "Genera el reporte de uso de subagentes y lo muestra aqu\u00ed; no escribe ning\u00fan archivo.",
@@ -70,7 +71,7 @@
     exit_line: "C\u00f3digo de salida %s:",
     exit_unknown: "C\u00f3digo %s: sin significado documentado.",
     cut_warning: "Salida recortada: se muestra solo el principio de cada flujo.",
-    page_timeout: "La p\u00e1gina dej\u00f3 de esperar la respuesta. El servidor puede seguir trabajando: espera un momento antes de reintentar.",
+    page_timeout: "La p\u00e1gina dej\u00f3 de esperar la respuesta. El servidor puede seguir trabajando: si el siguiente intento da \u00abUn proceso anterior sigue sin terminar\u00bb, reinicia el servidor.",
     panel_off: "Panel deshabilitado: %s",
     panel_reason_no_powershell: "No se encontr\u00f3 Windows PowerShell en su ruta del sistema.",
     panel_reason_no_claude_dir: "El servidor se arranc\u00f3 sin --claude-dir.",
@@ -194,15 +195,26 @@
   var fields = {};
   var roleOrder = [];
   var jobRunning = false;
-  /* Plazo de la pagina por trabajo (ms): mayor que el del servidor (120 y 900 s) mas su margen de 20 s. */
-  var LIMITS = { dryrun: 140000, report: 920000 };
+  /* Plazo de la pagina por trabajo (ms): la espera del servidor (120 + 20 s y 900 + 20 s) mas 10 s. Tiene que ser
+     ESTRICTAMENTE mayor: el reloj de la pagina arranca antes que el del servidor y, con un plazo igual, el aborto
+     ganaria siempre al 504 job_hung. */
+  var LIMITS = { dryrun: 150000, report: 930000 };
   /* Identificadores del DOM de cada panel de trabajo y prefijo de sus significados de codigo de salida. */
   var VIEWS = {
     dryrun: { panel: "panel-dryrun", button: "btn-dryrun", status: "dryrun-status", code: "dryrun-code",
-      cut: "dryrun-cut", out: "dryrun-stdout", err: "dryrun-stderr", exit: "dryrun_exit_", running: "running_dryrun" },
+      stale: "dryrun-stale", cut: "dryrun-cut", out: "dryrun-stdout", err: "dryrun-stderr", exit: "dryrun_exit_", running: "running_dryrun" },
     report: { panel: "panel-report", button: "btn-report", status: "report-status", code: "report-code",
       cut: "report-cut", out: "report-stdout", err: "report-stderr", exit: "report_exit_", running: "running_report" }
   };
+
+  /* Salida de un proceso: los controles bidi (U+061C, U+200E, U+200F, U+202A a U+202E, U+2066 a U+2069), NUL y los C0 y
+     C1 (salvo salto de linea, retorno y tabulador) salen como el texto <U+XXXX> (cuatro cifras hexadecimales). */
+  var UNSAFE_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+  function visibleEscapes(text) {
+    return text.replace(UNSAFE_CHARS, function (ch) {
+      return "<U+" + ("0000" + ch.charCodeAt(0).toString(16).toUpperCase()).slice(-4) + ">";
+    });
+  }
 
   function $(id) { return document.getElementById(id); }
   function own(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
@@ -274,10 +286,10 @@
   }
 
   function refreshButtons() {
-    $("btn-validate").disabled = pending || !loaded;
-    $("btn-save").disabled = pending || !loaded || blocked;
+    $("btn-validate").disabled = pending || jobRunning || !loaded;
+    $("btn-save").disabled = pending || jobRunning || !loaded || blocked;
     $("btn-reload").disabled = pending || token === "";
-    $("btn-confirm").disabled = pending;
+    $("btn-confirm").disabled = pending || jobRunning;
     $("btn-cancel").disabled = pending;
     refreshJobs();
   }
@@ -491,7 +503,15 @@
       if (mine !== generation) { return; }
       var st = results[0];
       var cf = results[1];
-      if (!isOk(st)) { loaded = false; blocked = false; refreshButtons(); setStatus(failureText(st), "error"); return; }
+      if (!isOk(st)) {
+        state = null;
+        buildReportForm();
+        loaded = false;
+        blocked = false;
+        refreshButtons();
+        setStatus(failureText(st), "error");
+        return;
+      }
       state = st.body;
       showTarget(state.target !== null && typeof state.target === "object" ? state.target : {});
       buildForm(state);
@@ -575,6 +595,7 @@
         etag = res.body.etag;
         fileStatus = "valido";
         $("file-state").textContent = TEXTS.file_valido;
+        markDryrunStale();
         setStatus(TEXTS.save_ok, "ok");
         $("status").focus();
         return;
@@ -592,7 +613,7 @@
   /* --- Paneles de ensayo y de reporte (T9): un solo trabajo a la vez --- */
 
   function fillPre(id, text) {
-    $(id).textContent = text;
+    $(id).textContent = visibleEscapes(text);
   }
 
   function setJobStatus(view, message, kind) {
@@ -605,7 +626,13 @@
     fillPre(view.err, "");
     $(view.code).textContent = "";
     $(view.cut).hidden = true;
+    if (view.stale) { $(view.stale).hidden = true; }
     setJobStatus(view, "", "info");
+  }
+
+  /* Un ensayo hecho antes de guardar no refleja lo guardado: se marca como anterior, no se borra. */
+  function markDryrunStale() {
+    $(VIEWS.dryrun.stale).hidden = $(VIEWS.dryrun.status).textContent === "";
   }
 
   function showOff(id, text) {
@@ -636,13 +663,14 @@
     var rep = panelState(reportPanelKey());
     var project = panelState("report_project");
     var all = $("f-report-all").checked;
-    $("btn-dryrun").disabled = jobRunning || !dry.enabled;
+    var reportAny = panelState("report_global").enabled || project.enabled;
+    $("btn-dryrun").disabled = jobRunning || pending || !dry.enabled;
     $("btn-report").disabled = jobRunning || !rep.enabled;
-    $("f-report-kind").disabled = jobRunning;
-    $("f-report-lang").disabled = jobRunning;
-    $("f-report-all").disabled = jobRunning;
-    $("f-report-since").disabled = jobRunning || all;
-    $("f-report-until").disabled = jobRunning || all;
+    $("f-report-kind").disabled = jobRunning || !reportAny;
+    $("f-report-lang").disabled = jobRunning || !rep.enabled;
+    $("f-report-all").disabled = jobRunning || !rep.enabled;
+    $("f-report-since").disabled = jobRunning || !rep.enabled || all;
+    $("f-report-until").disabled = jobRunning || !rep.enabled || all;
     $("report-all-warning").hidden = !$("f-report-all").checked;
     showOff("dryrun-off", state !== null && !dry.enabled ? fmt(TEXTS.panel_off, panelReasonText(dry.reason)) : "");
     showOff("report-off", state !== null && !rep.enabled ? fmt(TEXTS.panel_off, panelReasonText(rep.reason)) : "");
@@ -655,7 +683,7 @@
     ["panel-dryrun", "panel-report"].forEach(function (id) {
       $(id).setAttribute("aria-busy", value && id === panelId ? "true" : "false");
     });
-    refreshJobs();
+    refreshButtons();
   }
 
   /* La opcion de proyecto solo existe si el servidor dice que el panel esta habilitado. */
@@ -699,18 +727,26 @@
     setJobStatus(view, TEXTS.job_done, code === 0 ? "ok" : "error");
   }
 
+  /* El foco solo vuelve al boton si sigue donde lo dejo el usuario: en el boton, en el cuerpo o dentro del panel. */
+  function focusIsFree(view) {
+    var active = document.activeElement;
+    return active === null || active === document.body || active === $(view.button) ||
+      $(view.panel).contains(active);
+  }
+
   function runJob(view, call) {
     if (jobRunning) { return; }
     clearView(view);
     setJobRunning(true, view.panel);
     setJobStatus(view, TEXTS[view.running], "info");
-    call().then(function (res) {
+    Promise.resolve().then(call).then(function (res) {
       showJobResult(view, res);
     }).catch(function () {
       setJobStatus(view, fmt(TEXTS.unknown_error, 0), "error");
     }).finally(function () {
+      var keepFocus = focusIsFree(view);
       setJobRunning(false, view.panel);
-      $(view.button).focus();
+      if (keepFocus) { $(view.button).focus(); }
     });
   }
 
@@ -763,6 +799,15 @@
           return;
         }
       }
+      var sinceValue = $("f-report-since").value;
+      var untilValue = $("f-report-until").value;
+      if (sinceValue !== "" && untilValue !== "" && sinceValue > untilValue) {
+        ids.forEach(function (id) { $(id).setAttribute("aria-invalid", "true"); });
+        clearView(VIEWS.report);
+        setJobStatus(VIEWS.report, ERRORS.bad_window, "error");
+        $("f-report-since").focus();
+        return;
+      }
     }
     runJob(VIEWS.report, function () { return api("POST", "/api/report", reportBody(), LIMITS.report); });
   }
@@ -779,6 +824,7 @@
     $("btn-report").addEventListener("click", startReport);
     $("f-report-all").addEventListener("change", refreshJobs);
     $("f-report-kind").addEventListener("change", refreshJobs);
+    buildReportForm();
     refreshButtons();
     if (token === "") { setStatus(TEXTS.no_token, "error"); return; }
     load();
