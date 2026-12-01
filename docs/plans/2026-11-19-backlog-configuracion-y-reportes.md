@@ -172,12 +172,41 @@ escanear el resto aparecieron cuatro líneas de fases anteriores.
 
 ## Planeadas (2026-12-01): Fase 8 y Fase 9
 
-Ya tienen plan escrito y siguen sin implementar. La Fase 8 irá en una rama propia tras integrar la Fase 7 (UI local, T10 hecha: 10
-de 11 unidades); la Fase 9 crea su rama después de cerrar e integrar la Fase 8. Todavía no están en el plan general aprobado para implementación, así que no suman al porcentaje de `PLAN.md` ni del
+Ya tienen plan escrito y siguen sin implementar. La Fase 8 irá en una rama propia tras integrar la Fase 7 (UI local, cerrada en la
+rama `feat/ui-local`: 11 de 11 unidades); la Fase 9 crea su rama después de cerrar e integrar la Fase 8. Todavía no están en el plan general aprobado para implementación, así que no suman al porcentaje de `PLAN.md` ni del
 `README.md`: al aprobarlas el porcentaje global baja, y es lo esperado.
 
 - **Fase 8: comandos `/sl-*` globales** (13 unidades). Plan: `docs/plans/2026-12-01-fase8-comandos-sl.md`.
 - **Fase 9: nivel por proyecto** (5 unidades). Plan: `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`.
+
+## Pendientes del cierre de la Fase 7 (2026-12-01)
+
+Hallazgos Minor del cierre de la Fase 7 (`hector`, solo estático, y `salomon` sobre el cambio completo; ninguno Critical ni
+Important). Decisión del propietario (2026-12-01): el cierre fue solo de documentación y backlog, así que estos Minor de
+código no se corrigieron y quedan pendientes. Prioridad de todos: Minor; sin estimación asignada. Las líneas son las del cierre
+y pueden moverse.
+
+- **M1.** `tools/ui_static/app.js:213` (`visibleEscapes`): no escapa los invisibles U+200B a U+200D, U+2060 a U+2064, U+FEFF ni
+  U+00AD. Ampliar la lista y la prueba de `tests/test_ui_static.py`.
+- **M2.** `tools/ui_server.py:461` (`_job_env`): arma el `PATH` del hijo con `SystemRoot` sin validar. Validarlo como
+  `resolve_powershell` (`_SYSTEM_ROOT`).
+- **M3.** `tools/ui_config.py:615` (`check_target`, con las comprobaciones de las líneas 603 a 637): un alias UNC de
+  `~/.claude` podría esquivar `--allow-user-dir`. Sin confirmar: reproducir primero con una prueba.
+- **M4.** Documentado en el `README.md` («Límites de la UI local»): `--target` debe ser una carpeta privada del usuario; en
+  una compartida, las ventanas TOCTOU aceptadas dejan de ser inofensivas. Sin cambio de código previsto.
+- **Código muerto** (`salomon`, observación 4): `effective_level` y `plans_dir_effective` de `tools/ui_config.py:92` y
+  `tools/ui_config.py:97` solo los usan pruebas. Quitarlas con sus pruebas o usarlas.
+- **Duplicación** (`salomon`, observación 5): `TARGET_ERROR_TEXT` de `tools/ui_server.py:922` frente a `TARGET_MESSAGES` de
+  `tools/ui_config.py:265`; `_no_duplicates` y `_bad_constant` de `tools/ui_server.py:207` y `:203` frente a `_pairs` y
+  `_reject_constant` de `tools/ui_config.py:314` y `:323`; y dos `_load_manifest` de contratos opuestos
+  (`tools/ui_server.py:334` y `tools/ui_config.py:189`).
+- **Caracteres literales** (`salomon`, observación 6): `tests/test_ui_static.py` (alrededor de la línea 1631) lleva U+2028 y
+  U+2029 literales y `HIDDEN_RANGES` no los incluye. Pasarlos a escapes ASCII y añadirlos al rango; es de la misma familia que
+  la candidata de caracteres bidi de arriba.
+- **`docs/agentes.md:16`.** La fila de `synclayer-config.json` dice «Lo escribís vos a mano (campos `level`, de 1 a 5, y
+  `aliases`)»: ya no refleja la UI local ni `plans_dir`. Es un archivo gestionado y transformado al instalar: al cambiarlo se
+  regenera el manifiesto (`python -B tools/build_manifest.py`) y se usa `<nombre>` y `<alias>`, sin nombres de rol. Ir con la
+  Fase 8.
 
 ## Orden sugerido
 

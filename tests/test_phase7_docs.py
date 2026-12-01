@@ -89,10 +89,16 @@ STRUCTURE_REQUIRED = UI_FILES + UI_TESTS
 # Piezas de todo CLAUDE.md. Con el texto de HEAD ya estaban el comando, las rutas y los parametros (la vineta de la
 # UI local de T1 a T9 los traia): no discriminan T10, pero el plan los pide.
 CLAUDE_REQUIRED = (
-    ("T1 a T10", r"T1 a T10"),
-    ("10 de 11", r"10 de 11"),
     ("comando de arranque", r"python -B tools/ui_server\.py"),
 )
+# El conteo de la fase vive en la seccion de cierre; ahi se exige el estado final y en todo CLAUDE.md no puede
+# quedar el conteo anterior.
+CLOSE_TITLE = "Cierre de un cambio"
+CLOSE_REQUIRED = (
+    ("T1 a T10", r"T1 a T10"),
+    ("11 de 11", r"11 de 11"),
+)
+STALE_COUNTS = ("10 de 11", "T1 a T9 hechas")
 # Piezas que deben estar en el bloque de T10 (la sub-vineta 'T10, documentacion' y las que le siguen hasta la
 # siguiente vineta de primer nivel): sin T10 ese bloque no existe.
 CLAUDE_T10_REQUIRED = (
@@ -179,6 +185,14 @@ def t10_block(md):
 def claude_problems(md):
     """Problemas de CLAUDE.md para el caso 43."""
     problems = ["CLAUDE.md: " + p for p in missing(CLAUDE_REQUIRED, md)]
+    close = section(md, CLOSE_TITLE)
+    if close is None:
+        problems.append("CLAUDE.md: falta la seccion '%s'" % CLOSE_TITLE)
+    else:
+        problems += ["CLAUDE.md cierre: " + p for p in missing(CLOSE_REQUIRED, close)]
+    for stale in STALE_COUNTS:
+        if stale in md:
+            problems.append("CLAUDE.md: conserva '%s'" % stale)
     block = t10_block(md)
     if block is None:
         problems.append("CLAUDE.md: falta el bloque de T10")
@@ -191,8 +205,6 @@ def claude_problems(md):
     for param in CLI_PARAMS:
         if not re.search(re.escape(param) + r"(?![\w-])", md):
             problems.append("CLAUDE.md: falta el parametro " + param)
-    if "T1 a T9 hechas" in md:
-        problems.append("CLAUDE.md: conserva 'T1 a T9 hechas'")
     problems += ["CLAUDE.md: " + p for p in project_doc_problems(md)]
     if PERSONAL.search(md):
         problems.append("CLAUDE.md: ruta o nombre personal")
@@ -329,6 +341,17 @@ class Case43ClaudeAndHistory(unittest.TestCase):
                 mutated = re.sub(rx, "ZZ", good, flags=re.I)
                 self.assertNotEqual(mutated, good)
                 self.assertIn("CLAUDE.md: falta: " + label, claude_problems(mutated))
+        for label, rx in CLOSE_REQUIRED:
+            with self.subTest(piece=label):
+                mutated = re.sub(rx, "ZZ", good)
+                self.assertNotEqual(mutated, good)
+                self.assertIn("CLAUDE.md cierre: falta: " + label, claude_problems(mutated))
+        for stale in STALE_COUNTS:
+            with self.subTest(stale=stale):
+                self.assertIn("CLAUDE.md: conserva '%s'" % stale, claude_problems(good + NL + stale + NL))
+        # el conteo fuera de la seccion de cierre no vale
+        moved = good.replace("T1 a T10 hechas mas el cierre: 11 de 11", "x").replace("## " + CLOSE_TITLE, "## Otra")
+        self.assertIn("CLAUDE.md: falta la seccion '%s'" % CLOSE_TITLE, claude_problems(moved))
         for label, rx in CLAUDE_T10_REQUIRED:
             with self.subTest(piece=label):
                 mutated = re.sub(rx, "ZZ", good, flags=re.I)
@@ -374,7 +397,7 @@ def synthetic_claude():
     """Un CLAUDE.md sintetico que cumple el contrato (no es el real): base de los mutantes."""
     svg = "." + "sv" + "g"
     return NL.join((
-        "- UI local (Fase 7, T1 a T10; 10 de 11): python -B tools/ui_server.py " + " ".join(
+        "- UI local (Fase 7): python -B tools/ui_server.py " + " ".join(
             "`%s`" % t for t in CLI_PARAMS + API_PATHS) + ".",
         "  - T10, documentaci" + O_ACUTE + "n (hecha; solo Markdown).",
         "  - T10, contrato con las pruebas: las seis rutas de `API_ROUTES` y los siete par" + chr(0xE1) + "metros.",
@@ -382,6 +405,10 @@ def synthetic_claude():
         "    -DryRun fijo. --stdout fijo. Orden S1 a S10. No se escribe el literal de un SVG (" + svg
         + ") en ninguna prueba. test_phase7_docs.",
         "- Otro",
+        "",
+        "## " + CLOSE_TITLE,
+        "",
+        "La Fase 7 (T1 a T10 hechas mas el cierre: 11 de 11 unidades).",
         "",
     ))
 

@@ -9,7 +9,7 @@ python -B -m unittest discover -s tests
 ```
 
 Sólo biblioteca estándar, Python 3.12. Corre siempre Python con `-B` para no generar
-`__pycache__`. La suite, medida el 2026-12-01 sobre HEAD c39e664 (Fase 7 hasta T9): 2526 pruebas, 393 saltadas, OK, en 49 min 36 s y sin errores; `tests/test_phase7_docs.py` se agregó después y suma pruebas, así que el recuento final se mide en el cierre de la Fase 7. pwsh no está instalado, así que sus pruebas se saltan, y la
+`__pycache__`. La suite, medida el 2026-12-01 en el cierre de la Fase 7 sobre HEAD cffd2e6: 2540 pruebas, 393 saltadas, OK, en 49 min 3 s y sin errores ni fallos (incluye las 14 de `tests/test_phase7_docs.py`). pwsh no está instalado, así que sus pruebas se saltan, y la
 rama POSIX del reporte de uso (permisos 0600, `fchmod`, FIFO) no corre en Windows. Tarda entre unos 43 y 70 minutos.
 Las pruebas de `install.ps1` corren en esta máquina contra Windows PowerShell 5.1. No la
 corras en paralelo con procesos pesados: da fallos por memoria («paging file too small»,
@@ -505,7 +505,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
 - Los comentarios `# Paso N:` de `install.ps1` son un contrato con las pruebas: `patch_script`
   inyecta código justo después de esa línea. No los renombres ni los muevas sin ajustar las
   pruebas.
-- pwsh no está instalado: las pruebas contra pwsh se saltan (2526 pruebas, 393 saltadas en la corrida del 2026-12-01 sobre HEAD c39e664, ver «Comandos»; además no corre la rama POSIX del reporte de uso).
+- pwsh no está instalado: las pruebas contra pwsh se saltan (2540 pruebas, 393 saltadas en la corrida del cierre de la Fase 7, 2026-12-01, HEAD cffd2e6, ver «Comandos»; además no corre la rama POSIX del reporte de uso).
 - El instalador: `MODIFICADO` aborta con exit 3 sin `-Force`; copia primero el hook; nunca
   borra; los `HUERFANO` sólo se informan. Un `-Target` o un destino que es punto de reanálisis
   se rechaza. Un `-Target` distinto de `~/.claude` no sirve para uso real: los `hooks:` de los
@@ -585,7 +585,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Pureza: la lista blanca `ReportPurity.REACHABLE` de `tests/test_usage_report.py` enumera los nombres del
     módulo alcanzables desde los generadores; T5 quitó cinco ya no alcanzados y agregó `CATALOG`, `DEFAULT_LANG`,
     `_ES` y `_ES_HOW_TO_READ_COMMON`. Un nombre nuevo alcanzado desde un generador se agrega ahí.
-- UI local (Fase 7, T1 a T10; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
+- UI local (Fase 7, T1 a T10 hechas mas el cierre; fase cerrada en la rama `feat/ui-local` el 2026-12-01; plan `docs/plans/2026-11-30-fase7-ui-local.md`): `tools/ui_config.py` es el núcleo
   sin red de `synclayer-config.json` (solo biblioteca estándar, no importa nada de `tests/`). `validate_config` y
   `serialize_config` son puras (T1). Desde T2 el módulo también lee y graba el archivo (`read_config`,
   `write_config`) y juzga el destino (`check_target`); la E/S es leer `install-manifest.json` (`read_manifest`: roles y
@@ -915,7 +915,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     porcentaje, ninguna frase de Claude Code real o G1 sin esa marca y ninguna ruta personal. «Estructura» lista los cuatro
     archivos de `tools/` y los siete de pruebas; «Pruebas» nombra la Fase 7 y no conserva el recuento viejo; la frase
     «lo escribes tú a mano» y «opcional, a mano» no pueden volver. Sin esos títulos o frases la prueba falla: no los
-    renombres sin ajustarla. `CLAUDE.md` debe traer «T1 a T10», «10 de 11», el comando de arranque, las seis rutas de
+    renombres sin ajustarla. `CLAUDE.md` debe traer «T1 a T10», el conteo final de la fase en la sección «Cierre de un cambio», el comando de arranque, las seis rutas de
     `API_ROUTES`, los siete parámetros y las piezas del contrato (abajo); no puede conservar el conteo anterior de la fase. `HISTORY.md`,
     en `[Sin publicar]`, una entrada `### ... Fase 7, T10 ...` con «Fase 7», «UI local» y «T10», sin promesas, porcentajes
     ni rutas personales (la aritmética del avance va en fracciones, sin el signo de porcentaje). Caso 44: el manifiesto
@@ -935,6 +935,13 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Fases planeadas, sin implementar y sin sumar al avance (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`):
     Fase 8 (comandos `/sl-*` globales, 13 unidades, `docs/plans/2026-12-01-fase8-comandos-sl.md`) y Fase 9 (nivel por
     proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`), la Fase 8 con rama propia tras integrar la Fase 7 y la Fase 9 con la suya tras cerrar e integrar la Fase 8.
+  - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
+    saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
+    Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con
+    observaciones, sin Critical ni Important y con los archivos protegidos sin diff. C4, memoria. Decisión del propietario:
+    el cierre es solo documentación y backlog; los Minor de código no se corrigen ahora y están registrados en el backlog
+    (`docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`, sección «Pendientes del cierre de la Fase 7»). V1 y V2 del
+    propietario siguen fuera del conteo.
 - Nombres anteriores (hecho histórico; el bloque entre marcadores es la única zona de este archivo donde se
   escriben los nombres anteriores, para la prueba del caso 22):
 
@@ -976,6 +983,6 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas: 10 de 11 unidades; falta el cierre) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas mas el cierre: 11 de 11 unidades; fase cerrada en la rama el 2026-12-01) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

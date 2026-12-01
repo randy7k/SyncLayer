@@ -1383,6 +1383,12 @@ máquina real y no debe leerse como probado.
   `config_serialize`. `_dir_problem` sólo mira el último componente de `--claude-dir` y `--project-dir`: una junction
   intermedia que apunte a una ruta UNC no se detecta. `PATHEXT` pasa tal cual al proceso hijo, así que un `PATHEXT` hostil
   le llega. Hay búferes de hasta 32 MiB en bytes antes de recortar la salida a 512 K caracteres por flujo.
+- **`--target` debe ser una carpeta privada del usuario.** Con una carpeta compartida con otros usuarios locales, las ventanas
+  TOCTOU aceptadas (entre la comprobación y el uso, y entre `_recheck` y `os.replace`) dejan de ser inofensivas.
+- **Minor conocidos, registrados en el backlog sin promesa de arreglo.** La revisión de seguridad del cierre dejó tres:
+  `visibleEscapes` de `app.js` no escapa los invisibles U+200B a U+200D, U+2060 a U+2064, U+FEFF ni U+00AD; `_job_env` arma
+  el `PATH` del hijo con `SystemRoot` sin validar; y un alias UNC de `~/.claude` podría esquivar `--allow-user-dir` en
+  `check_target` (sin confirmar). Están en el backlog, sección «Pendientes del cierre de la Fase 7».
 - **Sin verificar: navegador real.** El comportamiento con clics reales en cada navegador, con un lector de pantalla, con
   Firefox y con el cortafuegos de Windows está sin verificar. Firefox corta una respuesta a los 300 s por defecto (sin
   verificar), así que un reporte largo podría cortarse allí; Edge aguantó un reporte de 315 s. Los plazos en vivo de la
@@ -1406,7 +1412,7 @@ máquina real y no debe leerse como probado.
 python -B -m unittest discover -s tests
 ```
 
-Recuento medido (HEAD c39e664, suite completa del 2026-12-01 con la Fase 7 hasta T9): 2526 pruebas, 393 saltadas, OK, en 49 min 36 s y sin errores. `tests/test_phase7_docs.py` (T10 de la Fase 7) se agregó después de esa corrida y suma pruebas: el recuento final se mide en el cierre de la Fase 7. pwsh no está instalado (sin ningún PowerShell en el PATH se omiten también las de `powershell.exe`) y la rama POSIX del reporte de uso no corre en Windows. Las pruebas del instalador corren contra Windows PowerShell 5.1. Sólo biblioteca estándar, Python 3.12. La suite tarda entre unos 43 y 70 minutos en este equipo: no la corras en paralelo con procesos pesados (hay fallos por memoria, «paging file too small» u OutOfMemory). Las pruebas del instalador usan siempre `-Target` a una carpeta temporal, nunca `~/.claude`. Además se verificó en sesiones
+Recuento medido (HEAD cffd2e6, suite completa del cierre de la Fase 7, 2026-12-01): 2540 pruebas, 393 saltadas, OK, en 49 min 3 s y sin errores ni fallos (incluye las 14 de `tests/test_phase7_docs.py`). pwsh no está instalado (sin ningún PowerShell en el PATH se omiten también las de `powershell.exe`) y la rama POSIX del reporte de uso no corre en Windows. Las pruebas del instalador corren contra Windows PowerShell 5.1. Sólo biblioteca estándar, Python 3.12. La suite tarda entre unos 43 y 70 minutos en este equipo: no la corras en paralelo con procesos pesados (hay fallos por memoria, «paging file too small» u OutOfMemory). Las pruebas del instalador usan siempre `-Target` a una carpeta temporal, nunca `~/.claude`. Además se verificó en sesiones
 reales, con los nombres de antes del renombrado: `git add` bloqueado para el agente de revisión; `Write`
 sobre `src/` bloqueado y sobre `tests/` permitido para el de QA.
 
@@ -1440,21 +1446,21 @@ Sin licencia definida todavía.
 
 ## Línea de tiempo y avance
 
-> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-01** (T10 de la Fase 7 cerrada: 10 de 11 unidades; Fase 6 cerrada, 11 de 11).
+> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-01** (Fase 7 cerrada en la rama: 11 de 11 unidades; Fase 6 cerrada, 11 de 11).
 
-**El proyecto completo va en 99%:** siete fases con el mismo peso, (6 × 100 + 100 × 10 ÷ 11) ÷ 7 = (600 + 90,91) ÷ 7 = 690,91 ÷ 7 = 98,70 %, mostrado 99 % (9,87 cuadros, 10 cuadros; manda el porcentaje escrito). La fase 7 va en 10 ÷ 11 = 90,91 %, mostrado 91 % (9 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 1 de 2 = 50 % (5 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
+**El proyecto completo va en 100%:** siete fases con el mismo peso, (6 × 100 + 100 × 11 ÷ 11) ÷ 7 = (600 + 100) ÷ 7 = 700 ÷ 7 = 100 %, mostrado 100 % (10 cuadros). La fase 7 va en 11 ÷ 11 = 100 % (10 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 2 de 2 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
 
 | Fase | Avance | % | Unidades | Estado |
 |:--|:--|--:|:--|:--|
-| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **99%** | 7 fases | |
+| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 7 fases | |
 | 1. Instalador | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 7 de 7 | Cerrada |
 | 2. Reporte de uso de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada |
 | 3. Esfuerzo configurable | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 8 de 8 | Cerrada (G1 pendiente) |
 | 4. Nombres de agentes configurables | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1/V1 pendiente) |
 | 5. Otras configuraciones dinámicas | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1 pendiente) |
 | 6. Renombrado de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (G1 pendiente) |
-| 7. UI local | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **91%** | 10 de 11 | T1 a T10 cerradas; plan aprobado; en curso en `feat/ui-local` |
+| 7. UI local | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada en la rama `feat/ui-local` (T1 a T10 y el cierre); falta integrarla en `main`; V1 y V2 del propietario no restan |
 
 La fase 7 se divide en cuatro frentes (núcleo sin red 3 unidades, servidor 4, página 2, documentación y cierre 2); el detalle está en [PLAN.md](PLAN.md) y en el [plan](docs/plans/2026-11-30-fase7-ui-local.md).
 
-**Ahora:** fase 7 (UI local), 10 de 11, con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) cerradas, los frentes A, B y C completos, y el cierre de la fase 7 en curso; las seis primeras fases están cerradas. Planeadas y sin implementar, fuera del conteo: la fase 8 (comandos `/sl-*` globales, 13 unidades) y la fase 9 (nivel por proyecto, 5 unidades), la fase 8 con rama propia tras integrar la fase 7 y la fase 9 con la suya tras cerrar e integrar la fase 8; todavía no suman al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** integrar la fase 7 en `main` y después las fases 8 y 9; tarea aparte de `Get-Prop` (P11).
+**Ahora:** integrar la fase 7 (UI local, 11 de 11, cerrada en la rama `feat/ui-local`) en `main` y las verificaciones V1 y V2 del propietario, que no restan. La fase 7 cerró con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) y el cierre (suite completa, `hector` y `salomon` sin Critical ni Important); las seis primeras fases también están cerradas. Planeadas y sin implementar, fuera del conteo: la fase 8 (comandos `/sl-*` globales, 13 unidades) y la fase 9 (nivel por proyecto, 5 unidades), la fase 8 con rama propia tras integrar la fase 7 y la fase 9 con la suya tras cerrar e integrar la fase 8; todavía no suman al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** las fases 8 y 9, planeadas; tarea aparte de `Get-Prop` (P11).

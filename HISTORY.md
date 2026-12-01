@@ -7,6 +7,23 @@
 Dos cambios del propietario en `README.md`: la tabla del catálogo de agentes gana la columna «Por qué ese nombre», con una
 nota sobre los nombres mnemotécnicos, y se añade la sección «Índice» con enlaces a las secciones del documento.
 
+### Añadido (Fase 7, cierre)
+
+Cierre de la Fase 7, UI local (2026-12-01): 11 de 11 unidades, fase cerrada en la rama `feat/ui-local`; solo documentación y
+backlog. C1, suite completa final sobre HEAD cffd2e6: 2540 pruebas, OK, 393 saltadas, 49 min 3 s, sin errores ni fallos
+(incluye las 14 de `tests/test_phase7_docs.py`); el error intermitente de una corrida anterior de 864 pruebas no reapareció
+en dos suites completas. C2, `hector` (solo estático; su contrato no le permite ejecutar) sobre T1 a T9: sin Critical ni
+Important y cuatro Minor: M1 `visibleEscapes` de `app.js` no escapa U+200B a U+200D, U+2060 a U+2064, U+FEFF ni U+00AD;
+M2 `_job_env` arma el `PATH` con `SystemRoot` sin validar; M3 un alias UNC de `~/.claude` podría esquivar `--allow-user-dir`
+en `check_target` (sin confirmar); M4 con `--target` en una carpeta compartida las ventanas TOCTOU dejan de ser inofensivas
+(documentado en el README). C3, `salomon` sobre el cambio completo contra `main`: aprobado con observaciones, sin Critical
+ni Important y con los archivos protegidos sin diff. Decisión del propietario: los Minor de código no se corrigen ahora y
+van al backlog (sección «Pendientes del cierre de la Fase 7»). El plan de la Fase 7 queda con T10 y el cierre marcados como
+hechos y P13 como descartada.
+Línea de tiempo: fase 7 en 11 de 11 unidades (11 ÷ 11 = 1; 10 cuadros), frente D en 2 de 2 y global en (6 × 100 + 100 × 11 ÷
+11) ÷ 7 = (600 + 100) ÷ 7 = 700 ÷ 7 = 100; 10 cuadros. Pendiente del propietario, fuera del conteo: integrar en `main`, V1 y
+V2 (ejercitadas en parte, sin lista formal).
+
 ### Añadido (Fase 7, T10)
 
 T10, documentación de la UI local (2026-12-01); documentación más `tests/test_phase7_docs.py` (nuevo) y el ajuste de `PARAMETRIZED` en `tests/test_rename.py` (pasa a 18 archivos); sin cambios en `tools/`, `install.ps1` ni el manifiesto.
@@ -19,17 +36,17 @@ con `tools/ui_*.py`, `tools/ui_static/` y los siete archivos de pruebas nuevos; 
 configuración ya no se describe como «a mano» (la UI local la edita; el instalador sigue sin crearla, editarla ni
 respaldarla). `CLAUDE.md`: comandos de la UI, contrato con las pruebas (constantes atadas, destino fijado al arrancar,
 `-DryRun` y `--stdout` fijos, S1 a S10, `PARAMETRIZED` con 18 archivos, prohibición del SVG en las pruebas) y T1 a T10
-hechas, 10 de 11.
-Recuento medido: suite completa del 2026-12-01 sobre HEAD c39e664, 2526 pruebas, 393 saltadas, OK, en 49 min 36 s y sin
-errores (reemplaza al recuento de la Fase 6, 1945 pruebas y 386 saltadas). `tests/test_phase7_docs.py` (casos 42 a 44) se
-agregó después de esa corrida y suma pruebas: el recuento final se mide en el cierre.
+hechas.
+Recuento medido: el de la corrida del cierre de la Fase 7 (HEAD cffd2e6, 2540 pruebas, 393 saltadas, OK, en 49 min 3 s y sin
+errores ni fallos; incluye las 14 de `tests/test_phase7_docs.py`), que reemplaza al de la Fase 6 (1945 pruebas y 386
+saltadas). Detalle en la entrada de cierre.
 Hecho del propietario: probó la UI real con `--allow-user-dir` sobre su `~/.claude` (guardó el nivel 3 y luego el 5; el
 ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan parcialmente
 ejercitadas por él y sin una lista de verificación formal.
 Planeadas, sin implementar y sin sumar al avance: Fase 8 (comandos `/sl-*` globales, 13 unidades) y Fase 9 (nivel por
 proyecto, 5 unidades), la Fase 8 con rama propia tras integrar la Fase 7 y la Fase 9 con la suya tras cerrar e integrar la Fase 8 (ver el backlog).
-Línea de tiempo: fase 7 en 10 de 11 unidades (10 ÷ 11 = 90,91; 9 cuadros), frente D en 1 de 2 y global en (6 × 100 + 100 × 10 ÷
-11) ÷ 7 = (600 + 90,91) ÷ 7 = 690,91 ÷ 7 = 98,70; 10 cuadros; en el README se muestra 99 en la tabla. Queda el cierre.
+Línea de tiempo al cerrar T10: fase 7 en 10 de 11 unidades (10 ÷ 11 = 90,91; 9 cuadros), frente D en 1 de 2 y global en (6 ×
+100 + 100 × 10 ÷ 11) ÷ 7 = (600 + 90,91) ÷ 7 = 690,91 ÷ 7 = 98,70; 10 cuadros; se mostró 99 en la tabla. Quedaba el cierre.
 
 ### Añadido (Fase 7, T9)
 

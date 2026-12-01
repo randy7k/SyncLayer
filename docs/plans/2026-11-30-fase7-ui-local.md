@@ -1,8 +1,8 @@
 # Plan: Fase 7, UI local (usar SyncLayer sin escribir comandos)
 
 Fecha: 2026-11-30. Estado: **aprobado por el propietario (2026-11-30)** con las respuestas de la
-sección 6. Rama: `feat/ui-local`. Avance: 0 de 11 unidades (la fase ya figura en `PLAN.md` y en el
-README; el paso previo está hecho).
+sección 6. Rama: `feat/ui-local`. Avance: 11 de 11 unidades, fase cerrada en la rama el 2026-12-01 (la fase figura
+en `PLAN.md` y en el README; el paso previo está hecho).
 
 Fuentes: pedido del propietario (2026-11-30), `CLAUDE.md` del repositorio (convenciones, pruebas
 primero, ASCII, EOL, nombres en `tests/names.py`), `README.md` («Instalación», «Niveles», «Alias»,
@@ -834,7 +834,7 @@ caso 33 corre en Windows PowerShell 5.1 y se salta sin `powershell.exe`. Forma e
 
 ### Fase D: documentación y cierre
 
-#### T10. Documentación — tamaño M
+#### T10. Documentación — tamaño M — HECHA (2026-12-01)
 
 - **Objetivo:** documentación al día. La prueba la escribe `sindri`; los textos, `shakespeare`.
 - **Archivos:** crear `tests/test_phase7_docs.py`; modificar `README.md`, `CLAUDE.md`, `HISTORY.md`,
@@ -856,8 +856,12 @@ caso 33 corre en Windows PowerShell 5.1 y se salta sin `powershell.exe`. Forma e
   `rules/`, `hooks/`, `docs/agentes.md` ni `assets/`.
 - **Dependencias:** T9.
 - **Revisa:** `salomon`.
+- **Resultado:** `README.md` con «UI local» y «Límites de la UI local», índice, «Estructura» y «Pruebas»; `CLAUDE.md` con
+  comandos, contrato con las pruebas y el conteo; `HISTORY.md`, `PLAN.md` y el backlog. `tests/test_phase7_docs.py` (casos
+  42 a 44; 14 pruebas) y el ajuste de `PARAMETRIZED` en `tests/test_rename.py` (18 archivos). Sin cambios en `tools/`,
+  `install.ps1`, el manifiesto ni los archivos gestionados. Revisada por `salomon`.
 
-#### Cierre (lo coordina la sesión principal; cuenta como una unidad)
+#### Cierre — HECHO (2026-12-01) (lo coordina la sesión principal; cuenta como una unidad)
 
 - **C1. `anubis`:** suite completa con la salida a la vista; los 44 casos de 3.10 cubiertos.
 - **C2. `hector`:** T1 a T9. Focos: escucha sólo en `127.0.0.1` y puerto sin reutilización; orden y
@@ -874,6 +878,20 @@ caso 33 corre en Windows PowerShell 5.1 y se salta sin `powershell.exe`. Forma e
 - **V2 (propietario; fuera del conteo):** uso con `--allow-user-dir` sobre su `~/.claude` y un reporte
   con su `--claude-dir` real.
 - **I1 (fuera del conteo):** «Install as app» descartada (2026-11-30); sin trabajo pendiente (3.9).
+- **Resultado del cierre (2026-12-01):**
+  - C1: suite completa final sobre HEAD cffd2e6, 2540 pruebas, OK, 393 saltadas, 49 min 3 s, sin errores ni fallos (incluye
+    las 14 de `tests/test_phase7_docs.py`). El error intermitente de una corrida anterior de 864 pruebas no reapareció en
+    dos suites completas.
+  - C2: `hector` (solo estático; su contrato no le permite ejecutar) sobre T1 a T9: sin Critical ni Important y cuatro
+    Minor (M1 `visibleEscapes` de `app.js` no escapa U+200B a U+200D, U+2060 a U+2064, U+FEFF ni U+00AD; M2 `_job_env` arma
+    `PATH` con `SystemRoot` sin validar; M3 un alias UNC de `~/.claude` podría esquivar `--allow-user-dir` en
+    `check_target`, sin confirmar; M4 con `--target` en una carpeta compartida con otros usuarios locales las ventanas
+    TOCTOU dejan de ser inofensivas).
+  - C3: `salomon` sobre el cambio completo contra `main`: aprobado con observaciones, sin Critical ni Important y con los
+    archivos protegidos sin diff. Observaciones Minor al backlog.
+  - C4: memoria del proyecto a cargo de la sesión principal.
+  - Decisión del propietario (2026-12-01): el cierre es solo documentación y backlog; los Minor de código no se corrigen
+    ahora y van al backlog.
 
 ### 4.6 Unidades y aritmética de la línea de tiempo
 
@@ -971,8 +989,8 @@ por defecto. P13: «Install as app» descartada (I1), sin trabajo en esta fase. 
   de `docs/brand/`.
 - **P12. `docs/agentes.md`.** Por defecto: no se toca (archivo gestionado; el manifiesto no cambia).
   Alternativa: una línea que mencione la UI, con manifiesto regenerado.
-- **P13. «Install as app».** Abierta hasta el informe de `hermes`: qué es, qué exige y si la UI debe
-  adaptarse (3.9). Por defecto: nada se construye para ella en esta fase.
+- **P13. «Install as app».** Descartada (2026-11-30; ver 3.9 y el backlog): `hermes` informó qué es y el
+  propietario la descartó. Nada se construyó para ella en esta fase.
 - **P14. Pruebas del JavaScript.** Por defecto: estáticas más la lista manual V1. Alternativa: un
   motor de JavaScript como dependencia de pruebas (rompe «sólo biblioteca estándar»; no se recomienda).
 - **P15. Paralelismo.** Por defecto: todo secuencial. Alternativa: T3 en paralelo con T1 y T2, en su
