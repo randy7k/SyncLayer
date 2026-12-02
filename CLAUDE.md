@@ -318,7 +318,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     conserva los textos de siempre. Caso 46: regresión de la salida del nivel 5 sin alias, idéntica byte a byte a
     la de antes de la fase (golden embebido `F4T6_GOLDEN`, calculado con el instalador anterior a la fase;
     normaliza las rutas temporales también en su forma escapada no ASCII). Casos 41 a 45: repositorio real con
-    nueve alias en los niveles 5 y 3 (13 archivos: 12 gestionados + estado; ningún nombre de rol en los once
+    nueve alias en los niveles 5 y 3 (14 archivos: 12 gestionados + estado + puntero; ningún nombre de rol en los once
     textos; la aserción es estricta), `-DryRun` con alias sin
     escribir nada, el hook con el hash del manifiesto, `hooks:` de `anubis`, `salomon`, `hector` y
     `sherlock` intactos y verificación posterior alterada con exit 4 (`test_f4t6_*` en `tests/test_install.py`).
@@ -938,10 +938,15 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Hecho del propietario (2026-12-01): ejercitó la UI real con `--allow-user-dir` sobre su `~/.claude` (guardó el nivel 3 y
     luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
-  - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 13 unidades,
-    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, 0 de 13 unidades, ya sumada al
+  - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
+    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T3 hechas (3 de 14), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
     planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
+  - Fase 8, T3 (puntero, 2026-12-02): `install.ps1` escribe `<Target>/synclayer-source.json` (`ConvertTo-SourceBytes`, `Get-SourceProblem`,
+    marcador `# Origen:`, una sola línea y ancla de `patch_script`), sólo en una instalación real y sólo si difiere; no es un archivo
+    gestionado ni va al manifiesto. `STATE_FILES = 2` en `tests/managed_ref.py` (árbol instalado de 14). El origen inválido, o un puntero
+    que es carpeta, enlace, de solo lectura o bloqueado, da exit 1 antes de escribir (también con `-DryRun`); un fallo al escribir, exit 4.
+    El lanzador de T9 debe usar la misma definición de origen válido. Detalle en las «Notas de T3» del plan.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con

@@ -124,7 +124,7 @@ class AllowedPhase8Paths(unittest.TestCase):
 
 
 # Caso 4 (Fase 8, T2): los conteos de archivos gestionados salen de tests/managed_ref.py, no de literales.
-# Se vigilan los valores vigentes de MANAGED_FILES, INSTALLED_TREE y TRANSFORMED_TEXTS (hoy 12, 13 y 11), sin
+# Se vigilan los valores vigentes de MANAGED_FILES, INSTALLED_TREE y TRANSFORMED_TEXTS (hoy 12, 14 y 11), sin
 # escribirlos aqui. Se miran enteros, textos y constantes bytes (decodificadas en latin-1). En los textos solo
 # los dos primeros: '11 de 11 unidades' de los planes no es un conteo de archivos.
 COUNT_FILES = ("test_install.py", "test_manifest.py", "test_phase5_docs.py", "test_phase7_docs.py", "test_plans.py",

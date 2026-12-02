@@ -4,13 +4,13 @@ Las pruebas que cuentan archivos importan estas constantes en vez de escribir 12
 proposito: derivarlas de install-manifest.json haria la prueba tautologica (el manifiesto cambiaria y
 la asercion con el). Al cambiar el conjunto gestionado se cambian aqui, una sola vez.
 
-Valores de hoy (12 archivos instalados): nueve agentes, reglas, hook y guia. T3 de la Fase 8 sube
+Valores de hoy (12 archivos instalados): nueve agentes, reglas, hook y guia. T3 de la Fase 8 subio
 STATE_FILES a 2 (el puntero synclayer-source.json) y T11 sube MANAGED_FILES a 25.
 """
 
 MANAGED_FILES = 12      # entradas de install-manifest.json
 TRANSFORMED_TEXTS = 11  # nueve agentes, reglas y guia
-STATE_FILES = 1         # synclayer-manifest.json
+STATE_FILES = 2         # synclayer-manifest.json y el puntero synclayer-source.json (T3 de la Fase 8)
 INSTALLED_TREE = MANAGED_FILES + STATE_FILES   # arbol instalado sin synclayer-config.json
 
 # Rutas nuevas de la Fase 8 que la lista permitida debe aceptar desde T2 (aun no las instala el repositorio):

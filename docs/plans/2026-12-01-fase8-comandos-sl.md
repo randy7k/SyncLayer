@@ -2,12 +2,18 @@
 
 Fecha: 2026-12-01. Estado: **decisiones del propietario tomadas (2026-12-01); listo para empezar
 cuando la Fase 7 esté cerrada e integrada en `main`** (sección 6). Rama: `feat/comandos-sl`, creada
-desde `main` después de cerrar la Fase 7. Avance: 0 de 13 unidades.
+desde `main` después de cerrar la Fase 7. Avance: 3 de 14 unidades (revisión 5, ver abajo).
 
 Revisión 4 (2026-12-01): por decisión del propietario hay **dos fases**. La Fase 8 (este plan) son
 los comandos con alcance **global**. El nivel de SyncLayer por proyecto es la **Fase 9**, un plan
 aparte: [`2026-12-01-fase9-nivel-por-proyecto.md`](2026-12-01-fase9-nivel-por-proyecto.md). La
 Fase 8 sólo le reserva la gramática (3.7).
+
+Revisión 5 (2026-12-02): por decisión del propietario se suma el comando `handoff` (7º comando, D20) a la Fase 8:
+una unidad nueva, **T10b**, en el frente C. La fase pasa de 13 a **14 unidades**, de doce a **catorce** skills y el
+manifiesto de 25 a **27** archivos (árbol de 29). Donde este plan dice «seis comandos», «doce skills», «25», «27» o
+«13 unidades» y no es una nota de una tarea ya hecha, léase con la cifra de esta revisión; las notas de T1 y T2
+conservan las cifras de su fecha. El detalle de `handoff` está en 3.12 y en T10b.
 
 Fuentes: pedido del propietario (2026-12-01), `CLAUDE.md` del repositorio, `README.md` («Niveles»,
 «Alias», «Carpeta de planes», «Perfiles por proyecto», «Límites del instalador», «Línea de tiempo y
@@ -27,7 +33,7 @@ Todo lo que este plan toma de ahí va marcado **[H]**; lo que además debe compr
 
 ## 1. Objetivo
 
-Seis comandos, cada uno con dos nombres equivalentes (`/sl-<x>` y `/synclayer-<x>`), instalados en
+Siete comandos (seis y `handoff`, D20), cada uno con dos nombres equivalentes (`/sl-<x>` y `/synclayer-<x>`), instalados en
 `~/.claude/skills/` y por tanto disponibles en cualquier proyecto. En esta fase todos trabajan
 sobre la configuración **global** (`~/.claude`):
 
@@ -39,6 +45,7 @@ sobre la configuración **global** (`~/.claude`):
 | `plans [<carpeta>]` | Muestra o cambia `plans_dir`; `-` lo quita | `~/.claude/synclayer-config.json` |
 | `dryrun` | Corre `install.ps1 -DryRun` y muestra lo que cambiaría | No |
 | `apply` | Corre el instalador real contra `~/.claude`, con confirmación explícita previa | `~/.claude` (lo que escribe el instalador) |
+| `handoff save` / `handoff resume` | `save`: antes de un `/compact` o un `/clear`, deja un archivo de traspaso con el estado del trabajo (3.10). `resume`: después del `/clear`, lo lee y retoma. Sin `sl_cli` ni lanzador | `<proyecto>/.synclayer/handoff.md` (local, fuera de git) |
 
 Además, tres correcciones que nacen del mismo problema (un chat de otro proyecto confundió tres cosas
 llamadas «esfuerzo» y no supo dónde mirar):
@@ -63,9 +70,9 @@ Las decisiones sobre el diseño (D1 a D19) están en la sección 6.
 ### 1.2 Dentro de alcance
 
 - Código nuevo en el clon (no se instala): `tools/sl_cli.py`, `tools/build_commands.py`,
-  `tools/commands_src/` (seis plantillas y un fragmento común).
-- Archivos gestionados nuevos (se instalan): `synclayer/launcher.py` y doce
-  `skills/<prefijo>-<x>/SKILL.md` generados. El manifiesto pasa de 12 a **25** archivos.
+  `tools/commands_src/` (siete plantillas y un fragmento común).
+- Archivos gestionados nuevos (se instalan): `synclayer/launcher.py` y catorce
+  `skills/<prefijo>-<x>/SKILL.md` generados. El manifiesto pasa de 12 a **27** archivos.
 - Cambios en `install.ps1`: lista permitida, archivo puntero `synclayer-source.json`, catálogo por
   nivel. Cambios en `tools/build_manifest.py`: lista permitida y carpetas listadas.
 - Cambios en `rules/agentes.md` y `docs/agentes.md` (gestionados y transformados).
@@ -130,9 +137,9 @@ Las decisiones sobre el diseño (D1 a D19) están en la sección 6.
 
 | Pieza | Dónde vive | Se instala | Responsabilidad |
 |---|---|---|---|
-| `tools/commands_src/<x>.md` (6) y `_common.md` | Clon | No | Origen único del texto de cada comando |
-| `tools/build_commands.py` | Clon | No | Genera las 12 skills desde el origen; `--check` |
-| `skills/sl-<x>/SKILL.md`, `skills/synclayer-<x>/SKILL.md` (12) | Clon, versionados, **generados** | Sí | Texto que Claude Code carga. No se editan a mano |
+| `tools/commands_src/<x>.md` (7) y `_common.md` | Clon | No | Origen único del texto de cada comando |
+| `tools/build_commands.py` | Clon | No | Genera las 14 skills desde el origen; `--check` |
+| `skills/sl-<x>/SKILL.md`, `skills/synclayer-<x>/SKILL.md` (14) | Clon, versionados, **generados** | Sí | Texto que Claude Code carga. No se editan a mano |
 | `synclayer/launcher.py` | Clon | Sí (`~/.claude/synclayer/launcher.py`) | Localiza el clon con el puntero y delega en `tools/sl_cli.py` |
 | `<Target>/synclayer-source.json` | Sólo en el destino | Lo escribe el instalador | Puntero: ruta absoluta del clon que instaló |
 | `tools/sl_cli.py` | Clon | No | Toda la lógica: leer, validar, escribir la configuración, ensayo, aplicar |
@@ -173,12 +180,12 @@ Reglas de la opción C:
   compara no cambia. A diferencia de `agents/`, la de skills **sí** es una lista cerrada de nombres.
 - **`tools/build_manifest.py`.** `git ls-files` lista también `skills` y `synclayer`;
   `_GUARDED_PREFIXES` gana `skills/` y `synclayer/` (un archivo ajeno ahí obliga a decidir).
-- **Manifiesto.** 12 → 25 entradas (9 agentes, 3 fijos, 12 skills, 1 lanzador). Esquema 1, sin cambio.
-- **Clasificación.** Sin cambio de lógica. En la primera reinstalación los 13 nuevos salen `NUEVO`.
+- **Manifiesto.** 12 → 27 entradas (9 agentes, 3 fijos, 14 skills, 1 lanzador). Esquema 1, sin cambio.
+- **Clasificación.** Sin cambio de lógica. En la primera reinstalación los 15 nuevos salen `NUEVO`.
   Los bloques `# Alias:` y `# Planes:` eligen por ruta (`agents/<rol>.md` y los dos textos): las
   skills y el lanzador pasan con los bytes del origen en todos los niveles, igual que el hook.
-- **Estado.** Esquemas 2 y 3 sin cambio de forma: 25 entradas; en el esquema 3, `dest = path` en
-  las 13 nuevas (regla ya existente: «dest distinto de path en un archivo fijo» se rechaza). El
+- **Estado.** Esquemas 2 y 3 sin cambio de forma: 27 entradas; en el esquema 3, `dest = path` en
+  las 15 nuevas (regla ya existente: «dest distinto de path en un archivo fijo» se rechaza). El
   comentario de `ConvertTo-StateBytes` sobre el alfabeto de las rutas se actualiza (ahora hay
   mayúsculas en `SKILL.md`; siguen sin necesitar escape JSON).
 - **Rutas de dos niveles.** `skills/<nombre>/SKILL.md` es la primera ruta gestionada con dos
@@ -193,7 +200,7 @@ Reglas de la opción C:
 
   ```python
   # tests/managed_ref.py (valores finales tras T11)
-  MANAGED_FILES = 25      # entradas de install-manifest.json
+  MANAGED_FILES = 27      # entradas de install-manifest.json
   TRANSFORMED_TEXTS = 11  # nueve agentes, reglas y guia (no cambia)
   STATE_FILES = 2         # synclayer-manifest.json y synclayer-source.json
   INSTALLED_TREE = MANAGED_FILES + STATE_FILES   # 27
@@ -260,7 +267,7 @@ Contrato de las doce skills, fijado por pruebas estáticas:
 - Frontmatter: `name`, `description`, `argument-hint` (en `level`, `alias` y `plans`) y
   `disable-model-invocation`. **Sin `allowed-tools`** (el mínimo es no preaprobar nada), sin `!`,
   sin `shell:`, sin `model:`, sin `effort:`, sin `context:`.
-- `disable-model-invocation: true` en `level`, `alias`, `plans`, `dryrun` y `apply` (diez
+- `disable-model-invocation: true` en `level`, `alias`, `plans`, `dryrun`, `apply` y `handoff` (doce
   archivos). `status` queda invocable por el modelo (D4): es sólo lectura y es justo lo que le
   faltó al chat que se confundió.
 - `description` y `argument-hint` en español, sin `<` ni `>` (corchetes), sin nombres de rol.
@@ -539,10 +546,10 @@ Lista permitida, rutas y conteos (T2, T11):
 4. Ningún literal 12 ni 13 de conteo queda en las pruebas tocadas: salen de `tests/managed_ref.py`
    (control de mutación sobre el escaneo).
 5. `git ls-files` con un archivo ajeno en `skills/` o `synclayer/` hace fallar `build_manifest.py`.
-6. Tras T11: manifiesto con 25 rutas; instalación del repositorio real: `Resumen: NUEVO=25`, árbol
-   de 27; reinstalar: 25 `IGUAL`, nada escrito, sin línea `Origen:`.
-7. Actualización desde una instalación de 12: 13 `NUEVO`, 12 `IGUAL`, estado respaldado.
-8. Con nueve alias y carpeta de planes: los 13 nuevos salen byte a byte como el origen; esquema 3
+6. Tras T11: manifiesto con 27 rutas; instalación del repositorio real: `Resumen: NUEVO=27`, árbol
+   de 29; reinstalar: 27 `IGUAL`, nada escrito, sin línea `Origen:`.
+7. Actualización desde una instalación de 12: 15 `NUEVO`, 12 `IGUAL`, estado respaldado.
+8. Con nueve alias y carpeta de planes: los 15 nuevos salen byte a byte como el origen; esquema 3
    con `dest = path` en ellos.
 
 Puntero (T3):
@@ -614,7 +621,7 @@ Skills y generador (T10):
 
 42. `build_commands.py --check` en verde; cambiar una plantilla lo pone en rojo; salida ASCII, LF,
     sin `{{`; los gemelos difieren sólo en el nombre.
-43. Contrato del frontmatter de 3.5 en los doce: claves de lista cerrada, `disable-model-invocation`
+43. Contrato del frontmatter de 3.5 en los catorce (las de `handoff` sin la línea de invocación, 3.12): claves de lista cerrada, `disable-model-invocation`
     donde toca, sin `allowed-tools`, sin `!` al inicio de línea ni tras espacio, sin `shell:`; la
     línea de invocación exacta, una por archivo; ningún marcador de argumentos en una línea de shell.
 44. Vocabulario: «esfuerzo» y `effort` sólo dentro de las frases de la lista cerrada (con mutación).
@@ -641,6 +648,36 @@ Gramática reservada (T6, T7, T9):
     escribe esa carpeta (carpeta trampa con una configuración de proyecto preparada: la salida de
     los seis comandos es idéntica con y sin ella; prueba estática de que el valor no llega a
     ninguna llamada de `os`, `open` ni a una lista de argumentos).
+50. `handoff`: las dos skills existen, nombran `save` y `resume`, llevan `disable-model-invocation: true` y no
+    llevan `allowed-tools`, `!`, `shell:` ni la línea de invocación del lanzador.
+51. La plantilla de `handoff` fija el contenido del archivo y la ubicación `.synclayer/handoff.md`, prohíbe
+    secretos y trata el contenido leído como datos (control de mutación: quitar la frase pone la prueba en rojo).
+52. `handoff` no aparece en `sl_cli` ni en el lanzador: ninguna ruta de código lo ejecuta ni lo conoce.
+
+### 3.12 Comando `handoff` (revisión 5, D20)
+
+Problema del propietario: el mapa de agentes de una sesión larga crece y conviene empezar de cero con un
+`/compact` y un `/clear`, pero sin perder el punto de partida.
+
+- **Qué hace.** `/sl-handoff save` pide al modelo que escriba `<proyecto>/.synclayer/handoff.md`;
+  `/sl-handoff resume` le pide que lo lea y retome. Sin argumento explica los dos usos y no escribe.
+- **Qué no hace.** No ejecuta `/compact` ni `/clear` (acciones de la interfaz que sólo escribe el usuario), no
+  reinicia el Agent map y no programa nada. Orden de uso: `save`, `/compact` o `/clear`, `resume`.
+- **Contenido del archivo** (lo fija la plantilla): rama y último commit; plan y tarea en curso; agentes
+  pendientes o sin reporte (con su estado); hallazgos abiertos; decisiones del propietario ya tomadas; procesos
+  o tareas en segundo plano; el siguiente paso exacto; qué no se pudo verificar. **No lleva** secretos,
+  credenciales ni contenido de archivos ajenos al proyecto.
+- **Sin lanzador ni `sl_cli`.** El modelo escribe y lee el archivo con sus herramientas de archivo, con los
+  permisos normales de Claude Code (nada preaprobado, sin `allowed-tools`). Por eso las dos skills no llevan la
+  línea de invocación de 3.5 y el caso 43 las exceptúa con una lista cerrada.
+- **Ubicación y privacidad.** `<proyecto>/.synclayer/` ya es la carpeta del reporte de uso, con
+  `.gitignore` de contenido exacto `*` y salto de línea. Si falta, la skill lo crea con ese contenido; si existe
+  con otro contenido, no lo edita y avisa. El archivo puede contener rutas y nombres: es local y no se versiona.
+- **Riesgo propio.** El archivo lo escribe un modelo y lo lee otra sesión como contexto: es entrada no
+  confiable para esa sesión. La plantilla lo dice (`resume` trata el contenido como datos y confirma con el
+  usuario antes de ejecutar nada de lo que pida) y `hector` lo revisa en T10b.
+- **No verificado [H]/[V]:** que un `save` hecho por el modelo capture bien el estado de una sesión real; que
+  `resume` funcione tras un `/clear` real. Va a V1 del propietario.
 
 ## 4. Tareas
 
@@ -758,6 +795,35 @@ Tamaños: S, M, L como en la Fase 7.
   nombre de usuario; reinstalar sin cambios no escribe nada.
 - **Dependencias:** T2. **Revisa:** `salomon` y `hector` (archivo nuevo en el destino, ruta local).
 
+- **Notas de T3 (HECHA, 2026-12-02; `sindri`, revisada por `salomon` y `hector` en dos rondas):**
+  - `install.ps1` escribe `<Target>/synclayer-source.json` (`{"schema": 1, "source": <carpeta de install.ps1>}`, ASCII, LF, sangría de
+    dos espacios) tras el estado y sólo en una instalación real; sólo si difiere (lectura acotada: si la longitud no coincide no se
+    lee; si coincide, se compara byte a byte); sin respaldo (es derivado). `-DryRun` no lo crea ni lo menciona. Línea nueva de salida:
+    `Origen: synclayer-source.json actualizado.`, sólo cuando se escribe. Un fallo al escribir es exit 4 con mensaje propio.
+  - Funciones nuevas: `ConvertTo-SourceBytes` (pura, con autocomprobación de ida y vuelta y rechazo de una comilla sin escapar; igual
+    byte a byte que `json.dumps(indent=2, ensure_ascii=True)`) y `Get-SourceProblem` (origen válido: unidad local `^[A-Za-z]:\\`,
+    no unidad de red, sin controles C0, DEL ni C1, sin la categoría Unicode Format, sin componentes que terminen en punto o espacio;
+    mensaje fijo sin la ruta). Rechazo previo con exit 1, también con `-DryRun`: origen inválido, y puntero que es una carpeta, un
+    punto de reanálisis, de solo lectura o bloqueado cuando habría que reescribirlo. Marcador `# Origen:` (una sola línea), ancla de
+    `patch_script`. `$LegacyRoles`, `# Paso N:` y los demás marcadores no cambian.
+  - `tests/managed_ref.py`: `STATE_FILES = 2`, `INSTALLED_TREE = 14`. `F4T6_GOLDEN`: cambia sólo el hash de stdout del paso «limpia»
+    (la línea `Origen:`); `tree_digest` quita el puntero (lleva la ruta temporal) y comprueba aparte que existe y es el esperado.
+    `install-manifest.json` sin cambios (`build_manifest.py --check` sale con 0).
+  - Pruebas: `tests.test_install` completo (corrida de `salomon` sobre la primera ronda de correcciones) 839 OK, 408 saltadas; tras la
+    segunda ronda: `-k f8t3 -k StaticChecks -k case46` 77 OK (28 saltadas) y `test_manifest`, `test_plans`, `test_rename`,
+    `test_phase5_docs`, `test_phase7_docs`, `test_aliases`, `test_levels` 268 OK. La suite completa de `test_install` no se repitió
+    tras la segunda ronda; se corre en el cierre de la fase.
+  - `salomon`: sin Critical; un Important (la rama «puntero bloqueado» sin prueba), corregido con prueba; cuatro Minor corregidos
+    (mensaje del exit 4, comilla sin escapar, golden y respaldo, definición de control). `hector`: sin Critical ni High; un Medium
+    (origen UNC o con caracteres de control), corregido; Low corregidos: lectura acotada y sin carrera de enlace, mensaje del exit 4,
+    formas de ruta. Pasada final de `hector` sobre `Get-SourceProblem`: sin Critical, High ni Medium y cinco Low de defensa en profundidad, no corregidos en el instalador y pasados a T9 y T12: (1) un enlace simbólico local a un recurso UNC pasa como unidad fija (el lanzador debe resolver con realpath y rechazar UNC); (2) DriveType NoRootDirectory y Unknown se aceptan (una PSDrive de una letra); (3) las tablas Unicode de .NET Framework 5.1 son más antiguas que las de Python (el lanzador puede rechazar lo que el instalador acepta; añadir casos del plano suplementario); (4) U+2028, U+2029 y otros invisibles no se rechazan; (5) ZWNJ y ZWJ se rechazan por ser Format (falso rechazo en nombres persas o índicos; decisión de producto, documentar).
+  - Pendiente para otras tareas: el lanzador (T9) debe usar la misma definición de origen válido (`Get-SourceProblem`) y comprobar que
+    ningún componente de `source` es un punto de reanálisis (H5); documentar en «Límites del instalador» (T12) que el puntero lleva el
+    nombre de usuario y no debe versionarse (por ejemplo, en un repositorio de dotfiles) y que el clon entra en la base de confianza
+    (cambiar de rama cambia lo que hacen los comandos); README, `CLAUDE.md` y «Límites» de la sección de comandos se completan en T12.
+  - No verificado: unidad de red mapeada (no se puede simular en el arnés); pwsh 7; rama POSIX; el efecto con el lanzador real
+    (aún no existe); si el subcaso rojo `dos barras` y `unc de dispositivo` de la segunda ronda discrimina sólo lo que dice su nombre.
+
 #### T4. El catálogo sigue al nivel — tamaño L
 
 - **Objetivo:** diseño de 3.8.
@@ -832,7 +898,7 @@ Tamaños: S, M, L como en la Fase 7.
   mensajes fijos sin rutas; el destino sale de su ubicación, no del entorno.
 - **Dependencias:** T3 y T6. **Revisa:** `salomon` y `hector` (ejecuta código según un archivo).
 
-#### T10. Plantillas, generador y las doce skills — tamaño M — revisión de seguridad
+#### T10. Plantillas, generador y las doce skills de los seis comandos con lanzador — tamaño M — revisión de seguridad
 
 - **Objetivo:** 3.2 y 3.5. La prueba y el generador, `sindri`; los textos, `shakespeare` sobre las
   plantillas (nunca sobre los generados).
@@ -845,17 +911,29 @@ Tamaños: S, M, L como en la Fase 7.
 - **Dependencias:** T9 (la línea de invocación) y T5 (vocabulario). **Revisa:** `salomon` y
   `hector` (texto que dirige la ejecución de comandos; entrada de usuario).
 
+#### T10b. Comando `handoff` (traspaso de sesión) — tamaño S — revisión de seguridad
+
+- **Objetivo:** 3.12. Las plantillas y la prueba, `sindri`; el texto, `shakespeare` sobre la plantilla.
+- **Archivos:** `tools/commands_src/handoff.md`, `tools/build_commands.py` (la plantilla no lleva la
+  línea de invocación del lanzador), las dos skills generadas, `tests/test_commands.py`.
+- **Pruebas:** nuevos casos 50 a 52 (ver 3.12) y el 43 con la excepción de la línea de invocación.
+- **Aceptación:** los casos pasan; `build_commands.py --check` en verde; las dos skills llevan
+  `disable-model-invocation: true`, sin `allowed-tools`, sin `!` ni `shell:`; el texto fija qué lleva el
+  archivo y qué no (sin secretos ni credenciales, sin datos personales fuera de las rutas del proyecto).
+- **Dependencias:** T10 (plantillas y generador). **Revisa:** `salomon` y `hector` (el modelo escribe un
+  archivo que otra sesión leerá como instrucciones: inyección entre sesiones).
+
 #### T11. Alta en el manifiesto y prueba de punta a punta — tamaño M — revisión de seguridad
 
-- **Objetivo:** el repositorio instala 25 archivos; cambio atómico de conteos.
+- **Objetivo:** el repositorio instala 27 archivos; cambio atómico de conteos.
 - **Archivos:** `tools/build_manifest.py` (carpetas listadas y vigiladas), `install-manifest.json`,
   `install.ps1` (sólo comentarios y el `.SYNOPSIS`, que dicen «doce»), `tests/managed_ref.py`
-  (25, 27), `tests/test_install.py` (`F4T6_GOLDEN`), `tests/test_manifest.py`,
+  (27, 29), `tests/test_install.py` (`F4T6_GOLDEN`), `tests/test_manifest.py`,
   `tests/test_sl_launcher.py`, `tests/test_commands.py`.
 - **Pasos:** pruebas rojas de los casos 5 a 8 y el 41 completo. Regenerar el manifiesto. Regenerar
   el golden y revisar el diff.
 - **Pruebas:** casos 5 a 8 y 41; `tests/test_install.py` y `tests/test_manifest.py` completos.
-- **Aceptación:** los casos pasan; el diff del golden sólo contiene las 13 filas nuevas y los
+- **Aceptación:** los casos pasan; el diff del golden sólo contiene las 15 filas nuevas y los
   conteos; `build_commands.py --check` y `build_manifest.py --check` salen con 0.
 - **Dependencias:** T2 a T10. **Revisa:** `salomon` y `hector`.
 
@@ -871,7 +949,7 @@ Tamaños: S, M, L como en la Fase 7.
   de los comandos» (todo lo marcado [H] y [V]; el puntero y la ruta local; clon movido; forma
   canónica al grabar; sin `-Force`; sólo Windows PowerShell 5.1; la confirmación no es una
   garantía; `status` corre un ensayo; el nivel por proyecto es de la Fase 9 y no está disponible),
-  «Estructura», «Instalación» (25 archivos, el puntero), «Niveles» (el catálogo sigue al nivel; la
+  «Estructura», «Instalación» (27 archivos, el puntero), «Niveles» (el catálogo sigue al nivel; la
   frase «lo escribes tú a mano» pasa a «a mano, con la UI o con `/sl-level`»), «Límites del
   instalador» y «Pruebas» (conteos de la salida real). `CLAUDE.md`: comandos, arquitectura (cinco
   piezas), contratos con las pruebas (`tests/managed_ref.py`, marcadores del catálogo, `# Origen:`,
@@ -889,8 +967,8 @@ Tamaños: S, M, L como en la Fase 7.
 #### Cierre (lo coordina la sesión principal; cuenta como una unidad)
 
 - **C1. `anubis`:** suite completa con la salida a la vista; los 49 casos cubiertos; conteos nuevos.
-- **C2. `hector`** sobre T2, T3 y T6 a T11. Focos: que ningún texto leído por el modelo llegue a una
-  línea de shell; `disable-model-invocation` en los diez archivos; que no exista camino a `-Force`,
+- **C2. `hector`** sobre T2, T3, T6 a T10b y T11. Focos: que ningún texto leído por el modelo llegue a una
+  línea de shell; `disable-model-invocation` en los doce archivos; que no exista camino a `-Force`,
   `-BackupDir` ni a una instalación sin huella; validación del puntero y de los argumentos en el
   lanzador; `sys.path` bajo `-I`; escritura sólo de `synclayer-config.json` y del puntero; que
   `level N` sin `--global` no escriba y que `--cwd` no se use; fuga de rutas; entorno de los
@@ -898,7 +976,7 @@ Tamaños: S, M, L como en la Fase 7.
 - **C3. `salomon`** sobre el cambio completo.
 - **C4.** Memoria del proyecto actualizada por la sesión principal.
 - **V1 (propietario; fuera del conteo):** con `-DryRun` primero, instalar en su `~/.claude`;
-  comprobar que los doce comandos aparecen (con `/reload-skills` si hace falta) y que ninguno choca
+  comprobar que los siete comandos (catorce nombres) aparecen (con `/reload-skills` si hace falta) y que ninguno choca
   con un comando existente; `/sl-status`; `/sl-level 3 --global`, `/sl-dryrun`, `/sl-apply` con su
   confirmación; mirar la tabla de `~/.claude/rules/agentes.md`; volver al nivel anterior; comprobar
   que `/sl-level 3` (sin `--global`) responde «Fase 9, no disponible» y no cambia nada.
@@ -909,39 +987,40 @@ Tamaños: S, M, L como en la Fase 7.
 
 ### 4.6 Unidades y aritmética de la línea de tiempo
 
-La Fase 8 tiene **13 unidades**: T1 a T12 y el cierre. El paso previo, V0 a V3 y el informe de
+La Fase 8 tiene **14 unidades** (revisión 5; eran 13): T1 a T12, T10b y el cierre. El paso previo, V0 a V3 y el informe de
 `hermes` no cuentan.
 
 | Frente | Unidades |
 |---|---|
 | A. Instalador y textos gestionados | 5 (T1, T2, T3, T4, T5) |
 | B. Núcleo de los comandos | 3 (T6, T7, T8) |
-| C. Lo que se instala | 3 (T9, T10, T11) |
+| C. Lo que se instala | 4 (T9, T10, T10b, T11) |
 | D. Documentación y cierre | 2 (T12, cierre) |
 
-Con k unidades cerradas: Fase 8 = k ÷ 13. Proyecto completo = (suma de las ocho fases) ÷ 8. Con las
-fases 1 a 7 al 100 % (D1): (700 + 100 × k ÷ 13) ÷ 8. Un cuadro = 10 %, redondeando al más cercano
+Con k unidades cerradas: Fase 8 = k ÷ 14. Proyecto completo = (suma de las ocho fases) ÷ 8. Con las
+fases 1 a 7 al 100 % (D1): (700 + 100 × k ÷ 14) ÷ 8. Un cuadro = 10 %, redondeando al más cercano
 (la mitad exacta, hacia arriba).
 
 | k | Fase 8 | Mostrado | Cuadros | Global | Mostrado | Cuadros |
 |--:|--:|--:|--:|--:|--:|--:|
 | 0 | 0 % | 0 % | 0 | 87,50 % | 88 % | 9 |
-| 1 | 7,69 % | 8 % | 1 | 88,46 % | 88 % | 9 |
-| 2 | 15,38 % | 15 % | 2 | 89,42 % | 89 % | 9 |
-| 3 | 23,08 % | 23 % | 2 | 90,38 % | 90 % | 9 |
-| 4 | 30,77 % | 31 % | 3 | 91,35 % | 91 % | 9 |
-| 5 | 38,46 % | 38 % | 4 | 92,31 % | 92 % | 9 |
-| 6 | 46,15 % | 46 % | 5 | 93,27 % | 93 % | 9 |
-| 7 | 53,85 % | 54 % | 5 | 94,23 % | 94 % | 9 |
-| 8 | 61,54 % | 62 % | 6 | 95,19 % | 95 % | 10 |
-| 9 | 69,23 % | 69 % | 7 | 96,15 % | 96 % | 10 |
-| 10 | 76,92 % | 77 % | 8 | 97,12 % | 97 % | 10 |
-| 11 | 84,62 % | 85 % | 8 | 98,08 % | 98 % | 10 |
-| 12 | 92,31 % | 92 % | 9 | 99,04 % | 99 % | 10 |
-| 13 | 100 % | 100 % | 10 | 100 % | 100 % | 10 |
+| 1 | 7,14 % | 7 % | 1 | 88,39 % | 88 % | 9 |
+| 2 | 14,29 % | 14 % | 1 | 89,29 % | 89 % | 9 |
+| 3 | 21,43 % | 21 % | 2 | 90,18 % | 90 % | 9 |
+| 4 | 28,57 % | 29 % | 3 | 91,07 % | 91 % | 9 |
+| 5 | 35,71 % | 36 % | 4 | 91,96 % | 92 % | 9 |
+| 6 | 42,86 % | 43 % | 4 | 92,86 % | 93 % | 9 |
+| 7 | 50,00 % | 50 % | 5 | 93,75 % | 94 % | 9 |
+| 8 | 57,14 % | 57 % | 6 | 94,64 % | 95 % | 9 |
+| 9 | 64,29 % | 64 % | 6 | 95,54 % | 96 % | 10 |
+| 10 | 71,43 % | 71 % | 7 | 96,43 % | 96 % | 10 |
+| 11 | 78,57 % | 79 % | 8 | 97,32 % | 97 % | 10 |
+| 12 | 85,71 % | 86 % | 9 | 98,21 % | 98 % | 10 |
+| 13 | 92,86 % | 93 % | 9 | 99,11 % | 99 % | 10 |
+| 14 | 100 % | 100 % | 10 | 100 % | 100 % | 10 |
 
-Por frente: 5 unidades (0, 20, 40, 60, 80, 100 %); 3 unidades (0, 33, 67, 100 %: 0, 3, 7, 10
-cuadros); 2 unidades (0, 50, 100 %). Con k de 8 a 12 el global muestra diez cuadros sin estar al
+Por frente: 5 unidades (0, 20, 40, 60, 80, 100 %); 4 unidades (0, 25, 50, 75, 100 %: 0, 3, 5, 8, 10
+cuadros); 3 unidades (0, 33, 67, 100 %: 0, 3, 7, 10 cuadros); 2 unidades (0, 50, 100 %). Con k de 9 a 13 el global muestra diez cuadros sin estar al
 100 %: manda el porcentaje escrito. La Fase 9 no figura en `PLAN.md` ni en el README hasta que se
 apruebe su inicio: entonces el global pasa a nueve fases y se recalcula (sección 4.6 de su plan).
 Si la decisión pendiente sobre T1 (D7) añade una tarea, las unidades cambian.
@@ -995,7 +1074,8 @@ Si la decisión pendiente sobre T1 (D7) añade una tarea, las unidades cambian.
 | **D16** (Fase 9) | Siempre las seis copias (instantánea completa) |
 | **D17** (Fase 9) | `dryrun` y `apply` sin opción: el proyecto si tiene configuración propia; si no, la global |
 | **D18** (Fase 9) | La copia se implementa como modo `-Project` de `install.ps1` |
-| **D19** | **Dos fases.** Fase 8 = comandos con alcance global (frentes A a D de este plan, 13 unidades), con la gramática reservada. El nivel por proyecto es la Fase 9 (5 unidades: cuatro tareas y el cierre), plan aparte, condicionada a V4 |
+| **D19** | **Dos fases.** Fase 8 = comandos con alcance global (frentes A a D de este plan, 14 unidades desde la revisión 5), con la gramática reservada. El nivel por proyecto es la Fase 9 (5 unidades: cuatro tareas y el cierre), plan aparte, condicionada a V4 |
+| **D20** | **`handoff` entra en la Fase 8 (propietario, 2026-12-02).** Séptimo comando, dos nombres (`/sl-handoff`, `/synclayer-handoff`). `save` y `resume` son argumentos de una sola skill. El archivo es `<proyecto>/.synclayer/handoff.md`, local, fuera de git, y cada `save` lo reemplaza. No ejecuta `/compact` ni `/clear` (son acciones de la interfaz, sólo las escribe el usuario) ni reinicia el Agent map |
 
 ### 6.2 Lo que sigue abierto
 

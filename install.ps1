@@ -7,6 +7,8 @@ Valida el manifiesto, verifica el origen (hash canonico), lee el estado previo, 
 archivo y muestra el plan. Sin -DryRun respalda lo que va a sobrescribir (verificado), copia con
 el hook primero (temporal en la misma carpeta + movimiento), verifica el destino y escribe el
 estado <Target>/synclayer-manifest.json. Nunca borra. No hace rollback: si falla, informa.
+Tambien escribe <Target>/synclayer-source.json, un puntero a la carpeta de este script (solo si su contenido cambia; con
+-DryRun no se escribe ni se menciona).
 
 Configuracion: <Target>/synclayer-config.json es opcional y tiene tres campos, todos opcionales: level (entero
 de 1 a 5; sin archivo, o con un objeto vacio, el nivel es 5), aliases (Fase 4: objeto rol a alias; se lee, se
@@ -75,6 +77,8 @@ $ErrorActionPreference = 'Stop'
 # fuera) da exit 4. Igual con un archivo bloqueado: antes de escribir es exit 1; al escribir, 4.
 $AllowedPattern = '^(agents/(?!(con|prn|aux|nul|com[0-9]|lpt[0-9])\.)[a-z0-9_-]+\.md|rules/agentes\.md|hooks/agent_guard\.py|docs/agentes\.md|skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply)/SKILL\.md|synclayer/launcher\.py)\z'
 $StateName = 'synclayer-manifest.json'
+# Puntero al clon (Fase 8, T3): <Target>/synclayer-source.json. Lo escribe el instalador, no es un archivo gestionado.
+$SourceName = 'synclayer-source.json'
 $ManifestName = 'install-manifest.json'
 # Tamano maximo del estado previo que se interpreta (entrada no confiable): el de doce archivos son
 # unos 3 KB; un estado mayor se trata como no valido.
@@ -937,6 +941,87 @@ function ConvertTo-StateBytes($Manifest, [hashtable]$OutHashes, [int]$Level, $De
     return , [System.Text.Encoding]::ASCII.GetBytes($sb.ToString())
 }
 
+# Origen valido del puntero (Fase 8, T3): UNA sola definicion, la de este instalador. El lanzador de T9 (synclayer/launcher.py)
+# debe usar la misma: unidad local con letra y barra invertida (lo que ya deja fuera UNC, \\?\ y //), no de red (si la consulta
+# del tipo de unidad falla, no se rechaza), sin caracteres de control (C0, DEL y C1) ni de la categoria Unicode Format (bidi,
+# ancho cero, guion blando) y sin componentes que terminen en punto o espacio. Funcion pura de la ruta; devuelve $null si es
+# valida o el mensaje fijo de error (nunca la ruta).
+function Get-SourceProblem([string]$Path) {
+    $fixed = 'error: la carpeta de install.ps1 no es una ruta local valida (unidad local con letra, sin caracteres de control ni de formato, sin componentes que terminen en punto o espacio). No se escribio nada.'
+    if ([string]::IsNullOrEmpty($Path)) { return $fixed }
+    if (-not [regex]::IsMatch($Path, '^[A-Za-z]:\\')) { return $fixed }
+    for ($i = 0; $i -lt $Path.Length; $i++) {
+        $code = [int]$Path[$i]
+        if ($code -lt 32 -or ($code -ge 127 -and $code -le 159)) { return $fixed }
+        if ([System.Globalization.CharUnicodeInfo]::GetUnicodeCategory($Path, $i) -eq [System.Globalization.UnicodeCategory]::Format) { return $fixed }
+    }
+    foreach ($part in $Path.Split(@([char]92, [char]47))) {
+        if ($part.Length -gt 0 -and ($part.EndsWith('.', [System.StringComparison]::Ordinal) -or $part.EndsWith(' ', [System.StringComparison]::Ordinal))) { return $fixed }
+    }
+    try {
+        if ((New-Object System.IO.DriveInfo $Path.Substring(0, 3)).DriveType -eq [System.IO.DriveType]::Network) { return $fixed }
+    }
+    catch {
+        # sin respuesta de la consulta: no se rechaza
+    }
+    return $null
+}
+
+# Bytes del puntero al clon (Fase 8, T3, 3.4 del plan): {"schema": 1, "source": <ruta>} en ASCII, LF, sangria de dos
+# espacios y salto final. Coinciden byte a byte con json.dumps(obj, indent=2, ensure_ascii=True) + LF de Python: la comilla
+# y la barra invertida van con barra, \b \t \n \f \r con su letra, y todo lo que no sea ASCII imprimible (0x20 a 0x7E, DEL
+# incluido) como \u + 4 hex en minuscula (los pares sustitutos salen como dos escapes, porque .NET itera por unidad UTF-16).
+# Funcion pura de la ruta (sin E/S) y con autocomprobacion: decodifica su propia salida y la compara con la entrada. Lanza
+# ante una ruta vacia o si la autocomprobacion falla; el motivo es fijo y nunca lleva la ruta.
+function ConvertTo-SourceBytes([string]$Source) {
+    if ([string]::IsNullOrEmpty($Source)) { throw 'la ruta de origen esta vacia' }
+    $bs = [string][char]92
+    $esc = New-Object System.Text.StringBuilder
+    foreach ($ch in $Source.ToCharArray()) {
+        $code = [int]$ch
+        if ($code -eq 34) { [void]$esc.Append($bs + '"') }
+        elseif ($code -eq 92) { [void]$esc.Append($bs + $bs) }
+        elseif ($code -eq 8) { [void]$esc.Append($bs + 'b') }
+        elseif ($code -eq 9) { [void]$esc.Append($bs + 't') }
+        elseif ($code -eq 10) { [void]$esc.Append($bs + 'n') }
+        elseif ($code -eq 12) { [void]$esc.Append($bs + 'f') }
+        elseif ($code -eq 13) { [void]$esc.Append($bs + 'r') }
+        elseif ($code -ge 32 -and $code -le 126) { [void]$esc.Append($ch) }
+        else { [void]$esc.Append($bs + 'u' + $code.ToString('x4', [System.Globalization.CultureInfo]::InvariantCulture)) }
+    }
+    $escaped = $esc.ToString()
+    $lf = "`n"
+    $text = '{' + $lf + '  "schema": 1,' + $lf + '  "source": "' + $escaped + '"' + $lf + '}' + $lf
+    # Autocomprobacion: solo ASCII imprimible y LF, y la decodificacion del valor devuelve la entrada.
+    foreach ($ch in $text.ToCharArray()) {
+        $code = [int]$ch
+        if ($code -ne 10 -and ($code -lt 32 -or $code -gt 126)) { throw 'autocomprobacion: el puntero no es ASCII' }
+    }
+    $back = New-Object System.Text.StringBuilder
+    $i = 0
+    while ($i -lt $escaped.Length) {
+        $c = $escaped[$i]
+        if ([int]$c -eq 34) { throw 'autocomprobacion: comilla sin escapar en el puntero' }
+        if ([int]$c -ne 92) { [void]$back.Append($c); $i++; continue }
+        $n = [string]$escaped[$i + 1]
+        if ($n -ceq '"') { [void]$back.Append([char]34); $i += 2 }
+        elseif ($n -ceq $bs) { [void]$back.Append([char]92); $i += 2 }
+        elseif ($n -ceq 'b') { [void]$back.Append([char]8); $i += 2 }
+        elseif ($n -ceq 't') { [void]$back.Append([char]9); $i += 2 }
+        elseif ($n -ceq 'n') { [void]$back.Append([char]10); $i += 2 }
+        elseif ($n -ceq 'f') { [void]$back.Append([char]12); $i += 2 }
+        elseif ($n -ceq 'r') { [void]$back.Append([char]13); $i += 2 }
+        elseif ($n -ceq 'u') {
+            [void]$back.Append([char][System.Convert]::ToInt32($escaped.Substring($i + 2, 4), 16)); $i += 6
+        }
+        else { throw 'autocomprobacion: escape desconocido en el puntero' }
+    }
+    if (-not [string]::Equals($back.ToString(), $Source, [System.StringComparison]::Ordinal)) {
+        throw 'autocomprobacion: el puntero no devuelve la ruta de origen'
+    }
+    return , [System.Text.Encoding]::ASCII.GetBytes($text)
+}
+
 # Celda (modelo, esfuerzo) de $LevelRows para un nivel de 1 a 4 y un agente de $LevelAgents. Lanza si no
 # esta (la tabla ya se valido al arrancar: no deberia pasar).
 function Get-LevelCell([int]$Level, [string]$Agent) {
@@ -1427,6 +1512,11 @@ try {
     if ([string]::IsNullOrEmpty($Source)) {
         Stop-Install 1 'error: no se pudo determinar la carpeta del script. Ejecuta install.ps1 con -File.'
     }
+    # Origen no local (Fase 8, T3): la ruta va tal cual al puntero y solo se acepta si cumple la definicion unica de
+    # Get-SourceProblem (el lanzador de T9 debe usar la misma). Exit 1 antes de escribir, tambien con -DryRun, con un mensaje
+    # fijo que no repite la ruta.
+    $sourceProblem = Get-SourceProblem $Source
+    if ($null -ne $sourceProblem) { Stop-Install 1 $sourceProblem }
     if ([string]::IsNullOrWhiteSpace($Target)) {
         Stop-Install 1 'error: -Target no puede estar vacio.'
     }
@@ -1704,6 +1794,63 @@ try {
     if ($null -ne $badLink) { Stop-Install 1 (Get-ReparseMessage $badLink) }
     if ([System.IO.Directory]::Exists($statePath)) {
         Stop-Install 1 ('error: el estado ' + (Format-Safe $statePath) + ' es una carpeta, no un archivo.')
+    }
+    # Puntero al clon (Fase 8, T3): igual que el estado, una carpeta o un punto de reanalisis en su ruta es exit 1 antes de
+    # escribir nada, tambien con -DryRun. Los bytes se calculan ya: una ruta imposible tambien falla antes de escribir.
+    $sourcePath = Join-Path $TargetFull $SourceName
+    $badLink = Find-Reparse $TargetFull $SourceName
+    if ($null -ne $badLink) { Stop-Install 1 (Get-ReparseMessage $badLink) }
+    if ([System.IO.Directory]::Exists($sourcePath)) {
+        Stop-Install 1 ('error: el puntero ' + (Format-Safe $sourcePath) + ' es una carpeta, no un archivo.')
+    }
+    $sourceBytes = ConvertTo-SourceBytes $Source
+    $sourceHash = Get-Sha256Hex $sourceBytes
+    # Hay que escribir el puntero si no existe o si su contenido no es exactamente $sourceBytes. Lectura acotada y exacta, sin
+    # tope fijo: se abre una vez, solo si no es un enlace; si su tamano no es el esperado ya difiere sin leerlo, y si lo es se
+    # leen como mucho el tamano esperado mas un byte y se comparan uno a uno (un puntero legitimo de ruta larga no se reescribe
+    # en cada corrida, y uno enorme nunca se lee entero). Un enlace, un error de lectura o cualquier otra duda cuentan como 'difiere'.
+    $sourceExists = [System.IO.File]::Exists($sourcePath)
+    $sourceNeedsWrite = $true
+    if ($sourceExists) {
+        try {
+            if ($null -eq (Find-Reparse $TargetFull $SourceName)) {
+                $fsSource = [System.IO.File]::Open($sourcePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                try {
+                    if ($fsSource.Length -eq $sourceBytes.Length) {
+                        $sourceBuf = New-Object byte[] ($sourceBytes.Length + 1)
+                        $sourceTotal = 0
+                        while ($sourceTotal -lt $sourceBuf.Length) {
+                            $sourceRead = $fsSource.Read($sourceBuf, $sourceTotal, $sourceBuf.Length - $sourceTotal)
+                            if ($sourceRead -le 0) { break }
+                            $sourceTotal += $sourceRead
+                        }
+                        if ($sourceTotal -eq $sourceBytes.Length) {
+                            $sourceNeedsWrite = $false
+                            for ($i = 0; $i -lt $sourceTotal; $i++) {
+                                if ($sourceBuf[$i] -ne $sourceBytes[$i]) { $sourceNeedsWrite = $true; break }
+                            }
+                        }
+                    }
+                }
+                finally {
+                    $fsSource.Dispose()
+                }
+            }
+        }
+        catch {
+            $sourceNeedsWrite = $true
+        }
+    }
+    # Si hay que reescribirlo, se exige que se pueda, como el estado: solo lectura o bloqueado es exit 1 antes de escribir
+    # (tambien con -DryRun). Un puntero ya correcto de solo lectura no es problema: no hay nada que escribir.
+    if ($sourceExists -and $sourceNeedsWrite) {
+        if (Test-IsReadOnly $sourcePath) {
+            Stop-Install 1 ('error: el puntero ' + (Format-Safe $sourcePath) + ' es de solo lectura (no escribible). No se escribio nada.')
+        }
+        $problem = Get-OpenProblem $sourcePath
+        if ($null -ne $problem) {
+            Stop-Install 1 ('error: el puntero ' + (Format-Safe $sourcePath) + ' esta bloqueado o no se puede escribir (' + $problem + '). No se escribio nada.')
+        }
     }
     $prev = $null
     $stateExists = [System.IO.File]::Exists($statePath)
@@ -2097,6 +2244,30 @@ try {
             Stop-CopyFailed ('no se pudo escribir ' + $StateName + ': ' + (Get-ErrorText $_))
         }
         Write-Out ('Estado: ' + $StateName + ' actualizado.')
+    }
+
+    # Origen: puntero al clon, solo en una instalacion real y solo si su contenido difiere (no se respalda: es derivado).
+    if ($sourceNeedsWrite) {
+        $sourceMaybeWritten = $false
+        try {
+            $badLink = Find-Reparse $TargetFull $SourceName
+            if ($null -ne $badLink) { throw (Get-ReparseText $badLink) }
+            Write-Atomic $sourcePath $sourceBytes $sourceExists
+            $sourceMaybeWritten = $true
+            $badLink = Find-Reparse $TargetFull $SourceName
+            if ($null -ne $badLink) { throw ((Get-ReparseText $badLink) + ' Aparecio mientras se escribia: el puntero pudo escribirse fuera del destino; revisalo.') }
+            if ((Get-CanonicalHash $sourcePath) -cne $sourceHash) { throw 'el puntero escrito no coincide' }
+        }
+        catch {
+            # Solo hechos conocidos: lo que esta corrida escribio y si el puntero pudo haber llegado a escribirse.
+            if ($written.Count -gt 0) { $wroteText = 'se escribieron ' + $written.Count + ' archivo(s) del destino' } else { $wroteText = 'no se escribio ningun archivo del destino' }
+            if ($stateNeedsWrite) { $stateText = 'el estado ' + $StateName + ' se actualizo' } else { $stateText = 'el estado ' + $StateName + ' ya estaba al dia' }
+            if ($sourceMaybeWritten) { $pointerText = 'El puntero pudo haberse escrito (en el destino o fuera de el): revisalo.' } else { $pointerText = 'El puntero no se escribio.' }
+            Stop-Install 4 ('error: no se pudo escribir ' + $SourceName + ': ' + (Get-ErrorText $_) +
+                "`nRevisa los atributos y permisos de " + $SourceName + '. En esta corrida ' + $wroteText + ' y ' + $stateText + '. ' + $pointerText +
+                ' Los comandos sl no funcionaran hasta que el puntero se pueda escribir.')
+        }
+        Write-Out ('Origen: ' + $SourceName + ' actualizado.')
     }
 
     # Paso 10: mensaje final.

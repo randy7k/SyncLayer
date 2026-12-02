@@ -2,6 +2,16 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 8, T3)
+
+- T3: `install.ps1` escribe `<Target>/synclayer-source.json` con la carpeta del clon (`ConvertTo-SourceBytes` y `Get-SourceProblem`, línea
+  `Origen:` cuando escribe). Sólo en una instalación real y sólo si difiere; `-DryRun` no lo crea. Origen inválido, o un puntero que es
+  carpeta, enlace, de solo lectura o bloqueado, da exit 1 antes de escribir; un fallo al escribir, exit 4. El manifiesto no cambia.
+  Revisada por `salomon` y `hector` en dos rondas (sin Critical ni High). Avance de la fase: 3 de 14 (3 ÷ 14 = 21,43 %); global
+  (700 + 21,43) ÷ 8 = 90,18 %.
+- Plan de la Fase 8, revisión 5 (2026-12-02): se suma el comando `handoff` (D20, T10b): traspaso de sesión antes de `/compact` o `/clear`,
+  en `<proyecto>/.synclayer/handoff.md`. La fase pasa de 13 a 14 unidades, de doce a catorce skills y el manifiesto de 25 a 27 archivos.
+
 ### Añadido (Fase 8, T2)
 
 - T2: `install.ps1` (`$AllowedPattern`) y `tools/build_manifest.py` (`ALLOWED`) aceptan las doce skills
@@ -64,7 +74,7 @@ saltadas). Detalle en la entrada de cierre.
 Hecho del propietario: probó la UI real con `--allow-user-dir` sobre su `~/.claude` (guardó el nivel 3 y luego el 5; el
 ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan parcialmente
 ejercitadas por él y sin una lista de verificación formal.
-Planeadas, sin implementar y sin sumar al avance: Fase 8 (comandos `/sl-*` globales, 13 unidades) y Fase 9 (nivel por
+Planeadas, sin implementar y sin sumar al avance: Fase 8 (comandos `/sl-*` globales, 14 unidades) y Fase 9 (nivel por
 proyecto, 5 unidades), la Fase 8 con rama propia tras integrar la Fase 7 y la Fase 9 con la suya tras cerrar e integrar la Fase 8 (ver el backlog).
 Línea de tiempo al cerrar T10: fase 7 en 10 de 11 unidades (10 ÷ 11 = 90,91; 9 cuadros), frente D en 1 de 2 y global en (6 ×
 100 + 100 × 10 ÷ 11) ÷ 7 = (600 + 90,91) ÷ 7 = 690,91 ÷ 7 = 98,70; 10 cuadros; se mostró 99 en la tabla. Quedaba el cierre.

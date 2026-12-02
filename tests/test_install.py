@@ -285,6 +285,17 @@ class StaticChecks(unittest.TestCase):
         for personal in personal_tokens():
             self.assertNotIn(personal, text.lower())
 
+    def test_f8t3_origin_marker_is_one_line_and_not_a_step(self):
+        # Contrato con patch_script: una sola linea que empieza por "# Origen:" y no tiene la forma "# Paso N:".
+        text = self.raw.decode("ascii").replace(chr(13) + chr(10), chr(10))
+        marks = [l for l in text.split(chr(10)) if l.strip().startswith("# Origen:")]
+        self.assertEqual(len(marks), 1, marks)
+        self.assertFalse(re.match(r"\s*# Paso \d+:", marks[0]))
+        self.assertEqual(text.count("function ConvertTo-SourceBytes("), 1)
+        # los demas marcadores siguen una sola vez
+        for anchor in ("# Alias:", "# Planes:", "# Nivel:", "# Configuracion:", "function ConvertTo-AliasBytes", "function ConvertTo-PlansBytes"):
+            self.assertEqual(len([l for l in text.split(chr(10)) if l.strip().startswith(anchor)]), 1, anchor)
+
     def test_script_never_sets_or_removes_environment_variables(self):
         # T6: el instalador solo lee el entorno (GetEnvironmentVariable); nunca define, cambia ni borra.
         text = self.raw.decode("ascii").replace(chr(13) + chr(10), chr(10))
@@ -1114,6 +1125,8 @@ class InstallCases:
         for rel, data in SAMPLE.items():
             write(self.target, rel, data)
         write(self.target, "synclayer-manifest.json", lr.state_for(read(self.src, "install-manifest.json")))
+        # Desde la Fase 8 (T3) una instalacion limpia deja tambien el puntero: sin el, reinstalar lo escribiria.
+        write(self.target, "synclayer-source.json", self.f8t3_expected())
 
     def install_ok(self, *args):
         code, out, err = self.run_install(*args)
@@ -1317,7 +1330,7 @@ class InstallCases:
         self.install_ok()
         got = sorted(os.path.relpath(os.path.join(d, f), self.target).replace("\\", "/")
                      for d, _s, fs in os.walk(self.target) for f in fs)
-        want = sorted([e["path"] for e in json.loads(raw)["files"]] + ["synclayer-manifest.json"])
+        want = sorted([e["path"] for e in json.loads(raw)["files"]] + ["synclayer-manifest.json", "synclayer-source.json"])
         self.assertEqual(got, want)
         self.assertEqual(len(want), mr.INSTALLED_TREE)
         self.assertFalse(os.path.exists(os.path.join(self.target, "docs", "brand")))
@@ -3177,7 +3190,7 @@ class InstallCases:
                 self.install_ok()
                 got = sorted(os.path.relpath(os.path.join(d, f), self.target).replace("\\", "/")
                              for d, _s, fs in os.walk(self.target) for f in fs)
-                self.assertEqual(got, sorted(list(files) + ["synclayer-manifest.json", self.CONFIG]))
+                self.assertEqual(got, sorted(list(files) + ["synclayer-manifest.json", "synclayer-source.json", self.CONFIG]))
                 self.assertEqual(len(files), mr.MANAGED_FILES)
                 manifest = {e["path"]: e["sha256"] for e in json.loads(read(ROOT, "install-manifest.json"))["files"]}
                 modifiable = ["agents/%s.md" % a for a in agents]
@@ -3330,6 +3343,7 @@ class InstallCases:
             "Copiado: rules/agentes.md",
             "Verificado: 5 archivo(s) escritos coinciden con el manifiesto.",
             "Estado: synclayer-manifest.json actualizado.",
+            "Origen: synclayer-source.json actualizado.",  # Fase 8, T3: unica linea nueva
             "Instalacion terminada: escritos=5 IGUAL=0.",
             "Recordatorio: reinicia las sesiones de Claude Code abiertas; no ven agentes nuevos o modificados.",
             "Recordatorio: este instalador no toca settings.json ni CLAUDE.md; ~/.claude/CLAUDE.md debe apuntar a ~/.claude/rules/agentes.md.",
@@ -6235,10 +6249,11 @@ class InstallCases:
         self.assertEqual(by_path["agents/alfa.md"]["written"], by_path["agents/alfa.md"]["sha256"])
         self.assertEqual(by_path["hooks/agent_guard.py"]["dest"], "hooks/agent_guard.py")
         self.assertNotEqual(by_path["docs/agentes.md"]["written"], by_path["docs/agentes.md"]["sha256"])
-        # ningun archivo nuevo fuera de los diez esperados
+        # ningun archivo nuevo fuera de los once esperados (los diez de antes y el puntero de la Fase 8)
         self.assertEqual(sorted(self.f4_tree(self.target)), sorted(
             ["agents/mapa.md", "agents/dev.md", "agents/redactor.md", "agents/amigo-qa.md", "agents/alfa.md",
-             "rules/agentes.md", "docs/agentes.md", "hooks/agent_guard.py", self.STATE, self.CONFIG]))
+             "rules/agentes.md", "docs/agentes.md", "hooks/agent_guard.py", self.STATE, self.CONFIG,
+             "synclayer-source.json"]))
 
     def test_f4t5_alias_and_level_use_the_cell_of_the_role_not_the_destination(self):
         files = self.f4t5_source()
@@ -6495,9 +6510,11 @@ class InstallCases:
     # antes de la Fase 4 (commit 9c33300) y estas mismas ayudas: por paso, codigo de salida, hash de stdout, hash de
     # stderr (con las rutas reemplazadas por <T>, <B>, <H> y <TMP>) y hash del arbol del destino y del respaldo.
     # No es plantilla: el escenario (SAMPLE, nivel 5, sin alias) no contiene ningun rol; lo garantiza el caso 46.
+    # Fase 8, T3: unico cambio del golden: el hash de stdout del paso "limpia" (era 67a9f7511ccbfd75), que gana la linea
+    # "Origen: synclayer-source.json actualizado." del puntero. El hash del arbol no incluye el puntero (ver tree_digest).
     F4T6_GOLDEN = [
         ["simulacro", 0, "ce93ef3e3bb35424", "e3b0c44298fc1c14", "-", "-"],
-        ["limpia", 0, "67a9f7511ccbfd75", "82b819d5c8b38503", "96eefc2b8f061bbe", "-"],
+        ["limpia", 0, "3dd00e21f941538f", "82b819d5c8b38503", "96eefc2b8f061bbe", "-"],
         ["repetida", 0, "953cf9224ec3bfac", "82b819d5c8b38503", "96eefc2b8f061bbe", "-"],
         ["modificado", 3, "55405763bec5d625", "b1556d3d3801c3ea", "a2cc21adae4f6a35", "-"],
         ["force", 0, "e45f06b6d68001b3", "82b819d5c8b38503", "96eefc2b8f061bbe", "60032c9b6c675ac3"],
@@ -6522,6 +6539,13 @@ class InstallCases:
             if not os.path.isdir(base):
                 return "-"
             tree = {rel: hashlib.sha256(data).hexdigest()[:16] for rel, data in self.f4_tree(base).items()}
+            # Fase 8, T3: el puntero synclayer-source.json lleva la ruta del origen (una carpeta temporal distinta en cada
+            # corrida): no entra en el hash del arbol, que asi sigue siendo el de antes de la fase. Se comprueba aparte que
+            # esta y que es el esperado (caso 9); su linea nueva Origen: si cambia el hash de stdout del paso "limpia".
+            if base == self.target:
+                if tree:
+                    self.assertEqual(self.f4_tree(base).get("synclayer-source.json"), self.f8t3_expected())
+                tree.pop("synclayer-source.json", None)
             return digest(json.dumps(tree, sort_keys=True))
 
         steps, raw = [], []
@@ -6570,6 +6594,514 @@ class InstallCases:
             self.assertIn(needle, text)
         self.assertNotIn("Alias:", text)
         self.assertNotIn("y los alias", text)
+
+    # --- Fase 8, T3: puntero synclayer-source.json (casos 9 a 14 del plan) ---
+
+    SOURCE_POINTER = "synclayer-source.json"
+
+    def f8t3_expected(self, source=None):
+        """Los bytes del puntero segun 3.4: lo que da json.dumps de Python, sin escribir ninguna ruta literal."""
+        source = self.src if source is None else source
+        return (json.dumps({"schema": 1, "source": source}, indent=2, ensure_ascii=True) + "\n").encode("ascii")
+
+    def f8t3_other_source(self, name):
+        """Un segundo origen completo (install.ps1 y el mismo SAMPLE) en otra carpeta; deja self.src apuntando a el."""
+        other = os.path.join(self.tmp, name)
+        os.makedirs(other)
+        shutil.copyfile(SCRIPT, os.path.join(other, "install.ps1"))
+        self.src = other
+        self.make_source()
+        return other
+
+    def test_f8t3_case9_real_install_writes_the_exact_pointer(self):
+        self.make_source()
+        out, err = self.install_ok()
+        data = read(self.target, self.SOURCE_POINTER)
+        self.assertEqual(data, self.f8t3_expected())
+        self.assertTrue(data.endswith(b"\n"))
+        self.assertNotIn(b"\r", data)
+        data.decode("ascii")
+        parsed = json.loads(data)
+        self.assertEqual(list(parsed), ["schema", "source"])
+        self.assertEqual(parsed["schema"], 1)
+        # la carpeta de install.ps1, comparada con la del repositorio de la prueba (nunca con un nombre escrito a mano)
+        self.assertEqual(os.path.normcase(os.path.realpath(parsed["source"])), os.path.normcase(os.path.realpath(self.src)))
+        self.assertTrue(os.path.isfile(os.path.join(parsed["source"], "install.ps1")))
+        self.assertIn("Origen: synclayer-source.json actualizado.", out.splitlines())
+        # no es un archivo gestionado: ni sale en la tabla de estados ni en el estado
+        self.assertNotIn(self.SOURCE_POINTER.encode("ascii"), read(self.target, self.STATE))
+        self.assertEqual(self.leftover_temps(), [])
+        self.assertEqual(len(self.f4_tree(self.target)), len(SAMPLE) + mr.STATE_FILES)
+
+    def test_f8t3_case10_dryrun_neither_creates_nor_mentions_the_pointer(self):
+        self.make_source()
+        code, out, err = self.run_install("-DryRun")
+        self.assertEqual(code, 0, out + err)
+        self.assertFalse(os.path.exists(self.target))
+        self.assertNotIn("synclayer-source", out + err)
+        self.assertNotIn("Origen:", out + err)
+        # sobre una instalacion sin puntero (de antes de la fase) tampoco: el arbol queda identico
+        self.preinstall()
+        os.remove(os.path.join(self.target, self.SOURCE_POINTER))
+        before = snapshot(self.target)
+        code, out, err = self.run_install("-DryRun")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(snapshot(self.target), before)
+        self.assertNotIn("synclayer-source", out + err)
+        self.assertNotIn("Origen:", out + err)
+
+    def test_f8t3_case11_same_origin_does_not_rewrite_and_another_origin_does(self):
+        self.make_source()
+        self.install_ok()
+        before = snapshot(self.target)
+        out, err = self.install_ok()
+        self.assertEqual(snapshot(self.target), before)
+        self.assertNotIn("Origen:", out + err)
+        self.assertNotIn("synclayer-source", out + err)
+        first = self.src
+        other = self.f8t3_other_source("otro origen")
+        self.assertNotEqual(first, other)
+        out, err = self.install_ok()
+        self.assertEqual(read(self.target, self.SOURCE_POINTER), self.f8t3_expected(other))
+        self.assertIn("Origen: synclayer-source.json actualizado.", out.splitlines())
+        # todo lo demas intacto: los doce archivos del ejemplo siguen IGUAL
+        self.assertEqual(set(self.states(out).values()), {"IGUAL"})
+        self.assertEqual(self.leftover_temps(), [])
+        # y reinstalar de nuevo desde el segundo origen ya no escribe
+        before = snapshot(self.target)
+        out, err = self.install_ok()
+        self.assertEqual(snapshot(self.target), before)
+        self.assertNotIn("Origen:", out + err)
+
+    def test_f8t3_case11_missing_pointer_is_written_when_everything_else_is_equal(self):
+        self.make_source()
+        self.install_ok()
+        os.remove(os.path.join(self.target, self.SOURCE_POINTER))
+        out, err = self.install_ok()
+        self.assertEqual(read(self.target, self.SOURCE_POINTER), self.f8t3_expected())
+        self.assertIn("Origen: synclayer-source.json actualizado.", out.splitlines())
+        self.assertEqual(set(self.states(out).values()), {"IGUAL"})
+
+    def test_f8t3_case11_corrupt_pointer_is_replaced(self):
+        self.make_source()
+        self.install_ok()
+        write(self.target, self.SOURCE_POINTER, b"no es json")
+        out, err = self.install_ok()
+        self.assertEqual(read(self.target, self.SOURCE_POINTER), self.f8t3_expected())
+        self.assertIn("Origen: synclayer-source.json actualizado.", out.splitlines())
+
+    def test_f8t3_case12_folder_with_that_name_exit1_writes_nothing_in_both_modes(self):
+        self.make_source()
+        folder = os.path.join(self.target, self.SOURCE_POINTER)
+        os.makedirs(folder)
+        before = snapshot(self.target)
+        for args in ((), ("-DryRun",)):
+            with self.subTest(args=args):
+                code, out, err = self.run_install(*args)
+                self.assertEqual(code, 1, out + err)
+                self.assertIn("synclayer-source.json", err)
+                self.assertIn("carpeta", err)
+                err.encode("ascii")
+                self.assertEqual(snapshot(self.target), before)
+                self.assertEqual(sorted(os.listdir(self.target)), [self.SOURCE_POINTER])
+
+    def test_f8t3_case12_junction_with_that_name_exit1_writes_nothing_in_both_modes(self):
+        self.make_source()
+        os.makedirs(self.target)
+        link = os.path.join(self.target, self.SOURCE_POINTER)
+        outside = os.path.join(self.tmp, "fuera")
+        self.make_link_dir(link, outside)
+        self.addCleanup(lambda: os.path.isdir(link) and os.rmdir(link))
+        for args in ((), ("-DryRun",)):
+            with self.subTest(args=args):
+                code, out, err = self.run_install(*args)
+                self.assertEqual(code, 1, out + err)
+                self.assertIn("punto de reanalisis", err)
+                err.encode("ascii")
+                self.assertEqual(sorted(os.listdir(self.target)), [self.SOURCE_POINTER])
+                self.assertEqual(os.listdir(outside), [])
+
+    def test_f8t3_case13_source_path_with_non_ascii_spaces_and_single_quotes(self):
+        self.make_source()
+        # i con acento, enie, u con acento, un ideograma, espacios y una comilla simple; las barras invertidas ya las trae la ruta de Windows
+        name = "or" + chr(0xed) + "gen " + chr(0xf1) + "and" + chr(0xfa) + " o'brien " + chr(0x4e2d)
+        other = self.f8t3_other_source(name)
+        out, err = self.install_ok()
+        data = read(self.target, self.SOURCE_POINTER)
+        data.decode("ascii")
+        self.assertEqual(data, self.f8t3_expected(other))
+        self.assertEqual(json.loads(data)["source"], other)
+        self.assertIn("\\" + "u00ed", data.decode("ascii"))
+        self.assertIn("\\" + "u4e2d", data.decode("ascii"))
+        if os.name == "nt":
+            self.assertIn("\\\\", data.decode("ascii"))
+        self.assertIn("o'brien", data.decode("ascii"))
+        # reinstalar desde ese mismo origen no escribe
+        before = snapshot(self.target)
+        out, err = self.install_ok()
+        self.assertEqual(snapshot(self.target), before)
+        self.assertNotIn("Origen:", out + err)
+
+    def test_f8t3_case14_failure_writing_the_pointer_is_exit4_and_state_was_written(self):
+        self.make_source()
+        self.patch_script("Write-Atomic $sourcePath $sourceBytes $sourceExists", "throw 'fallo inyectado'", before=True)
+        code, out, err = self.run_install()
+        self.assertEqual(code, 4, out + err)
+        self.assertIn("error: no se pudo escribir synclayer-source.json: fallo inyectado", err)
+        self.assertIn("atributos y permisos de synclayer-source.json", " ".join(err.split()))
+        self.assertIn("no funcionaran", err)
+        err.encode("ascii")
+        # el estado y los archivos si quedaron; el puntero no
+        self.assert_state(5)
+        for rel, data in SAMPLE.items():
+            self.assertEqual(read(self.target, rel), data)
+        self.assertFalse(os.path.exists(os.path.join(self.target, self.SOURCE_POINTER)))
+        self.assertNotIn("Origen:", out)
+        self.assertEqual(self.leftover_temps(), [])
+
+    def test_f8t3_the_pointer_never_goes_into_the_manifest_or_the_state(self):
+        self.make_source()
+        self.assertNotIn(b"synclayer-source", read(self.src, "install-manifest.json"))
+        self.install_ok()
+        self.assert_state(5)
+
+    # --- Fase 8, T3 (revision): solo lectura, lectura exacta, origen no local, autocomprobacion, carrera y funcion aislada ---
+
+    def f8t3_with_pointer(self, data):
+        """Instala, deja el puntero con `data` y lo marca de solo lectura; el cleanup le quita la marca."""
+        self.make_source()
+        self.install_ok()
+        path = os.path.join(self.target, self.SOURCE_POINTER)
+        with open(path, "wb") as f:
+            f.write(data)
+        os.chmod(path, stat.S_IREAD)
+        self.addCleanup(lambda: os.path.exists(path) and os.chmod(path, stat.S_IWRITE | stat.S_IREAD))
+        return path
+
+    def test_f8t3_a_read_only_pointer_with_other_content_is_exit1_and_writes_nothing_in_both_modes(self):
+        self.f8t3_with_pointer(b"otro contenido\n")
+        before = snapshot(self.target)
+        for args in ((), ("-DryRun",)):
+            with self.subTest(args=args):
+                code, out, err = self.run_install(*args)
+                self.assertEqual(code, 1, out + err)
+                self.assertIn("synclayer-source.json", err)
+                self.assertIn("solo lectura", err)
+                err.encode("ascii")
+                self.assertEqual(snapshot(self.target), before)
+                self.assertNotIn("Origen:", out)
+
+    def test_f8t3_a_read_only_pointer_that_is_already_correct_is_not_a_problem(self):
+        path = self.f8t3_with_pointer(self.f8t3_expected())
+        before = snapshot(self.target)
+        for args in ((), ("-DryRun",)):
+            with self.subTest(args=args):
+                code, out, err = self.run_install(*args)
+                self.assertEqual(code, 0, out + err)
+                self.assertEqual(snapshot(self.target), before)
+                self.assertNotIn("Origen:", out)
+        self.assertTrue(os.path.exists(path))
+
+    def test_f8t3_a_exit4_message_says_to_check_attributes_and_does_not_promise_that_repeating_fixes_it(self):
+        self.make_source()
+        self.patch_script("Write-Atomic $sourcePath $sourceBytes $sourceExists", "throw 'fallo inyectado'", before=True)
+        code, out, err = self.run_install()
+        self.assertEqual(code, 4, out + err)
+        text = " ".join(err.split())
+        self.assertIn("atributos y permisos de synclayer-source.json", text)
+        self.assertIn("En esta corrida", text)
+        self.assertNotIn("estaba IGUAL", text)
+        self.assertNotIn("es segura", text)
+        self.assertNotIn("hasta repetir la instalacion", text)
+
+    def test_f8t3_b_a_long_pointer_over_4096_bytes_is_not_rewritten_on_every_run(self):
+        self.make_source()
+        # el script de la copia cree que vive en una carpeta de ~800 letras no ASCII: el puntero pesa mas de 4096 bytes
+        self.patch_script("$sourceBytes = ConvertTo-SourceBytes $Source", "$Source = $Source + '\\' + (([string][char]233) * 800)",
+                          before=True)
+        out, err = self.install_ok()
+        data = read(self.target, self.SOURCE_POINTER)
+        self.assertGreater(len(data), 4096)
+        self.assertEqual(data, self.f8t3_expected(self.src + "\\" + chr(233) * 800))
+        before = snapshot(self.target)
+        out, err = self.install_ok()
+        self.assertEqual(snapshot(self.target), before)
+        self.assertNotIn("Origen:", out + err)
+
+    def test_f8t3_b_same_length_with_other_content_and_other_length_are_rewritten(self):
+        self.make_source()
+        self.install_ok()
+        path = os.path.join(self.target, self.SOURCE_POINTER)
+        good = self.f8t3_expected()
+        for label, data in (("misma longitud", b"x" * len(good)), ("mas corto", good[:-1]), ("mas largo", good + b" "),
+                            ("enorme", b"y" * 200000), ("vacio", b"")):
+            with self.subTest(label=label):
+                with open(path, "wb") as f:
+                    f.write(data)
+                out, err = self.install_ok()
+                self.assertEqual(read(self.target, self.SOURCE_POINTER), good)
+                self.assertIn("Origen: synclayer-source.json actualizado.", out.splitlines())
+
+    def test_f8t3_c_origin_that_is_unc_device_or_has_control_characters_is_exit1_in_both_modes(self):
+        self.make_source()
+        bs = chr(92)
+        cases = (("unc", "'" + bs + bs + "srv" + bs + "share'"),
+                 ("dispositivo", "'" + bs + bs + "?" + bs + "C:" + bs + "x'"),
+                 ("control", "$Source + [string][char]7"),
+                 ("del", "$Source + [string][char]127"),
+                 ("salto", "$Source + [string][char]10"),
+                 ("barras mixtas", "'" + bs + "/srv'"),
+                 ("dos barras", "'//srv/share'"),
+                 ("unc de dispositivo", "'" + bs + bs + "?" + bs + "UNC" + bs + "srv" + bs + "share'"),
+                 ("c1", "$Source + [string][char]0x85"),
+                 ("bidi", "$Source + [string][char]0x202E"),
+                 ("componente con punto final", "$Source + '" + bs + "x.'"),
+                 ("componente con espacio final", "$Source + '" + bs + "x '"))
+        for label, expr in cases:
+            with self.subTest(label=label):
+                self.patch_script("$Source = $PSScriptRoot", "$Source = " + expr)
+                for args in ((), ("-DryRun",)):
+                    code, out, err = self.run_install(*args)
+                    self.assertEqual(code, 1, out + err)
+                    self.assertIn("no es una ruta local valida", err)
+                    self.assertNotIn("srv", err)
+                    self.assertNotIn(self.src, err)
+                    self.assertFalse(os.path.exists(self.target))
+                shutil.copyfile(SCRIPT, os.path.join(self.src, "install.ps1"))
+
+    def test_f8t3_d_a_broken_self_check_is_exit1_and_writes_nothing(self):
+        self.make_source()
+        # tras armar el valor escapado se le agrega una letra: la decodificacion ya no devuelve la ruta
+        self.patch_script("$escaped = $esc.ToString()", "$escaped = $escaped + 'x'")
+        for args in ((), ("-DryRun",)):
+            with self.subTest(args=args):
+                code, out, err = self.run_install(*args)
+                self.assertEqual(code, 1, out + err)
+                self.assertIn("autocomprobacion", err)
+                self.assertFalse(os.path.exists(self.target))
+
+    @unittest.skipUnless(os.name == "nt", "New-Item -ItemType Junction solo en Windows")
+    def test_f8t3_d_link_appearing_after_writing_the_pointer_is_exit4_and_nothing_goes_outside(self):
+        self.make_source()
+        os.makedirs(self.outside)
+        link = os.path.join(self.target, self.SOURCE_POINTER).replace("'", "''")
+        self.patch_script("Write-Atomic $sourcePath $sourceBytes $sourceExists",
+                          "Remove-Item -LiteralPath '%s' -Force; New-Item -ItemType Junction -Path '%s' -Value '%s' | Out-Null"
+                          % (link, link, self.outside.replace("'", "''")))
+        real = os.path.join(self.target, self.SOURCE_POINTER)
+        self.addCleanup(lambda: os.path.isdir(real) and os.rmdir(real))
+        code, out, err = self.run_install()
+        self.assertEqual(code, 4, out + err)
+        self.assertIn("Aparecio mientras se escribia", err)
+        self.assertIn("no se pudo escribir synclayer-source.json", err)
+        self.assertIn("El puntero pudo haberse escrito", " ".join(err.split()))
+        self.assertEqual(os.listdir(self.outside), [])
+
+    def f8t3_function_text(self):
+        with open(SCRIPT, "rb") as f:
+            text = f.read().decode("ascii").replace("\r\n", "\n")
+        start = text.index("function ConvertTo-SourceBytes(")
+        return text[start:text.index("\n}\n", start) + 3]
+
+    def test_f8t3_d_the_pure_function_matches_json_dumps_for_awkward_paths(self):
+        bs = chr(92)
+        cases = ["C:" + bs + "Users" + bs + "a b" + bs + "o'k", 'a"b', "back" + bs + bs + "slash", "".join(chr(i) for i in range(0, 32)),
+                 chr(127), chr(0x1F600), chr(0xD800), "x" + chr(0x2028) + "y" + chr(0x2029), bs + bs + "srv" + bs + "share",
+                 "caf" + chr(0xE9) + " " + chr(0x4E2D), "/home/a b/c", "C:" + bs, chr(0xDC00) + chr(0xD800), "a" * 5000]
+        lines = []
+        for s in cases:
+            raw = s.encode("utf-16-le", "surrogatepass")
+            lines.append(",".join("%04x" % (raw[i] | raw[i + 1] << 8) for i in range(0, len(raw), 2)))
+        lines.append("-")  # la ruta vacia
+        cases.append(None)
+        harness = ("$ErrorActionPreference = 'Stop'\n" + self.f8t3_function_text() +
+                   "foreach ($line in [System.IO.File]::ReadAllLines($args[0])) {\n"
+                   "    try {\n"
+                   "        $s = ''\n"
+                   "        if ($line -ne '-') {\n"
+                   "            $sb = New-Object System.Text.StringBuilder\n"
+                   "            foreach ($h in $line.Split(',')) { [void]$sb.Append([char][System.Convert]::ToInt32($h, 16)) }\n"
+                   "            $s = $sb.ToString()\n"
+                   "        }\n"
+                   "        $b = ConvertTo-SourceBytes $s\n"
+                   "        [System.Console]::Out.WriteLine([System.Convert]::ToBase64String($b))\n"
+                   "    }\n"
+                   "    catch { [System.Console]::Out.WriteLine('THROW') }\n"
+                   "}\n")
+        script = os.path.join(self.tmp, "fn.ps1")
+        data = os.path.join(self.tmp, "casos.txt")
+        with open(script, "wb") as f:
+            f.write(harness.encode("ascii"))
+        with open(data, "wb") as f:
+            f.write("\n".join(lines).encode("ascii") + b"\n")
+        cmd = [self.exe, "-NoProfile", "-NonInteractive"]
+        if os.name == "nt":
+            cmd += ["-ExecutionPolicy", "Bypass"]
+        proc = subprocess.run(cmd + ["-File", script, data], cwd=self.tmp, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        got = proc.stdout.decode("ascii").split()
+        self.assertEqual(len(got), len(cases), got)
+        for s, line in zip(cases, got):
+            with self.subTest(case=None if s is None else ascii(s)[:40]):
+                if s is None:
+                    self.assertEqual(line, "THROW")
+                    continue
+                want = (json.dumps({"schema": 1, "source": s}, indent=2, ensure_ascii=True) + "\n").encode("ascii")
+                import base64
+                self.assertEqual(base64.b64decode(line), want)
+
+    # --- Fase 8, T3 (segunda revision): puntero bloqueado, mensaje del exit 4, comilla, respaldo y origen valido ---
+
+    @unittest.skipUnless(os.name == "nt", "el bloqueo con FileShare 0 es de Windows")
+    def test_f8t3_blocked_pointer_with_other_content_is_exit1_and_writes_nothing_in_both_modes(self):
+        self.make_source()
+        self.install_ok()
+        path = write(self.target, self.SOURCE_POINTER, b"otro contenido\n")
+
+        def stats():
+            # os.stat si funciona con el archivo bloqueado; snapshot() lo abriria y fallaria
+            found = {}
+            for dirpath, dirs, names in os.walk(self.target):
+                for name in dirs + names:
+                    full = os.path.join(dirpath, name)
+                    st = os.stat(full)
+                    found[os.path.relpath(full, self.target)] = (st.st_size, st.st_mtime_ns)
+            return found
+
+        before = stats()
+        self.lock_file(path, self.GENERIC_READ | self.GENERIC_WRITE, 0)
+        for args in ((), ("-DryRun",)):
+            with self.subTest(args=args):
+                code, out, err = self.run_install(*args)
+                self.assertEqual(code, 1, out + err)
+                self.assertIn("bloqueado", err)
+                self.assertIn("synclayer-source.json", err)
+                self.assertIn("No se escribio nada", err)
+                self.assertNotIn("Origen:", out)
+                self.assertEqual(stats(), before)
+                self.assertEqual(self.leftover_temps(), [])
+
+    def test_f8t3_exit4_message_with_everything_equal_says_nothing_was_written_and_state_was_up_to_date(self):
+        self.make_source()
+        self.install_ok()
+        os.remove(os.path.join(self.target, self.SOURCE_POINTER))
+        self.patch_script("Write-Atomic $sourcePath $sourceBytes $sourceExists", "throw 'fallo inyectado'", before=True)
+        code, out, err = self.run_install()
+        self.assertEqual(code, 4, out + err)
+        text = " ".join(err.split())
+        self.assertIn("no se escribio ningun archivo del destino", text)
+        self.assertIn("ya estaba al dia", text)
+        self.assertIn("El puntero no se escribio.", text)
+        self.assertNotIn("estaba IGUAL", text)
+
+    def test_f8t3_exit4_message_after_a_fresh_install_counts_the_files_and_the_state(self):
+        self.make_source()
+        self.patch_script("Write-Atomic $sourcePath $sourceBytes $sourceExists", "throw 'fallo inyectado'", before=True)
+        code, out, err = self.run_install()
+        self.assertEqual(code, 4, out + err)
+        text = " ".join(err.split())
+        self.assertIn("se escribieron %d archivo(s) del destino" % len(SAMPLE), text)
+        self.assertIn("synclayer-manifest.json se actualizo", text)
+        self.assertIn("El puntero no se escribio.", text)
+
+    def test_f8t3_exit4_message_when_the_written_pointer_does_not_match_says_it_may_have_been_written(self):
+        self.make_source()
+        path = os.path.join(self.target, self.SOURCE_POINTER).replace("'", "''")
+        self.patch_script("Write-Atomic $sourcePath $sourceBytes $sourceExists", "[System.IO.File]::WriteAllText('%s', 'x')" % path)
+        code, out, err = self.run_install()
+        self.assertEqual(code, 4, out + err)
+        text = " ".join(err.split())
+        self.assertIn("el puntero escrito no coincide", text)
+        self.assertIn("El puntero pudo haberse escrito", text)
+        self.assertNotIn("El puntero no se escribio.", text)
+
+    def test_f8t3_self_check_rejects_a_quote_that_the_encoder_did_not_escape(self):
+        self.make_source()
+        bs = chr(92)
+        # la ruta del puntero lleva una comilla y el codificador (mutado) no la escapa: sin la comprobacion nueva pasaba en silencio
+        self.patch_script("$sourceBytes = ConvertTo-SourceBytes $Source", "$Source = $Source + '" + bs + "a" + chr(34) + "b'", before=True)
+        self.patch_script("if ($code -eq 34)", "if ($code -eq 34) { [void]$esc.Append([char]34); continue }", before=True)
+        for args in ((), ("-DryRun",)):
+            with self.subTest(args=args):
+                code, out, err = self.run_install(*args)
+                self.assertEqual(code, 1, out + err)
+                self.assertIn("autocomprobacion", err)
+                self.assertIn("comilla sin escapar", err)
+                self.assertFalse(os.path.exists(self.target))
+
+    def test_f8t3_pointer_never_goes_into_the_backup_when_an_updated_file_is_backed_up(self):
+        self.make_source()
+        self.install_ok()
+        write(self.target, self.SOURCE_POINTER, b"puntero viejo\n")
+        self.update_source("agents/beta.md", b"beta 2\n")
+        backup = os.path.join(self.tmp, "respaldo")
+        out, err = self.install_ok("-BackupDir", backup)
+        self.assertEqual(self.states(out)["agents/beta.md"], "ACTUALIZAR")
+        self.assertTrue(os.path.exists(os.path.join(backup, "agents", "beta.md")))
+        self.assertFalse(os.path.exists(os.path.join(backup, self.SOURCE_POINTER)))
+        self.assertNotIn("synclayer-source", "\n".join(self.f4_tree(backup)))
+        self.assertEqual(read(self.target, self.SOURCE_POINTER), self.f8t3_expected())
+        self.assertIn("Origen: synclayer-source.json actualizado.", out.splitlines())
+
+    def test_f8t3_pointer_never_goes_into_the_backup_with_force(self):
+        self.make_source()
+        self.install_ok()
+        write(self.target, self.SOURCE_POINTER, b"puntero viejo\n")
+        write(self.target, "agents/alfa.md", b"editado a mano\n")
+        backup = os.path.join(self.tmp, "respaldo")
+        out, err = self.install_ok("-Force", "-BackupDir", backup)
+        self.assertEqual(read(backup, "agents/alfa.md"), b"editado a mano\n")
+        self.assertFalse(os.path.exists(os.path.join(backup, self.SOURCE_POINTER)))
+        self.assertEqual(read(self.target, self.SOURCE_POINTER), self.f8t3_expected())
+
+    def test_f8t3_the_source_validity_function_matches_the_single_definition(self):
+        bs = chr(92)
+        good = ["C:" + bs + "Users" + bs + "a b" + bs + "o'k", "D:" + bs + "x", "C:" + bs, "z:" + bs + "a" + bs + "b" + bs]
+        bad = ["", "-", "//srv/share", bs + bs + "srv" + bs + "share", bs + bs + "?" + bs + "UNC" + bs + "srv" + bs + "share",
+               bs + "/srv", bs + bs + "?" + bs + "C:" + bs + "x", "C:", "C:/x", "x" + bs + "y",
+               "C:" + bs + "x" + chr(0x85), "C:" + bs + "x" + chr(0x80), "C:" + bs + "x" + chr(0x9F), "C:" + bs + "x" + chr(0x202E),
+               "C:" + bs + "x" + chr(0x200B), "C:" + bs + "x" + chr(0xAD), "C:" + bs + "x" + chr(0x2066),
+               "C:" + bs + "x." + bs + "y", "C:" + bs + "x " + bs + "y", "C:" + bs + "x.", "C:" + bs + "x ",
+               "C:" + bs + "a" + chr(1), "C:" + bs + "a" + chr(0), "C:" + bs + "a" + chr(127), "C:" + bs + "a" + chr(10)]
+        lines = []
+        for s in good + bad:
+            if s in ("", "-"):
+                lines.append("-")
+                continue
+            raw = s.encode("utf-16-le", "surrogatepass")
+            lines.append(",".join("%04x" % (raw[i] | raw[i + 1] << 8) for i in range(0, len(raw), 2)))
+        with open(SCRIPT, "rb") as f:
+            text = f.read().decode("ascii").replace("\r\n", "\n")
+        start = text.index("function Get-SourceProblem(")
+        fn = text[start:text.index("\n}\n", start) + 3]
+        harness = ("$ErrorActionPreference = 'Stop'\n" + fn +
+                   "foreach ($line in [System.IO.File]::ReadAllLines($args[0])) {\n"
+                   "    $s = ''\n"
+                   "    if ($line -ne '-') {\n"
+                   "        $sb = New-Object System.Text.StringBuilder\n"
+                   "        foreach ($h in $line.Split(',')) { [void]$sb.Append([char][System.Convert]::ToInt32($h, 16)) }\n"
+                   "        $s = $sb.ToString()\n"
+                   "    }\n"
+                   "    $p = Get-SourceProblem $s\n"
+                   "    if ($null -eq $p) { [System.Console]::Out.WriteLine('OK') }\n"
+                   "    elseif ($p.Contains($s) -and $s.Length -gt 2) { [System.Console]::Out.WriteLine('LEAK') }\n"
+                   "    else { [System.Console]::Out.WriteLine('PROBLEM') }\n"
+                   "}\n")
+        script = os.path.join(self.tmp, "src.ps1")
+        data = os.path.join(self.tmp, "origenes.txt")
+        with open(script, "wb") as f:
+            f.write(harness.encode("ascii"))
+        with open(data, "wb") as f:
+            f.write("\n".join(lines).encode("ascii") + b"\n")
+        cmd = [self.exe, "-NoProfile", "-NonInteractive"]
+        if os.name == "nt":
+            cmd += ["-ExecutionPolicy", "Bypass"]
+        proc = subprocess.run(cmd + ["-File", script, data], cwd=self.tmp, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        got = proc.stdout.decode("ascii").split()
+        self.assertEqual(got, ["OK"] * len(good) + ["PROBLEM"] * len(bad))
 
     # --- Fase 4, T7: cambios de alias, ediciones a mano, -Force y huerfanos (casos 47 a 53 del plan) ---
 
