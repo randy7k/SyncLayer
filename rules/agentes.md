@@ -116,3 +116,16 @@ agente es su versión de los hechos: revisá el diff o la salida antes de darlo 
 Un archivo `.claude/agents/<nombre>.md` dentro de un repo reemplaza al agente global
 del mismo nombre sólo en ese proyecto. Usalo para adaptar un agente a un stack, no
 copies los nueve.
+
+## Configuración de SyncLayer
+
+- El nivel de SyncLayer es un entero de 1 a 5. Se configura en `~/.claude/synclayer-config.json`
+  (clave `level`; sin archivo vale 5) y el instalado figura en `~/.claude/synclayer-manifest.json`.
+- El `effort:` del agente es una línea del frontmatter de su archivo: la escribe el instalador
+  según el nivel de SyncLayer y nadie la edita a mano.
+- El `effortLevel` de la sesión es un ajuste de Claude Code (`/effort`, `settings.json`):
+  SyncLayer no lo toca.
+- Si te preguntan por el nivel o por el modelo de un agente, usa `/sl-status` o lee esos dos
+  archivos; no confundas el nivel de SyncLayer con el `effortLevel` de la sesión.
+- Comandos: `/sl-status` (sólo lectura), `/sl-level`, `/sl-alias` y `/sl-plans` (cambian la
+  configuración), `/sl-dryrun` (ensayo) y `/sl-apply` (instala).

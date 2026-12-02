@@ -967,7 +967,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
-    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T4 hechas (4 de 14), ya sumada al
+    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T5 hechas (5 de 14), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
     planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
   - Fase 8, T3 (puntero, 2026-12-02): `install.ps1` escribe `<Target>/synclayer-source.json` (`ConvertTo-SourceBytes`, `Get-SourceProblem`,
@@ -989,6 +989,15 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     siguiente instalación de cualquiera da un `ACTUALIZAR` en ellos. Pruebas: `tests/levels_ref.py` es la referencia, `SAMPLE_LEVELS`
     el fixture, `LEVEL_FIXED` ya no incluye los dos textos y `F4T6_GOLDEN` no cambió. `tests/test_brand_agents.py` y
     `assets/brand/src/agents_data.py` siguen en el nivel 5. Efecto en Claude Code real: NO verificado. Detalle en las «Notas de T4» del plan.
+  - Fase 8, T5 (vocabulario y rutas, HECHA, 2026-12-02): textos de la sección `## Configuración de SyncLayer` de `rules/agentes.md` y del
+    apartado `## Comandos` de `docs/agentes.md` (archivos gestionados y transformados al instalar: sin nombres de rol, usa `<rol>`,
+    `<nombre>` y `<alias>`, sin el literal de la carpeta de planes por defecto ni promesas). Las listas de los nueve roles y de los cuatro
+    con guarda están en líneas bajo el Catálogo para no cambiar `INVENTORY` de `tests/test_aliases.py`. Contrato con las pruebas:
+    `tests/test_phase8_docs.py` (casos 21, 22 y 44 parcial) está en `PARAMETRIZED`; fija frases exactas de la guía (`instala de verdad`,
+    `clon`, `no está verificado`, `--global`, `--confirm`, `Nunca usa `-Force``, los seis comandos) y vigila el archivo entero de la guía
+    con la lista cerrada `GUIDE_HISTORIC_PHRASES`. Pendiente (ver «Pendiente de T5» en T11 y T12 del plan): «Cómo revertir» de la guía dice
+    «doce archivos» y quedará vieja tras T11; la guía dice «Seis comandos» y no menciona `/synclayer-<x>` ni `handoff`. Efecto en Claude
+    Code real, suite completa, pwsh 7 y POSIX: sin verificar. Detalle en las «Notas de T5» del plan.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con

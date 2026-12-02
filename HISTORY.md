@@ -20,6 +20,14 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, T5)
+
+- T5: `rules/agentes.md` gana la sección «Configuración de SyncLayer» y `docs/agentes.md` el apartado «Comandos» (los seis `/sl-*`,
+  vocabulario de los tres términos, `/sl-level` y `/sl-plans` sin argumento sólo muestran, el segundo paso de `/sl-apply` sólo corre tras el sí del usuario al plan mostrado
+  tras ver el plan). Prueba nueva `tests/test_phase8_docs.py` (casos 21, 22 y 44 parcial). Manifiesto regenerado. Revisada por `salomon`:
+  dos Important de pruebas y varios Minor, corregidos; quedan dos Minor de la guía para T11 y T12 («Cómo revertir» y los prefijos). Efecto
+  en Claude Code real sin verificar. Avance de la fase: 5 de 14 unidades (T1 a T5); el cálculo del global está en `PLAN.md`.
+
 ### Añadido (Fase 8, T4)
 
 - T4: con nivel 1 a 4, `install.ps1` escribe la celda de modelo de los catálogos de `rules/agentes.md` y `docs/agentes.md`

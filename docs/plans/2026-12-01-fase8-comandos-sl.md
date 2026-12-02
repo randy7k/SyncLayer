@@ -874,6 +874,19 @@ Tamaños: S, M, L como en la Fase 7.
   roles fuera del inventario; manifiesto al día.
 - **Dependencias:** T4 (mismos archivos). **Revisa:** `salomon`.
 
+- **Notas de T5 (HECHA, 2026-12-02; revisada por `salomon`):**
+  - Textos: sección `## Configuración de SyncLayer` de `rules/agentes.md` y apartado `## Comandos` de `docs/agentes.md`. La lista de los
+    nueve roles y la de los cuatro con guarda se movieron a líneas bajo el Catálogo para no cambiar `INVENTORY` de `tests/test_aliases.py`.
+    `install-manifest.json` regenerado.
+  - Pruebas: `tests/test_phase8_docs.py` (casos 21, 22 y 44 parcial), en `PARAMETRIZED`.
+  - `salomon`, primera ronda: CAMBIOS REQUERIDOS, con 2 Important de pruebas: (1) términos en prosa de las reglas que pasaban siempre;
+    (2) el caso 44 sobre la guía sólo vigilaba dos secciones; ahora vigila el archivo entero con la lista cerrada
+    `GUIDE_HISTORIC_PHRASES`. Minor corregidos: la marca «no verificado» y `--global`, `--confirm` y `-Force` ahora se exigen.
+    Minor 6 (`/sl-level` y `/sl-plans` sin argumento no escriben; el segundo paso de `/sl-apply` sólo corre tras el sí del usuario al plan mostrado). Segunda ronda de `salomon`: APROBADO CON OBSERVACIONES, sin Critical ni Important; tres Minor: la redacción «lo das tú» (corregida: la guía dice que el paso pasa por el permiso normal de la herramienta de shell) y dos de pruebas NO corregidos, pasados al cierre de la fase: (a) `vocab_problems` quita con `str.replace` todas las apariciones de una frase histórica, así que repetirla oculta un uso nuevo (arreglo: exigir una sola aparición por frase en `test_guide_vocabulary_rejects_a_sixth_use`); (b) la prueba de las reglas no exige la definición «1 a 5» del nivel de SyncLayer
+    corregido en la guía.
+  - Minor 4 y 5 NO corregidos, pasados a T11 y T12 (ver «Pendiente de T5» en cada una).
+  - No verificado: suite completa; Claude Code real; pwsh 7; POSIX.
+
 ### Fase B: núcleo de los comandos (clon)
 
 #### T6. `sl_cli`: lectura y gramática — tamaño M — revisión de seguridad
@@ -958,6 +971,8 @@ Tamaños: S, M, L como en la Fase 7.
 - **Aceptación:** los casos pasan; el diff del golden sólo contiene las 15 filas nuevas y los
   conteos; `build_commands.py --check` y `build_manifest.py --check` salen con 0.
 - **Dependencias:** T2 a T10. **Revisa:** `salomon` y `hector`.
+- **Pendiente de T5:** «Cómo revertir» de `docs/agentes.md` dice «Tocá sólo los doce archivos» y queda vieja tras esta tarea (27
+  archivos, skills, lanzador y puntero): actualizarla aquí o en T12 (archivo gestionado: regenerar el manifiesto).
 
 ### Fase D: documentación y cierre
 
@@ -985,6 +1000,8 @@ Tamaños: S, M, L como en la Fase 7.
 - **Aceptación:** los casos pasan; nombres vigentes y sin tilde; nada [H] o [V] como probado; sin
   porcentajes ni promesas en las secciones nuevas.
 - **Dependencias:** T11. **Revisa:** `salomon`.
+- **Pendiente de T5:** la guía `docs/agentes.md` dice «Seis comandos» y no menciona el prefijo `/synclayer-<x>` ni `handoff` (D20,
+  T10b): decidir en T10b o aquí; y, si no se hizo en T11, el punto de «Cómo revertir» (ver T11).
 
 #### Cierre (lo coordina la sesión principal; cuenta como una unidad)
 

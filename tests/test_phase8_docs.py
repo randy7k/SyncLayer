@@ -1,0 +1,357 @@
+"""Pruebas de los textos gestionados de la Fase 8, T5 (rules/agentes.md y docs/agentes.md; estaticas, solo
+biblioteca estandar).
+
+Casos del plan docs/plans/2026-12-01-fase8-comandos-sl.md, seccion 3.11: 21 (los dos textos nombran las dos rutas,
+los tres terminos y los seis comandos de 3.9), 22 (INVENTORY y el inventario de la carpeta de planes al dia; ningun
+rol ni literal nuevo sin clasificar en el texto nuevo) y la parte del caso 44 que cubre estos dos archivos
+(vocabulario: "esfuerzo" y `effort` solo dentro de las frases de la lista cerrada de 3.9, con mutacion).
+Las comprobaciones son funciones que reciben el texto, para alimentarlas con textos sinteticos y mutados: el control
+de mutacion EJECUTA el verificador sobre el mutante. Aqui no se escribe ningun nombre de agente (salen de names).
+El archivo es ASCII: los acentos se arman con chr().
+"""
+
+import os
+import re
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+
+import aliases_ref as ar  # noqa: E402
+import names as nm  # noqa: E402
+import plans_ref as pr  # noqa: E402
+import rename_ref as rr  # noqa: E402
+from test_aliases import INVENTORY  # noqa: E402
+from test_levels import promise_hits  # noqa: E402
+from test_phase5_docs import read_text, section  # noqa: E402
+
+RULES = os.path.join(ROOT, "rules", "agentes.md")
+GUIDE = os.path.join(ROOT, "docs", "agentes.md")
+
+O = chr(0xF3)
+RULES_TITLE = "Configuraci" + O + "n de SyncLayer"
+GUIDE_TITLE = "Comandos"
+INSTALLED_TITLE = "Qu" + chr(0xE9) + " hay instalado"
+RULES_MAX_LINES = 15
+
+TERM_LEVEL = "nivel de SyncLayer"
+TERM_EFFORT = "`effort:` del agente"
+TERM_SESSION = "`effortLevel` de la sesi" + O + "n"
+TERMS = (TERM_LEVEL, TERM_EFFORT, TERM_SESSION)
+ROUTES = ("~/.claude/synclayer-config.json", "~/.claude/synclayer-manifest.json")
+COMMANDS = tuple("/sl-" + c for c in ("status", "level", "alias", "plans", "dryrun", "apply"))
+# Lista cerrada de frases donde "esfuerzo" o `effort` pueden aparecer (3.9): las dos de la tabla y el comando de la sesion.
+VOCAB_PHRASES = (TERM_EFFORT, TERM_SESSION, "`/effort`")
+VOCAB_WORD = re.compile(r"esfuerzo|effort", re.I)
+# Las cinco apariciones anteriores a la Fase 8 en la guia (Mantenimiento y Variables de entorno), sobre el texto con
+# saltos de linea aplanados. Lista cerrada: una sexta aparicion nueva falla.
+GUIDE_HISTORIC_PHRASES = (
+    "su `effort:` al reinstalar",
+    "el efecto real de `effort:` en Claude Code",
+    "`model:` o `effort:` sale",
+    "`CLAUDE_CODE_EFFORT_LEVEL`: tiene prioridad sobre el `effort:` de los agentes.",
+)
+
+ASK_PHRASE = "usa `/sl-status` o lee esos dos archivos"
+NO_CONFUSE_PHRASE = "no confundas el nivel de SyncLayer con el " + TERM_SESSION
+GUIDE_INSTALLED_PATHS = ("~/.claude/skills/", "~/.claude/synclayer/launcher.py", "~/.claude/synclayer-source.json")
+GUIDE_DESIGN_TERMS = ("--global", "--confirm")
+NEVER_FORCE = "Nunca usa `-Force`"
+OLD_MANUAL_ROW = "Lo escrib" + chr(0xED) + "s vos a mano"
+
+
+def flat(text):
+    return " ".join(text.split())
+
+
+def count_headings(md, title):
+    return len(re.findall(r"^## " + re.escape(title) + r"[^\n]*$", md, re.M))
+
+
+def command_in(text, command):
+    return re.search(r"(?<![\w/-])" + re.escape(command) + r"(?![\w-])", text) is not None
+
+
+def body_lines(sec):
+    """Lineas no vacias del cuerpo de una seccion."""
+    return [ln for ln in sec.split("\n") if ln.strip()]
+
+
+def vocab_problems(text, extra=()):
+    """Apariciones de "esfuerzo" o `effort` fuera de las frases de la lista cerrada (caso 44); `extra` suma frases
+    historicas. El texto se aplana antes (una frase puede partirse en dos lineas)."""
+    rest = flat(text)
+    for phrase in VOCAB_PHRASES + tuple(extra):
+        rest = rest.replace(phrase, " ")
+    return ["vocabulario fuera de la lista cerrada: %r" % m.group(0) for m in VOCAB_WORD.finditer(rest)]
+
+
+def new_text_problems(text):
+    """Roles (sin distinguir mayusculas), nombres anteriores, el literal de la carpeta de planes por defecto y
+    promesas en un texto nuevo de un archivo transformado al instalar (caso 22)."""
+    problems = []
+    counts, other = ar.inventory(text.encode("utf-8").decode("iso-8859-1"))
+    for role, forms in counts.items():
+        if any(forms):
+            problems.append("nombre de rol en el texto nuevo: %s" % role)
+    problems += ["palabra con un rol sin clasificar: %s" % w for _, w in other]
+    low = text.lower()
+    problems += ["nombre anterior en el texto nuevo: %s" % old for old in rr.RENAME
+                 if re.search(r"(?<![a-z0-9_])" + re.escape(old) + r"(?![a-z0-9_])", low)]
+    if "docs/plans" in text:
+        problems.append("literal de la carpeta de planes por defecto en el texto nuevo")
+    problems += ["promesa: %s" % p for p in promise_hits(text)]
+    return problems
+
+
+def rules_problems(md):
+    """Requisitos de rules/agentes.md (caso 21): seccion "Configuracion de SyncLayer" con las dos rutas, los tres
+    terminos, la frase de consulta, la regla de vocabulario y los seis comandos; corta; sin nivel por proyecto."""
+    n = count_headings(md, RULES_TITLE)
+    if n != 1:
+        return ["la seccion '%s' debe aparecer exactamente una vez (hay %d)" % (RULES_TITLE, n)]
+    sec = section(md, RULES_TITLE)
+    f = flat(sec)
+    problems = []
+    # Los tres terminos deben aparecer en prosa: se quitan antes las dos frases que ya contienen alguno.
+    prose = f.replace(NO_CONFUSE_PHRASE, " ").replace(ASK_PHRASE, " ")
+    for term in TERMS:
+        if term not in prose:
+            problems.append("falta el termino %s en prosa" % term)
+    for route in ROUTES:
+        if route not in f:
+            problems.append("falta la ruta %s" % route)
+    for command in COMMANDS:
+        if not command_in(sec, command):
+            problems.append("falta el comando %s" % command)
+    if ASK_PHRASE not in f:
+        problems.append("falta la frase '%s'" % ASK_PHRASE)
+    if NO_CONFUSE_PHRASE not in f:
+        problems.append("falta la frase '%s'" % NO_CONFUSE_PHRASE)
+    if len(body_lines(sec)) > RULES_MAX_LINES:
+        problems.append("la seccion pasa de %d lineas (%d)" % (RULES_MAX_LINES, len(body_lines(sec))))
+    for banned in ("Fase 9", "por proyecto"):
+        if banned in sec:
+            problems.append("el nivel por proyecto no existe aun en las reglas: %r" % banned)
+    return problems
+
+
+def guide_problems(md):
+    """Requisitos de docs/agentes.md (caso 21): apartado "Comandos" con los seis comandos, que `apply` instala de
+    verdad y que hace falta el clon; filas nuevas de "Que hay instalado"; los tres terminos y las dos rutas."""
+    problems = []
+    if count_headings(md, GUIDE_TITLE) != 1:
+        problems.append("el apartado '%s' debe aparecer exactamente una vez" % GUIDE_TITLE)
+        cmds = ""
+    else:
+        cmds = section(md, GUIDE_TITLE)
+    for command in COMMANDS:
+        if not command_in(cmds, command):
+            problems.append("falta el comando %s en '%s'" % (command, GUIDE_TITLE))
+    f = flat(cmds)
+    if not re.search(r"instala de verdad", f):
+        problems.append("'%s' no dice que apply instala de verdad" % GUIDE_TITLE)
+    if not re.search(r"\bclon\b", f):
+        problems.append("'%s' no dice que hace falta el clon" % GUIDE_TITLE)
+    if not re.search(r"no est. verificado|sin verificar", f, re.I):
+        problems.append("'%s' no lleva la marca de no verificado" % GUIDE_TITLE)
+    for design in GUIDE_DESIGN_TERMS:
+        if design not in f:
+            problems.append("'%s' no menciona %s" % (GUIDE_TITLE, design))
+    if NEVER_FORCE not in f:
+        problems.append("'%s' no dice que nunca usa -Force" % GUIDE_TITLE)
+    inst = section(md, INSTALLED_TITLE) or ""
+    for path in GUIDE_INSTALLED_PATHS:
+        if path not in inst:
+            problems.append("falta en '%s' la fila de %s" % (INSTALLED_TITLE, path))
+    if "plans_dir" not in inst:
+        problems.append("la fila de synclayer-config.json no menciona plans_dir")
+    if OLD_MANUAL_ROW in inst:
+        problems.append("la fila de synclayer-config.json sigue diciendo a mano a secas")
+    whole = flat(md)
+    for term in TERMS:
+        if term not in whole:
+            problems.append("falta el termino %s" % term)
+    for route in ROUTES:
+        if route not in whole:
+            problems.append("falta la ruta %s" % route)
+    return problems
+
+
+def guide_new_text(md):
+    """Texto nuevo de la guia: el apartado "Comandos" y la seccion "Que hay instalado"."""
+    return (section(md, GUIDE_TITLE) or "") + "\n" + (section(md, INSTALLED_TITLE) or "")
+
+
+def good_rules():
+    """Texto sintetico que cumple rules_problems."""
+    return ("# R\n\n## " + RULES_TITLE + "\n\n"
+            "El " + TERM_LEVEL + " es un entero de 1 a 5 y vive en `" + ROUTES[0] + "`; el instalado, en `"
+            + ROUTES[1] + "`. El " + TERM_EFFORT + " lo escribe el instalador; el " + TERM_SESSION
+            + " es de Claude Code.\n"
+            "Si te preguntan por el nivel o por el modelo de un agente, " + ASK_PHRASE + "; " + NO_CONFUSE_PHRASE
+            + ".\nComandos: " + ", ".join("`%s`" % c for c in COMMANDS) + ".\n\n## Otra\n\ntexto\n")
+
+
+def good_guide():
+    """Texto sintetico que cumple guide_problems."""
+    return ("# G\n\n## " + INSTALLED_TITLE + "\n\n| a | b |\n|---|---|\n"
+            + "".join("| `%s` | x |\n" % p for p in GUIDE_INSTALLED_PATHS)
+            + "| `" + ROUTES[0] + "` | campos level, aliases y plans_dir |\n| `" + ROUTES[1] + "` | estado |\n\n"
+            "## " + GUIDE_TITLE + "\n\n" + "".join("- `%s`: x\n" % c for c in COMMANDS)
+            + "`/sl-apply` instala de verdad y hace falta el clon. No est" + chr(0xE1) + " verificado. `--global`, "
+            "`--confirm <h>`. Nunca usa `-Force`. " + TERM_LEVEL + ", " + TERM_EFFORT + ", "
+            + TERM_SESSION + ".\n\n## Otra\n\ntexto\n")
+
+
+class SyntheticBaselines(unittest.TestCase):
+    """Los verificadores aceptan el texto bueno y rechazan cada mutante (control de mutacion)."""
+
+    def test_good_rules_pass(self):
+        self.assertEqual(rules_problems(good_rules()), [])
+
+    def test_good_guide_passes(self):
+        self.assertEqual(guide_problems(good_guide()), [])
+
+    def test_each_rules_mutation_is_detected(self):
+        base = good_rules()
+        mutants = {"sin seccion": base.replace("## " + RULES_TITLE, "## Otra seccion"),
+                   "seccion repetida": base + "\n## " + RULES_TITLE + "\n\nx\n"}
+        for term in TERMS:
+            mutants["sin " + term] = base.replace(term, "otra cosa")
+        for route in ROUTES:
+            mutants["sin " + route] = base.replace(route, "otra/ruta")
+        for command in COMMANDS:
+            mutants["sin " + command] = base.replace(command, "/sl-x")
+        # Quitar SOLO la aparicion en prosa (la primera) de cada termino con otra aparicion en una frase fija.
+        for term in (TERM_LEVEL, TERM_SESSION):
+            mutants["sin " + term + " en prosa"] = base.replace(term, "otra cosa", 1)
+        mutants["sin frase de consulta"] = base.replace(ASK_PHRASE, "mira")
+        mutants["sin regla de vocabulario"] = base.replace(NO_CONFUSE_PHRASE, "mira")
+        mutants["demasiado larga"] = base.replace("## Otra", "\n".join("linea %d" % i for i in range(16)) + "\n\n## Otra")
+        mutants["nivel por proyecto"] = base.replace("## Otra", "Fase 9: nivel por proyecto.\n\n## Otra")
+        for label, mutant in mutants.items():
+            with self.subTest(mutation=label):
+                self.assertNotEqual(rules_problems(mutant), [])
+
+    def test_each_guide_mutation_is_detected(self):
+        base = good_guide()
+        mutants = {"sin apartado": base.replace("## " + GUIDE_TITLE, "## Otro"),
+                   "sin instala de verdad": base.replace("instala de verdad", "instala"),
+                   "sin clon": base.replace("el clon", "nada"),
+                   "sin plans_dir": base.replace("plans_dir", "x"),
+                   "fila a mano a secas": base.replace("campos level", OLD_MANUAL_ROW + " campos level"),
+                   "sin marca de no verificado": base.replace("verificado", "probado"),
+                   "sin -Force": base.replace(NEVER_FORCE, "Usa otra cosa"),
+                   "con -Force pero sin nunca": base.replace(NEVER_FORCE, "Usa `-Force`")}
+        for design in GUIDE_DESIGN_TERMS:
+            mutants["sin " + design] = base.replace(design, "--x")
+        for command in COMMANDS:
+            mutants["sin " + command] = base.replace(command, "/sl-x")
+        for path in GUIDE_INSTALLED_PATHS:
+            mutants["sin " + path] = base.replace(path, "otra/ruta")
+        for term in TERMS:
+            mutants["sin " + term] = base.replace(term, "otra cosa")
+        for route in ROUTES:
+            mutants["sin " + route] = base.replace(route, "otra/ruta")
+        for label, mutant in mutants.items():
+            with self.subTest(mutation=label):
+                self.assertNotEqual(guide_problems(mutant), [])
+
+    def test_vocabulary_check_and_its_mutations(self):
+        clean = "El " + " ".join(VOCAB_PHRASES) + " son frases cerradas. Nivel de SyncLayer."
+        self.assertEqual(vocab_problems(clean), [])
+        hist = " ".join(GUIDE_HISTORIC_PHRASES)
+        self.assertEqual(vocab_problems(clean + " " + hist, GUIDE_HISTORIC_PHRASES), [])
+        self.assertNotEqual(vocab_problems(clean + " " + hist), [])
+        self.assertEqual(vocab_problems(clean + " su\n`effort:` al reinstalar", GUIDE_HISTORIC_PHRASES), [])
+        self.assertNotEqual(vocab_problems(clean + " El nivel de esfuerzo de cada agente.", GUIDE_HISTORIC_PHRASES), [])
+        for label, mutant in (("esfuerzo suelto", clean + " Un esfuerzo alto."),
+                              ("Esfuerzo capitalizado", clean + " Esfuerzo."),
+                              ("nivel de esfuerzo", clean + " El nivel de esfuerzo."),
+                              ("effort sin frase", clean.replace(TERM_EFFORT, "`effort:`")),
+                              ("effortLevel sin frase", clean.replace(TERM_SESSION, "`effortLevel`")),
+                              ("EFFORT mayusculas", clean + " EFFORT."),
+                              ("variable de entorno", clean + " CLAUDE_CODE_EFFORT_LEVEL.")):
+            with self.subTest(mutation=label):
+                self.assertNotEqual(vocab_problems(mutant), [])
+
+    def test_new_text_check_and_its_mutations(self):
+        clean = "Texto con <rol>, <nombre> y <alias>."
+        self.assertEqual(new_text_problems(clean), [])
+        for label, extra in (("rol en minuscula", " " + nm.DEVELOPER), ("rol capitalizado", " " + nm.DEVELOPER.capitalize()),
+                             ("rol en mayusculas", " " + nm.REVIEWER.upper()),
+                             ("nombre anterior", " " + next(iter(rr.RENAME))),
+                             ("carpeta de planes", " `docs/plans/x`"),
+                             ("rol con sufijo", " " + nm.WRITER + "2")):
+            with self.subTest(mutation=label):
+                self.assertNotEqual(new_text_problems(clean + extra), [])
+
+
+class Case21RepositoryTexts(unittest.TestCase):
+    """Caso 21: los dos textos gestionados nombran las dos rutas, los tres terminos y los seis comandos."""
+
+    def test_rules_name_routes_terms_and_commands(self):
+        self.assertEqual(rules_problems(read_text(RULES)), [])
+
+    def test_guide_names_routes_terms_and_commands(self):
+        self.assertEqual(guide_problems(read_text(GUIDE)), [])
+
+    def test_rules_paragraph_is_short(self):
+        sec = section(read_text(RULES), RULES_TITLE)
+        self.assertIsNotNone(sec)
+        self.assertLessEqual(len(body_lines(sec)), RULES_MAX_LINES)
+
+
+class Case22Inventory(unittest.TestCase):
+    """Caso 22: INVENTORY y el inventario de la carpeta de planes al dia; nada nuevo sin clasificar."""
+
+    def test_inventory_of_the_two_texts_is_unchanged(self):
+        # Los textos nuevos no llevan nombres de rol (usan <rol>, <nombre> y <alias>): INVENTORY de test_aliases no cambia.
+        for rel in ("rules/agentes.md", "docs/agentes.md"):
+            with self.subTest(file=rel):
+                counts, other = ar.inventory(ar.repo_text(rel))
+                self.assertEqual(other, [])
+                self.assertEqual({r: v for r, v in counts.items() if any(v)}, INVENTORY[rel])
+
+    def test_plans_folder_inventory_is_current(self):
+        files = {rel: pr.repo_bytes(rel) for rel in pr.managed_paths()}
+        self.assertEqual(pr.inventory_problems(files), [])
+
+    def test_new_rules_paragraph_has_no_role_or_literal(self):
+        sec = section(read_text(RULES), RULES_TITLE)
+        self.assertIsNotNone(sec)
+        self.assertEqual(new_text_problems(sec), [])
+
+    def test_new_guide_text_has_no_role_or_literal(self):
+        md = read_text(GUIDE)
+        self.assertNotEqual(section(md, GUIDE_TITLE), None)
+        self.assertEqual(new_text_problems(guide_new_text(md)), [])
+
+
+class Case44Vocabulary(unittest.TestCase):
+    """Parte del caso 44 sobre los dos textos gestionados: "esfuerzo" y `effort` solo en la lista cerrada."""
+
+    def test_rules_vocabulary(self):
+        self.assertEqual(vocab_problems(read_text(RULES)), [])
+
+    def test_guide_vocabulary(self):
+        # Archivo entero: solo las frases historicas cerradas (Mantenimiento y Variables de entorno) quedan exentas.
+        md = read_text(GUIDE)
+        self.assertEqual(vocab_problems(md, GUIDE_HISTORIC_PHRASES), [])
+
+    def test_guide_vocabulary_rejects_a_sixth_use(self):
+        md = read_text(GUIDE)
+        marker = "## Mantenimiento\n"
+        self.assertIn(marker, md)
+        mutant = md.replace(marker, marker + "\nEl nivel de esfuerzo de cada agente.\n", 1)
+        self.assertNotEqual(vocab_problems(mutant, GUIDE_HISTORIC_PHRASES), [])
+        for phrase in GUIDE_HISTORIC_PHRASES:
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, flat(md))
+
+
+if __name__ == "__main__":
+    unittest.main()

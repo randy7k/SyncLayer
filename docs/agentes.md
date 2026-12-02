@@ -6,14 +6,17 @@ Instalado el 2026-11-19 con Claude Code 2.1.310.
 
 | Archivo | Contenido |
 |---|---|
-| `~/.claude/agents/*.md` | Los nueve agentes: `heimdall`, `hermes`, `atlas`, `sindri`, `anubis`, `salomon`, `hector`, `sherlock`, `shakespeare` |
+| `~/.claude/agents/*.md` | Los nueve agentes (lista en «Catálogo») |
 | `~/.claude/rules/agentes.md` | Reglas de orquestación. Se cargan en todos los proyectos |
-| `~/.claude/hooks/agent_guard.py` | Hook de seguridad `PreToolUse` que usan `anubis`, `salomon`, `hector` y `sherlock` (ver «Límites conocidos») |
+| `~/.claude/hooks/agent_guard.py` | Hook de seguridad `PreToolUse` que usan los agentes con guarda (lista en «Catálogo»; ver «Límites conocidos») |
 | `~/.claude/CLAUDE.md` | Instrucciones globales del usuario: deben apuntar a `~/.claude/rules/agentes.md` |
 | `~/.claude/docs/agentes.md` | Esta guía |
 | Copias previas | `install.ps1` respalda lo que sobrescribe en `<Target>-backup-<fecha-hora>` (o en el `-BackupDir` que pases; por defecto `~/.claude-backup-<fecha-hora>`); no toca `CLAUDE.md` ni `settings.json`, así que respaldalos vos si los vas a editar |
 | `~/.claude/synclayer-manifest.json` | Estado que deja `install.ps1` tras la última instalación correcta: por archivo, el hash del origen, el de lo escrito y el nivel y, con alias, la ruta de destino (`dest`, esquema 3) |
-| `~/.claude/synclayer-config.json` | Opcional. Lo escribís vos a mano (campos `level`, de 1 a 5, y `aliases`). No lo instala ni lo gestiona `install.ps1`: sólo lo lee. Al reinstalar, el instalador aplica el nivel y los alias (ver «Niveles» y «Alias» en el `README.md`) |
+| `~/.claude/synclayer-config.json` | Opcional. Campos `level` (el nivel de SyncLayer, de 1 a 5), `aliases` y `plans_dir`. Lo editás con los comandos `/sl-level`, `/sl-alias` y `/sl-plans`, con la UI local o a mano. No lo instala ni lo gestiona `install.ps1`: sólo lo lee. Al reinstalar, el instalador aplica el nivel, los alias y la carpeta de planes (ver «Niveles», «Alias» y «Carpeta de planes» en el `README.md`) |
+| `~/.claude/skills/` | Las skills de los comandos `/sl-*` (ver «Comandos») |
+| `~/.claude/synclayer/launcher.py` | Lanzador de los comandos: ubica el clon con el puntero y le pasa la orden |
+| `~/.claude/synclayer-source.json` | Puntero al clon del repositorio que usó `install.ps1`. No es un archivo gestionado |
 | `~/.claude/synclayer-usage.md` | Reporte global de uso de subagentes. No lo instala `install.ps1`: lo genera `tools/usage_report.py global` (ver «Reporte de uso») |
 
 Cómo instalar y actualizar: `install.ps1`, con `-DryRun` primero. Uso y límites en la sección
@@ -40,6 +43,10 @@ ejecución de planes. Deshabilitarlo es opcional.
 
 La columna de modelo refleja el nivel de SyncLayer instalado.
 
+Los nueve agentes, por nombre: `heimdall`, `hermes`, `atlas`, `sindri`, `anubis`, `salomon`, `hector`, `sherlock`, `shakespeare`.
+
+Con la guarda `PreToolUse`: `anubis`, `salomon`, `hector` y `sherlock`.
+
 Ningún agente tiene acceso a los conectores MCP (correo, Teams, SharePoint, etc.):
 la lista `tools` de cada uno es explícita.
 
@@ -50,6 +57,37 @@ la lista `tools` de cada uno es explícita.
 - **Por nombre.** «Usá a sindri para…», o `@agent-sindri` en el prompt.
 - **Listar.** `/agents` dentro de Claude Code muestra los agentes registrados y de
   dónde viene cada uno.
+
+## Comandos
+
+Seis comandos `/sl-*` leen y cambian la configuración de SyncLayer sin salir de Claude Code. Hace falta
+el clon del repositorio: el lanzador instalado (`~/.claude/synclayer/launcher.py`) lo ubica con el puntero
+`~/.claude/synclayer-source.json` y ejecuta ahí la herramienta; sin el clon no hacen nada. Los argumentos
+son datos: sólo `a-z`, `0-9`, `_`, `/`, `-` y espacios simples. Los que escriben dejan la configuración en
+`~/.claude/synclayer-config.json` y no tocan los agentes hasta que corrés `/sl-apply`.
+
+- `/sl-status`: sólo lectura. Muestra el nivel de SyncLayer configurado y el instalado (este sale de
+  `~/.claude/synclayer-manifest.json`), los alias, la carpeta de planes, los agentes instalados, si hay algo
+  pendiente de aplicar y un glosario de los tres términos.
+- `/sl-level N --global`: fija el nivel de SyncLayer (1 a 5). Con `-` en lugar de `N` quita la clave y
+  vuelve el 5. Sin `--global` no cambia nada y avisa. Sin argumento muestra el valor actual y no escribe.
+- `/sl-alias <rol> <alias>`: fija el alias de un agente; recibe el rol, no el alias. Con `-` como alias lo
+  quita. Sin argumentos muestra la tabla.
+- `/sl-plans <carpeta>`: fija `plans_dir`. Con `-` quita la clave y vuelve la carpeta por defecto. Sin argumento muestra el valor actual y no escribe.
+- `/sl-dryrun`: ensayo del instalador (`-DryRun`). No escribe nada.
+- `/sl-apply`: instala de verdad. Va en dos pasos: el primero corre el ensayo y muestra el plan con una
+  huella; el segundo, `apply --confirm <huella>`, lo aplica sólo si el plan no cambió. Ese segundo paso sólo corre después de que veas el plan mostrado y
+  respondas que sí, y pasa por el permiso normal de la herramienta de shell; la huella ata lo aplicado a lo visto, pero no es una garantía. Nunca usa `-Force`:
+  una edición a mano que dé `MODIFICADO` se resuelve corriendo `install.ps1` a mano desde el clon.
+
+Si el archivo de configuración es inválido, los comandos que escriben no lo reemplazan: arreglalo a mano o
+con la UI local. Con `/sl-apply` valen los mismos límites del instalador (ver «Instalación» en el
+`README.md`).
+
+La diferencia entre los términos: el nivel de SyncLayer (1 a 5) es el de `synclayer-config.json`; el
+`effort:` del agente lo escribe el instalador en el archivo de cada agente según ese nivel; el
+`effortLevel` de la sesión es de Claude Code (`/effort`, `settings.json`) y SyncLayer no lo toca. Que los
+comandos y el efecto del nivel se vean en un Claude Code real no está verificado.
 
 ## Flujos
 
