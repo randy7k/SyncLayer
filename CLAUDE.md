@@ -68,6 +68,15 @@ Aviso de procesos de espera huérfanos (se ejecuta desde el clon, no se instala;
 python -I -B tools/orphan_check.py [--min-age MINUTOS] [--show-cmdline]
 ```
 
+CLI de los comandos `/sl-*` (Fase 8, T6; se ejecuta desde el clon, no se instala; en T6 sólo lee, la escritura es de T7 y T8). `--target` es
+obligatorio (ruta absoluta con unidad); pasa una carpeta temporal en las pruebas:
+
+```
+python -I -B tools/sl_cli.py --target DIR [--show-paths] [--cwd RUTA] <subcomando>
+```
+
+Subcomandos: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`. Exit 0, 1 (entorno o datos), 2 (uso o valor inválido), 130.
+
 Regenerar los assets de marca (necesita `fontTools` y `uharfbuzz`):
 
 ```
@@ -967,7 +976,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
-    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T5 hechas (5 de 14), ya sumada al
+    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T6 hechas (6 de 14), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
     planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
   - Fase 8, T3 (puntero, 2026-12-02): `install.ps1` escribe `<Target>/synclayer-source.json` (`ConvertTo-SourceBytes`, `Get-SourceProblem`,
@@ -998,6 +1007,20 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     con la lista cerrada `GUIDE_HISTORIC_PHRASES`. Pendiente (ver «Pendiente de T5» en T11 y T12 del plan): «Cómo revertir» de la guía dice
     «doce archivos» y quedará vieja tras T11; la guía dice «Seis comandos» y no menciona `/synclayer-<x>` ni `handoff`. Efecto en Claude
     Code real, suite completa, pwsh 7 y POSIX: sin verificar. Detalle en las «Notas de T5» del plan.
+  - Fase 8, T6 (`sl_cli`: lectura y gramática, HECHA, 2026-12-02): `tools/sl_cli.py` (solo biblioteca estándar, ASCII, se ejecuta con
+    `-I -B`; no se instala) solo LEE: no abre archivos para escribir ni lanza procesos. `status` y las formas sin argumento de `level`,
+    `alias` y `plans` funcionan; las de escritura, `dryrun` y `apply` responden `MSG_NOT_YET` (exit 1) hasta T7/T8. La gramática reservada de
+    la Fase 9 (`level N|-` sin `--global`, `level --inherit`) da exit 1 con `MSG_PROJECT_PHASE9`, constante única que no se duplica; `--cwd`
+    se acepta y nunca se usa. Contrato con las pruebas: `tests/test_sl_cli.py` está en `PARAMETRIZED` (sin nombres de agente como literal).
+    Sus verificadores estáticos con `ast` (`cwd_problems`, `write_problems`, `path_problems`, `import_problems`) son defensa en profundidad
+    y se esquivan; la garantía es la prueba de comportamiento, y sus listas prohibidas son el alcance de T6: T7 y T8 las ajustan
+    (`write_config`, `subprocess`, `cwd=REPO_ROOT`). `visible_escapes` escapa por categoría Unicode (también `\r`) y T8 la reutiliza.
+    `ui_config.read_bounded_file` es el alias público del lector endurecido que usa `read_state` (el estado se lee informativo y tolerante,
+    esquema 1 = nivel 5). `--target` solo acepta ruta absoluta con unidad (sin UNC, `\\?\`, `\\.\` ni `:` tras la unidad); `--show-paths` vale
+    antes y después del subcomando. Códigos: 0, 1, 2 y 130; config inválida: `status` 0, `level`/`alias`/`plans` sin argumento 1; rol
+    desconocido 2 antes de mirar la config. Pendientes: `Cn` depende de la versión de Unicode del intérprete; la prueba de `--target` solo
+    corre en Windows (POSIX sin verificar); alias y `dest` del estado llegan al modelo como texto (modelo de amenazas de T12); `read_manifest`
+    lee sin tope. Sin verificar: suite completa, POSIX, PowerShell 7, reparse points reales y Claude Code real. Detalle en las «Notas de T6» del plan.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con

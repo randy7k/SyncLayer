@@ -1,0 +1,498 @@
+"""CLI de los comandos /sl-* de SyncLayer (Fase 8, T6: lectura y gramatica). Solo biblioteca estandar, ASCII.
+
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] [--show-paths] status
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] level                 muestra
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] level (N | -) --global
+    python -I -B tools/sl_cli.py --target DIR alias [ROL [ALIAS | -]]
+    python -I -B tools/sl_cli.py --target DIR plans [CARPETA | -]
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] dryrun [--global]
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] apply [--global] [--confirm TOKEN]
+
+En T6 este modulo solo LEE: no abre ningun archivo para escribir, no ejecuta procesos y no escribe la configuracion
+(T7) ni lanza el ensayo ni el instalador (T8). Esas formas aceptan la gramatica y responden MSG_NOT_YET con exit 1.
+`status` y las formas sin argumento de level, alias y plans muestran el estado.
+
+Gramatica reservada para la Fase 9: `level N` o `level -` sin --global y `level --inherit` se rechazan (exit 1,
+MSG_PROJECT_PHASE9) antes de leer nada; nunca caen a la global. `--cwd` se acepta y se valida solo como texto: su valor
+no se usa en ningun sitio (ni se abre, ni se lista, ni se escribe, ni va a una lista de argumentos).
+
+Codigos: 0 correcto; 1 entorno o datos; 2 uso incorrecto o valor invalido; 130 Ctrl+C (el 3, del instalador, es de
+T8). Ningun mensaje repite un valor recibido ni una ruta; sin --show-paths no se imprime ninguna ruta propia.
+
+Con `-I` Python no pone la carpeta del script en sys.path: se AGREGA al final la de este archivo (de __file__, nunca
+el cwd) antes de importar ui_config. Al final y no al principio: la biblioteca estandar gana a cualquier modulo de tools/.
+`--show-paths` vale antes o despues del subcomando (el lanzador pone los argumentos del usuario al final).
+"""
+
+import argparse
+import json
+import os
+import re
+import stat
+import sys
+import unicodedata
+
+# Ningun traceback no capturado (fuera de main) imprime marcos ni rutas del clon.
+sys.tracebacklimit = 0
+
+
+def _say(text, stream=None):
+    """Una linea en bytes UTF-8 por .buffer (la consola de Windows, cp1252, rompe con print)."""
+    stream = sys.stdout if stream is None else stream
+    data = (text + "\n").encode("utf-8", "backslashreplace")
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        stream.flush()
+        buffer.write(data)
+        buffer.flush()
+        return
+    try:
+        stream.write(text + "\n")
+    except UnicodeEncodeError:
+        stream.write(data.decode("ascii", "backslashreplace"))
+    stream.flush()
+
+
+MSG_LOAD = "no se pudo cargar el modulo de configuracion"
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.append(_HERE)
+
+# La carga de ui_config y las expresiones que salen de sus constantes: un fallo sale con mensaje fijo (sin traceback ni
+# la ruta del clon).
+try:
+    import ui_config  # noqa: E402
+
+    _ALIAS_RE = re.compile(ui_config.ALIAS_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
+    _PLANS_RE = re.compile(ui_config.PLANS_DIR_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
+except KeyboardInterrupt:
+    sys.exit(130)
+except (Exception, SystemExit):
+    _say(MSG_LOAD, sys.stderr)
+    sys.exit(1)
+
+# Texto unico del rechazo del nivel por proyecto (la Fase 9 lo retira). Las otras dos formas salen de aqui.
+MSG_PROJECT_PHASE9 = "nivel por proyecto: Fase 9, no disponible"
+MSG_PROJECT_HINT = ". Para la global: level N --global"
+MSG_NOT_YET = "no disponible todavia en esta version"
+MSG_USAGE = "uso incorrecto; vea las opciones con -h"
+MSG_UNKNOWN_ARGS = "argumentos no reconocidos"
+MSG_TEXT = "texto invalido: no puede estar vacio, empezar por - ni llevar caracteres de control"
+MSG_LEVEL = "nivel invalido: use un numero de 1 a 5 o -"
+MSG_TOKEN = "huella invalida: use 12 caracteres hexadecimales en minuscula"
+MSG_ROLE = "rol invalido"
+MSG_ALIAS = "alias invalido: use un alias valido o -"
+MSG_PLANS = "carpeta invalida: use una carpeta valida o -"
+MSG_TARGET = "destino invalido: use una ruta absoluta con unidad (no UNC)"
+MSG_UNKNOWN_ROLE = "rol desconocido: el primer argumento es un rol de agente"
+MSG_IS_ALIAS = "ese nombre es un alias vigente; alias recibe el rol, no el alias. Tabla actual:"
+MSG_MANIFEST = "no se pudo leer el manifiesto del repositorio"
+MSG_INVALID_CONFIG = "configuracion no valida: %s"
+MSG_PENDING_UNKNOWN = "no se pudo determinar"
+SAFE_ERRORS = (MSG_TEXT, MSG_LEVEL, MSG_TOKEN, MSG_ROLE, MSG_ALIAS, MSG_PLANS, MSG_TARGET)
+
+STATE_NAME = "synclayer-manifest.json"
+STATE_MAX_BYTES = 65536
+CONFIG_ABSENT = "no hay synclayer-config.json"
+STATUS_LAST = MSG_PROJECT_PHASE9[0].upper() + MSG_PROJECT_PHASE9[1:]
+
+_LEVEL_RE = re.compile(r"[1-5]\Z")
+_TOKEN_RE = re.compile(r"[0-9a-f]{12}\Z")
+_ROLE_RE = re.compile(r"[a-z0-9_-]{1,64}\Z")
+_DRIVE_RE = re.compile(r"[A-Za-z]:[\\/]")
+_DEST_RE = re.compile(r"agents/[a-z0-9_-]{1,64}\.md\Z")
+_ROLE_PATH_RE = re.compile(r"agents/([a-z0-9_-]{1,64})\.md\Z")
+
+
+def _has_control(text):
+    return any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in text)
+
+
+# Categorias Unicode que no se imprimen tal cual: controles (Cc), de formato (Cf: bidi, ancho cero, BOM, etiquetas),
+# separadores de linea y de parrafo (Zl, Zp), de uso privado (Co), sin asignar (Cn) y sustitutos (Cs).
+_ESCAPED_CATEGORIES = frozenset(("Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"))
+# Marcas (Mn) invisibles que no son Cf: selectores de variante, junta de grafemas y selectores mongoles.
+_INVISIBLE_MARKS = frozenset([0x034F, 0x180B, 0x180C, 0x180D, 0x180F] + list(range(0xFE00, 0xFE10)) +
+                             list(range(0xE0100, 0xE01F0)))
+
+
+def visible_escapes(text):
+    """Escapa con <U+XXXX> todo caracter de las categorias Unicode Cc, Cf, Zl, Zp, Co, Cn y Cs (controles C0/C1 y DEL,
+    bidi, ancho cero, BOM, U+00AD, U+2060 a U+2064, U+206A a U+206F, U+FFF9 a U+FFFB, etiquetas U+E0000 a U+E007F,
+    separadores U+2028 y U+2029) y los selectores de variante y U+034F, U+180B a U+180D y U+180F. Solo salto de
+    linea y tabulador pasan tal cual: el retorno (\\r) tambien se escapa, para que T8 la reuse con la salida de
+    install.ps1. El repositorio es publico: una ruta o la salida de un proceso puede traer texto elegido por otro."""
+    out = []
+    for c in text:
+        o = ord(c)
+        if c in "\n\t":
+            out.append(c)
+        elif unicodedata.category(c) in _ESCAPED_CATEGORIES or o in _INVISIBLE_MARKS:
+            out.append("<U+%04X>" % o)
+        else:
+            out.append(c)
+    return "".join(out)
+
+
+def _text_arg(value):
+    if isinstance(value, str) and value and not value.startswith("-") and not _has_control(value):
+        return value
+    raise argparse.ArgumentTypeError(MSG_TEXT)
+
+
+def _target_arg(value):
+    """--target: ruta absoluta con unidad (X: y barra o contrabarra); sin UNC, sin los prefijos de dispositivo y sin
+    rutas relativas. En Windows ningun ':' despues de la unidad (flujos alternos NTFS como C:\\::$INDEX_ALLOCATION
+    saltarian el control de raiz de check_target). En POSIX, absoluta y sin doble barra inicial. Solo mira el texto:
+    no toca el disco."""
+    if isinstance(value, str) and value and not value.startswith("-") and not _has_control(value):
+        if os.name == "nt":
+            if _DRIVE_RE.match(value) and ":" not in value[2:]:
+                return value
+        elif value.startswith("/") and not value.startswith("//"):
+            return value
+    raise argparse.ArgumentTypeError(MSG_TARGET)
+
+
+def _cwd_arg(value):
+    """--cwd: solo texto (sin NUL ni controles). El valor no se usa."""
+    if isinstance(value, str) and value and not _has_control(value):
+        return value
+    raise argparse.ArgumentTypeError(MSG_TEXT)
+
+
+def _level_arg(value):
+    if isinstance(value, str) and (value == "-" or _LEVEL_RE.match(value)):
+        return value
+    raise argparse.ArgumentTypeError(MSG_LEVEL)
+
+
+def _token_arg(value):
+    if isinstance(value, str) and _TOKEN_RE.match(value):
+        return value
+    raise argparse.ArgumentTypeError(MSG_TOKEN)
+
+
+def _role_arg(value):
+    if isinstance(value, str) and _ROLE_RE.match(value):
+        return value
+    raise argparse.ArgumentTypeError(MSG_ROLE)
+
+
+def _alias_arg(value):
+    if isinstance(value, str) and (value == "-" or _ALIAS_RE.match(value)):
+        return value
+    raise argparse.ArgumentTypeError(MSG_ALIAS)
+
+
+def _plans_arg(value):
+    if isinstance(value, str) and (value == "-" or (len(value) <= ui_config.PLANS_DIR_MAX_LENGTH
+                                                    and _PLANS_RE.match(value))):
+        return value
+    raise argparse.ArgumentTypeError(MSG_PLANS)
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse repite en sus mensajes los valores recibidos: solo salen mensajes fijos nuestros.
+        text = MSG_USAGE
+        if message.startswith("unrecognized arguments"):
+            text = MSG_UNKNOWN_ARGS
+        else:
+            for fixed in SAFE_ERRORS:
+                if message.endswith(": " + fixed):
+                    text = fixed
+                    break
+        self.print_usage(sys.stderr)
+        _say("%s: error: %s" % (self.prog, text), sys.stderr)
+        raise SystemExit(2)
+
+
+def build_parser():
+    parser = _Parser(prog="sl_cli.py", allow_abbrev=False,
+                     description="Comandos /sl-* de SyncLayer: leer y mostrar la configuracion.")
+    parser.add_argument("--target", required=True, type=_target_arg, help="carpeta de destino (la de ~/.claude)")
+    parser.add_argument("--cwd", dest="cwd_ignored", default=None, type=_cwd_arg,
+                        help="directorio de trabajo del lanzador (reservado: no se usa)")
+    parser.add_argument("--show-paths", action="store_true", help="permite rutas en la salida")
+    # Tambien tras el subcomando; SUPPRESS evita que el subparser pise el valor del raiz con False.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--show-paths", action="store_true", default=argparse.SUPPRESS,
+                        help="permite rutas en la salida")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("status", allow_abbrev=False, parents=[common], help="muestra el estado de SyncLayer")
+    p = sub.add_parser("level", allow_abbrev=False, parents=[common], help="muestra o fija el nivel")
+    p.add_argument("value", nargs="?", default=None, type=_level_arg)
+    p.add_argument("--global", dest="is_global", action="store_true")
+    p.add_argument("--inherit", action="store_true")
+    p.add_argument("--confirm", default=None, type=_token_arg)
+    p = sub.add_parser("alias", allow_abbrev=False, parents=[common], help="muestra o fija el alias de un rol")
+    p.add_argument("role", nargs="?", default=None, type=_role_arg)
+    p.add_argument("alias", nargs="?", default=None, type=_alias_arg)
+    p = sub.add_parser("plans", allow_abbrev=False, parents=[common], help="muestra o fija la carpeta de planes")
+    p.add_argument("folder", nargs="?", default=None, type=_plans_arg)
+    p = sub.add_parser("dryrun", allow_abbrev=False, parents=[common], help="ensayo del instalador")
+    p.add_argument("--global", dest="is_global", action="store_true")
+    p = sub.add_parser("apply", allow_abbrev=False, parents=[common], help="aplica el plan")
+    p.add_argument("--global", dest="is_global", action="store_true")
+    p.add_argument("--confirm", default=None, type=_token_arg)
+    return parser
+
+
+# --- lectura del estado instalado (tolerante, informativa; no reimplementa Read-State) ---
+
+def _dup_free(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("clave repetida")
+        out[key] = value
+    return out
+
+
+def _no_constant(_name):
+    raise ValueError("constante no permitida")
+
+
+def read_state(target):
+    """(niveles, destinos) del estado instalado o None ante cualquier rareza. niveles es el conjunto de niveles de las
+    entradas (None dentro si alguna no lo trae); destinos es {rol: ruta de destino} de las entradas agents/<rol>.md.
+    Solo lectura, con tope; nunca lanza por el contenido. Es INFORMATIVA: no reimplementa Read-State de install.ps1
+    (su tope es 64 KiB frente a 1 MiB del instalador y tolera combinaciones de claves y de esquema que el instalador
+    trataria como estado ausente). Un dest o una ruta de rol con nombre de dispositivo de Windows (ui_config.DEVICE_NAMES)
+    descarta el estado, coherente con la validacion de alias."""
+    # El lector endurecido de ui_config (sin seguir enlaces, identidad, tope sobre lo leido): no uno propio mas debil.
+    status, raw, _stamp = ui_config.read_bounded_file(os.path.join(target, STATE_NAME))
+    if status is not None or len(raw) > STATE_MAX_BYTES:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_dup_free, parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        return None
+    if type(data) is not dict or data.get("schema") not in (1, 2, 3) or type(data.get("schema")) is not int:
+        return None
+    files = data.get("files")
+    if type(files) is not list or not files:
+        return None
+    levels = set()
+    dests = {}
+    for entry in files:
+        if type(entry) is not dict or type(entry.get("path")) is not str:
+            return None
+        # Esquema 1: sin nivel por entrada; install.ps1 (Read-State) lo migra al nivel 5.
+        level = 5 if data["schema"] == 1 else entry.get("level")
+        if level is not None and (type(level) is not int or not 1 <= level <= 5):
+            return None
+        levels.add(level)
+        dest = entry.get("dest", entry["path"]) if data["schema"] == 3 else entry["path"]
+        if type(dest) is not str:
+            return None
+        m = _ROLE_PATH_RE.match(entry["path"])
+        if m:
+            if not _DEST_RE.match(dest):
+                return None
+            if m.group(1) in ui_config.DEVICE_NAMES or dest[len("agents/"):-len(".md")] in ui_config.DEVICE_NAMES:
+                return None
+            dests[m.group(1)] = dest
+    return levels, dests
+
+
+def _installed_level(state):
+    if state is None:
+        return "desconocido (sin estado valido)"
+    levels = state[0]
+    if None in levels:
+        return "desconocido (sin estado valido)"
+    if len(levels) == 1:
+        return str(next(iter(levels)))
+    return "mezclado"
+
+
+def _installed_aliases(state):
+    if state is None:
+        return "desconocido"
+    pairs = []
+    for role in sorted(state[1]):
+        dest = state[1][role]
+        if dest != "agents/%s.md" % role:
+            pairs.append("%s -> %s" % (role, dest[len("agents/"):-len(".md")]))
+    return ", ".join(pairs) if pairs else "ninguno"
+
+
+def _is_file(path):
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode)
+
+
+# --- lineas de salida ---
+
+def _level_line(read):
+    if read.status == "invalido":
+        return "Nivel de SyncLayer configurado: " + MSG_INVALID_CONFIG % read.reason
+    if "level" in read.data:
+        return "Nivel de SyncLayer configurado: %d (synclayer-config.json)" % read.data["level"]
+    if read.status == "ausente":
+        return "Nivel de SyncLayer configurado: %d (por defecto; %s)" % (ui_config.DEFAULT_LEVEL, CONFIG_ABSENT)
+    return "Nivel de SyncLayer configurado: %d (por defecto; level no esta en synclayer-config.json)" % \
+        ui_config.DEFAULT_LEVEL
+
+
+def _aliases_text(read, roles):
+    aliases = read.data.get("aliases") or {}
+    pairs = ["%s -> %s" % (role, aliases[role]) for role in roles if role in aliases]
+    return ", ".join(pairs) if pairs else "ninguno"
+
+
+def _aliases_line(read, roles):
+    if read.status == "invalido":
+        return "Alias configurados: " + MSG_INVALID_CONFIG % read.reason
+    return "Alias configurados: " + _aliases_text(read, roles)
+
+
+def _plans_line(read):
+    if read.status == "invalido":
+        return "Carpeta de planes configurada: " + MSG_INVALID_CONFIG % read.reason
+    return "Carpeta de planes configurada: %s" % read.data.get("plans_dir", "por defecto")
+
+
+def _load(target):
+    """(roles, ConfigRead) o None tras imprimir el motivo fijo (exit 1)."""
+    try:
+        roles, _paths = ui_config.read_manifest()
+    except (OSError, ValueError):
+        _say(MSG_MANIFEST, sys.stderr)
+        return None
+    try:
+        read = ui_config.read_config(target)
+    except ui_config.ConfigError as exc:
+        _say(str(exc), sys.stderr)
+        return None
+    return roles, read
+
+
+def cmd_status(args, target):
+    loaded = _load(target)
+    if loaded is None:
+        return 1
+    roles, read = loaded
+    state = read_state(target)
+    if args.show_paths:
+        _say("Destino: %s" % visible_escapes(target))
+    _say(_level_line(read))
+    _say("Nivel de SyncLayer instalado: %s" % _installed_level(state))
+    _say(_aliases_line(read, roles))
+    _say("Alias instalados: %s" % _installed_aliases(state))
+    _say(_plans_line(read))
+    installed = []
+    for role in roles:
+        dest = state[1].get(role) if state is not None else None
+        dest = dest or "agents/%s.md" % role
+        if _is_file(os.path.join(target, *dest.split("/"))):
+            installed.append((role, dest))
+    _say("Agentes instalados: %d de %d" % (len(installed), len(roles)))
+    for role, dest in installed:
+        _say("  %s: %s" % (role, dest))
+    # El ensayo (-DryRun) es de T8: hasta entonces no hay forma autoritativa de saberlo.
+    _say("Pendiente de aplicar: %s" % MSG_PENDING_UNKNOWN)
+    _say("Glosario: nivel de SyncLayer (1 a 5, synclayer-config.json) / effort: del frontmatter de cada")
+    _say("  agente (lo escribe el instalador segun el nivel) / effortLevel de la sesion (/effort, settings.json)")
+    _say(STATUS_LAST)
+    return 0
+
+
+def _show_result(read, line):
+    _say(line)
+    return 1 if read.status == "invalido" else 0
+
+
+def cmd_level(args, target):
+    if args.value is not None:
+        return _not_yet()
+    loaded = _load(target)
+    if loaded is None:
+        return 1
+    return _show_result(loaded[1], _level_line(loaded[1]))
+
+
+def cmd_alias(args, target):
+    loaded = _load(target)
+    if loaded is None:
+        return 1
+    roles, read = loaded
+    if args.role is None:
+        return _show_result(read, _aliases_line(read, roles))
+    # El rol se comprueba contra el manifiesto aunque la configuracion sea invalida; solo el alias vigente la necesita.
+    if args.role not in roles:
+        if read.status != "invalido" and args.role in (read.data.get("aliases") or {}).values():
+            _say(MSG_IS_ALIAS, sys.stderr)
+            _say(_aliases_line(read, roles))
+        else:
+            _say(MSG_UNKNOWN_ROLE, sys.stderr)
+        return 2
+    if args.alias is not None:
+        return _not_yet()
+    if read.status == "invalido":
+        return _show_result(read, _aliases_line(read, roles))
+    aliases = read.data.get("aliases") or {}
+    return _show_result(read, "%s -> %s" % (args.role, aliases.get(args.role, "ninguno")))
+
+
+def cmd_plans(args, target):
+    if args.folder is not None:
+        return _not_yet()
+    loaded = _load(target)
+    if loaded is None:
+        return 1
+    return _show_result(loaded[1], _plans_line(loaded[1]))
+
+
+def _not_yet():
+    _say(MSG_NOT_YET, sys.stderr)
+    return 1
+
+
+def cmd_not_yet(args, target):
+    return _not_yet()
+
+
+COMMANDS = {"status": cmd_status, "level": cmd_level, "alias": cmd_alias, "plans": cmd_plans,
+            "dryrun": cmd_not_yet, "apply": cmd_not_yet}
+
+
+def main(argv=None):
+    try:
+        parser = build_parser()
+        args = parser.parse_args(argv)
+        if args.command == "level":
+            # Gramatica reservada: se rechaza antes de leer o escribir nada y nunca cae a la global.
+            if args.inherit:
+                if args.value is not None or args.is_global:
+                    parser.error(MSG_USAGE)
+                _say(MSG_PROJECT_PHASE9, sys.stderr)
+                return 1
+            if args.confirm is not None:
+                parser.error(MSG_USAGE)
+            if args.value is not None and not args.is_global:
+                _say(MSG_PROJECT_PHASE9 + MSG_PROJECT_HINT, sys.stderr)
+                return 1
+        try:
+            target = ui_config.check_target(args.target, allow_user_dir=True)
+        except ui_config.TargetError as exc:
+            _say(str(exc), sys.stderr)
+            return 1
+        return COMMANDS[args.command](args, target)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 2
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:
+        _say("error inesperado: %s" % type(exc).__name__, sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

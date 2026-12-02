@@ -901,6 +901,49 @@ Tamaños: S, M, L como en la Fase 7.
 - **Dependencias:** paso previo. **Revisa:** `salomon` y `hector` (lectura de archivos no
   confiables, argumentos).
 
+- **Notas de T6 (HECHA, 2026-12-02; revisada por `salomon` y `hector` en dos rondas):**
+  - `tools/sl_cli.py` (solo biblioteca estándar, ASCII; se ejecuta con `-I -B`): `python -I -B tools/sl_cli.py --target DIR [--cwd RUTA]
+    [--show-paths] <subcomando>`. En T6 solo LEE: no abre archivos para escribir, no lanza procesos y no escribe la configuración (T7) ni
+    lanza el ensayo ni el instalador (T8). Subcomandos: `status`, `level [N|-] [--global] [--inherit] [--confirm]`, `alias [ROL [ALIAS|-]]`,
+    `plans [CARPETA|-]`, `dryrun [--global]`, `apply [--global] [--confirm TOKEN]`.
+  - Qué funciona: `status` y las formas sin argumento de `level`, `alias` y `plans`. `status` imprime nivel configurado e instalado, alias
+    configurados e instalados, carpeta de planes, agentes instalados, la línea «Pendiente de aplicar: no se pudo determinar» (el ensayo es de
+    T8), el glosario de los tres términos y la última línea (`STATUS_LAST`, derivada de `MSG_PROJECT_PHASE9`). Las formas de escritura
+    (`level N --global`, `alias ROL ALIAS`, `plans CARPETA`) y `dryrun`/`apply` aceptan la gramática y responden `MSG_NOT_YET` con exit 1 hasta T7/T8.
+  - Gramática reservada de la Fase 9: `level N` o `level -` sin `--global` y `level --inherit` se rechazan con exit 1 y `MSG_PROJECT_PHASE9`
+    (constante única; la primera forma añade `MSG_PROJECT_HINT`) antes de leer nada y sin caer nunca a la global. `--confirm` en `level`,
+    o `--inherit` con valor o con `--global`, dan exit 2. `--cwd` se acepta, se valida solo como texto (sin controles) y su valor no se
+    usa en ningún sitio.
+  - Códigos: 0 correcto; 1 entorno o datos; 2 uso incorrecto o valor inválido (ya en T6: nivel, huella, rol, alias, carpeta y destino);
+    130 Ctrl+C. Configuración inválida: `status` sale con 0 y muestra el motivo; `level`, `alias` y `plans` sin argumento salen con 1.
+    Rol desconocido en `alias`: exit 2, comprobado contra el manifiesto antes de mirar la configuración; si el nombre es un alias vigente,
+    el mensaje lo dice y muestra la tabla. Ningún mensaje repite un valor recibido; `_Parser.error` solo emite mensajes fijos.
+  - `--target`: solo ruta absoluta con unidad (`X:` y barra), sin UNC, sin `\\?\` ni `\\.\` y sin `:` después de la unidad (flujos NTFS
+    alternos); mensaje fijo `MSG_TARGET`. Pasa después por `ui_config.check_target(..., allow_user_dir=True)`. `--show-paths` vale antes
+    y después del subcomando (parser padre con `default=SUPPRESS`, para que el subparser no pise el valor).
+  - Lector del estado: `read_state(target)` usa `ui_config.read_bounded_file` (alias público de T6 del lector endurecido de `ui_config`:
+    sin seguir enlaces, tope sobre lo leído) y devuelve `None` ante cualquier rareza. Es informativo y tolerante: no reimplementa `Read-State`
+    (tope de 64 KiB frente a 1 MiB del instalador). Acepta los esquemas 1, 2 y 3; el esquema 1 cuenta como nivel 5 (como migra el
+    instalador). Descarta el estado si un `dest` o una ruta de rol coincide con un nombre de dispositivo de Windows.
+  - Salida segura: `visible_escapes(text)` escapa con `<U+XXXX>` las categorías Unicode Cc, Cf, Zl, Zp, Co, Cn y Cs más selectores de variante
+    y U+034F, U+180B a U+180D y U+180F; solo pasan `\n` y `\t` (el `\r` también se escapa). T8 la reutiliza con la salida de `install.ps1`.
+    `sys.tracebacklimit = 0`; con `-I` se AGREGA al final de `sys.path` la carpeta del archivo (de `__file__`, nunca el `cwd`); la importación de
+    `ui_config` está protegida y un fallo sale con `MSG_LOAD` y exit 1.
+  - Pruebas: `tests/test_sl_cli.py` (casos 23 a 25, 37, 38 y la parte de 48 y 49 que no escribe), en `PARAMETRIZED` de `tests/test_rename.py`.
+    Clases: cinco destinos de `status`, ausencia de escrituras, rutas y eco, `visible_escapes`, gramática, nivel reservado, `--cwd` reservado,
+    contrato del módulo, ejecución desde otro `cwd`, robustez de `main` e interrupción. Los verificadores estáticos con `ast` (`cwd_problems`,
+    `write_problems`, `path_problems`, `import_problems`) son defensa en profundidad y se esquivan: la garantía es la prueba de comportamiento.
+    `tests/test_ui_config.py` suma la prueba del alias `read_bounded_file`.
+  - Revisión, ronda 1: `salomon` CAMBIOS REQUERIDOS (1 Important: `--show-paths` solo valía antes del subcomando; más 5 Minor); `hector` sin
+    Critical, High ni Medium y 5 Low. Ronda 2: ambos APROBADOS CON OBSERVACIONES. Una tercera tanda de endurecimiento corrigió L1 a L4 de
+    `hector` y S1 a S3 de `salomon`; la verificó la sesión principal con pruebas, sin una tercera revisión de los agentes.
+  - Pendiente (observaciones NO corregidas): los verificadores estáticos se esquivan (ver arriba); las listas prohibidas de las pruebas
+    son el alcance de T6 y T7/T8 las ajustan (`write_config`, `subprocess`, `cwd=REPO_ROOT`); `Cn` depende de la versión de Unicode del intérprete;
+    la prueba de `--target` y L1 solo corre en Windows (rama POSIX sin verificar); I1 de `hector`: el lanzador de T9 debe poner `--show-paths`
+    donde `sl_cli` lo acepte (ya lo acepta en ambos lados); I2 de `hector`: el alias y el `dest` del estado llegan al modelo como texto (canal
+    mínimo de inyección, alfabeto inerte): dejarlo en el modelo de amenazas de T12; `read_manifest` de `ui_config` lee sin tope (archivo del clon).
+  - No verificado: suite completa; rama POSIX; PowerShell 7; reparse points reales en `read_state`; Claude Code real.
+
 #### T7. `sl_cli`: escritura de la configuración — tamaño M — revisión de seguridad
 
 - **Objetivo:** `level N --global`, `alias ROL ALIAS`, `plans CARPETA` y `-`, según 3.7.

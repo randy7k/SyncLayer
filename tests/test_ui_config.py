@@ -1595,5 +1595,22 @@ class NothingOutside(TmpCase):
         self.assertEqual(self.listing(), ["synclayer-config.json"])
 
 
+class ReadBoundedFile(TmpCase):
+    """Fase 8 T6: alias publico del lector endurecido, para tools/sl_cli.py."""
+
+    def test_public_alias_is_the_hardened_reader(self):
+        self.assertIs(uc.read_bounded_file, uc._read_file)
+
+    def test_reads_a_regular_file_with_the_cap_plus_one(self):
+        self.put(b"x" * (uc.CONFIG_MAX_BYTES + 10))
+        status, raw, _stamp = uc.read_bounded_file(self.cfg)
+        self.assertIsNone(status)
+        self.assertEqual(len(raw), uc.CONFIG_MAX_BYTES + 1)
+
+    def test_absent_and_not_file(self):
+        self.assertEqual(uc.read_bounded_file(self.cfg)[0], "ausente")
+        self.assertEqual(uc.read_bounded_file(self.target)[0], "not_file")
+
+
 if __name__ == "__main__":
     unittest.main()

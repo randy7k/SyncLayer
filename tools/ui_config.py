@@ -390,6 +390,10 @@ def _read_file(path):
     return outcome
 
 
+# Alias publico del lector endurecido (lo usa tools/sl_cli.py): mismo comportamiento, tope CONFIG_MAX_BYTES + 1.
+read_bounded_file = _read_file
+
+
 def _invalid(reason, etag, problems=()):
     return ConfigRead("invalido", None, reason, etag, tuple(problems))
 

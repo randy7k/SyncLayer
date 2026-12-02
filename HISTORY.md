@@ -20,6 +20,18 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, T6)
+
+- T6: `tools/sl_cli.py` (lectura y gramática de los comandos `/sl-*`; solo biblioteca estándar, se ejecuta con `-I -B`) y
+  `tests/test_sl_cli.py`. `status` y las formas sin argumento de `level`, `alias` y `plans` muestran el estado; las formas de escritura,
+  `dryrun` y `apply` aceptan la gramática y responden «no disponible todavia» con exit 1 hasta T7 y T8. La gramática reservada de la Fase 9
+  (`level N` sin `--global`, `level --inherit`) se rechaza con exit 1 y `--cwd` se acepta sin usarse. `tools/ui_config.py` suma el alias
+  público `read_bounded_file`; `tests/test_ui_config.py` lo prueba y `tests/test_rename.py` suma `test_sl_cli.py` a `PARAMETRIZED`. Revisada
+  por `salomon` y `hector` en dos rondas (un Important de `salomon`, `--show-paths` solo antes del subcomando, corregido) y una tanda
+  final de endurecimiento verificada con pruebas. Pendientes: verificadores estáticos esquivables, rama POSIX y `Cn` según la versión de
+  Unicode. Suite completa, POSIX, PowerShell 7 y Claude Code real sin verificar. Avance de la fase: 6 de 14 unidades (T1 a T6); el cálculo
+  del global está en `PLAN.md`.
+
 ### Añadido (Fase 8, T5)
 
 - T5: `rules/agentes.md` gana la sección «Configuración de SyncLayer» y `docs/agentes.md` el apartado «Comandos» (los seis `/sl-*`,
