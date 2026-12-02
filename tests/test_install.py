@@ -71,6 +71,11 @@ SAMPLE = {
     "hooks/agent_guard.py": b"print('guard')\n",
     "docs/agentes.md": b"guia\n",
 }
+# SAMPLE para los niveles 1 a 4 (Fase 8, T4): los dos textos exigen el catalogo (marcadores y una fila por cada uno de los seis roles).
+# SAMPLE no cambia: F4T6_GOLDEN (nivel 5) se calculo con sus bytes.
+SAMPLE_LEVELS = dict(SAMPLE)
+SAMPLE_LEVELS["rules/agentes.md"] = SAMPLE["rules/agentes.md"] + lr.catalog_fixture("rules").encode("ascii")
+SAMPLE_LEVELS["docs/agentes.md"] = SAMPLE["docs/agentes.md"] + lr.catalog_fixture("guide").encode("ascii")
 
 LINE = re.compile(r"^(NUEVO|IGUAL|ACTUALIZAR|MODIFICADO|HUERFANO) +(\S.*)$")
 
@@ -102,12 +107,15 @@ LEVEL_SAMPLE = {
     f"agents/{nm.REVIEWER}.md": agent_md(nm.REVIEWER, "opus"),
     f"agents/{nm.SECURITY}.md": agent_md(nm.SECURITY, "opus"),
     f"agents/{nm.DEBUGGER}.md": agent_md(nm.DEBUGGER, "opus"),
-    "rules/agentes.md": b"reglas\n",
+    # Fase 8, T4: con el nivel 1 a 4 los dos textos exigen el catalogo con marcadores y una fila por cada uno de los seis roles.
+    "rules/agentes.md": b"reglas\n" + lr.catalog_fixture("rules").encode("ascii"),
     "hooks/agent_guard.py": b"print('guard')\n",
-    "docs/agentes.md": b"guia\n",
+    "docs/agentes.md": b"guia\n" + lr.catalog_fixture("guide").encode("ascii"),
 }
+# Rutas que ningun nivel toca: los tres agentes fijos y el hook (desde la Fase 8, T4 las reglas y la guia cambian con el nivel).
 LEVEL_FIXED = [rel for rel in LEVEL_SAMPLE
-               if not (rel.startswith("agents/") and rel.split("/")[1][:-3] in lr.read_ps_list("LevelAgents"))]
+               if not (rel.startswith("agents/") and rel.split("/")[1][:-3] in lr.read_ps_list("LevelAgents"))
+               and rel not in lr.CATALOG_KINDS]
 
 
 def alias_agent(role, description, body, after=()):
@@ -143,11 +151,11 @@ ALIAS_SAMPLE = {
         f"agents/{nm.DEVELOPER}.md.\n"
         f"«{nm.QA.upper()} sólo escribe tests». ¿{nm.WRITER} escribe o describe? {nm.QA.capitalize()}é, ñ{nm.DEVELOPER}, "
         f"é{nm.WRITER.upper()} y {nm.WRITER.upper()}Á no cambian. Sobrescribe y reescribe: igual.\n\n"
-        "```text\nbloque cercado sin roles\n```\n").encode("utf-8"),
+        "```text\nbloque cercado sin roles\n```\n").encode("utf-8") + lr.catalog_fixture("rules").encode("ascii"),
     "docs/agentes.md": (
         f"# Guia\n\nCada agente tiene un rol: {nm.DEVELOPER.upper()} implementa, {nm.QA.upper()} prueba y {nm.PLANNER.upper()} planifica.\n"
         f"«{nm.QA.upper()} sólo escribe tests» y «{nm.DEVELOPER.upper()}, {nm.WRITER.upper()} y {nm.PLANNER.upper()}… {nm.DEVELOPER} — {nm.QA}.\n"
-        f"Describe lo que escribe `{nm.WRITER}` ({nm.DEVELOPER.capitalize()} (Sonnet)).\n").encode("utf-8"),
+        f"Describe lo que escribe `{nm.WRITER}` ({nm.DEVELOPER.capitalize()} (Sonnet)).\n").encode("utf-8") + lr.catalog_fixture("guide").encode("ascii"),
     "hooks/agent_guard.py": (b"# " + nm.DEVELOPER.encode() + b" " + nm.QA.encode() + b" " + nm.WRITER.upper().encode() + b" " + nm.PLANNER.upper().encode() + b" no se transforman\nprint('guard')\n"),
 }
 ALIAS_ONE = {nm.QA: "amigo-qa"}
@@ -192,6 +200,9 @@ def alias_expected(files, table, level=5):
         if m and m.group(1) in ar.roles():
             canon = ar.transform_agent(data, m.group(1), table)
         elif rel in ("rules/agentes.md", "docs/agentes.md"):
+            # Fase 8, T4: primero el catalogo por nivel (la fila se localiza por rol), despues los alias.
+            if level != 5:
+                data = lr.render_catalog_expected(data, lr.CATALOG_KINDS[rel], level)
             canon = ar.transform_doc(data, table)
         if level != 5 and m and m.group(1) in lr.read_ps_list("LevelAgents"):
             model, effort = lr.read_script_table()[(level, m.group(1))]
@@ -213,6 +224,9 @@ def level_expected(files, level):
         if level != 5 and m and m.group(1) in agents:
             model, effort = table[(level, m.group(1))]
             canon = lr.render_expected(canon, model, effort)
+        elif level != 5 and rel in lr.CATALOG_KINDS:
+            # Fase 8, T4: con el nivel 1 a 4 los dos textos llevan la celda de modelo del nivel.
+            canon = lr.render_catalog_expected(canon, lr.CATALOG_KINDS[rel], level)
         out[rel] = canon
     return out
 
@@ -295,6 +309,17 @@ class StaticChecks(unittest.TestCase):
         # los demas marcadores siguen una sola vez
         for anchor in ("# Alias:", "# Planes:", "# Nivel:", "# Configuracion:", "function ConvertTo-AliasBytes", "function ConvertTo-PlansBytes"):
             self.assertEqual(len([l for l in text.split(chr(10)) if l.strip().startswith(anchor)]), 1, anchor)
+
+    def test_f8t4_catalog_function_comes_before_the_alias_block_and_its_call_before_the_alias_loop(self):
+        text = self.raw.decode("ascii").replace(chr(13) + chr(10), chr(10))
+        self.assertEqual(text.count("function ConvertTo-LevelCatalogBytes("), 1)
+        self.assertEqual(len(lr.read_ps_list("CatalogOrigin")), 6)
+        call = text.index("ConvertTo-LevelCatalogBytes $canonSrc[$rel]")
+        alias_loop = text.index("$aliasBytes = @{}")
+        self.assertLess(text.index("# Alias: fin del bloque"), call)
+        self.assertLess(call, alias_loop)
+        self.assertLess(alias_loop, text.index("# Planes:"))
+        self.assertLess(text.index("# Planes:"), text.index("# Nivel:"))
 
     def test_script_never_sets_or_removes_environment_variables(self):
         # T6: el instalador solo lee el entorno (GetEnvironmentVariable); nunca define, cambia ni borra.
@@ -2775,7 +2800,7 @@ class InstallCases:
     def test_t3_case17_duplicate_level_key_last_one_wins_in_windows_powershell_5_1(self):
         # Comportamiento medido de ConvertFrom-Json de 5.1: sin error, gana la ultima clave. Se fija aqui;
         # el estado final depende del valor que gana.
-        self.make_source()
+        self.make_source(SAMPLE_LEVELS)
         self.write_config(b'{"level": 3, "level": 5}')
         out, err = self.install_ok("-DryRun")
         self.assertIn("Nivel: 5 (synclayer-config.json)", out.splitlines())
@@ -3200,6 +3225,10 @@ class InstallCases:
                         name = rel.split("/")[1][:-3]
                         model, effort = lr.read_script_table()[(level, name)]
                         self.assertEqual(read(self.target, rel), lr.render_expected(files[rel].replace(b"\r\n", b"\n"), model, effort), rel)
+                    elif rel in lr.CATALOG_KINDS:
+                        # Fase 8, T4: las reglas y la guia llevan la celda de modelo del nivel (ya no coinciden con el manifiesto)
+                        self.assertEqual(read(self.target, rel), lr.render_catalog_expected(files[rel], lr.CATALOG_KINDS[rel], level), rel)
+                        self.assertNotEqual(bm.canonical_sha256(read(self.target, rel)), manifest[rel], rel)
                     else:
                         self.assertEqual(bm.canonical_sha256(read(self.target, rel)), manifest[rel], rel)
                 self.assert_level_installed(files, level)
@@ -3439,7 +3468,7 @@ class InstallCases:
         cases += [(level, "ambas", both, [self.WARN_FORCE, self.WARN_EFFORT], ["-DryRun"]) for level in (1, 2, 4)]
         for level, name, env, expected, mode in cases:
             with self.subTest(level=level, combo=name, mode=mode):
-                self.make_source()
+                self.make_source(SAMPLE_LEVELS)
                 self.write_config(('{"level": %d}' % level).encode("ascii"))
                 code, out, err = self.run_install(*mode, env_extra=env)
                 self.assertEqual(code, 0, out + err)
@@ -3456,7 +3485,7 @@ class InstallCases:
             with self.subTest(mode=mode):
                 results = []
                 for env in ({}, {ENV_FORCE: "1", ENV_EFFORT: "high"}):
-                    self.make_source()
+                    self.make_source(SAMPLE_LEVELS)
                     self.write_config(b'{"level": 3}')
                     code, out, err = self.run_install(*mode, env_extra=env)
                     results.append((code, out, self.tree(self.target)))
@@ -3465,7 +3494,7 @@ class InstallCases:
 
     def test_t6_case38_warnings_come_before_the_dryrun_exit(self):
         # Los avisos salen por stderr en -DryRun (que termina con exit 0) y no cambian el codigo.
-        self.make_source()
+        self.make_source(SAMPLE_LEVELS)
         self.write_config(b'{"level": 2}')
         code, out, err = self.run_install("-DryRun", env_extra={ENV_FORCE: "x", ENV_EFFORT: "y"})
         self.assertEqual(code, 0, out + err)
@@ -3486,7 +3515,7 @@ class InstallCases:
         for i, value in enumerate(values):
             for mode in (["-DryRun"], []):
                 with self.subTest(case=i, mode=mode):
-                    self.make_source()
+                    self.make_source(SAMPLE_LEVELS)
                     self.write_config(b'{"level": 4}')
                     code, out, err = self.run_install(*mode, env_extra={ENV_FORCE: value, ENV_EFFORT: value})
                     self.assertEqual(code, 0, out + err)
@@ -3499,7 +3528,7 @@ class InstallCases:
     def test_t6_case38_the_installer_reads_the_override_variables_unchanged(self):
         # Dentro del proceso del instalador, justo antes de salir, las variables siguen como llegaron.
         # (Que el instalador no las defina ni las borre lo exige la prueba estatica de StaticChecks.)
-        self.make_source()
+        self.make_source(SAMPLE_LEVELS)
         self.patch_script("# Paso 10:", (
             "[Console]::Out.WriteLine('ENVCHK F=' + [System.Environment]::GetEnvironmentVariable('%s') + "
             "' E=' + [System.Environment]::GetEnvironmentVariable('%s'))" % ENV_OVERRIDE_VARS))
@@ -3510,7 +3539,7 @@ class InstallCases:
 
     def test_t6_run_install_strips_inherited_override_variables(self):
         # run_install no hereda las variables aunque la sesion que corre la suite las defina.
-        self.make_source()
+        self.make_source(SAMPLE_LEVELS)
         self.write_config(b'{"level": 3}')
         saved = {n: os.environ.get(n) for n in ENV_OVERRIDE_VARS}
         try:
@@ -3532,7 +3561,7 @@ class InstallCases:
         for mode in (["-DryRun"], []):
             for config in (None, b'{"level": 5}', b"{}"):
                 with self.subTest(mode=mode, config=config):
-                    self.make_source()
+                    self.make_source(SAMPLE_LEVELS)
                     if config is not None:
                         self.write_config(config)
                     clean = self.run_install(*mode)
@@ -3551,7 +3580,7 @@ class InstallCases:
     def test_t6_case39_absent_or_empty_string_variable_with_level_3_gives_no_warning(self):
         # Una variable "" pasada desde Python llega al instalador como ausente ($null en PS 5.1): esta
         # prueba fija «ausente / cadena vacia: sin aviso». La otra variable, con valor, si avisa.
-        self.make_source()
+        self.make_source(SAMPLE_LEVELS)
         self.write_config(b'{"level": 3}')
         code, out, err = self.run_install("-DryRun", env_extra={ENV_FORCE: "", ENV_EFFORT: ""})
         self.assertEqual(code, 0, out + err)
@@ -3562,7 +3591,7 @@ class InstallCases:
 
     def test_t6_whitespace_only_variable_with_level_3_does_warn(self):
         # Decision fijada: «existe y no esta vacia» (3.8). Solo espacios no es vacia: avisa (T7 lo documenta).
-        self.make_source()
+        self.make_source(SAMPLE_LEVELS)
         self.write_config(b'{"level": 3}')
         code, out, err = self.run_install("-DryRun", env_extra={ENV_FORCE: "   ", ENV_EFFORT: "   "})
         self.assertEqual(code, 0, out + err)
@@ -3972,7 +4001,7 @@ class InstallCases:
         new[f"agents/{nm.PLANNER}.md"] = agent_md(nm.PLANNER, "claude-fable-5-2", before=["version: 2"])
         new[f"agents/{nm.DEVELOPER}.md"] = agent_md(nm.DEVELOPER, "sonnet", before=["version: 2"])
         new[f"agents/{nm.REVIEWER}.md"] = agent_md(nm.REVIEWER, "opus", before=["version: 2"])
-        new["rules/agentes.md"] = b"reglas 2\n"
+        new["rules/agentes.md"] = b"reglas 2\n" + lr.catalog_fixture("rules").encode("ascii")
         self.make_level_source(new)
         self.set_level(3)
         old = level_expected(files, 5)
@@ -4585,14 +4614,14 @@ class InstallCases:
                 shutil.rmtree(self.target)
 
     def test_t2_level_and_empty_aliases_together_keep_working(self):
-        self.make_source()
+        self.make_source(SAMPLE_LEVELS)
         self.write_config(b'{"level": 3, "aliases": {}}')
         out, err = self.install_ok("-DryRun")
         self.assertIn("Nivel: 3 (synclayer-config.json)", out.splitlines())
         self.assertNotIn("Alias:", out)
 
     def test_t2_case18_level_and_alias_lines_come_in_order_before_the_plan(self):
-        files = dict(SAMPLE)
+        files = dict(SAMPLE_LEVELS)
         files[f"agents/{nm.QA}.md"] = agent_md(nm.QA, "sonnet")
         self.make_source(files)
         self.write_config(self.alias_config({nm.QA: "amigo-qa", nm.DEVELOPER: "dev"}, level=3))
@@ -4612,7 +4641,7 @@ class InstallCases:
         self.assertIsNone(LINE.match(f"Alias: {nm.DEVELOPER} -> dev (agents/dev.md)"))
 
     def test_t2_alias_lines_follow_the_previous_level_line(self):
-        self.make_source()
+        self.make_source(SAMPLE_LEVELS)
         self.install_ok()
         self.write_config(self.alias_config({nm.WRITER: "redactor"}, level=2))
         code, out, err = self.run_install("-DryRun")
@@ -8027,7 +8056,7 @@ class InstallCases:
             results = {}
             for name, cfg in configs:
                 with self.subTest(case=name, mode=mode):
-                    self.make_source()
+                    self.make_source(SAMPLE_LEVELS)
                     self.write_config(cfg)
                     code, out, err = self.run_install(*mode)
                     self.assertEqual(code, 0, out + err)
@@ -8043,7 +8072,7 @@ class InstallCases:
             results = []
             for cfg in ((b'{"level": 2, "aliases": {"' + nm.DEVELOPER.encode() + b'": "dev"}}'),
                         (b'{"level": 2, "aliases": {"' + nm.DEVELOPER.encode() + b'": "dev"}, "plans_dir": "docs/plans"}')):
-                self.make_source()
+                self.make_source(SAMPLE_LEVELS)
                 self.write_config(cfg)
                 code, out, err = self.run_install(*mode)
                 self.assertEqual(code, 0, out + err)
@@ -8118,7 +8147,7 @@ class InstallCases:
         self.assert_config_rejected(b'{"plans_dir": "docs/planes", "plansDir": "x"}', "clave desconocida: plansDir")
 
     def test_f5t2_case14_plans_dir_level_and_aliases_lines_come_in_order(self):
-        files = dict(SAMPLE)
+        files = dict(SAMPLE_LEVELS)
         files[f"agents/{nm.QA}.md"] = agent_md(nm.QA, "sonnet")
         self.make_source(files)
         self.write_config(self.f5_config("docs/planes", level=3, aliases={nm.QA: "amigo-qa", nm.DEVELOPER: "dev"}))
@@ -8137,7 +8166,7 @@ class InstallCases:
         self.assertIsNone(LINE.match("Planes: docs/plans"))
 
     def test_f5t2_case14_the_planes_line_follows_the_previous_level_line(self):
-        self.make_source()
+        self.make_source(SAMPLE_LEVELS)
         self.install_ok()
         self.write_config(self.f5_config("docs/planes", level=2))
         code, out, err = self.run_install("-DryRun")
@@ -9397,6 +9426,244 @@ class InstallCases:
                 self.assert_clean_unreadable_warning(err)
                 self.assertEqual(snapshot(self.target), before)
         self.assertIsNotNone(control)
+
+    # --- Fase 8, T4: el catalogo sigue al nivel (casos 15 a 20 del plan; 3.8) ---
+
+    F8T4_TEXTS = ("rules/agentes.md", "docs/agentes.md")
+
+    def f8t4_rows(self, data, rel):
+        """{primer campo de la fila: modelo sin acentos graves} de la tabla entre los marcadores de un texto instalado."""
+        text = data.decode("utf-8")
+        body = text.split(lr.CATALOG_BEGIN, 1)[1].split(lr.CATALOG_END, 1)[0]
+        rows = {}
+        for line in body.split("\n"):
+            if line.startswith("|"):
+                parts = line.split("|")
+                rows[parts[1].strip().strip("`")] = parts[3].strip().strip("`")
+        return rows
+
+    def f8t4_install_real(self, level, aliases=None, plans=None):
+        files = self.f5t4_repo()
+        self.f5t3_config(plans, level=level, aliases=aliases)
+        out, err = self.install_ok()
+        return files, out, err
+
+    def f8t4_model_of(self, rel):
+        front = read(self.target, rel).decode("utf-8").split("\n---\n")[0]
+        found = [l for l in front.split("\n") if l.startswith("model: ")]
+        self.assertEqual(len(found), 1, rel)
+        return found[0][len("model: "):]
+
+    def test_f8t4_case15_level_5_leaves_the_texts_as_the_source_and_never_calls_the_function(self):
+        files = self.f5t4_repo()
+        self.patch_script("# Alias:", "function ConvertTo-LevelCatalogBytes { throw 'no debe llamarse' }")
+        self.f5t3_config(None, level=5)
+        out, err = self.install_ok()
+        for rel in self.F8T4_TEXTS:
+            self.assertEqual(read(self.target, rel), files[rel].replace(b"\r\n", b"\n"), rel)
+        self.assertFalse([l for l in out.splitlines() if l.startswith("Ajuste:")])
+        # sin configuracion tampoco (nivel 5 por defecto)
+        shutil.rmtree(self.target)
+        self.install_ok()
+        for rel in self.F8T4_TEXTS:
+            self.assertEqual(read(self.target, rel), files[rel].replace(b"\r\n", b"\n"), rel)
+
+    def test_f8t4_case15_levels_1_to_4_call_the_function_once_per_text_and_only_for_them(self):
+        self.f5t4_repo()
+        self.patch_script("# Alias:", "function ConvertTo-LevelCatalogBytes { param($Bytes, $Kind, $Level)"
+                          + " [Console]::Error.WriteLine('llamada-catalogo ' + $Kind + ' ' + $Level); return $Bytes }")
+        for level in (1, 2, 3, 4):
+            with self.subTest(level=level):
+                shutil.rmtree(self.target, ignore_errors=True)
+                self.f5t3_config(None, level=level)
+                out, err = self.install_ok()
+                calls = [l for l in err.splitlines() if l.startswith("llamada-catalogo ")]
+                self.assertEqual(sorted(calls), sorted(["llamada-catalogo rules %d" % level, "llamada-catalogo guide %d" % level]))
+
+    def test_f8t4_case16_real_repository_every_catalog_cell_matches_the_installed_agent_levels_1_to_4(self):
+        table = lr.read_script_table()
+        origin = lr.origin_models()
+        for level in (1, 2, 3, 4):
+            with self.subTest(level=level):
+                shutil.rmtree(self.target, ignore_errors=True)
+                files, out, err = self.f8t4_install_real(level)
+                self.assertNotIn("error", err)
+                installed = {}
+                for role in nm.ROLES:
+                    installed[role] = self.f8t4_model_of("agents/%s.md" % role)
+                for role in lr.read_ps_list("LevelAgents"):
+                    self.assertEqual(installed[role], table[(level, role)][0], role)
+                for rel in self.F8T4_TEXTS:
+                    rows = self.f8t4_rows(read(self.target, rel), rel)
+                    for role in nm.ROLES:
+                        key = role if rel.startswith("rules") else role.upper()
+                        self.assertEqual(rows[key], installed[role], (rel, role))
+                    # los tres agentes fijos conservan el modelo del origen en el catalogo
+                    for role in (nm.REVIEWER, nm.SECURITY, nm.DEBUGGER):
+                        self.assertEqual(installed[role], "opus")
+                lines = out.splitlines()
+                self.assertFalse([l for l in lines if l.startswith("Ajuste:") and "agentes.md" in l])
+                self.assertIn("Verificado: %d archivo(s) escritos coinciden con lo esperado para el nivel %d."
+                              % (mr.MANAGED_FILES, level), lines)
+        self.assertEqual(origin[nm.PLANNER], "claude-fable-5-2")
+
+    def test_f8t4_case17_nine_aliases_level_3_the_row_carries_the_alias_and_the_model_of_the_level(self):
+        table = dict(self.ALIAS_NINE)
+        files, out, err = self.f8t4_install_real(3, aliases=table)
+        self.assertNotIn("error", err)
+        for rel in self.F8T4_TEXTS:
+            rows = self.f8t4_rows(read(self.target, rel), rel)
+            self.assertEqual(len([k for k in rows if k not in ("Agente", "---")]), len(nm.ROLES), rel)
+            for role in nm.ROLES:
+                key = table[role] if rel.startswith("rules") else table[role].upper()
+                self.assertIn(key, rows, (rel, role))
+                self.assertEqual(rows[key], self.f8t4_model_of("agents/%s.md" % table[role]), (rel, role))
+        self.assertEqual(self.f8t4_rows(read(self.target, "rules/agentes.md"), "rules/agentes.md")[table[nm.PLANNER]], "opus")
+
+    def f8t4_mutations(self):
+        """(etiqueta, ruta, funcion texto -> texto, motivo fijo) sobre LEVEL_SAMPLE."""
+        dev_rules = "| `%s` |" % nm.DEVELOPER
+        dev_guide = "| %s |" % nm.DEVELOPER.upper()
+        out = []
+        for rel, kind in (("rules/agentes.md", "rules"), ("docs/agentes.md", "guide")):
+            row_start = dev_rules if kind == "rules" else dev_guide
+
+            def row_of(text, row_start=row_start):
+                return [l for l in text.split("\n") if l.startswith(row_start)][0]
+
+            out += [
+                ("sin marcador de inicio", rel, lambda t: t.replace(lr.CATALOG_BEGIN + "\n", ""), "marcadores del catalogo ausentes o repetidos"),
+                ("sin marcador de fin", rel, lambda t: t.replace(lr.CATALOG_END + "\n", ""), "marcadores del catalogo ausentes o repetidos"),
+                ("marcador de inicio repetido", rel, lambda t: t + lr.CATALOG_BEGIN + "\n", "marcadores del catalogo ausentes o repetidos"),
+                ("marcador de fin repetido", rel, lambda t: t + lr.CATALOG_END + "\n", "marcadores del catalogo ausentes o repetidos"),
+                ("marcadores al reves", rel, lambda t: t.replace(lr.CATALOG_BEGIN, "@@").replace(lr.CATALOG_END, lr.CATALOG_BEGIN).replace("@@", lr.CATALOG_END),
+                 "marcadores del catalogo en desorden"),
+                ("fila ausente", rel, lambda t, r=row_of: t.replace(r(t) + "\n", ""), "fila del catalogo ausente o repetida"),
+                ("fila repetida", rel, lambda t, r=row_of: t.replace(r(t) + "\n", r(t) + "\n" + r(t) + "\n"), "fila del catalogo ausente o repetida"),
+                ("fila con el nombre en otra forma", rel,
+                 lambda t, rs=row_start, k=kind: t.replace(rs, "| %s |" % (nm.DEVELOPER.upper() if k == "rules" else nm.DEVELOPER)),
+                 "fila del catalogo ausente o repetida"),
+                ("fila con un campo de mas", rel, lambda t, r=row_of: t.replace(r(t), r(t) + " x |"), "fila del catalogo mal formada"),
+                ("fila con un campo de menos", rel, lambda t, r=row_of: t.replace(r(t), "|".join(r(t).split("|")[:-2]) + "|"), "fila del catalogo mal formada"),
+                ("celda que no es el modelo del origen", rel,
+                 lambda t, r=row_of: t.replace(r(t), r(t).replace("sonnet", "opus")), "la celda de modelo no es la del origen"),
+                ("marcador con espacio final", rel, lambda t: t.replace(lr.CATALOG_BEGIN + "\n", lr.CATALOG_BEGIN + " \n"),
+                 "marcadores del catalogo ausentes o repetidos"),
+                ("celda vacia", rel,
+                 lambda t, r=row_of: t.replace(r(t), "|".join(r(t).split("|")[:3] + ["  "] + r(t).split("|")[4:])), "la celda de modelo no es la del origen"),
+            ]
+        return out
+
+    def test_f8t4_case18_a_broken_catalog_is_exit_1_before_writing_in_both_modes(self):
+        for label, rel, mutate, motive in self.f8t4_mutations():
+            with self.subTest(case=label, rel=rel):
+                shutil.rmtree(self.target, ignore_errors=True)
+                files = dict(LEVEL_SAMPLE)
+                files[rel] = mutate(files[rel].decode("ascii")).encode("ascii")
+                self.assertNotEqual(files[rel], LEVEL_SAMPLE[rel])
+                self.make_level_source(files)
+                self.set_level(3)
+                before = snapshot(self.target)
+                want = "error: no se puede aplicar el nivel 3 al catalogo de %s: %s. No se escribio nada." % (rel, motive)
+                for extra in ((), ("-DryRun",)):
+                    code, out, err = self.run_install(*extra)
+                    self.assertEqual(code, 1, (extra, out, err))
+                    self.assertIn(want, err.splitlines(), (extra, err))
+                    self.assertEqual(snapshot(self.target), before, extra)
+                self.assertEqual(self.leftover_temps(), [])
+                # con el nivel 5 la funcion no se llama: el mismo origen se instala
+                self.set_level(5)
+                self.install_ok()
+                self.assertEqual(read(self.target, rel), files[rel], label)
+
+    def test_f8t4_case19_level_change_with_intact_files_is_actualizar_only_when_a_model_changes(self):
+        files = self.f5t4_repo()
+        table = lr.read_script_table()
+        agents = lr.read_ps_list("LevelAgents")
+
+        def changes(a, b):
+            return any(table.get((a, r), (lr.origin_models()[r],))[0] != table.get((b, r), (lr.origin_models()[r],))[0] for r in agents)
+
+        steps = [3, 4, 2, 1, 5, 5, 4]
+        prev = None
+        for level in steps:
+            self.f5t3_config(None, level=level)
+            out, err = self.install_ok()
+            st = self.states(out)
+            self.assertNotIn("MODIFICADO", st.values(), (prev, level))
+            for rel in self.F8T4_TEXTS:
+                if prev is None:
+                    want = "NUEVO"
+                elif prev == level or not changes(prev, level):
+                    want = "IGUAL"
+                else:
+                    want = "ACTUALIZAR"
+                self.assertEqual(st[rel], want, (prev, level, rel))
+            # lo escrito es la referencia
+            for rel in self.F8T4_TEXTS:
+                self.assertEqual(read(self.target, rel), pr.expected_bytes(rel, files[rel], level), (level, rel))
+            prev = level
+        # la regla se ejerce: el 3 al 4 no cambia ningun modelo y el 4 al 2 si
+        self.assertFalse(changes(3, 4))
+        self.assertTrue(changes(4, 2))
+
+    def test_f8t4_case19_dryrun_reports_the_same_and_writes_nothing(self):
+        self.f5t4_repo()
+        self.f5t3_config(None, level=4)
+        self.install_ok()
+        self.f5t3_config(None, level=2)
+        before = snapshot(self.target)
+        code, out, err = self.run_install("-DryRun")
+        self.assertEqual(code, 0, out + err)
+        st = self.states(out)
+        for rel in self.F8T4_TEXTS:
+            self.assertEqual(st[rel], "ACTUALIZAR", rel)
+        self.assertNotIn("MODIFICADO", st.values())
+        self.assertEqual(snapshot(self.target), before)
+
+    def test_f8t4_case19_hand_edit_of_the_table_is_modificado(self):
+        for rel in self.F8T4_TEXTS:
+            with self.subTest(rel=rel):
+                shutil.rmtree(self.target, ignore_errors=True)
+                self.f8t4_install_real(3)
+                data = read(self.target, rel)
+                edited = data.replace(b"| opus |" if rel.startswith("rules") else b"| `opus` |", b"| haiku |" if rel.startswith("rules") else b"| `haiku` |", 1)
+                self.assertNotEqual(edited, data)
+                write(self.target, rel, edited)
+                self.f5t3_config(None, level=2)
+                for extra in (("-DryRun",), ()):
+                    code, out, err = self.run_install(*extra)
+                    self.assertEqual(code, 3, (extra, out, err))
+                    self.assertEqual(self.states(out)[rel], "MODIFICADO")
+                self.assertEqual(read(self.target, rel), edited)
+
+    def test_f8t4_case20_the_reference_matches_the_installer_levels_1_to_4_with_and_without_aliases_and_folder(self):
+        for level in (1, 2, 3, 4):
+            for aliases in (None, dict(self.ALIAS_NINE)):
+                for folder in (None, PLANS_DIR):
+                    with self.subTest(level=level, aliases=bool(aliases), folder=folder):
+                        shutil.rmtree(self.target, ignore_errors=True)
+                        files, out, err = self.f8t4_install_real(level, aliases=aliases, plans=folder)
+                        self.assertNotIn("error", err)
+                        self.assert_plans_installed(files, folder, level=level, aliases=aliases)
+
+    def test_f8t4_case20_every_valid_order_of_the_four_steps_gives_the_installed_bytes(self):
+        import itertools
+        import math
+        table = dict(self.ALIAS_NINE)
+        files, out, err = self.f8t4_install_real(3, aliases=table, plans=PLANS_DIR)
+        tree = self.f4_tree(self.target)
+        orders = [o for o in itertools.permutations(("catalog", "alias", "plans", "level"))
+                  if o.index("catalog") < o.index("alias")]
+        self.assertEqual(len(orders), math.factorial(4) // 2)
+        for rel in self.F8T4_TEXTS:
+            want = tree[ar.dest_for(rel, table)]
+            for order in orders:
+                self.assertEqual(pr.expected_bytes(rel, files[rel], 3, table, PLANS_DIR, order=order), want, (rel, order))
+        # el catalogo despues de los alias no localiza la fila por rol: la referencia lo rechaza
+        with self.assertRaises(ValueError):
+            pr.expected_bytes("rules/agentes.md", files["rules/agentes.md"], 3, table, PLANS_DIR,
+                              order=("alias", "catalog", "plans", "level"))
 
 
 def f4t6_normalize_paths(text, pairs):

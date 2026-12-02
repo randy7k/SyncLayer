@@ -509,7 +509,8 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Renderizado (T4): con nivel 1 a 4, los seis agentes de `$LevelAgents` pasan por `ConvertTo-LevelBytes`
     (función pura; sólo toca las líneas `model:` y `effort:` del frontmatter) y falla cerrado con exit 1
     antes de escribir, también en `-DryRun`, ante un frontmatter que no entiende. Los demás archivos y
-    los agentes fijos salen con los bytes del origen. Con nivel 5 no se llama al renderizado. Los avisos
+    los agentes fijos salen con los bytes del origen, salvo `rules/agentes.md` y `docs/agentes.md`, que con nivel 1 a 4 llevan la celda
+    de modelo del catálogo (Fase 8, T4, más abajo). Con nivel 5 no se llama al renderizado. Los avisos
     de entorno (T6) van antes. La guardia temporal de T3 ya no existe.
   - Marcadores de `install.ps1` entre el Paso 2 y el Paso 3: `# Configuracion:` (lee y valida el archivo)
     y `# Nivel:` (calcula `$outBytes` y `$outHash` por archivo; llama al renderizado sólo con nivel 1 a 4).
@@ -966,7 +967,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
-    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T3 hechas (3 de 14), ya sumada al
+    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T4 hechas (4 de 14), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
     planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
   - Fase 8, T3 (puntero, 2026-12-02): `install.ps1` escribe `<Target>/synclayer-source.json` (`ConvertTo-SourceBytes`, `Get-SourceProblem`,
@@ -974,6 +975,20 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     gestionado ni va al manifiesto. `STATE_FILES = 2` en `tests/managed_ref.py` (árbol instalado de 14). El origen inválido, o un puntero
     que es carpeta, enlace, de solo lectura o bloqueado, da exit 1 antes de escribir (también con `-DryRun`); un fallo al escribir, exit 4.
     El lanzador de T9 debe usar la misma definición de origen válido. Detalle en las «Notas de T3» del plan.
+  - Fase 8, T4 (catálogo por nivel, HECHA, 2026-12-02): con nivel 1 a 4 `install.ps1` escribe la celda de modelo de los catálogos de
+    `rules/agentes.md` y `docs/agentes.md` con `ConvertTo-LevelCatalogBytes` (función pura con autocomprobación; `$Kind` `rules` o
+    `guide`); con nivel 5 no se llama. Los catálogos van entre `<!-- catalogo:inicio -->` y `<!-- catalogo:fin -->` (una pareja por
+    archivo, cada comentario en su línea) y debe haber exactamente una fila por cada uno de los seis roles de `$LevelAgents` (rol entre
+    graves en las reglas, en MAYÚSCULAS en la guía). `$CatalogOrigin` (junto a `$LevelRows`) duplica los modelos del origen; una prueba
+    lo ata al `model:` de `agents/*.md`: si cambias un modelo en un agente, cámbialo ahí y en las dos tablas. Orden nuevo: catálogo,
+    alias, planes, nivel del frontmatter (el catálogo va antes de los alias porque la fila se localiza por rol). Errores fijos, sin eco
+    del contenido, exit 1 antes de escribir y también con `-DryRun`: marcadores ausentes o repetidos, en desorden, fila ausente o
+    repetida, fila mal formada, la celda de modelo no es la del origen. Hash: con nivel 1 a 4 los dos textos se verifican contra «lo
+    esperado para el nivel N». Cambio de nivel con archivos intactos: `ACTUALIZAR` en ellos sólo si cambia algún modelo, nunca
+    `MODIFICADO`; sin línea `Ajuste:` nueva. El origen de los dos textos cambió una vez (marcadores y frase bajo la tabla): la
+    siguiente instalación de cualquiera da un `ACTUALIZAR` en ellos. Pruebas: `tests/levels_ref.py` es la referencia, `SAMPLE_LEVELS`
+    el fixture, `LEVEL_FIXED` ya no incluye los dos textos y `F4T6_GOLDEN` no cambió. `tests/test_brand_agents.py` y
+    `assets/brand/src/agents_data.py` siguen en el nivel 5. Efecto en Claude Code real: NO verificado. Detalle en las «Notas de T4» del plan.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con

@@ -24,6 +24,7 @@ ejecución de planes. Deshabilitarlo es opcional.
 
 ## Catálogo
 
+<!-- catalogo:inicio -->
 | Agente | Rol | Modelo | Herramientas |
 |---|---|---|---|
 | HEIMDALL | Analista de proyecto, sólo lectura | `haiku` | Read, Grep, Glob |
@@ -35,8 +36,9 @@ ejecución de planes. Deshabilitarlo es opcional.
 | HECTOR | Seguridad | `opus` | Read, Grep, Glob, Bash |
 | SHERLOCK | Causa raíz | `opus` | Read, Grep, Glob, Bash |
 | SHAKESPEARE | Documentación | `sonnet` | Read, Grep, Glob, Edit, Write |
+<!-- catalogo:fin -->
 
-La columna de modelo es la del nivel 5 (el repositorio tal cual); con los niveles 1 a 4 el modelo real de seis agentes puede ser otro: ver `synclayer-config.json`.
+La columna de modelo refleja el nivel de SyncLayer instalado.
 
 Ningún agente tiene acceso a los conectores MCP (correo, Teams, SharePoint, etc.):
 la lista `tools` de cada uno es explícita.

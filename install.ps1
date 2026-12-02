@@ -148,6 +148,10 @@ $LevelRows = @(
     '1|heimdall|haiku|-'
 )
 
+# Modelo del origen (nivel 5) de los seis agentes de $LevelAgents, rol|modelo, en el mismo orden. Es lo que debe decir la celda de
+# modelo de los dos catalogos en el origen (ConvertTo-LevelCatalogBytes, Fase 8, T4); una prueba lo ata al model: de agents/.
+$CatalogOrigin = @('atlas|claude-fable-5-2', 'sindri|sonnet', 'anubis|sonnet', 'shakespeare|sonnet', 'hermes|sonnet', 'heimdall|haiku')
+
 # Devuelve el primer problema de la tabla de niveles (texto) o $null si es coherente: 24 filas
 # unicas (niveles 1 a 4 por los seis agentes), agente en $LevelAgents, modelo y esfuerzo en las
 # listas cerradas.
@@ -1206,6 +1210,109 @@ function ConvertTo-LevelBytes([byte[]]$Canon, [string]$Model, [string]$Effort) {
     return , $result
 }
 
+# Catalogo por nivel (Fase 8, T4, 3.8 del plan): funcion PURA, sin E/S. Entrada: los bytes canonicos de rules/agentes.md (Kind rules)
+# o de docs/agentes.md (Kind guide), ya verificados contra el manifiesto, ANTES de los alias (la fila se localiza por rol), y un nivel
+# de 1 a 4. Entre los comentarios <!-- catalogo:inicio --> y <!-- catalogo:fin --> (una pareja, cada uno en su propia linea) busca,
+# para cada uno de los seis roles de $CatalogOrigin, exactamente una fila de tabla cuyo primer campo es el rol (entre acentos graves
+# en rules; en MAYUSCULAS en guide) y cambia su tercer campo (el modelo; con acentos graves en guide) del modelo del origen por el de
+# la celda del nivel en $LevelRows. Fuera de esas filas no se toca ningun byte. Decodifica en ISO-8859-1 (un byte, un caracter).
+# Lanza (falla cerrada; el llamador lo convierte en exit 1 antes de escribir) con un motivo fijo, sin eco del contenido:
+#  - marcadores ausentes o repetidos; marcadores en desorden;
+#  - fila ausente o repetida para un rol; fila sin exactamente cuatro campos; celda de modelo que no es la del origen.
+# Autocomprobacion del resultado releido: mismo numero de lineas, mismos marcadores, solo cambiaron filas de los seis roles y solo su
+# tercer campo, y cada una de las seis filas dice el modelo del nivel.
+function ConvertTo-LevelCatalogBytes([byte[]]$Bytes, [string]$Kind, [int]$Level) {
+    $ord = [System.StringComparison]::Ordinal
+    $latin1 = [System.Text.Encoding]::GetEncoding(28591)
+    $lf = [string][char]10
+    $isRules = Test-OrdinalEqual $Kind 'rules'
+    if (-not ($isRules -or (Test-OrdinalEqual $Kind 'guide'))) { throw 'tipo de archivo desconocido' }
+    if ($Level -lt 1 -or $Level -gt 4) { throw 'nivel fuera de 1 a 4' }
+    $markBegin = '<!-- catalogo:inicio -->'
+    $markEnd = '<!-- catalogo:fin -->'
+    $lines = $latin1.GetString($Bytes).Split([char]10)
+    $beginAt = New-Object System.Collections.Generic.List[int]
+    $endAt = New-Object System.Collections.Generic.List[int]
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ([string]::Equals($lines[$i], $markBegin, $ord)) { $beginAt.Add($i) }
+        if ([string]::Equals($lines[$i], $markEnd, $ord)) { $endAt.Add($i) }
+    }
+    if ($beginAt.Count -ne 1 -or $endAt.Count -ne 1) { throw 'marcadores del catalogo ausentes o repetidos' }
+    if ($endAt[0] -le $beginAt[0]) { throw 'marcadores del catalogo en desorden' }
+    $firstRow = $beginAt[0] + 1
+    $lastRow = $endAt[0] - 1
+    $out = $lines.Clone()
+    $changed = New-Object System.Collections.Generic.List[int]
+    foreach ($pair in $CatalogOrigin) {
+        $pairParts = ([string]$pair).Split('|')
+        $role = $pairParts[0]
+        $originModel = $pairParts[1]
+        $name = $role.ToUpperInvariant()
+        $originCell = ' ' + $originModel + ' '
+        $cell = Get-LevelCell $Level $role
+        $targetCell = ' ' + $cell.Model + ' '
+        if ($isRules) {
+            $name = '`' + $role + '`'
+        }
+        else {
+            $originCell = ' `' + $originModel + '` '
+            $targetCell = ' `' + $cell.Model + '` '
+        }
+        $hit = New-Object System.Collections.Generic.List[int]
+        for ($i = $firstRow; $i -le $lastRow; $i++) {
+            if ($lines[$i].StartsWith('|', $ord) -and [string]::Equals($lines[$i].Split('|')[1].Trim(), $name, $ord)) { $hit.Add($i) }
+        }
+        if ($hit.Count -ne 1) { throw 'fila del catalogo ausente o repetida' }
+        $fields = $lines[$hit[0]].Split('|')
+        if ($fields.Count -ne 6) { throw 'fila del catalogo mal formada' }
+        if (-not [string]::Equals($fields[3], $originCell, $ord)) { throw 'la celda de modelo no es la del origen' }
+        $fields[3] = $targetCell
+        $out[$hit[0]] = [string]::Join('|', $fields)
+        if (-not [string]::Equals($out[$hit[0]], $lines[$hit[0]], $ord)) { $changed.Add($hit[0]) }
+    }
+    $catalogResult = $latin1.GetBytes([string]::Join($lf, $out))
+
+    # Autocomprobacion: se vuelve a leer el resultado y se compara con la entrada.
+    $chk = $latin1.GetString($catalogResult).Split([char]10)
+    if ($chk.Count -ne $lines.Count) { throw 'autocomprobacion: cambio el numero de lineas' }
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($changed.Contains($i)) {
+            $a = $lines[$i].Split('|')
+            $b = $chk[$i].Split('|')
+            if ($a.Count -ne 6 -or $b.Count -ne 6) { throw 'autocomprobacion: una fila cambio de forma' }
+            foreach ($k in 0, 1, 2, 4, 5) {
+                if (-not [string]::Equals($a[$k], $b[$k], $ord)) { throw 'autocomprobacion: cambio un campo distinto del modelo' }
+            }
+        }
+        elseif (-not [string]::Equals($lines[$i], $chk[$i], $ord)) {
+            throw 'autocomprobacion: cambio una linea fuera de las filas esperadas'
+        }
+    }
+    if (-not ([string]::Equals($chk[$beginAt[0]], $markBegin, $ord) -and [string]::Equals($chk[$endAt[0]], $markEnd, $ord))) {
+        throw 'autocomprobacion: cambiaron los marcadores'
+    }
+    foreach ($pair in $CatalogOrigin) {
+        $role = ([string]$pair).Split('|')[0]
+        $cell = Get-LevelCell $Level $role
+        $want = ' ' + $cell.Model + ' '
+        $name = $role.ToUpperInvariant()
+        if ($isRules) { $name = '`' + $role + '`' }
+        else { $want = ' `' + $cell.Model + '` ' }
+        $seen = 0
+        for ($i = $firstRow; $i -le $lastRow; $i++) {
+            if ($chk[$i].StartsWith('|', $ord)) {
+                $f = $chk[$i].Split('|')
+                if ([string]::Equals($f[1].Trim(), $name, $ord)) {
+                    $seen++
+                    if (-not [string]::Equals($f[3], $want, $ord)) { throw 'autocomprobacion: la celda de modelo no es la del nivel' }
+                }
+            }
+        }
+        if ($seen -ne 1) { throw 'autocomprobacion: una fila no quedo una sola vez' }
+    }
+    return , $catalogResult
+}
+
 # Transformacion de textos con alias (Fase 4, T5, 3.5 del plan): funciones PURAS, sin E/S. Entrada: los bytes canonicos de
 # un archivo (ya verificados contra el manifiesto en el Paso 2) y la tabla de formas $Forms: un diccionario ordinal
 # forma de rol a forma de alias (minuscula, Capitalizada y MAYUSCULAS de cada par rol y alias de la tabla efectiva). Un
@@ -1691,9 +1798,32 @@ try {
         $aliasForms[$aliasPick.Role.Substring(0, 1).ToUpperInvariant() + $aliasPick.Role.Substring(1)] = $aliasPick.Alias.Substring(0, 1).ToUpperInvariant() + $aliasPick.Alias.Substring(1)
         $aliasForms[$aliasPick.Role.ToUpperInvariant()] = $aliasPick.Alias.ToUpperInvariant()
     }
+    # Catalogo por nivel (Fase 8, T4, 3.8 del plan): con el nivel 1 a 4, rules/agentes.md y docs/agentes.md pasan por
+    # ConvertTo-LevelCatalogBytes ANTES de los alias (la fila del catalogo se localiza por rol; despues llevaria el alias) y cambian la
+    # celda de modelo de los seis agentes de $CatalogOrigin por la de $LevelRows. Con el nivel 5 no se llama a la funcion: los bytes son
+    # los del origen. Orden: catalogo, alias, planes, nivel. Un error es un defecto del origen que el manifiesto no detecta: exit 1 antes
+    # de escribir, tambien en -DryRun, con un motivo fijo. Estos bytes no los cubre el hash del manifiesto: se verifican contra $outHash.
+    $catalogBytes = @{}
+    foreach ($rel in $manifest.Order) {
+        $bytesCatalog = $canonSrc[$rel]
+        if ($level -ne 5) {
+            $catalogKind = $null
+            if (Test-OrdinalEqual $rel 'rules/agentes.md') { $catalogKind = 'rules' }
+            elseif (Test-OrdinalEqual $rel 'docs/agentes.md') { $catalogKind = 'guide' }
+            if ($null -ne $catalogKind) {
+                try {
+                    $bytesCatalog = ConvertTo-LevelCatalogBytes $canonSrc[$rel] $catalogKind $level
+                }
+                catch {
+                    Stop-Install 1 ('error: no se puede aplicar el nivel ' + $level + ' al catalogo de ' + $rel + ': ' + (Get-ErrorText $_) + '. No se escribio nada.')
+                }
+            }
+        }
+        $catalogBytes[$rel] = $bytesCatalog
+    }
     $aliasBytes = @{}
     foreach ($rel in $manifest.Order) {
-        $bytesAlias = $canonSrc[$rel]
+        $bytesAlias = $catalogBytes[$rel]
         if ($aliasForms.Count -gt 0) {
             $aliasKind = $null
             $aliasOwnRole = ''
@@ -1707,7 +1837,7 @@ try {
             }
             if ($null -ne $aliasKind) {
                 try {
-                    $bytesAlias = ConvertTo-AliasBytes $canonSrc[$rel] $aliasKind $aliasOwnRole $aliasForms
+                    $bytesAlias = ConvertTo-AliasBytes $catalogBytes[$rel] $aliasKind $aliasOwnRole $aliasForms
                 }
                 catch {
                     Stop-Install 1 ('error: no se pueden aplicar los alias a ' + $rel + ': ' + (Get-ErrorText $_) + '. No se escribio nada.')
@@ -1748,7 +1878,7 @@ try {
     # Nivel: bytes a escribir por archivo. Con el nivel 5 (el repositorio) son los bytes de $aliasBytes (los canonicos
     # del origen, con alias y carpeta de planes si hay tabla efectiva) y NO se llama al renderizado. Con el nivel 1 a 4, los seis agentes de $LevelAgents que esten en el
     # manifiesto pasan por ConvertTo-LevelBytes con su celda de $LevelRows; el resto (salomon, hector,
-    # sherlock, el hook, las reglas, la guia) queda en los bytes de $aliasBytes (los del origen, o con alias y carpeta de planes si los hay). Un error de renderizado es un
+    # sherlock, el hook, las reglas, la guia) queda en los bytes de $aliasBytes (los del origen, o con alias y carpeta de planes si los hay; las reglas y la guia, ademas, con la celda de modelo del catalogo con el nivel 1 a 4). Un error de renderizado es un
     # defecto del origen que el manifiesto no detecta: exit 1 antes de escribir, tambien en -DryRun.
     # $outHash (hash de $outBytes) es lo que clasifica, verifica y se guarda en el estado como written.
     # Sin tabla efectiva de alias ni carpeta de planes efectiva, con el nivel 5 los mensajes de verificacion dicen lo de siempre (el manifiesto):

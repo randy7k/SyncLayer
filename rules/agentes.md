@@ -8,6 +8,7 @@ Guía completa: `~/.claude/docs/agentes.md`.
 
 ## Catálogo
 
+<!-- catalogo:inicio -->
 | Agente | Para qué | Modelo | Escribe |
 |---|---|---|---|
 | `heimdall` | Mapear un repo o un área desconocida | haiku | no |
@@ -19,8 +20,9 @@ Guía completa: `~/.claude/docs/agentes.md`.
 | `hector` | Seguridad del diff | opus | no |
 | `sherlock` | Causa raíz de un fallo | opus | no |
 | `shakespeare` | README, CLAUDE.md, HISTORY.md, docs de API | sonnet | sólo documentación |
+<!-- catalogo:fin -->
 
-La columna de modelo es la del nivel 5 (el repositorio tal cual); con los niveles 1 a 4 el modelo real de seis agentes puede ser otro (tabla en el README).
+La columna de modelo refleja el nivel de SyncLayer instalado.
 
 ## Cuándo delegar
 

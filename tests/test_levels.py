@@ -344,6 +344,106 @@ class RealAgentsRender(unittest.TestCase):
                 lr.render_expected(bad, "opus", "low")
 
 
+class CatalogByLevel(unittest.TestCase):
+    """Fase 8, T4 (3.8 del plan; casos 15, 16 y 20 en su parte estatica): el origen de los dos catalogos y la
+    referencia independiente de tests/levels_ref.py."""
+
+    PATHS = {"rules/agentes.md": "rules", "docs/agentes.md": "guide"}
+
+    def source(self, rel):
+        with open(os.path.join(lr.ROOT, *rel.split("/")), "rb") as f:
+            return f.read().replace(b"\r\n", b"\n")
+
+    def test_f8t4_each_source_text_has_one_pair_of_markers_in_order(self):
+        for rel in self.PATHS:
+            text = self.source(rel).decode("utf-8")
+            self.assertEqual(text.count(lr.CATALOG_BEGIN), 1, rel)
+            self.assertEqual(text.count(lr.CATALOG_END), 1, rel)
+            self.assertLess(text.index(lr.CATALOG_BEGIN), text.index(lr.CATALOG_END), rel)
+
+    def test_f8t4_each_source_text_has_exactly_one_row_per_level_role_with_the_origin_model(self):
+        origin = lr.origin_models()
+        self.assertEqual(sorted(origin), sorted(AGENTS))
+        for rel, kind in self.PATHS.items():
+            text = self.source(rel).decode("utf-8")
+            body = text.split(lr.CATALOG_BEGIN, 1)[1].split(lr.CATALOG_END, 1)[0]
+            rows = [l.split("|") for l in body.split("\n") if l.startswith("|")]
+            for role in AGENTS:
+                name = "`%s`" % role if kind == "rules" else role.upper()
+                mine = [r for r in rows if r[1].strip() == name]
+                self.assertEqual(len(mine), 1, (rel, role))
+                self.assertEqual(len(mine[0]), 6, (rel, role))
+                want = origin[role] if kind == "rules" else "`%s`" % origin[role]
+                self.assertEqual(mine[0][3].strip(), want, (rel, role))
+
+    def test_f8t4_the_sentence_below_the_table_is_valid_at_every_level_and_does_not_point_to_the_readme(self):
+        for rel in self.PATHS:
+            text = self.source(rel).decode("utf-8")
+            self.assertIn(lr.CATALOG_END + "\n\n" + lr.CATALOG_SENTENCE + "\n", text, rel)
+            self.assertNotIn("es la del nivel 5", text, rel)
+            self.assertNotIn("tabla en el README", text, rel)
+
+    def test_f8t4_the_script_origin_list_matches_the_agents_frontmatter(self):
+        pairs = dict(p.split("|") for p in lr.read_ps_list("CatalogOrigin"))
+        self.assertEqual(pairs, lr.origin_models())
+        self.assertEqual(list(pairs), lr.read_ps_list("LevelAgents"))
+
+    def test_f8t4_level_5_is_the_source_unchanged(self):
+        for rel, kind in self.PATHS.items():
+            data = self.source(rel)
+            self.assertEqual(lr.render_catalog_expected(data, kind, 5), data)
+
+    def test_f8t4_reference_changes_only_the_model_cells_of_the_real_texts_at_every_level(self):
+        table = lr.read_script_table()
+        origin = lr.origin_models()
+        for rel, kind in self.PATHS.items():
+            data = self.source(rel)
+            src_lines = data.decode("utf-8").split("\n")
+            for level in (1, 2, 3, 4):
+                with self.subTest(rel=rel, level=level):
+                    out = lr.render_catalog_expected(data, kind, level).decode("utf-8").split("\n")
+                    self.assertEqual(len(out), len(src_lines))
+                    changed = [i for i, (a, b) in enumerate(zip(src_lines, out)) if a != b]
+                    want = [i for i, l in enumerate(src_lines)
+                            if l.startswith("|") and any(
+                                l.split("|")[1].strip() == ("`%s`" % r if kind == "rules" else r.upper())
+                                and table[(level, r)][0] != origin[r] for r in AGENTS)]
+                    self.assertEqual(changed, want)
+                    for r in AGENTS:
+                        name = "`%s`" % r if kind == "rules" else r.upper()
+                        row = [l for l in out if l.startswith("|") and l.split("|")[1].strip() == name][0]
+                        cell = table[(level, r)][0]
+                        self.assertEqual(row.split("|")[3].strip(), cell if kind == "rules" else "`%s`" % cell)
+
+    def test_f8t4_the_planner_row_always_changes_from_the_pinned_model(self):
+        # el planificador sale de claude-fable-5-2 en los cuatro niveles; el catalogo cambia al menos esa fila
+        data = self.source("rules/agentes.md")
+        for level in (1, 2, 3, 4):
+            self.assertNotEqual(lr.render_catalog_expected(data, "rules", level), data, level)
+
+    def test_f8t4_reference_fails_closed(self):
+        good = self.source("rules/agentes.md").decode("utf-8")
+        row = [l for l in good.split("\n") if l.startswith("| `%s` " % lr.read_ps_list("LevelAgents")[1])][0]
+        cases = {
+            "sin marcador de inicio": good.replace(lr.CATALOG_BEGIN, ""),
+            "sin marcador de fin": good.replace(lr.CATALOG_END, ""),
+            "marcador de inicio repetido": good.replace(lr.CATALOG_BEGIN, lr.CATALOG_BEGIN + "\n" + lr.CATALOG_BEGIN),
+            "marcador de fin repetido": good.replace(lr.CATALOG_END, lr.CATALOG_END + "\n" + lr.CATALOG_END),
+            "marcadores al reves": good.replace(lr.CATALOG_BEGIN, "@@").replace(lr.CATALOG_END, lr.CATALOG_BEGIN).replace("@@", lr.CATALOG_END),
+            "fila ausente": good.replace(row + "\n", ""),
+            "fila repetida": good.replace(row + "\n", row + "\n" + row + "\n"),
+            "celda que no es el del origen": good.replace(row, row.replace("| sonnet |", "| opus |")),
+            "fila con un campo de mas": good.replace(row, row + " x |"),
+            "marcador con espacio final": good.replace(lr.CATALOG_BEGIN, lr.CATALOG_BEGIN + " "),
+        }
+        for label, text in cases.items():
+            with self.subTest(case=label):
+                with self.assertRaises(ValueError):
+                    lr.render_catalog_expected(text.encode("utf-8"), "rules", 3)
+        with self.assertRaises(ValueError):
+            lr.render_catalog_expected(good.encode("utf-8"), "otro", 3)
+
+
 class StaticInstallScript(unittest.TestCase):
     """Caso 40: install.ps1 sigue en ASCII, sin BOM, sin construcciones prohibidas."""
 

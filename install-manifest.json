@@ -41,7 +41,7 @@
     },
     {
       "path": "docs/agentes.md",
-      "sha256": "e5e91d2db0c96e0d7d1bca373c9bf19077e3207bde03fd6bb11489ae7597ddc4"
+      "sha256": "a71f037c665e4c7e8d5ee21f33eea70532df60b46750874095746652f6acc560"
     },
     {
       "path": "hooks/agent_guard.py",
@@ -49,7 +49,7 @@
     },
     {
       "path": "rules/agentes.md",
-      "sha256": "9dbdd5e5eece609279a154694d86d659192c533a8206ec2b44aaa1972262703f"
+      "sha256": "9f37efbff14fd5dfaaf15bdb2e44e045e76b69cf5d770996981bdea6b507256f"
     }
   ]
 }

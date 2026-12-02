@@ -840,6 +840,28 @@ Tamaños: S, M, L como en la Fase 7.
   salvo el cambio único del origen; `F4T6_GOLDEN` no cambia en esta tarea.
 - **Dependencias:** T3. **Revisa:** `salomon`.
 
+- **Notas de T4 (HECHA, 2026-12-02; revisada por `salomon`):**
+  - `install.ps1`: `ConvertTo-LevelCatalogBytes($Bytes, $Kind, $Level)` (pura, con autocomprobación del resultado releído) y la constante
+    `$CatalogOrigin` (seis pares `rol|modelo` del origen, junto a `$LevelRows`; una prueba la ata al `model:` de `agents/*.md`). Se llama
+    sólo con nivel 1 a 4 y sólo para `rules/agentes.md` (`rules`) y `docs/agentes.md` (`guide`), sobre los bytes canónicos antes de los
+    alias. Orden: catálogo, alias, planes, nivel del frontmatter. Con nivel 5 no se llama y bytes y salida son los de antes.
+  - Origen: ambos textos llevan `<!-- catalogo:inicio -->` y `<!-- catalogo:fin -->` (una pareja, cada uno en su línea) y una frase bajo la
+    tabla válida en todos los niveles («La columna de modelo refleja el nivel de SyncLayer instalado.»). Una fila por cada uno de los seis
+    roles de `$LevelAgents`: el rol entre graves en las reglas, en MAYÚSCULAS en la guía (donde el modelo también va entre graves). Sólo
+    cambia el tercer campo de la fila.
+  - Errores (motivo fijo, sin eco del contenido; exit 1 antes de escribir, también con `-DryRun`): `error: no se puede aplicar el nivel N
+    al catalogo de <ruta>: <motivo>. No se escribio nada.` Motivos: marcadores ausentes o repetidos; marcadores en desorden; fila ausente
+    o repetida; fila mal formada; la celda de modelo no es la del origen; más los de autocomprobación.
+  - Hash y clasificación: con nivel 1 a 4 los dos textos se verifican contra «lo esperado para el nivel N». Cambio de nivel con archivos
+    intactos: `ACTUALIZAR` sólo si cambia algún modelo; nunca `MODIFICADO`. Sin línea `Ajuste:` nueva. El origen de los dos textos cambió
+    una vez, así que la siguiente instalación de cualquier usuario da un `ACTUALIZAR` en ellos. `install-manifest.json` regenerado.
+  - Pruebas: `tests/levels_ref.py` (referencia), `tests/plans_ref.py` (encadena el paso nuevo), `tests/test_levels.py`,
+    `tests/test_install.py` (casos 15 a 20; fixture `SAMPLE_LEVELS`; `LEVEL_FIXED` ya no incluye los dos textos). `F4T6_GOLDEN` sin cambio.
+  - `salomon`: sin Critical ni Important y cuatro Minor: tres corregidos (comentario de `# Nivel:`, referencia línea a línea, prueba del
+    caso 15) y el cuarto es esta documentación (README, `CLAUDE.md`, `HISTORY.md` y estas notas).
+  - No verificado: la suite completa de `tests.test_install` sobre el estado final (se corre en el cierre de la fase); pwsh 7; rama POSIX;
+    el efecto en un Claude Code real (que la sesión use el modelo del catálogo instalado).
+
 #### T5. Vocabulario y rutas en las reglas y en la guía — tamaño S
 
 - **Objetivo:** textos de 3.9. La prueba la escribe `sindri`; los textos, `shakespeare`.

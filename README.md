@@ -372,7 +372,8 @@ Resumen de las reglas (detalle en [`rules/agentes.md`](rules/agentes.md)):
 Los nombres son mnemotécnicos: cada uno evoca la función del agente y no cambia lo que el agente hace. Se
 escriben sin tilde porque son identificadores de archivo, y los alias permiten cambiarlos (ver «Alias»).
 
-La columna de modelo es la del nivel 5, el repositorio tal cual (ver «Niveles»).
+Esta tabla es la del nivel 5, el repositorio tal cual. Con un nivel de 1 a 4 el instalador escribe la celda de modelo
+de los seis agentes que el nivel ajusta en los catálogos de `rules/agentes.md` y `docs/agentes.md` (ver «Niveles»).
 
 Los alias (`haiku`, `sonnet`, `opus`) los resuelve Claude Code a la versión vigente de
 cada familia. `atlas` va fijado al ID `claude-fable-5-2` porque, con Claude Code
@@ -811,8 +812,16 @@ Con un nivel de 1 a 4 válido:
   renderizado: `Ajuste: agents/<nombre>.md  model: <modelo>  effort: <esfuerzo>` (`effort: -` si la
   celda no lo fija).
 - Para `atlas`, `sindri`, `anubis`, `shakespeare`, `hermes` y `heimdall` escribe en el destino el `model:`
-  y, según la tabla, el `effort:`. `salomon`, `hector`, `sherlock`, el hook, `rules/agentes.md` y
-  `docs/agentes.md` quedan con los bytes del origen. El nivel 5 no pasa por el renderizado.
+  y, según la tabla, el `effort:`. `salomon`, `hector`, `sherlock` y el hook quedan con los bytes del origen.
+  En `rules/agentes.md` y `docs/agentes.md` el instalador cambia sólo la celda de modelo de la fila de cada uno de esos
+  seis agentes, entre los comentarios `<!-- catalogo:inicio -->` y `<!-- catalogo:fin -->` (una pareja por archivo, cada
+  uno en su propia línea; una fila por rol, con el rol entre acentos graves en las reglas y en MAYÚSCULAS en la guía):
+  el catálogo instalado dice el modelo del nivel. El nivel 5 no pasa por el renderizado y escribe los dos textos tal
+  cual. El orden es catálogo, alias, carpeta de planes y, al final, el frontmatter de los agentes.
+  Si falta un marcador, está repetido o en desorden, falta o se repite la fila de un rol, la fila está mal formada o
+  su celda de modelo no es la del origen, sale con exit 1 antes de escribir (también con `-DryRun`):
+  `error: no se puede aplicar el nivel N al catalogo de <ruta>: <motivo>. No se escribio nada.` No hay una línea
+  `Ajuste:` para estos dos textos.
 - Con `-DryRun` muestra el plan y no escribe nada. Si el frontmatter de un agente no se puede
   renderizar, sale con exit 1 antes de escribir (también con `-DryRun`):
   `error: no se puede aplicar el nivel N a agents/<nombre>.md: <motivo>. No se escribio nada.`
@@ -875,7 +884,8 @@ instalación anterior (`written` en el estado):
 
 | Situación | Resultado |
 |---|---|
-| Cambio de nivel, archivos intactos, estado válido | `ACTUALIZAR` en los archivos cuya celda cambia (con respaldo de la versión y del estado anteriores); el resto, `IGUAL`. Nunca `MODIFICADO` |
+| Cambio de nivel, archivos intactos, estado válido | `ACTUALIZAR` en los archivos cuya celda cambia (con respaldo de la versión y del estado anteriores); el resto, `IGUAL`. Nunca `MODIFICADO`. `rules/agentes.md` y `docs/agentes.md` salen `ACTUALIZAR` sólo si el cambio de nivel cambia algún modelo del catálogo (el `effort:` no está en esas tablas) |
+| Primera instalación tras el cambio de la Fase 8 en esos dos textos (marcadores del catálogo y frase bajo la tabla), con los archivos intactos | `ACTUALIZAR` en `rules/agentes.md` y `docs/agentes.md`, con cualquier nivel |
 | Mismo nivel, sin cambios | `IGUAL` |
 | Edición a mano de `model:` o `effort:`, o de cualquier archivo (incluidos `salomon`, `hector` y `sherlock`) | `MODIFICADO` en cualquier nivel: exit 3 y no se escribe nada. Con `-Force` se respalda la versión local y se sobrescribe |
 | Estado ausente, ilegible o de esquema desconocido, con nivel 1 a 4 | Se trata como ausente: lo que ya coincide con lo esperado para el nivel es `IGUAL`; lo que difiere es `MODIFICADO`. Nunca `ACTUALIZAR` |
@@ -1537,13 +1547,13 @@ Sin licencia definida todavía.
 
 ## Línea de tiempo y avance
 
-> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-01** (Fase 8 en la rama `feat/comandos-sl`: 3 de 14 unidades, T1 a T3 cerradas; Fase 7 cerrada e integrada en `main`, 11 de 11).
+> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-02** (Fase 8 en la rama `feat/comandos-sl`: 4 de 14 unidades, T1 a T4 cerradas; Fase 7 cerrada e integrada en `main`, 11 de 11).
 
-**El proyecto completo va en 88%:** ocho fases con el mismo peso, (7 × 100 + 100 × 3 ÷ 14) ÷ 8 = (700 + 21,43) ÷ 8 = 721,43 ÷ 8 = 90,18 %, mostrado 90 % (9 cuadros); la fase 8 va en 3 ÷ 14 = 21,43 %, mostrado 21 % (2 cuadros); al sumar `handoff` (T10b) la fase pasó de 13 a 14 unidades. Bajó del 100 % al sumar la fase 8 al plan: es lo esperado. La fase 7 va en 11 ÷ 11 = 100 % (10 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 2 de 2 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
+**El proyecto completo va en 91%:** ocho fases con el mismo peso, (7 × 100 + 100 × 4 ÷ 14) ÷ 8 = (700 + 28,57) ÷ 8 = 728,57 ÷ 8 = 91,07 %, mostrado 91 % (9 cuadros); la fase 8 va en 4 ÷ 14 = 28,57 %, mostrado 29 % (3 cuadros); al sumar `handoff` (T10b) la fase pasó de 13 a 14 unidades. Bajó del 100 % al sumar la fase 8 al plan: es lo esperado. La fase 7 va en 11 ÷ 11 = 100 % (10 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 2 de 2 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
 
 | Fase | Avance | % | Unidades | Estado |
 |:--|:--|--:|:--|:--|
-| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **88%** | 8 fases | |
+| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **91%** | 8 fases | |
 | 1. Instalador | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 7 de 7 | Cerrada |
 | 2. Reporte de uso de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada |
 | 3. Esfuerzo configurable | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 8 de 8 | Cerrada (G1 pendiente) |
@@ -1551,8 +1561,8 @@ Sin licencia definida todavía.
 | 5. Otras configuraciones dinámicas | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1 pendiente) |
 | 6. Renombrado de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (G1 pendiente) |
 | 7. UI local | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (T1 a T10 y el cierre), integrada en `main`; V1 y V2 del propietario no restan |
-| 8. Comandos `/sl-*` | 🟩🟩⬜⬜⬜⬜⬜⬜⬜⬜ | **21%** | 3 de 14 | En curso en la rama `feat/comandos-sl`; T1 a T3 cerradas (investigación de `HUERFANO`; lista permitida y rutas de dos carpetas; puntero `synclayer-source.json`) |
+| 8. Comandos `/sl-*` | 🟩🟩🟩⬜⬜⬜⬜⬜⬜⬜ | **29%** | 4 de 14 | En curso en la rama `feat/comandos-sl`; T1 a T4 cerradas (investigación de `HUERFANO`; lista permitida y rutas de dos carpetas; puntero `synclayer-source.json`; catálogo de modelos que sigue al nivel) |
 
 La fase 7 se divide en cuatro frentes (núcleo sin red 3 unidades, servidor 4, página 2, documentación y cierre 2); el detalle está en [PLAN.md](PLAN.md) y en el [plan](docs/plans/2026-11-30-fase7-ui-local.md).
 
-**Ahora:** la fase 8 (comandos `/sl-*` globales, 3 de 14, rama `feat/comandos-sl`, [plan](docs/plans/2026-12-01-fase8-comandos-sl.md)): T1 a T3 cerradas, sigue T4 (el catálogo sigue al nivel); V0 de la fase 8 y V1 y V2 de la fase 7 del propietario, que no restan. La fase 7 (UI local, 11 de 11) ya está integrada en `main`. La fase 7 cerró con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) y el cierre (suite completa, `hector` y `salomon` sin Critical ni Important); las seis primeras fases también están cerradas. Planeada y sin implementar, fuera del conteo: la fase 9 (nivel por proyecto, 5 unidades), con su rama tras cerrar e integrar la fase 8; todavía no suma al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** las fases 8 y 9, planeadas; tarea aparte de `Get-Prop` (P11).
+**Ahora:** la fase 8 (comandos `/sl-*` globales, 4 de 14, rama `feat/comandos-sl`, [plan](docs/plans/2026-12-01-fase8-comandos-sl.md)): T1 a T4 cerradas, sigue T5 (vocabulario y rutas); V0 de la fase 8 y V1 y V2 de la fase 7 del propietario, que no restan. La fase 7 (UI local, 11 de 11) ya está integrada en `main`. La fase 7 cerró con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) y el cierre (suite completa, `hector` y `salomon` sin Critical ni Important); las seis primeras fases también están cerradas. Planeada y sin implementar, fuera del conteo: la fase 9 (nivel por proyecto, 5 unidades), con su rama tras cerrar e integrar la fase 8; todavía no suma al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** las fases 8 y 9, planeadas; tarea aparte de `Get-Prop` (P11).

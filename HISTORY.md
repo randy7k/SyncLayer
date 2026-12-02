@@ -20,6 +20,16 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, T4)
+
+- T4: con nivel 1 a 4, `install.ps1` escribe la celda de modelo de los catálogos de `rules/agentes.md` y `docs/agentes.md`
+  (`ConvertTo-LevelCatalogBytes`, `$CatalogOrigin`); con nivel 5 no se llama y los bytes no cambian. Los catálogos llevan los marcadores
+  `<!-- catalogo:inicio -->` y `<!-- catalogo:fin -->` y la frase bajo la tabla ya no remite al nivel 5. Orden: catálogo, alias, planes,
+  nivel del frontmatter. Errores fijos con exit 1 antes de escribir (también con `-DryRun`). Un cambio de nivel con archivos intactos da
+  `ACTUALIZAR` en los dos textos sólo si cambia algún modelo; la primera instalación tras este cambio da `ACTUALIZAR` en ellos. Manifiesto
+  regenerado. Revisada por `salomon`: sin Critical ni Important y cuatro Minor, resueltos. Efecto en Claude Code real sin verificar.
+  Avance de la fase: 4 de 14 unidades (T1 a T4); el cálculo del global está en `PLAN.md`.
+
 ### Añadido (Fase 8, T3)
 
 - T3: `install.ps1` escribe `<Target>/synclayer-source.json` con la carpeta del clon (`ConvertTo-SourceBytes` y `Get-SourceProblem`, línea

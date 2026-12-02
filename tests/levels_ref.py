@@ -138,6 +138,86 @@ def state_for(manifest, out_hashes=None, level=5):
     return (json.dumps(state, indent=2, ensure_ascii=True) + "\n").encode("ascii")
 
 
+# --- Catalogo por nivel (Fase 8, T4; 3.8 del plan) ---
+
+CATALOG_BEGIN = "<!-- catalogo:inicio -->"
+CATALOG_END = "<!-- catalogo:fin -->"
+CATALOG_KINDS = {"rules/agentes.md": "rules", "docs/agentes.md": "guide"}
+# Frase bajo la tabla de los dos catalogos (valida en todos los niveles; no remite al README).
+CATALOG_SENTENCE = "La columna de modelo refleja el nivel de SyncLayer instalado."
+
+
+def origin_models():
+    """{rol: model: del frontmatter del repositorio} de los seis agentes de $LevelAgents (el nivel 5)."""
+    out = {}
+    for role in read_ps_list("LevelAgents"):
+        found = [l for l in repo_frontmatter(role) if l.startswith("model:")]
+        if len(found) != 1:
+            raise ValueError("%s no tiene exactamente una linea model:" % role)
+        out[role] = found[0].split(":", 1)[1].strip()
+    return out
+
+
+def _catalog_name(role, kind):
+    return "`%s`" % role if kind == "rules" else role.upper()
+
+
+def _catalog_model_cell(model, kind):
+    return model if kind == "rules" else "`%s`" % model
+
+
+def catalog_fixture(kind, models=None, extra_roles=()):
+    """Texto de un catalogo de prueba con marcadores y una fila por rol de $LevelAgents (modelos de `models`,
+    por defecto los del repositorio) mas filas de `extra_roles` {rol: modelo}; para los fixtures de las pruebas."""
+    models = origin_models() if models is None else models
+    head = "| Agente | Rol | Modelo | Herramientas |\n|---|---|---|---|\n"
+    rows = []
+    for role in read_ps_list("LevelAgents"):
+        rows.append("| %s | rol de prueba | %s | Read |\n" % (_catalog_name(role, kind), _catalog_model_cell(models[role], kind)))
+    for role, model in dict(extra_roles).items():
+        rows.append("| %s | rol de prueba | %s | Read |\n" % (_catalog_name(role, kind), _catalog_model_cell(model, kind)))
+    return (CATALOG_BEGIN + "\n" + head + "".join(rows) + CATALOG_END + "\n\n" + CATALOG_SENTENCE + "\n")
+
+
+def render_catalog_expected(data, kind, level, origin=None):
+    """Referencia de 3.8: bytes canonicos de rules/agentes.md (kind rules) o docs/agentes.md (kind guide) mas un nivel
+    de 1 a 4 -> bytes a escribir. Segunda implementacion, independiente de PowerShell. Entre los marcadores, la fila
+    de cada uno de los seis roles de $LevelAgents (primer campo entre acentos graves en rules, en MAYUSCULAS en guide)
+    es unica y su campo de modelo (el tercero; con acentos graves en guide) debe ser el del origen: se cambia por el de
+    la tabla de niveles. Lanza ValueError ante marcadores ausentes, repetidos o desordenados, fila ausente o repetida,
+    fila mal formada o celda que no es el modelo del origen. Nivel 5: los bytes canonicos, sin mirar nada."""
+    if kind not in ("rules", "guide"):
+        raise ValueError("tipo desconocido")
+    text = data.replace(b"\r\n", b"\n").decode("iso-8859-1")
+    if level == 5:
+        return text.encode("iso-8859-1")
+    origin = origin_models() if origin is None else origin
+    all_lines = text.split("\n")
+    begins = [i for i, l in enumerate(all_lines) if l == CATALOG_BEGIN]
+    ends = [i for i, l in enumerate(all_lines) if l == CATALOG_END]
+    if len(begins) != 1 or len(ends) != 1:
+        raise ValueError("marcadores del catalogo ausentes o repetidos")
+    if ends[0] <= begins[0]:
+        raise ValueError("marcadores del catalogo desordenados")
+    lines = all_lines[begins[0] + 1:ends[0]]
+    table = read_script_table()
+    for role in read_ps_list("LevelAgents"):
+        name = _catalog_name(role, kind)
+        hits = [i for i, l in enumerate(lines)
+                if l.startswith("|") and l.strip().strip("|").split("|")[0].strip() == name]
+        if len(hits) != 1:
+            raise ValueError("fila del catalogo ausente o repetida")
+        parts = lines[hits[0]].split("|")
+        if len(parts) != 6:
+            raise ValueError("fila del catalogo mal formada")
+        if parts[3] != " " + _catalog_model_cell(origin[role], kind) + " ":
+            raise ValueError("la celda de modelo no es la del origen")
+        parts[3] = " " + _catalog_model_cell(table[(level, role)][0], kind) + " "
+        lines[hits[0]] = "|".join(parts)
+    all_lines[begins[0] + 1:ends[0]] = lines
+    return "\n".join(all_lines).encode("iso-8859-1")
+
+
 _KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):")
 
 

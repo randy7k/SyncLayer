@@ -213,18 +213,31 @@ def _step_level(path, data, level):
     return data.replace(b"\r\n", b"\n")
 
 
+def _step_catalog(path, data, level):
+    kind = lr.CATALOG_KINDS.get(path)
+    if level != 5 and kind is not None:
+        return lr.render_catalog_expected(data, kind, level)
+    return data.replace(b"\r\n", b"\n")
+
+
 def expected_bytes(path, canon, level=5, aliases=None, plans_dir=None, order=("alias", "plans", "level")):
-    """Bytes esperados en el destino para un archivo del manifiesto (ruta de rol y bytes del origen): alias,
-    carpeta de planes y nivel, compuestos con aliases_ref, esta referencia y levels_ref. `order` permite
-    probar que el resultado no depende del orden (caso 8). El hook nunca se transforma."""
+    """Bytes esperados en el destino para un archivo del manifiesto (ruta de rol y bytes del origen): catalogo por
+    nivel (Fase 8, T4), alias, carpeta de planes y nivel, compuestos con levels_ref, aliases_ref y esta referencia.
+    `order` permite probar que el resultado no depende del orden (caso 8): una permutacion de alias, plans y level
+    (el paso `catalog` va antes, que es el del instalador) o de los cuatro pasos. El catalogo tiene que ir antes de los
+    alias: despues, la fila de un rol llevaria el alias y no se localizaria por rol. El hook nunca se transforma."""
     table = {} if aliases is None else aliases
     steps = {
+        "catalog": lambda d: _step_catalog(path, d, level),
         "alias": lambda d: _step_alias(path, d, table),
         "plans": lambda d: _step_plans(path, d, plans_dir),
         "level": lambda d: _step_level(path, d, level),
     }
-    if sorted(order) != ["alias", "level", "plans"]:
-        raise ValueError("order debe ser una permutacion de alias, plans y level")
+    order = tuple(order)
+    if sorted(order) == ["alias", "level", "plans"]:
+        order = ("catalog",) + order
+    if sorted(order) != ["alias", "catalog", "level", "plans"]:
+        raise ValueError("order debe ser una permutacion de alias, plans y level (o de los cuatro pasos con catalog)")
     data = canon
     for step in order:
         data = steps[step](data)
