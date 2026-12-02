@@ -44,12 +44,12 @@ INVENTORY = {
     "agents/%s.md" % WRITER: {WRITER: [1, 0, 2]},
     "agents/%s.md" % QA: {QA: [1, 0, 2]},
     "agents/%s.md" % SECURITY: {SECURITY: [1, 0, 2]},
-    "rules/agentes.md": {PLANNER: [5, 0, 0], REVIEWER: [10, 1, 0], DEBUGGER: [2, 0, 0], DEVELOPER: [10, 1, 0],
-                         ANALYST: [5, 0, 0], RESEARCHER: [3, 0, 0], WRITER: [4, 0, 0], QA: [8, 0, 0],
-                         SECURITY: [8, 0, 0]},
-    "docs/agentes.md": {PLANNER: [2, 0, 3], REVIEWER: [3, 0, 8], DEBUGGER: [3, 0, 4], DEVELOPER: [4, 0, 6],
-                        ANALYST: [2, 0, 4], RESEARCHER: [2, 0, 2], WRITER: [2, 0, 3], QA: [4, 0, 6],
-                        SECURITY: [3, 0, 5]},
+    "rules/agentes.md": {PLANNER: [5, 0, 0], REVIEWER: [11, 1, 0], DEBUGGER: [3, 0, 0], DEVELOPER: [11, 1, 0],
+                         ANALYST: [5, 0, 0], RESEARCHER: [3, 0, 0], WRITER: [4, 0, 0], QA: [9, 0, 0],
+                         SECURITY: [9, 0, 0]},
+    "docs/agentes.md": {PLANNER: [2, 0, 3], REVIEWER: [4, 0, 8], DEBUGGER: [4, 0, 4], DEVELOPER: [5, 0, 6],
+                        ANALYST: [2, 0, 4], RESEARCHER: [2, 0, 2], WRITER: [2, 0, 3], QA: [5, 0, 6],
+                        SECURITY: [4, 0, 5]},
 }
 
 

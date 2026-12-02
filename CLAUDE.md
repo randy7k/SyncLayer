@@ -62,6 +62,12 @@ python -B tools/ui_server.py [--target DIR] [--allow-user-dir] [--claude-dir DIR
 Exit 0 normal, 1 error de destino, de estáticos, de puerto ocupado o inesperado, 2 uso incorrecto, 130 Ctrl+C. Detalle
 en `README.md` («UI local» y «Límites de la UI local»).
 
+Aviso de procesos de espera huérfanos (se ejecuta desde el clon, no se instala; nunca mata nada y sale siempre con 0):
+
+```
+python -I -B tools/orphan_check.py [--min-age MINUTOS] [--show-cmdline]
+```
+
 Regenerar los assets de marca (necesita `fontTools` y `uharfbuzz`):
 
 ```
@@ -92,7 +98,8 @@ Cuatro piezas, de la más abstracta a la más concreta (la cuarta, el instalador
    principal delega y pregunta al usuario; los agentes no se delegan entre sí.
 3. `hooks/agent_guard.py`: guarda `PreToolUse`, enlazada desde el frontmatter
    (`hooks:`) de `anubis` (modo `tests-only`) y de `salomon`, `hector` y `sherlock`
-   (modo `readonly --allow-temp`).
+   (modo `readonly --allow-temp`). Hay un tercer modo, `bounded-waits` (sólo Bash; bloquea bucles `until`/`while`
+   con `sleep` o infinitos sin tope duro), que ningún agente trae enlazado: se cablea a mano en `~/.claude/settings.json`.
 
 4. El instalador: `install.ps1` (Windows PowerShell 5.1), `install-manifest.json` (los doce
    archivos gestionados con su hash canónico) y `tools/build_manifest.py` (lo genera y lo
@@ -207,6 +214,26 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   multilínea) porque 4 rondas de parches a un parser que imita a bash dejaron huecos
   nuevos cada vez. Sigue siendo una lista negra: no documentes «sólo escribe tests» como
   garantía. Los huecos confirmados y no corregidos están en `README.md` (Límites).
+- `bounded-waits` (`_check_bounded_waits`): regex sobre el texto, sin parser; el trabajo está acotado (tope de 50 bucles, 10 `timeout`,
+  2000 caracteres por cuerpo de bucle, tokenizado en lugar de regex con alternativas solapadas: una prueba mide el tiempo con entradas
+  hostiles, medido con subprocess sobre el hook real: `test_hook_time_is_bounded_by_subprocess`; regla: nada de `\s*` junto a una clase que
+  incluya `\n` en el inicio de un patrón, es cuadrático y deja el hook colgado = falla abierta). Bloquea `until`/`while` con
+  `sleep`/`Start-Sleep` (un `sleep` fuera del bucle basta) y los bucles infinitos (`while true`, `while :`, `for ((;;))`,
+  `while ($true)`), salvo un `timeout N` (0 < N <= 7 días, al inicio o tras un separador/`{`/`do`/`then`/`else`, nunca tras `--`) que
+  ENVUELVA el bucle (sin separador, `)`, backtick, `$(`, `<(` ni `#` fuera de comillas entre la duración y el bucle; comilla sin
+  cerrar = sin alcance) o un contador DENTRO del bucle sobre la MISMA variable (`$v -lt N`/`v<N` con `v++`/`v+=N`/`v=$((v+N))`, o
+  `-gt`/`>` con `v--`/`v-N`; en minúsculas). El argumento entre comillas de `echo`/`printf`/`grep`/`rg` se descarta antes de buscar, salvo que lleve
+  `$(` o un backtick, que siga un `| bash`/`| sh`/`| zsh` o que vaya tras `eval`/`watch`. Antes de cablearlo en `settings.json`, reinstala
+  el hook (con el viejo el modo es desconocido y bloquea TODA llamada Bash). Ignora `--allow-temp`; sólo mira Bash (PowerShell no). Falsos positivos y negativos aceptados (README): `until false`,
+  `time until`, `/usr/bin/sleep`, `-LT`, `git commit -m "until ready"; sleep 1`, `python -c`/`bash -c` armado con variables.
+  `tools/orphan_check.py` (sólo biblioteca estándar, ASCII, se invoca con `-I`, listador inyectable en `tests/test_orphan_check.py`) avisa
+  de procesos con esa forma y más de `--min-age` minutos (60 por defecto) con PID, edad y ejecutable: la línea de comandos sólo sale con
+  `--show-cmdline`, por stderr. Windows: PowerShell por ruta fija con `SystemRoot` validado (copia de `_SYSTEM_ROOT` de `ui_server.py`),
+  sin filtro por dueño; POSIX: `/bin/ps` o `/usr/bin/ps` con `-u <uid>`, rama sin verificar. Ningún agente trae `bounded-waits` enlazado
+  (la guarda en el frontmatter la tienen `anubis`, `salomon`, `hector` y `sherlock`; `sindri` no tiene `hooks:`). Los cinco prompts
+  (`sindri`, `anubis`, `salomon`, `hector`, `sherlock`) cierran con la regla de tareas en segundo plano (`hector`: no ejecuta nada), y
+  `rules/agentes.md` y `docs/agentes.md` (transformados al instalar: nombran roles, contados en `INVENTORY`) traen la sección «Tareas en
+  segundo plano».
 - Es una heurística, no un sandbox: `python -c`, `node -e`, `bash -c`, `eval`,
   `xargs rm`, `cmd /c` y `python -m venv` son brechas aceptadas.
 - `atlas` está fijado a `model: claude-fable-5-2` porque el alias `fable` resolvía a

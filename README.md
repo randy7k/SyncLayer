@@ -78,6 +78,7 @@ SyncLayer/
 ├── tools/
 │   ├── build_manifest.py  Genera y comprueba el manifiesto
 │   ├── usage_report.py    Reporte de uso de subagentes (se ejecuta desde el clon)
+│   ├── orphan_check.py    Aviso de procesos de espera huérfanos (se ejecuta desde el clon)
 │   ├── ui_config.py       UI local: leer, validar y escribir synclayer-config.json
 │   ├── ui_jobs.py         UI local: listas de argumentos y ejecución de procesos con topes
 │   ├── ui_server.py       UI local: servidor en 127.0.0.1 y arranque por línea de comandos
@@ -110,6 +111,7 @@ SyncLayer/
     ├── test_levels.py     Tabla de niveles, marcadores del README, guarda de promesas
     ├── levels_ref.py      Lector de la tabla y del estado esperado (auxiliar de las pruebas)
     ├── test_manifest.py
+    ├── test_orphan_check.py  Aviso de procesos huérfanos con listador falso
     ├── test_phase5_docs.py  Documentación de la Fase 5 (perfiles por proyecto, carpeta de planes e idioma, casos 44 a 47)
     ├── test_phase6_docs.py  Documentación de la Fase 6 (sección «Nombres anteriores», nombres sin tilde, sin promesas, casos 22 y 23)
     ├── test_phase7_docs.py  Documentación de la Fase 7 (secciones «UI local» y «Límites de la UI local», casos 42 a 44)
@@ -409,6 +411,95 @@ de más de 100 000 caracteres terminan en bloqueo.
 - `readonly`: bloquea git que modifica, comandos que modifican archivos, editores
   in situ, instalación de paquetes y redirección de salida a archivos.
   `--allow-temp` permite escribir sólo bajo directorios temporales.
+
+### Modo `bounded-waits` y aviso de procesos huérfanos
+
+`bounded-waits` no va en el frontmatter de ningún agente: es una guarda opcional, que NO está
+activa hasta que la cablees a mano en `~/.claude/settings.json`. Sólo mira llamadas `Bash`
+(la herramienta PowerShell no está cubierta) y bloquea un comando con un bucle de espera sin
+tope: `until` o `while` junto con `sleep`/`Start-Sleep`, o un bucle infinito (`while true`,
+`while :`, `for ((;;))`, `while ($true)`). Pasa si el mismo comando trae un tope duro:
+
+- un `timeout N` con N mayor que 0, en posición de comando (al inicio o tras `;`, `&`, `|`,
+  `(` o un salto de línea, no tras `--`), que envuelva el bucle: un `timeout` sobre un comando
+  anterior (`timeout 10 curl x; until ...`) no cuenta; o
+- un contador acotado DENTRO del bucle, sobre la MISMA variable: una comparación con un número
+  (`$v -lt N`, `$v -le N`, `v<N`) más un incremento visible de esa variable (`v++`, `v+=1`,
+  `v=$((v+1))`); o una cuenta atrás (`$v -gt N`, `v>N`) con `v--` o `v=$((v-1))`. La
+  comparación sola no basta (`while [ $(wc -l < f) -lt 100 ]; do sleep 5; done` se bloquea), ni
+  tampoco una variable distinta (`while [ $a -lt 5 ]; do sleep 1; b=$((b+1)); done`).
+
+Un `sleep` suelto, un `while read` sin `sleep` y un `echo`/`printf`/`grep`/`rg` que sólo cita
+la palabra pasan, salvo que el argumento lleve `$(` o un backtick, que siga un `| bash`, `| sh`
+o `| zsh`, o que vaya tras `eval` o `watch` (eso se ejecuta). Ojo: un `sleep` FUERA del bucle
+activa la regla para todo `while`/`until` del comando (`sleep 1 && while read l; do ...; done`
+se bloquea). Un `timeout` solo cuenta si su duración está entre 0 y 7 días y si ninguna comilla
+sin cerrar, `)`, backtick, `$(`, `<(` ni `#` lo corta antes del bucle. El motivo,
+por stderr, pide usar `run_in_background` y esperar la notificación de fin, o envolver el
+comando en `timeout N`. Mismo contrato que los otros modos (0 permite, 2 bloquea, falla
+cerrado). **Antes de cablearlo, en este orden:** 1) reinstala el hook en `~/.claude/hooks/` con
+`install.ps1` (ensayo con `-DryRun` primero); 2) comprueba el modo con el comando de prueba
+manual de `CLAUDE.md` pasando `bounded-waits` (un payload JSON por stdin: un `until ... sleep`
+debe dar exit 2 y un `sleep 2` exit 0); 3) sólo entonces edita `settings.json`. Con el hook
+viejo el modo es desconocido y la guarda bloquea TODA llamada Bash (falla cerrado). El
+fragmento lleva un `timeout` corto del hook (10 s) y conviene medir siempre el modo con una
+entrada grande antes de dejarlo activo: una guarda que se cuelga deja pasar la llamada (falla
+abierto). Fragmento para `~/.claude/settings.json` (fusiónalo con lo que ya tengas en `hooks`;
+sustituye `<ruta-al-clon>`):
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "python -I -B \"$HOME/.claude/hooks/agent_guard.py\" bounded-waits", "timeout": 10 }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python -I -B \"<ruta-al-clon>/tools/orphan_check.py\"", "timeout": 60 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`tools/orphan_check.py` se ejecuta desde el clon: no se instala y no tiene la integridad del
+manifiesto, por eso se invoca con `-I`. Lista los procesos cuya línea de comandos combina
+`until`/`while` con `sleep` y llevan vivos más de `--min-age` minutos (60 por defecto), e
+imprime por stdout un aviso por proceso con PID, edad y nombre del ejecutable. No imprime la
+línea de comandos, que puede traer secretos; con `--show-cmdline` la imprime por stderr,
+truncada a 80 caracteres y sin caracteres de control. Nunca mata nada y sale siempre con 0,
+también ante un error o un argumento inválido. En Windows lista con Windows PowerShell
+(`Get-CimInstance Win32_Process`, ruta fija bajo System32, con `SystemRoot` validado como en la
+UI local; si no es válido o el archivo falta, no lista nada) y no filtra por dueño: mira los
+procesos de todos los usuarios, y por eso sólo muestra PID, edad y ejecutable. En POSIX usa
+`/bin/ps` (o `/usr/bin/ps`, nunca por `PATH`) con `-u <uid propio>`; esa rama está sin
+verificar.
+
+Límites de ambas piezas (heurísticas de texto, no un sandbox):
+
+- Falsos negativos: `python -c`, `bash -c` armado con variables, un alias o un script aparte;
+  `/usr/bin/sleep` (con ruta); `time until ...`; `until false` o cualquier bucle sin `sleep`
+  que no sea uno de los infinitos listados; variaciones como `read -t` o `inotifywait`; y la
+  herramienta PowerShell, que no se mira.
+- Falsos positivos: una comilla con la palabra `until` en un comando que no es `echo`/`grep`
+  (`git commit -m "until ready"; sleep 1` se bloquea); un contador sin literal numérico
+  (`while [ $SECONDS -lt $end ]` se bloquea); `-LT` en mayúsculas (la comparación se busca en
+  minúsculas); y, en el aviso de huérfanos, un `while` con `sleep` legítimo y viejo.
+- `orphan_check.py` corre desde el clon, sin la integridad del manifiesto: cambiar de rama o
+  editar el clon cambia lo que corre el hook de `SessionStart` (de ahí el `-I`, que sólo evita
+  el entorno de Python, no el contenido del archivo). En Windows no filtra por dueño: ve los
+  procesos de todos los usuarios.
+- La guarda sólo mira llamadas `Bash`: un `Monitor` con un bucle `until`, y cualquier otra
+  herramienta, no pasan por ella; la regla de «Tareas en segundo plano» de las guías es sólo
+  texto para esos casos.
+- Si `python` no resuelve en el shell del hook, la llamada pasa (ver Límites).
 
 ### Límites
 

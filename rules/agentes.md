@@ -70,6 +70,24 @@ Un agente arranca sin ver la conversación y devuelve sólo su reporte final.
   cada uno corre en su propio worktree.
 - `atlas` siempre antes de `sindri`; `salomon` y `anubis` siempre después.
 
+## Tareas en segundo plano
+
+- Sin sondeo: nada de bucles `until`/`while` con `sleep` esperando una línea o un archivo.
+  Lanzá la tarea con `run_in_background` y esperá la notificación de fin.
+  Un `Monitor` con un bucle `until` se permite sólo con `timeout N` o un contador acotado.
+- Toda espera y toda tarea lanzada en segundo plano lleva un tope duro (`timeout N` o un
+  contador acotado). Una espera sin tope puede quedar huérfana horas.
+- Ningún agente termina con tareas de fondo vivas: lo que lance en segundo plano debe haber
+  terminado (o morir por su `timeout N`) antes de entregar su reporte, y el reporte lista
+  cada tarea de fondo lanzada y su estado final.
+- Ningún agente corre la suite completa salvo que el encargo lo pida: ni los que escriben o
+  prueban (`sindri` y `anubis`) ni los que revisan o diagnostican (`salomon` y `sherlock`, que
+  corren sólo las pruebas del área revisada); `hector` no ejecuta nada (ni las pruebas ni el
+  código revisado).
+- Tras cada agente que lanzó tareas de fondo, la sesión principal revisa si quedaron procesos
+  huérfanos con la lista de procesos del sistema (`Get-CimInstance Win32_Process` en Windows,
+  `ps` en POSIX); un aviso automático ayuda pero no sustituye esa revisión.
+
 ## Conflictos entre recomendaciones
 
 Orden de precedencia: `hector` (seguridad) > `anubis` (evidencia de pruebas) >

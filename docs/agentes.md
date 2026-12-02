@@ -70,6 +70,26 @@ la lista `tools` de cada uno es explícita.
 6. SHAKESPEARE actualiza `README.md`, `CLAUDE.md` y `HISTORY.md`.
 7. SALOMON revisa el cambio completo. Claude cierra con la evidencia de pruebas.
 
+## Tareas en segundo plano
+
+Resumen de la regla de `~/.claude/rules/agentes.md`: sin sondeo (nada de `until`/`while`
+con `sleep`; usá `run_in_background` y esperá la notificación de fin; un `Monitor` con
+bucle `until` sólo con `timeout N` o contador acotado); toda espera y toda tarea de fondo
+con tope duro (`timeout N`); ningún agente termina con tareas de fondo vivas y su reporte
+lista las que lanzó; ningún agente corre la suite completa salvo que el encargo lo pida
+(`sindri`, `anubis`, `salomon` y `sherlock`; los dos últimos sólo las pruebas del área
+revisada) y `hector` no ejecuta nada; la sesión principal revisa procesos huérfanos tras cada
+agente con la lista de procesos del sistema.
+
+Esa regla es sólo texto para los agentes. El modo `bounded-waits` de la guarda y
+`tools/orphan_check.py` (se ejecuta desde el clon, no se instala) NO están activos hasta que
+los cablees a mano en `~/.claude/settings.json` (opcional). Orden obligatorio: 1) reinstala el
+hook en `~/.claude/hooks/` con `install.ps1` (ensayo con `-DryRun` primero); 2) comprueba el
+modo con el comando de prueba manual de `CLAUDE.md` del repositorio, con `bounded-waits` y un
+payload JSON por stdin; 3) sólo entonces edita `settings.json`. Con el hook viejo el modo es
+desconocido y la guarda bloquea TODA llamada Bash (falla cerrado). Detalle en el `README.md`
+del repositorio.
+
 ## Reporte de uso
 
 Para ver cuánto se usa cada agente hay un reporte generado a partir de las transcripciones

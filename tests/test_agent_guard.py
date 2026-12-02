@@ -437,6 +437,228 @@ class Cli(unittest.TestCase):
                 self.assertTrue(r.stderr)
 
 
+def waits(cmd, tool="Bash"):
+    return agent_guard.check(
+        "bounded-waits", False, {"tool_name": tool, "tool_input": {"command": cmd}})
+
+
+class BoundedWaits(unittest.TestCase):
+    BLOCKED = [
+        "until grep -q listo log.txt; do sleep 5; done",
+        "while ! test -f /tmp/x; do sleep 2; done",
+        "until grep -q x f; do sleep 1; done; echo ok",
+        "while true; do sleep 1; done",
+        "while :; do date; done",
+        "for ((;;)); do echo x; done",
+        "while ($true) { Start-Sleep 5 }",
+        "until [ -f f ]\ndo\n  sleep 3\ndone",
+        "bash -c 'until grep -q x f; do sleep 1; done'",
+        "until grep -q x f; do sleep 1; done; timeout 5 echo despues",
+        "until timeout 5 grep -q x f; do sleep 1; done",
+        "echo ok && while read l; do sleep 1; done < f",
+        "UNTIL grep -q x f; DO SLEEP 5; DONE",
+        # un contador sin incremento visible dentro del bucle no es un tope
+        "while [ $(wc -l < f) -lt 100 ]; do sleep 5; done",
+        "i=0; until [ $i -le 0 ]; do sleep 1; done",
+        "i=0; while [ $i -lt 30 ]; do sleep 1; done",
+        "i=0; while [ $i -lt 30 ]; do sleep 1; done; i=$((i+1))",
+        # el timeout debe envolver el bucle, estar en posicion de comando y ser > 0
+        "timeout 10 curl x; until grep -q x f; do sleep 1; done",
+        "timeout 0 bash -c 'until grep -q x f; do sleep 1; done'",
+        "timeout 0s bash -c 'until grep -q x f; do sleep 1; done'",
+        "ls -- timeout 5 bash -c 'until grep -q x f; do sleep 1; done'",
+        "echo timeout 5 bash -c 'until grep -q x f; do sleep 1; done'",
+        "timeout bash -c 'until grep -q x f; do sleep 1; done'",
+        "timeout -s bash -c 'until grep -q x f; do sleep 1; done'",
+        # una sustitucion dentro del argumento de echo se ejecuta
+        "echo \"$(while true; do sleep 1; done)\"",
+        "echo \"`until x; do sleep 1; done`\"",
+        # falsos positivos conocidos y aceptados (documentados en el README)
+        "git commit -m \"until ready\"; sleep 1",
+        "while [ $SECONDS -lt $end ]; do sleep 1; done",
+        "i=0; while [ $i -LT 30 ]; do sleep 1; i=$((i+1)); done",
+        # el contador debe ser de la MISMA variable y en la direccion correcta
+        "while [ \"$(grep -c PASS log)\" -lt 50 ]; do sleep 10; t=$((t+10)); done",
+        "while [ $a -lt 5 ]; do sleep 1; b=$((b+1)); done",
+        "while [ $n -gt 0 ]; do sleep 1; n=$((n+1)); done",
+        "while [ $n -lt 5 ]; do sleep 1; n=$((n-1)); done",
+        "while ((a<30)); do sleep 1; ((b++)); done",
+        # timeout: comilla sin cerrar, comentario, comilla escapada, sustituciones, tope maximo
+        "timeout 5 bash -c 'echo hi; until x; do sleep 1; done",
+        "timeout 5 true # c; until x; do sleep 1; done",
+        "timeout 5 echo \\' ; until x; do sleep 1; done; echo '",
+        "timeout 5 echo $(until x; do sleep 1; done)",
+        "timeout 5 echo `until x; do sleep 1; done`",
+        "timeout 5 cat <(until x; do sleep 1; done)",
+        "timeout 5 echo x) ; until x; do sleep 1; done",
+        "timeout 99999999999 bash -c 'until x; do sleep 1; done'",
+        "timeout 8d bash -c 'until x; do sleep 1; done'",
+        "timeout " + "9" * 400 + " bash -c 'until x; do sleep 1; done'",
+        # el argumento de echo/printf que acaba en un shell, o tras eval/watch, se ejecuta
+        "echo \"until x; do sleep 1; done\" | bash",
+        "printf 'while true; do sleep 1; done' | sh -s",
+        "echo 'until x; do sleep 1; done' | /bin/zsh",
+        "eval echo \"until x; do sleep 1; done\"",
+        "watch -n 5 echo \"until x; do sleep 1; done\"",
+        # un sleep fuera del bucle activa la regla para todo while (falso positivo documentado)
+        "sleep 1 && while read l; do echo $l; done < f",
+    ]
+    # falsos negativos conocidos y aceptados (documentados): hoy pasan
+    KNOWN_GAPS = [
+        "until false; do date; done",
+        "time until x; do sleep 1; done",
+        "until x; do /usr/bin/sleep 5; done",
+    ]
+    ALLOWED = [
+        "timeout 600 bash -c 'until grep -q x f; do sleep 5; done'",
+        "timeout -s KILL 60 bash -c 'while true; do sleep 1; done'",
+        "i=0; while [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done",
+        "i=0; while [ $i -lt 30 ]; do sleep 1; ((i++)); done",
+        "i=0; until [ $i -ge 30 ] || [ $i -le 30 ]; do sleep 1; let i++; done",
+        "i=0; while [ $i -le 30 ]; do sleep 1; i=$((i+1)); done",
+        "i=0; while [ $i -lt 30 ]; do sleep 1; i+=1; done",
+        "ok=1; timeout 10 curl x; timeout 60 bash -c 'until grep -q x f; do sleep 1; done'",
+        "echo hola | timeout 60 bash -c 'until grep -q x f; do sleep 1; done'",
+        "(timeout 5m bash -c 'while true; do sleep 1; done')",
+        "timeout --signal=KILL 1.5 bash -c 'while true; do sleep 1; done'",
+        "for i in $(seq 1 30); do sleep 1; done",
+        "for i in {1..30}; do sleep 1; done",
+        "while read l; do echo $l; done < f",
+        "sleep 3",
+        "sleep 5; echo hola",
+        "git log --until=2026-01-01",
+        "echo \"until x; do sleep 1; done\"",
+        "grep -n 'while true' README.md",
+        "git status",
+        "n=30; while [ $n -gt 0 ]; do sleep 1; n=$((n-1)); done",
+        "while ((i<30)); do sleep 1; ((i++)); done",
+        "n=30; while ((n>0)); do sleep 1; ((n--)); done",
+        "i=0; while [ \"$i\" -lt 30 ]; do sleep 1; i=$((i + 1)); done",
+        "i=0; while [ ${i} -lt 30 ]; do sleep 1; i=$((${i}+1)); done",
+        "i=0; while [ $i -lt 5 ]; do echo \"done\"; sleep 1; i=$((i+1)); done",
+        "{ timeout 5 bash -c 'until x; do sleep 1; done'; }",
+        "if true; then timeout 5 bash -c 'until x; do sleep 1; done'; fi",
+        "timeout 7d bash -c 'until x; do sleep 1; done'",
+        "timeout 0.5 bash -c 'until x; do sleep 1; done'",
+        "timeout 5 bash -c \"until x; do sleep 1; done\"",
+        "echo \"until x; do sleep 1; done\" > nota.txt",
+        "echo \"until x; do sleep 1; done\" | grep until",
+        "ls -la",
+    ]
+
+    def test_blocked(self):
+        for cmd in self.BLOCKED:
+            with self.subTest(cmd=cmd):
+                r = waits(cmd)
+                self.assertIsNotNone(r)
+                self.assertIn("Bloqueado por agent_guard (bounded-waits)", r)
+                self.assertIn("run_in_background", r)
+                self.assertIn("timeout", r)
+
+    def test_allowed(self):
+        for cmd in self.ALLOWED:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(waits(cmd))
+
+    def test_known_gaps_pass(self):
+        for cmd in self.KNOWN_GAPS:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(waits(cmd))
+
+    def test_powershell_tool_not_covered(self):
+        self.assertIsNone(waits("while ($true) { Start-Sleep 5 }", tool="PowerShell"))
+
+    def test_regex_work_is_bounded(self):
+        import time as _t
+        cases = {
+            "timeout_s_40": "timeout " + "-s " * 40 + "x",
+            "timeout_s_60": "timeout " + "-s " * 60 + "x",
+            "timeout_s_60_loop": "timeout " + "-s " * 60 + "5 until x; do sleep 1; done",
+            "echo_echo": "echo " + "-echo " * 16000,
+            "echo_quotes": "echo \"" * 16000,
+            "echo_dash": "echo " + "-" * 99990,
+            "timeouts": "timeout 5 " * 9000,
+            "loops": "until x; do sleep 1; done; " * 3500,
+            "semicolons": "; " * 49990 + "until x",
+            "spaces": "until" + " " * 99990 + "x",
+        }
+        for name, cmd in cases.items():
+            self.assertLessEqual(len(cmd), agent_guard.MAX_COMMAND_LEN, name)
+            t0 = _t.perf_counter()
+            r = waits(cmd)
+            dt = _t.perf_counter() - t0
+            self.assertLess(dt, 1.0, "%s tardo %.2f s" % (name, dt))
+            self.assertTrue(r is None or "bounded-waits" in r)
+
+    HOSTILE_TAIL = "until x; do sleep 1; done"
+    # (unidad, repeticiones maximas): se rellena hasta ~99 970 caracteres y se agrega un bucle con sleep al final
+    HOSTILE_UNITS = ["\n", "\n \t", "\r\n", "\n \t\r", " ", "\t", ";", "; ", "&", "& ", "(", "( ", "{", "{ ",
+                     "'", "\"", "$(", "$( ", "`", "\\", "\\\n", "do ", "then ", "else ", "timeout ", "timeout 5 ",
+                     "timeout -s ", "; timeout 5 ", "echo ", "echo -", "echo \"", "echo '", "echo \"$(",
+                     "while ", "until ", "while true; ", "sleep ", "|", "| ", "# ", " #", "timeout 5 bash -c '",
+                     "\n timeout 5\n"]
+
+    def hook_run(self, cmd, budget=5.0):
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+        t0 = time.perf_counter()
+        try:
+            r = subprocess.run([sys.executable, "-B", SCRIPT, "bounded-waits"],
+                               input=payload.encode("utf-8"), capture_output=True, timeout=budget)
+        except subprocess.TimeoutExpired:
+            return None, time.perf_counter() - t0
+        return r.returncode, time.perf_counter() - t0
+
+    def test_hook_time_is_bounded_by_subprocess(self):
+        worst = 0.0
+        for unit in self.HOSTILE_UNITS:
+            cmd = (unit * (99970 // len(unit) + 1))[:99970] + "\n" + self.HOSTILE_TAIL
+            self.assertLessEqual(len(cmd), agent_guard.MAX_COMMAND_LEN)
+            code, dt = self.hook_run(cmd)
+            self.assertIsNotNone(code, "el hook se colgo (>5 s) con la unidad %r" % unit)
+            self.assertIn(code, (0, 2))
+            self.assertLess(dt, 1.0, "unidad %r: %.2f s" % (unit, dt))
+            worst = max(worst, dt)
+        # los cinco del hallazgo M1, con el bucle con sleep al final: debe bloquear (exit 2)
+        for unit in ("\n", "\n \t", "\r\n", "\n \t\r", " "):
+            cmd = (unit * (99970 // len(unit) + 1))[:99970] + self.HOSTILE_TAIL
+            code, dt = self.hook_run(cmd)
+            self.assertEqual(code, 2, "unidad %r" % unit)
+            self.assertLess(dt, 1.0, "unidad %r: %.2f s" % (unit, dt))
+
+    def test_other_tools_ignored(self):
+        self.assertIsNone(waits("while true; do sleep 1; done", tool="Read"))
+        self.assertIsNone(agent_guard.check(
+            "bounded-waits", False, {"tool_name": "Write", "tool_input": {"file_path": "a"}}))
+
+    def test_invalid_command_fails_closed(self):
+        for ti in ({}, {"command": 5}, None, "x"):
+            with self.subTest(ti=ti):
+                r = agent_guard.check("bounded-waits", False,
+                                      {"tool_name": "Bash", "tool_input": ti})
+                self.assertIn("Bloqueado por agent_guard (bounded-waits)", r)
+
+    def test_too_long_fails_closed(self):
+        r = waits("echo " + "a" * 100001)
+        self.assertIn("demasiado largo", r)
+
+    def test_cli(self):
+        def run(cmd):
+            p = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+            return subprocess.run([sys.executable, "-B", SCRIPT, "bounded-waits"],
+                                  input=p.encode("utf-8"), capture_output=True, timeout=30)
+        ok = run("sleep 2")
+        self.assertEqual((ok.returncode, ok.stderr), (0, b""))
+        bad = run("until grep -q x f; do sleep 5; done")
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("bounded-waits", bad.stderr.decode("utf-8"))
+        inv = subprocess.run([sys.executable, "-B", SCRIPT, "bounded-waits"], input=b"no json",
+                             capture_output=True, timeout=30)
+        self.assertEqual(inv.returncode, 2)
+        extra = subprocess.run([sys.executable, "-B", SCRIPT, "bounded-waits", "--allow-temp"],
+                               input=b"{}", capture_output=True, timeout=30)
+        self.assertEqual((extra.returncode, extra.stderr), (0, b""))
+
+
 class Regressions(GuardTestCase):
     def test_must_stay_allowed(self):
         for cmd in [

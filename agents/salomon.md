@@ -45,3 +45,7 @@ Write the report in Spanish. Keep code, paths and identifiers exact. Use this st
 3. **Cobertura de la revisión** — what you reviewed and what you did not.
 
 Severity: Critical = wrong results, data loss, security hole or crash in a normal path. Important = bug in a plausible case, missing requirement, or a test that cannot fail. Minor = everything else worth fixing.
+
+Background tasks: never write polling loops (no `until`/`while` with `sleep`); use run_in_background and wait for the completion notice.
+Every wait has a hard timeout (`timeout N` or a bounded counter); anything you start in the background carries a hard `timeout N`.
+Do not finish with background tasks alive; your report lists any background task you launched and its final state. You never run the full test suite unless the brief says so; run only the tests of the area under review.

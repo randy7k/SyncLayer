@@ -2,6 +2,24 @@
 
 ## [Sin publicar]
 
+### Añadido (guarda de esperas y huérfanos)
+
+- `hooks/agent_guard.py`: modo `bounded-waits` (sólo Bash). Bloquea bucles `until`/`while` con `sleep`/`Start-Sleep` y bucles infinitos
+  sin tope duro: un `timeout N` (N > 0) en posición de comando que envuelva el bucle, o un contador con comparación e incremento visible
+  dentro del bucle. Trabajo acotado (probado con entradas hostiles). Heurística de texto, no un sandbox; no está enlazado en ningún agente
+  (se cablea en `~/.claude/settings.json`, fragmento y límites en el README). Motivo: dos bucles `until ... sleep` sin tope quedaron
+  huérfanos 18 h y 44 h.
+- `tools/orphan_check.py`: avisa por stdout de procesos de espera viejos (`--min-age`, 60 min por defecto) con PID, edad y ejecutable; la
+  línea de comandos sólo con `--show-cmdline` y por stderr. Nunca mata nada y sale siempre con 0; pensado para un hook SessionStart
+  invocado con `-I`. Ruta fija de PowerShell con `SystemRoot` validado; en POSIX `/bin/ps` con `-u <uid>` (sin verificar). Pruebas con
+  listador falso en `tests/test_orphan_check.py` y una con el listador real de Windows.
+- `bounded-waits`, ronda de revisión: corregida una entrada que dejaba el hook colgado (falla abierta; `\s*` junto a `\n` en el inicio de
+  los patrones, cuadrático); el tiempo se mide ahora con subprocess sobre el hook real. El contador exige la misma variable e incremento
+  (o decremento) coherente; el `timeout` se acota a 7 días y se corta en comilla sin cerrar, `)`, backtick, `$(`, `<(` y `#`; el argumento
+  de `echo`/`printf` que acaba en `| bash`/`| sh` o va tras `eval`/`watch` ya no se descarta. README: orden de reinstalación antes de cablear.
+- Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
+  `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
+
 ### Añadido (Fase 8, T3)
 
 - T3: `install.ps1` escribe `<Target>/synclayer-source.json` con la carpeta del clon (`ConvertTo-SourceBytes` y `Get-SourceProblem`, línea

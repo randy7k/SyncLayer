@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent_guard: hook PreToolUse de Claude Code para limitar lo que puede escribir un agente.
 
-Uso: python agent_guard.py <tests-only|readonly> [--allow-temp]
+Uso: python agent_guard.py <tests-only|readonly|bounded-waits> [--allow-temp]
 
 Es una guarda HEURISTICA contra escrituras accidentales, NO un sandbox. Un
 interprete en una linea (`python -c`, `node -e`, `perl -e`, `powershell -Command`,
@@ -65,6 +65,19 @@ Modos:
               con salida, `certutil`, `split`/`csplit`, `cpio`, `ar x`, `ex`/`ed`,
               `vim -s` y `openssl enc -out` tambien. `mktemp` se permite sin plantilla o
               con destino temporal (solo con --allow-temp).
+  bounded-waits  Solo Bash. Bloquea un comando con un bucle de espera sin tope: `until` o
+              `while` junto con `sleep`/`Start-Sleep`, o un bucle infinito (`while true`,
+              `while :`, `for ((;;))`, `while ($true)`), salvo que el mismo comando traiga un
+              tope duro: un `timeout N` (N > 0) en posicion de comando que envuelva el bucle (sin
+              un separador fuera de comillas entre medio) o un contador acotado DENTRO del bucle
+              (comparacion `-lt N`/`-le N`/`v<N` mas un incremento visible de la MISMA variable:
+              `i++`, `i+=1`, `i+1`; o `-gt`/`>` con un decremento).
+              `sleep` suelto y `while read` sin sleep pasan. Falsos positivos y negativos
+              conocidos: `until false` sin sleep, `time until`, `/usr/bin/sleep`, `-LT` en
+              mayusculas y una comilla con la palabra `until` en un comando que no es echo/grep.
+              Solo mira la herramienta Bash (PowerShell no). HEURISTICA de texto, no un
+              sandbox: `python -c`, `bash -c` armado con variables, alias o un script aparte la
+              esquivan. Ignora `--allow-temp`.
 
 Solo biblioteca estandar. No usa red ni escribe archivos.
 """
@@ -74,7 +87,7 @@ import re
 import os
 import sys
 
-MODES = ("tests-only", "readonly")
+MODES = ("tests-only", "readonly", "bounded-waits")
 
 # ---------------------------------------------------------------- tests-only
 
@@ -2397,6 +2410,199 @@ def _check_readonly(allow_temp, payload, tests_only=False):
     return None
 
 
+# ------------------------------------------------------------- bounded-waits
+
+_BW_START = r"(?:^|[;&|(){}\n'\"`]|\b(?:do|then|else))[ \t\r]*"  # sin \s: un \n tambien es inicio (cuadratico)
+_BW_LOOP = re.compile(_BW_START + r"(until|while)\b", re.I)
+_BW_INFINITE = re.compile(
+    _BW_START + r"(while\s+(?:true|:|\[\s*1\s*\])(?=[\s;)]|$)|while\s*\(\s*\$true\s*\)"
+    r"|for\s*\(\(\s*;\s*;\s*\)\))", re.I)
+_BW_SLEEP = re.compile(r"(?:^|[\s;&|(){}'\"`])(?:sleep|start-sleep)(?=[\s;&|)}'\"`]|$)", re.I)
+_BW_TIMEOUT = re.compile(r"(?:^|[;&|(){}\n]|\b(?:do|then|else))[ \t\r]*timeout\b")
+_BW_TOKEN = re.compile(r"\S+")
+_BW_DURATION = re.compile(r"(\d+(?:\.\d+)?)([smhd]?)\Z")
+_BW_UNIT = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+_BW_MAX_SECONDS = 7 * 86400  # un timeout mayor a siete dias no es un tope
+_BW_SPAN_STOP = re.compile(r"\\[\s\S]|['\"`;&|\n)]|\$\(|<\(|(?<=[ \t])#")
+_BW_QWORD = re.compile(r"\b(?:echo|printf|grep|egrep|fgrep|rg)\b")
+_BW_OPT = re.compile(r"\s+-\S*")
+_BW_PIPE_SH = re.compile(r"[ \t]*\|&?[ \t]*(?:[^\s|;&]*/)?(?:ba|z|da|k|a)?sh\b")
+_BW_EVAL_BEFORE = re.compile(r"\b(?:eval|watch)(?:[ \t]+-\S*(?:[ \t]+\d+)?)*[ \t]+\Z")
+_BW_DONE = re.compile(r"[;\n][ \t\r]*done\b")
+# contador: una comparacion con limite numerico sobre una variable (minusculas, como el `[ ]` de bash) y, de
+# la MISMA variable, un incremento (si sube hacia el limite) o un decremento (si baja) visible en el bucle
+_BW_VAR_UP = re.compile(r"\$\{?(\w+)\}?\"?[ \t]+-(?:lt|le)[ \t]+\d+|\b(\w+)[ \t]*<=?[ \t]*\d+\b")
+_BW_VAR_DOWN = re.compile(r"\$\{?(\w+)\}?\"?[ \t]+-(?:gt|ge)[ \t]+\d+|\b(\w+)[ \t]*>=?[ \t]*\d+\b")
+_BW_MAX_LOOPS = 50     # mas bucles que esto: se bloquea sin analizar (falla cerrado)
+_BW_MAX_TIMEOUTS = 10  # solo se miran los primeros `timeout` en posicion de comando
+_BW_MAX_ATTEMPTS = 50  # intentos de leer un `timeout` (valido o no)
+_BW_MAX_QARGS = 200    # argumentos entre comillas de echo/grep que se analizan
+_BW_MAX_REGION = 2000  # largo maximo del cuerpo de un bucle que se mira en busca del contador
+_BW_HINT = ("Usa run_in_background y espera la notificacion de fin, o envuelve el comando en "
+            "`timeout N` (o usa un contador acotado con incremento). No dejes bucles de espera "
+            "sin tope.")
+
+
+def _bw_strip_quoted_args(command):
+    """Quita el argumento entre comillas de echo/printf/grep/rg (`echo "until ..."` no es un
+    bucle), salvo que lleve `$(` o un backtick, que siga un `| bash`/`| sh`/`| zsh` o que vaya
+    tras `eval`/`watch`: eso se ejecuta. Lineal: cada palabra mira como mucho 8 opciones, una
+    busqueda de comilla de cierre que se abandona si ya no quedan y a lo sumo _BW_MAX_QARGS
+    argumentos (el resto del texto queda sin tocar, lo que solo puede bloquear de mas)."""
+    out = []
+    last = 0
+    seen = 0
+    no_more = {"'": False, '"': False}
+    for m in _BW_QWORD.finditer(command):
+        pos = m.end()
+        if pos < last:
+            continue
+        for _ in range(8):
+            o = _BW_OPT.match(command, pos)
+            if not o:
+                break
+            pos = o.end()
+        while pos < len(command) and command[pos] in " \t":
+            pos += 1
+        if pos >= len(command) or command[pos] not in "'\"":
+            continue
+        q = command[pos]
+        if no_more[q]:
+            continue
+        seen += 1
+        if seen > _BW_MAX_QARGS:
+            break
+        end = command.find(q, pos + 1)
+        if end == -1:
+            no_more[q] = True
+            continue
+        if command.find("$(", pos + 1, end) != -1 or command.find("`", pos + 1, end) != -1:
+            continue
+        if _BW_PIPE_SH.match(command, end + 1):
+            continue
+        if _BW_EVAL_BEFORE.search(command, max(0, m.start() - 60), m.start()):
+            continue
+        out.append(command[last:pos])
+        last = end + 1
+    out.append(command[last:])
+    return " ".join(out)
+
+
+def _bw_span_end(text, start):
+    """Fin del alcance de un `timeout` cuya duracion acaba en `start`: el primer `;` `&` `|`
+    salto de linea `)` backtick `$(` `<(` o `#` (tras espacio) fuera de comillas. Las comillas
+    se emparejan (una `\\x` fuera de comillas simples se salta). Devuelve None si una comilla no
+    cierra: no se da alcance."""
+    q = None
+    pos = start
+    while True:
+        s = _BW_SPAN_STOP.search(text, pos)
+        if not s:
+            return None if q else len(text)
+        tok = s.group()
+        if tok[0] == "\\":
+            pos = s.start() + 1 if q == "'" else s.end()
+            continue
+        if q:
+            if tok == q:
+                q = None
+            pos = s.end()
+            continue
+        if tok in ("'", '"'):
+            q = tok
+            pos = s.end()
+            continue
+        return s.start()
+
+
+def _bw_timeout_spans(text):
+    """Intervalos (inicio, fin) que envuelve un `timeout N` con 0 < N <= 7 dias en posicion de
+    comando (al inicio o tras un separador, `{`, `do`, `then`, `else`; no tras `--`)."""
+    spans = []
+    attempts = 0
+    for m in _BW_TIMEOUT.finditer(text):
+        attempts += 1
+        if len(spans) >= _BW_MAX_TIMEOUTS or attempts > _BW_MAX_ATTEMPTS:
+            break
+        toks = list(_BW_TOKEN.finditer(text[m.end():m.end() + 400]))
+        i = 0
+        end_dur = None
+        while i < len(toks) and i < 12:
+            t = toks[i].group()
+            if t in ("-s", "-k", "--signal", "--kill-after"):
+                i += 2
+            elif t.startswith("-"):
+                i += 1
+            else:
+                d = _BW_DURATION.match(t)
+                if d:
+                    secs = float(d.group(1)) * _BW_UNIT[d.group(2)]
+                    if 0 < secs <= _BW_MAX_SECONDS:
+                        end_dur = m.end() + toks[i].end()
+                break
+        if end_dur is None:
+            continue
+        stop = _bw_span_end(text, end_dur)
+        if stop is not None:
+            spans.append((end_dur, stop))
+    return spans
+
+
+def _bw_counter_ok(region):
+    """True si el cuerpo del bucle compara una variable con un limite numerico y la MISMA
+    variable avanza hacia el: `$v -lt N`/`v<N` con `v++`, `v+=N`, `v=$((v+N))`; `$v -gt N`/`v>N`
+    con `v--`, `v-=N`, `v=$((v-N))`."""
+    for pat, up in ((_BW_VAR_UP, True), (_BW_VAR_DOWN, False)):
+        for n, m in enumerate(pat.finditer(region)):
+            if n >= 10:
+                break
+            v = re.escape(m.group(1) or m.group(2))
+            if up:
+                change = (r"\b%s[ \t]*\+\+|\+\+[ \t]*%s\b|\b%s[ \t]*\+=|"
+                          r"\b%s[ \t]*=[ \t]*\$?\(*[ \t]*\$?\{?%s\}?[ \t]*\+[ \t]*\d" % ((v,) * 5))
+            else:
+                change = (r"\b%s[ \t]*--|--[ \t]*%s\b|\b%s[ \t]*-=|"
+                          r"\b%s[ \t]*=[ \t]*\$?\(*[ \t]*\$?\{?%s\}?[ \t]*-[ \t]*\d" % ((v,) * 5))
+            if re.search(change, region):
+                return True
+    return False
+
+
+def _check_bounded_waits(payload):
+    if payload.get("tool_name") != "Bash":
+        return None
+    prefix = "Bloqueado por agent_guard (bounded-waits): "
+    ti = payload.get("tool_input")
+    command = ti.get("command") if isinstance(ti, dict) else None
+    if not isinstance(command, str):
+        return prefix + "la llamada a Bash no trae un comando analizable."
+    if len(command) > MAX_COMMAND_LEN:
+        return (prefix + "el comando es demasiado largo para analizarlo de forma segura "
+                "(%d caracteres; el maximo es %d)." % (len(command), MAX_COMMAND_LEN))
+    text = _bw_strip_quoted_args(command)
+    blocked = prefix + ("bucle de espera sin tope duro (until/while con sleep, o bucle "
+                        "infinito). " + _BW_HINT)
+    loops = [m.start(1) for m in _BW_INFINITE.finditer(text)]
+    if _BW_SLEEP.search(text):
+        loops.extend(m.start(1) for m in _BW_LOOP.finditer(text))
+    if not loops:
+        return None
+    if len(loops) > _BW_MAX_LOOPS:
+        return blocked
+    spans = _bw_timeout_spans(text)
+    for start in loops:
+        if any(a <= start < b for a, b in spans):
+            continue  # un `timeout N` envuelve el bucle
+        region = text[start:start + _BW_MAX_REGION]
+        done = _BW_DONE.search(region)
+        if done:
+            region = region[:done.end()]
+        if _bw_counter_ok(region):
+            continue  # contador acotado con incremento visible dentro del bucle
+        return blocked
+    return None
+
+
 def check(mode, allow_temp, payload):
     """Devuelve el motivo del bloqueo (str) o None si se permite."""
     if mode == "tests-only":
@@ -2405,6 +2611,8 @@ def check(mode, allow_temp, payload):
         return _check_tests_only(payload)
     if mode == "readonly":
         return _check_readonly(allow_temp, payload)
+    if mode == "bounded-waits":
+        return _check_bounded_waits(payload)
     return "Bloqueado por agent_guard: modo desconocido '%s'." % mode
 
 
@@ -2430,10 +2638,10 @@ def _main(argv):
             mode = a
         else:
             return _fail("Bloqueado por agent_guard: argumento inesperado '%s'. "
-                         "Uso: agent_guard.py <tests-only|readonly> [--allow-temp]" % a)
+                         "Uso: agent_guard.py <tests-only|readonly|bounded-waits> [--allow-temp]" % a)
     if mode not in MODES:
         return _fail("Bloqueado por agent_guard: modo desconocido o ausente (%r). "
-                     "Uso: agent_guard.py <tests-only|readonly> [--allow-temp]" % mode)
+                     "Uso: agent_guard.py <tests-only|readonly|bounded-waits> [--allow-temp]" % mode)
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))  # quita el BOM
     except (ValueError, UnicodeDecodeError):

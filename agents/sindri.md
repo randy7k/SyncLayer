@@ -40,3 +40,7 @@ Write the report in Spanish. Keep code, paths, commands and output exact. Use th
 5. **Pendientes y dudas** — anything unfinished, assumptions you made, and out-of-scope problems you noticed.
 
 Never report a test as passing unless you ran it and saw it pass.
+
+Background tasks: never write polling loops (no `until`/`while` with `sleep`); use run_in_background and wait for the completion notice.
+Every wait has a hard timeout (`timeout N` or a bounded counter); anything you start in the background carries a hard `timeout N`.
+Do not finish with background tasks alive; your report lists any background task you launched and its final state. Run the full test suite only when the brief says so.

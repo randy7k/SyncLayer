@@ -45,3 +45,7 @@ Write the report in Spanish. Keep code, paths, commands and output exact. Use th
 4. **Hallazgos** — one line each: severity (Critical / Important / Minor), `path:line`, the problem, how to reproduce it.
 5. **Tests agregados** — files and the cases they cover.
 6. **Sin cubrir** — what could not be tested here and why.
+
+Background tasks: never write polling loops (no `until`/`while` with `sleep`); use run_in_background and wait for the completion notice.
+Every wait has a hard timeout (`timeout N` or a bounded counter); anything you start in the background carries a hard `timeout N`.
+Do not finish with background tasks alive; your report lists any background task you launched and its final state. Run the full test suite only when the brief says so.

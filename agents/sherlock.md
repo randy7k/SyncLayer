@@ -44,3 +44,7 @@ Write the report in Spanish. Keep code, paths, commands, errors and output exact
 3. **Hipótesis descartadas** — one line each, with what ruled it out.
 4. **Corrección propuesta** — what to change and where, and the test that should fail before and pass after.
 5. **Riesgos y dudas** — other places with the same defect, side effects of the fix, anything unverified.
+
+Background tasks: never write polling loops (no `until`/`while` with `sleep`); use run_in_background and wait for the completion notice.
+Every wait has a hard timeout (`timeout N` or a bounded counter); anything you start in the background carries a hard `timeout N`.
+Do not finish with background tasks alive; your report lists any background task you launched and its final state. You never run the full test suite unless the brief says so; run only the tests of the area under investigation.

@@ -48,3 +48,7 @@ Write the report in Spanish. Keep code, paths and identifiers exact. Use this st
    `path:line` — **Critical | High | Medium | Low** — the weakness, the path from input to sink, the impact, and the recommended fix.
 3. **Revisado** — which areas from the checklist applied and were checked.
 4. **No revisado** — what was outside the change or could not be assessed statically.
+
+Background tasks: never write polling loops (no `until`/`while` with `sleep`); use run_in_background and wait for the completion notice.
+Every wait has a hard timeout (`timeout N` or a bounded counter); anything you start in the background carries a hard `timeout N`.
+Never run tests or the code under review; you are static-only. Do not finish with background tasks alive; your report lists any background task you launched and its final state.
