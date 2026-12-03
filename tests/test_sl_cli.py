@@ -577,8 +577,7 @@ class ProjectLevelReserved(Base):
                 self.assertEqual(os.listdir(self.target), [])
 
     def test_message_is_a_single_constant(self):
-        with open(SCRIPT, "rb") as f:
-            text = f.read().decode("ascii")
+        text = source_text()
         self.assertEqual(text.count("Fase 9, no disponible"), 1)
         self.assertEqual(len(re.findall(r"^MSG_PROJECT_PHASE9 = ", text, re.M)), 1)
 
@@ -1141,8 +1140,9 @@ class CwdIsReserved(Base):
 
 
 def source_text(path=None):
+    """El texto del script con CRLF convertido a LF (con core.autocrlf el arbol de trabajo puede estar en CRLF)."""
     with open(SCRIPT if path is None else path, "rb") as f:
-        return f.read().decode("ascii")
+        return f.read().decode("ascii").replace("\r\n", "\n")
 
 
 def load_variant(old=None, new=None, count=1):
@@ -1799,7 +1799,7 @@ class Case36StaticGuarantees(unittest.TestCase):
         out = {}
         for path in paths:
             with open(path, "rb") as f:
-                out[path] = f.read().decode("utf-8", "replace")
+                out[path] = f.read().decode("utf-8", "replace").replace("\r\n", "\n")
         return out
 
     def test_no_flag_in_the_command_code_the_launcher_the_skills_or_the_templates(self):
@@ -1817,7 +1817,7 @@ class Case36StaticGuarantees(unittest.TestCase):
     def test_the_ui_has_no_way_to_the_real_install(self):
         for name in ("ui_server.py", "ui_jobs.py"):
             with open(os.path.join(TOOLS, name), "rb") as f:
-                text = f.read().decode("utf-8", "replace")
+                text = f.read().decode("utf-8", "replace").replace("\r\n", "\n")
             with self.subTest(name=name):
                 self.assertEqual(apply_name_problems(text), [])
         self.assertFalse(hasattr(uj, "build_apply_argv"))
@@ -2108,7 +2108,7 @@ class MainRobustness(Base):
 
     def test_uncaught_exception_prints_no_frames_or_paths(self):
         with open(os.path.join(TOOLS, "ui_config.py"), "rb") as f:
-            real_ui_config = f.read().decode("ascii")
+            real_ui_config = f.read().decode("ascii").replace("\r\n", "\n")
         text = source_text()
         marker = '\nif __name__ == "__main__":\n    sys.exit(main())'
         self.assertEqual(text.count(marker), 1)

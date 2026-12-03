@@ -81,8 +81,7 @@ L = load_launcher()
 def mutant_module(old, new):
     """El lanzador con UN reemplazo exacto en su texto, cargado como modulo aparte (control de mutacion: la prueba que lo
     recibe debe fallar con el mutante). Restaura sys.tracebacklimit."""
-    with open(LAUNCHER, "rb") as f:
-        base = f.read().decode("ascii")
+    base = read_lf(LAUNCHER).decode("ascii")
     if base.count(old) != 1:
         raise AssertionError("el texto a mutar no aparece exactamente una vez: %r" % old)
     saved = getattr(sys, "tracebacklimit", None)
@@ -151,6 +150,12 @@ def read(path):
         return f.read()
 
 
+def read_lf(path):
+    """Los bytes de un archivo del repo con CRLF convertido a LF: con core.autocrlf el arbol de trabajo puede estar en CRLF y
+    las pruebas que mutan o comparan texto deben ver el mismo texto en ambos casos."""
+    return read(path).replace(b"\r\n", b"\n")
+
+
 def tree_hash(folder):
     out = {}
     for base, dirs, files in os.walk(folder):
@@ -180,7 +185,7 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.claude = os.path.join(self.tmp, "claude")
         self.launcher = os.path.join(self.claude, "synclayer", "launcher.py")
-        write(self.launcher, read(LAUNCHER))
+        write(self.launcher, read_lf(LAUNCHER))
         self.clone = os.path.join(self.tmp, "clone")
         write(os.path.join(self.clone, "tools", "sl_cli.py"), FAKE_SL_CLI)
         write(os.path.join(self.clone, "install.ps1"), "# falso\n")
@@ -938,13 +943,11 @@ class Launching(Base):
                 mutant.python_executable()
 
     def test_traceback_limit_is_set_only_when_run_as_a_program(self):
-        with open(LAUNCHER, "rb") as f:
-            self.check_traceback_guard_verifier(f.read().decode("ascii"))
+        self.check_traceback_guard_verifier(read_lf(LAUNCHER).decode("ascii"))
         self.check_import_does_not_set_limit(LAUNCHER)
 
     def test_uncaught_exception_in_the_real_process_prints_no_frames_or_paths(self):
-        with open(LAUNCHER, "rb") as f:
-            text = f.read().decode("ascii")
+        text = read_lf(LAUNCHER).decode("ascii")
         marker = "\n\nif __name__ == \"__main__\":\n    sys.exit(main())"
         self.assertEqual(text.count(marker), 1)
         results = {}
@@ -1609,7 +1612,7 @@ def capability_problems(tree, parents):
 
 
 def launcher_text():
-    return read(LAUNCHER).decode("utf-8")
+    return read_lf(LAUNCHER).decode("utf-8")
 
 
 class StaticGuarantees(unittest.TestCase):
@@ -1617,9 +1620,19 @@ class StaticGuarantees(unittest.TestCase):
         self.assertEqual(static_problems(launcher_text()), [])
 
     def test_no_line_ending_other_than_lf_and_a_final_newline(self):
-        data = read(LAUNCHER)
+        # El arbol de trabajo puede estar en CRLF (core.autocrlf): se comprueba el texto normalizado.
+        data = read_lf(LAUNCHER)
         self.assertNotIn(b"\r", data)
         self.assertTrue(data.endswith(b"\n"))
+        self.assertTrue(data.isascii())
+        # Y, si hay git y el archivo esta versionado, el contenido canonico del indice (siempre LF).
+        git = shutil.which("git")
+        if git:
+            proc = subprocess.run([git, "show", "HEAD:synclayer/launcher.py"], cwd=ROOT, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            if proc.returncode == 0:
+                self.assertNotIn(b"\r", proc.stdout)
+                self.assertTrue(proc.stdout.endswith(b"\n"))
 
     def test_the_destination_does_not_depend_on_the_environment(self):
         text = launcher_text()

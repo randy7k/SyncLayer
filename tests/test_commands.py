@@ -411,9 +411,12 @@ class Case42Generator(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self.copy_repo(tmp)
             path = os.path.join(root, "tools", "commands_src", "level.md")
-            data = read_bytes(path)
+            # se normaliza primero: en un arbol CRLF (core.autocrlf) reemplazar LF a ciegas dejaria CR sueltas
+            data = read_bytes(path).replace(b"\r\n", b"\n")
             with open(path, "wb") as f:
                 f.write(data.replace(b"\n", b"\r\n"))
+            self.assertIn(b"\r\n", read_bytes(path))
+            self.assertNotIn(b"\r\r", read_bytes(path))
             self.assertEqual(self.check(root), 0)
 
     def test_the_reader_rejects_control_bytes_but_not_lf_or_normalized_crlf(self):
