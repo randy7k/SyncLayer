@@ -1,4 +1,5 @@
-"""CLI de los comandos /sl-* de SyncLayer (Fase 8, T6: lectura y gramatica). Solo biblioteca estandar, ASCII.
+"""CLI de los comandos /sl-* de SyncLayer (Fase 8, T6 y T7: lectura, gramatica y escritura de la configuracion).
+Solo biblioteca estandar, ASCII.
 
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] [--show-paths] status
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] level                 muestra
@@ -8,16 +9,26 @@
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] dryrun [--global]
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] apply [--global] [--confirm TOKEN]
 
-En T6 este modulo solo LEE: no abre ningun archivo para escribir, no ejecuta procesos y no escribe la configuracion
-(T7) ni lanza el ensayo ni el instalador (T8). Esas formas aceptan la gramatica y responden MSG_NOT_YET con exit 1.
-`status` y las formas sin argumento de level, alias y plans muestran el estado.
+La UNICA escritura de este modulo es ui_config.write_config(target, data, etag) (T7), sin el parametro de
+reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el usuario, a mano o con la UI). No abre
+ningun archivo para escribir por su cuenta ni ejecuta procesos; el ensayo y el instalador son de T8 (dryrun y apply
+aceptan la gramatica y responden MSG_NOT_YET con exit 1). `status` y las formas sin argumento de level, alias y plans
+muestran el estado. `level N --global`, `level - --global`, `alias ROL ALIAS`, `alias ROL -`, `plans CARPETA` y
+`plans -` cambian UNA clave de synclayer-config.json y dejan el archivo en su forma canonica (la de serialize_config);
+`-` quita la clave (quitar lo que no esta no escribe y sale con 0; quitar la ultima clave deja {}).
 
 Gramatica reservada para la Fase 9: `level N` o `level -` sin --global y `level --inherit` se rechazan (exit 1,
 MSG_PROJECT_PHASE9) antes de leer nada; nunca caen a la global. `--cwd` se acepta y se valida solo como texto: su valor
 no se usa en ningun sitio (ni se abre, ni se lista, ni se escribe, ni va a una lista de argumentos).
 
+Fijar el valor que el archivo valido ya tiene no escribe (`Sin cambios: ...`, exit 0); no canonicaliza un archivo ya
+valido. `Sin cambios` tampoco mira el tipo de archivo (limite aceptado): con enlace duro, quitar lo que no esta o fijar
+el mismo valor sale 0 sin escribir; el exit 1 uniforme de un destino que no se puede escribir (enlace, enlace duro,
+carpeta, archivo invalido) aplica solo cuando hay algo que escribir.
+
 Codigos: 0 correcto; 1 entorno o datos; 2 uso incorrecto o valor invalido; 130 Ctrl+C (el 3, del instalador, es de
-T8). Ningun mensaje repite un valor recibido ni una ruta; sin --show-paths no se imprime ninguna ruta propia.
+T8). Un mensaje solo repite valores ya validados de alfabeto cerrado ([a-z0-9_/-], maximo 64 caracteres: nivel, alias,
+carpeta de planes), nunca un valor sin validar ni una ruta; sin --show-paths no se imprime ninguna ruta propia.
 
 Con `-I` Python no pone la carpeta del script en sys.path: se AGREGA al final la de este archivo (de __file__, nunca
 el cwd) antes de importar ui_config. Al final y no al principio: la biblioteca estandar gana a cualquier modulo de tools/.
@@ -76,6 +87,11 @@ except (Exception, SystemExit):
 MSG_PROJECT_PHASE9 = "nivel por proyecto: Fase 9, no disponible"
 MSG_PROJECT_HINT = ". Para la global: level N --global"
 MSG_NOT_YET = "no disponible todavia en esta version"
+MSG_WRITE_INVALID = "configuracion no valida: %s; no se escribio nada. Arreglala a mano o con la UI local"
+MSG_REPEAT = "; repite el comando"
+MSG_VALUE_PROBLEM = "valor invalido: %s: %s"
+MSG_PENDING_APPLY = "Pendiente de aplicar: usa /sl-dryrun y /sl-apply"
+SCOPE_LINE = "Alcance: global"
 MSG_USAGE = "uso incorrecto; vea las opciones con -h"
 MSG_UNKNOWN_ARGS = "argumentos no reconocidos"
 MSG_TEXT = "texto invalido: no puede estar vacio, empezar por - ni llevar caracteres de control"
@@ -409,13 +425,75 @@ def _show_result(read, line):
     return 1 if read.status == "invalido" else 0
 
 
+def _commit(target, read, data, line, same=None):
+    """La unica escritura: valida `data` (lista cerrada de motivos, sin el valor) y llama a write_config con el etag
+    leido y sin el parametro de reemplazo (queda falso): un archivo invalido ya se rechazo antes. Exit 2 si `data` no
+    valida, 1 ante un conflicto o cualquier ConfigError (mensajes fijos de ui_config), 0 si se grabo. Si `same` no es
+    None y el archivo leido es valido y su dato ya es igual a `data`, no se escribe: `Sin cambios: <same>`, exit 0, sin
+    Alcance ni Pendiente (no canonicaliza un archivo ya valido: sus bytes quedan como estaban)."""
+    try:
+        roles, paths = ui_config.read_manifest()
+    except (OSError, ValueError):
+        _say(MSG_MANIFEST, sys.stderr)
+        return 1
+    problems = ui_config.validate_config(data, roles, paths)
+    if problems:
+        for field, reason in problems:
+            _say(MSG_VALUE_PROBLEM % (field, reason), sys.stderr)
+        return 2
+    if same is not None and read.status == "valido" and data == read.data:
+        _say("Sin cambios: " + visible_escapes(same))
+        return 0
+    try:
+        ui_config.write_config(target, data, read.etag)
+    except ui_config.ConfigConflict as exc:
+        _say(str(exc) + MSG_REPEAT, sys.stderr)
+        return 1
+    except ui_config.ConfigError as exc:
+        _say(str(exc), sys.stderr)
+        return 1
+    _say(SCOPE_LINE)
+    _say(visible_escapes(line))
+    _say(MSG_PENDING_APPLY)
+    return 0
+
+
+def _refuse_invalid(read):
+    _say(MSG_WRITE_INVALID % read.reason, sys.stderr)
+    return 1
+
+
+def _copy(read):
+    data = dict(read.data)
+    if "aliases" in data:
+        data["aliases"] = dict(data["aliases"])
+    return data
+
+
 def cmd_level(args, target):
+    # Defensa en profundidad: main() ya rechaza `level N` y `level -` sin --global (Fase 9, primera defensa); si alguien
+    # llama a cmd_level directo, se rechaza igual antes de leer o escribir nada.
     if args.value is not None:
-        return _not_yet()
+        if not args.is_global:
+            _say(MSG_PROJECT_PHASE9 + MSG_PROJECT_HINT, sys.stderr)
+            return 1
     loaded = _load(target)
     if loaded is None:
         return 1
-    return _show_result(loaded[1], _level_line(loaded[1]))
+    read = loaded[1]
+    if args.value is None:
+        return _show_result(read, _level_line(read))
+    if read.status == "invalido":
+        return _refuse_invalid(read)
+    data = _copy(read)
+    if args.value == "-":
+        if "level" not in data:
+            _say("Sin cambios: level no estaba configurado")
+            return 0
+        del data["level"]
+        return _commit(target, read, data, "Cambiado: level quitado (vuelve al valor por defecto)")
+    data["level"] = int(args.value)
+    return _commit(target, read, data, "Cambiado: level = %d" % data["level"], "level ya era %d" % data["level"])
 
 
 def cmd_alias(args, target):
@@ -434,20 +512,52 @@ def cmd_alias(args, target):
             _say(MSG_UNKNOWN_ROLE, sys.stderr)
         return 2
     if args.alias is not None:
-        return _not_yet()
+        return _set_alias(args.role, args.alias, target, read)
     if read.status == "invalido":
         return _show_result(read, _aliases_line(read, roles))
     aliases = read.data.get("aliases") or {}
     return _show_result(read, "%s -> %s" % (args.role, aliases.get(args.role, "ninguno")))
 
 
+def _set_alias(role, alias, target, read):
+    if read.status == "invalido":
+        return _refuse_invalid(read)
+    data = _copy(read)
+    aliases = data.get("aliases") or {}
+    if alias == "-":
+        if role not in aliases:
+            _say("Sin cambios: el alias de %s no estaba configurado" % role)
+            return 0
+        del aliases[role]
+        if aliases:
+            data["aliases"] = aliases
+        else:
+            del data["aliases"]
+        return _commit(target, read, data, "Cambiado: alias %s quitado" % role)
+    aliases[role] = alias
+    data["aliases"] = aliases
+    return _commit(target, read, data, "Cambiado: alias %s -> %s" % (role, alias),
+                   "el alias de %s ya era %s" % (role, alias))
+
+
 def cmd_plans(args, target):
-    if args.folder is not None:
-        return _not_yet()
     loaded = _load(target)
     if loaded is None:
         return 1
-    return _show_result(loaded[1], _plans_line(loaded[1]))
+    read = loaded[1]
+    if args.folder is None:
+        return _show_result(read, _plans_line(read))
+    if read.status == "invalido":
+        return _refuse_invalid(read)
+    data = _copy(read)
+    if args.folder == "-":
+        if "plans_dir" not in data:
+            _say("Sin cambios: plans_dir no estaba configurado")
+            return 0
+        del data["plans_dir"]
+        return _commit(target, read, data, "Cambiado: plans_dir quitado (vuelve al valor por defecto)")
+    data["plans_dir"] = args.folder
+    return _commit(target, read, data, "Cambiado: plans_dir = %s" % args.folder, "plans_dir ya era %s" % args.folder)
 
 
 def _not_yet():

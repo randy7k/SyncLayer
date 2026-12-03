@@ -954,6 +954,36 @@ Tamaños: S, M, L como en la Fase 7.
   verdadero (prueba estática); lo grabado pasa por `install.ps1 -DryRun` real.
 - **Dependencias:** T6. **Revisa:** `salomon` y `hector` (entrada de usuario, escritura en disco).
 
+- **Notas de T7 (HECHA, 2026-12-02; revisada por `salomon` y `hector` en una ronda):**
+  - Qué escribe: `level N --global`, `level - --global`, `alias ROL ALIAS`, `alias ROL -`, `plans CARPETA` y `plans -` cambian UNA clave de
+    `synclayer-config.json`. La única escritura del módulo es `ui_config.write_config(target, data, etag)` (en `_commit`), con el `etag` leído y
+    `replace_invalid` jamás verdadero: un archivo inválido nunca se reemplaza. Cambiar una clave conserva las otras y deja el archivo en la
+    forma canónica de `serialize_config`; quitar la última clave deja `{}`. `dryrun` y `apply` siguen con `MSG_NOT_YET` (T8).
+  - «Sin cambios» (exit 0, sin escribir, sin `Alcance` ni `Pendiente`): `-` sobre algo ausente, y fijar el mismo valor que ya tiene un archivo
+    válido. Esto último no canonicaliza: los bytes quedan como estaban. «Sin cambios» no mira el tipo de archivo (límite aceptado): con enlace
+    duro, `plans -` sale 0 y `level 3 --global` sale 1 (hay algo que escribir y el destino no se puede escribir); en ambos nada se escribe.
+  - Salida al escribir: `Alcance: global`, `Cambiado: ...` (pasa por `visible_escapes`) y `Pendiente de aplicar: usa /sl-dryrun y /sl-apply`.
+    Valor inválido: exit 2, `valor invalido: <campo>: <motivo>` (lista cerrada de `ui_config`, sin eco del valor). Archivo inválido: exit 1,
+    `configuracion no valida: <motivo>; no se escribio nada. Arreglala a mano o con la UI local`. Conflicto de `etag`: exit 1, mensaje fijo de
+    `ui_config` más `; repite el comando`. Otros `ConfigError`: exit 1 con su mensaje fijo.
+  - Gramática de la Fase 9: `level N` y `level -` sin `--global` y `level --inherit` siguen rechazándose, ahora con doble defensa: `main` y
+    `cmd_level` (esta última por si alguien la llama directo). Quitar solo el rechazo de `main` no lo detecta ninguna prueba (defensa en profundidad).
+  - Pruebas (`tests/test_sl_cli.py`): casos 26 a 31 y el 48 completo. Clases nuevas: `WriteForms`, `InstallerAcceptsWhatIsWritten` (el caso 26
+    corre `install.ps1 -DryRun` real con Windows PowerShell 5.1 contra un destino temporal), `InvalidValues`, `BlockedWrites`, `WriteConflict` y
+    `AuditedBehavior`. Los verificadores estáticos se ajustaron a propósito: permiten exactamente `write_config` (y `replace_invalid` nunca
+    aparece), usan una lista blanca de `os.*`, y prohíben `ui_config._*`, `ui_config.<módulo>` y constantes de texto con `write_config`.
+  - Garantía real: `AuditedBehavior` corre las formas en un subproceso con `sys.addaudithook`. El único evento de escritura es el temporal y su
+    `os.replace` (CPython lo dispara como evento `os.rename`), dentro de `target`; las formas de solo lectura y las de «Sin cambios» no
+    producen ningún evento de escritura ni de proceso. El hook no distingue `os.replace` de `os.rename`; el AST sí prohíbe `os.rename`.
+  - Revisión: `salomon` y `hector` APROBADOS CON OBSERVACIONES en una ronda, sin Critical, Important, High ni Medium (`hector`: 3 Low;
+    `salomon`: 5 Minor). `sindri` los corrigió en una sola tanda que verificó la sesión principal con pruebas, sin segunda revisión de los agentes.
+  - Pendiente (NO corregido): los verificadores AST se esquivan (`getattr`, `operator.attrgetter`, `sys.modules`); `Cambiado:` repite un alias
+    o una carpeta ya validados de alfabeto cerrado (canal mínimo de texto hacia el modelo, junto con I2 de T6: llevarlo al modelo de
+    amenazas de T12); la CLI no pide confirmación al escribir: la defensa contra una invocación inducida por el modelo depende de
+    `disable-model-invocation` y del permiso de la herramienta (T10), y nada se instala sin `/sl-apply` con huella (T8); T9 nunca debe dejar
+    pasar `--target` desde los argumentos del usuario.
+  - No verificado: suite completa; enlace simbólico real (la prueba se salta en Windows sin privilegio); rama POSIX; PowerShell 7; Claude Code real.
+
 #### T8. `sl_cli`: ensayo, pendiente y aplicar — tamaño L — revisión de seguridad
 
 - **Objetivo:** `dryrun`, la línea «Pendiente» de `status` y `apply` en dos pasos con huella.

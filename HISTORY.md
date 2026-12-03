@@ -20,6 +20,21 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, T7)
+
+- T7: `tools/sl_cli.py` escribe la configuración. `level N --global`, `level - --global`, `alias ROL ALIAS`, `alias ROL -`, `plans CARPETA` y
+  `plans -` cambian una clave de `synclayer-config.json` y dejan el archivo en forma canónica; `-` quita la clave y quitar la última deja
+  `{}`. La única escritura es `ui_config.write_config` con `replace_invalid` siempre falso: un archivo inválido no se reemplaza (exit 1).
+  Fijar el mismo valor o quitar lo que no está sale con `Sin cambios` (exit 0) sin escribir. Al escribir imprime `Alcance: global`,
+  `Cambiado: ...` y `Pendiente de aplicar: usa /sl-dryrun y /sl-apply`. Valor inválido, exit 2; conflicto de `etag`, exit 1. `level N` sin
+  `--global` sigue rechazado (Fase 9) con doble defensa; `dryrun` y `apply` siguen sin disponibles hasta T8. `tests/test_sl_cli.py` suma los
+  casos 26 a 31 y el 48 completo, con `install.ps1 -DryRun` real sobre lo grabado y una prueba con `sys.addaudithook` en subproceso; los
+  verificadores estáticos se ajustaron a propósito. Revisada por `salomon` y `hector` en una ronda (sin Critical, Important, High ni Medium);
+  los hallazgos menores los corrigió `sindri` y los verificó la sesión principal. Pendientes: verificadores `ast` esquivables, `Cambiado:`
+  como canal mínimo de texto hacia el modelo (modelo de amenazas de T12), sin confirmación al escribir (T8 y T10 la acotan). Suite completa,
+  enlace simbólico real, POSIX, PowerShell 7 y Claude Code real sin verificar. Avance de la fase: 7 de 14 unidades (T1 a T7); el cálculo del
+  global está en `PLAN.md`.
+
 ### Añadido (Fase 8, T6)
 
 - T6: `tools/sl_cli.py` (lectura y gramática de los comandos `/sl-*`; solo biblioteca estándar, se ejecuta con `-I -B`) y

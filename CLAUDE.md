@@ -68,11 +68,14 @@ Aviso de procesos de espera huérfanos (se ejecuta desde el clon, no se instala;
 python -I -B tools/orphan_check.py [--min-age MINUTOS] [--show-cmdline]
 ```
 
-CLI de los comandos `/sl-*` (Fase 8, T6; se ejecuta desde el clon, no se instala; en T6 sólo lee, la escritura es de T7 y T8). `--target` es
-obligatorio (ruta absoluta con unidad); pasa una carpeta temporal en las pruebas:
+CLI de los comandos `/sl-*` (Fase 8, T6 y T7; se ejecuta desde el clon, no se instala; lee y, desde T7, escribe la configuración con `--global`;
+`dryrun` y `apply` aún no, son de T8). `--target` es obligatorio (ruta absoluta con unidad); pasa una carpeta temporal en las pruebas:
 
 ```
 python -I -B tools/sl_cli.py --target DIR [--show-paths] [--cwd RUTA] <subcomando>
+python -I -B tools/sl_cli.py --target DIR level (N | -) --global
+python -I -B tools/sl_cli.py --target DIR alias ROL (ALIAS | -)
+python -I -B tools/sl_cli.py --target DIR plans (CARPETA | -)
 ```
 
 Subcomandos: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`. Exit 0, 1 (entorno o datos), 2 (uso o valor inválido), 130.
@@ -976,7 +979,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
-    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T6 hechas (6 de 14), ya sumada al
+    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T7 hechas (7 de 14), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
     planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
   - Fase 8, T3 (puntero, 2026-12-02): `install.ps1` escribe `<Target>/synclayer-source.json` (`ConvertTo-SourceBytes`, `Get-SourceProblem`,
@@ -1021,6 +1024,26 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     desconocido 2 antes de mirar la config. Pendientes: `Cn` depende de la versión de Unicode del intérprete; la prueba de `--target` solo
     corre en Windows (POSIX sin verificar); alias y `dest` del estado llegan al modelo como texto (modelo de amenazas de T12); `read_manifest`
     lee sin tope. Sin verificar: suite completa, POSIX, PowerShell 7, reparse points reales y Claude Code real. Detalle en las «Notas de T6» del plan.
+  - Fase 8, T7 (`sl_cli`: escritura de la configuración, HECHA, 2026-12-02): `level N --global`, `level - --global`, `alias ROL ALIAS`,
+    `alias ROL -`, `plans CARPETA` y `plans -` escriben de verdad. La ÚNICA escritura del módulo es `ui_config.write_config(target, data,
+    etag)` (en `_commit`), con `replace_invalid` jamás verdadero: un archivo inválido da exit 1 (`configuracion no valida: <motivo>; no se
+    escribio nada...`) y no se reemplaza. Cambiar una clave conserva las otras en forma canónica; quitar la última deja `{}`. «Sin cambios»
+    (exit 0, sin escribir): `-` sobre algo ausente y fijar el mismo valor que ya había (no canonicaliza un archivo válido); no mira el tipo
+    de archivo (con enlace duro, `plans -` sale 0 y `level 3 --global` sale 1; nada se escribe: límite aceptado). Al escribir imprime
+    `Alcance: global`, `Cambiado: ...` y `Pendiente de aplicar: usa /sl-dryrun y /sl-apply` (por `visible_escapes`). Valor inválido: exit 2,
+    `valor invalido: <campo>: <motivo>` sin eco; conflicto de `etag`: exit 1 con `...repite el comando`. `level N` sin `--global` (y `level -`,
+    `--inherit`) sigue siendo el rechazo reservado de la Fase 9, con doble defensa (`main` y `cmd_level`); `dryrun` y `apply` siguen con
+    `MSG_NOT_YET` (T8). Contrato con las pruebas (`tests/test_sl_cli.py`, casos 26 a 31 y 48 completo): los verificadores estáticos con `ast`
+    permiten exactamente `write_config`, usan lista blanca de `os.*` y prohíben `ui_config._*`, `ui_config.<módulo>` y constantes de texto con
+    `write_config`; se esquivan (`getattr`, `operator.attrgetter`, `sys.modules`). La garantía es `AuditedBehavior`: subproceso con
+    `sys.addaudithook`; el único evento de escritura es el temporal y su `os.replace` (CPython lo dispara como `os.rename`), dentro de
+    `target`, y las formas de solo lectura y de «Sin cambios» no producen ninguno. Quitar solo el rechazo de `main` no lo detecta ninguna
+    prueba. El caso 26 corre `install.ps1 -DryRun` real con Windows PowerShell 5.1 contra un destino temporal. Pendientes: `Cambiado:` repite
+    alias o carpeta ya validados (canal mínimo de texto hacia el modelo, junto con I2 de T6: modelo de amenazas de T12); la CLI no pide
+    confirmación al escribir: la defensa contra una invocación inducida por el modelo es `disable-model-invocation` y el permiso de la
+    herramienta (T10), y nada se instala sin `/sl-apply` con huella (T8); T9 nunca debe pasar `--target` desde los argumentos del usuario.
+    Sin verificar: suite completa, enlace simbólico real (prueba saltada en Windows sin privilegio), POSIX, PowerShell 7 y Claude Code
+    real. Detalle en las «Notas de T7» del plan.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con

@@ -30,10 +30,18 @@ SCRIPT = os.path.join(TOOLS, "sl_cli.py")
 sys.path.insert(0, HERE)
 sys.path.insert(0, TOOLS)
 
+import aliases_ref as ar  # noqa: E402
 import names as nm  # noqa: E402
+import plans_ref as pr  # noqa: E402
 import ui_config  # noqa: E402
+import ui_jobs as uj  # noqa: E402
 
 ROLES, _PATHS = ui_config.read_manifest()
+CONFIG = "synclayer-config.json"
+POWERSHELL = shutil.which("powershell")
+NO_POWERSHELL = "no hay powershell.exe en el PATH: la prueba real de install.ps1 se omite"
+SCOPE = "Alcance: global\n"
+PENDING = "Pendiente de aplicar: usa /sl-dryrun y /sl-apply\n"
 ROLE = nm.ROLES[0]
 OTHER_ROLE = nm.ROLES[1]
 MSG_PHASE9 = "nivel por proyecto: Fase 9, no disponible"
@@ -322,12 +330,11 @@ class NoWrites(Base):
         code, _out, _err = self.cli("alias", ROLE)
         self.assertEqual(code, 1)
 
-    def test_write_forms_are_not_available_yet(self):
+    def test_dryrun_and_apply_are_not_available_yet(self):
         self.populate()
         before = tree_hash(self.target)
-        forms = (["level", "3", "--global"], ["level", "-", "--global"], ["alias", ROLE, "zeta-y"],
-                 ["alias", ROLE, "-"], ["plans", "notas/otra"], ["plans", "-"], ["dryrun"], ["dryrun", "--global"],
-                 ["apply"], ["apply", "--global"], ["apply", "--confirm", TOKEN])
+        forms = (["dryrun"], ["dryrun", "--global"], ["apply"], ["apply", "--global"],
+                 ["apply", "--confirm", TOKEN])
         for form in forms:
             with self.subTest(form=form):
                 code, out, err = self.cli(*form)
@@ -494,7 +501,7 @@ def phase9_problems(script, target, other):
     """Problemas del rechazo del nivel por proyecto: lista vacia = correcto (casos 48, parte sin escritura)."""
     problems = []
     config = os.path.join(target, "synclayer-config.json")
-    write(config, '{"level": 3}\n')
+    write(config, '{"level": 2}\n')
     write(os.path.join(other, "synclayer-config.json"), '{"level": 1}\n')
     forms = ((["level", "3"], MSG_PHASE9_HINT), (["level", "-"], MSG_PHASE9_HINT),
              (["level", "--inherit"], MSG_PHASE9), (["level", "--inherit", "--confirm", TOKEN], MSG_PHASE9))
@@ -506,8 +513,10 @@ def phase9_problems(script, target, other):
         if (tree_hash(target), tree_hash(other)) != before:
             problems.append(("tree", form))
     with open(config, "rb") as f:
-        if f.read() != b'{"level": 3}\n':
+        if f.read() != b'{"level": 2}\n':
             problems.append(("config", None))
+    if sorted(os.listdir(target)) != [CONFIG]:
+        problems.append(("listing", None))
     return problems
 
 
@@ -517,30 +526,505 @@ class ProjectLevelReserved(Base):
     def test_rejects_project_forms_without_touching_anything(self):
         self.assertEqual(phase9_problems(SCRIPT, self.target, self.other), [])
 
+    def test_the_write_is_never_reached(self):
+        import sl_cli
+        for form in (["level", "3"], ["level", "-"], ["level", "--inherit"],
+                     ["level", "--inherit", "--confirm", TOKEN]):
+            with self.subTest(form=form):
+                with mock.patch.object(ui_config, "write_config", side_effect=AssertionError("write")) as w, \
+                        mock.patch.object(ui_config, "read_config", side_effect=AssertionError("read")) as r, \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = sl_cli.main(["--target", self.target, "--cwd", self.other] + form)
+                self.assertEqual(code, 1)
+                self.assertTrue(err.getvalue().startswith(MSG_PHASE9))
+                w.assert_not_called()
+                r.assert_not_called()
+
+    def test_cmd_level_rejects_by_itself_without_global(self):
+        """Defensa en profundidad (T7): cmd_level rechaza solo, sin pasar por main, antes de leer o escribir."""
+        import sl_cli
+        for value in ("3", "-"):
+            with self.subTest(value=value):
+                args = sl_cli.build_parser().parse_args(["--target", self.target, "level", value])
+                self.assertFalse(args.is_global)
+                with mock.patch.object(ui_config, "write_config", side_effect=AssertionError("write")) as w, \
+                        mock.patch.object(ui_config, "read_config", side_effect=AssertionError("read")) as r, \
+                        contextlib.redirect_stderr(io.StringIO()) as err, \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    code = sl_cli.cmd_level(args, self.target)
+                self.assertEqual(code, 1)
+                self.assertEqual(err.getvalue(), MSG_PHASE9_HINT + "\n")
+                self.assertEqual(out.getvalue(), "")
+                w.assert_not_called()
+                r.assert_not_called()
+                self.assertEqual(os.listdir(self.target), [])
+
     def test_message_is_a_single_constant(self):
         with open(SCRIPT, "rb") as f:
             text = f.read().decode("ascii")
         self.assertEqual(text.count("Fase 9, no disponible"), 1)
         self.assertEqual(len(re.findall(r"^MSG_PROJECT_PHASE9 = ", text, re.M)), 1)
 
+    def mutant_problems(self, replacements, name):
+        repo = os.path.join(self.tmp, "mut-" + name)
+        os.makedirs(os.path.join(repo, "tools"))
+        shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
+        shutil.copy(os.path.join(TOOLS, "ui_config.py"), os.path.join(repo, "tools"))
+        text = source_text()
+        for old, new in replacements:
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        mutant = os.path.join(repo, "tools", "sl_cli.py")
+        write(mutant, text)
+        t = os.path.join(repo, "mt")
+        o = os.path.join(repo, "mo")
+        os.makedirs(t)
+        os.makedirs(o)
+        return phase9_problems(mutant, t, o)
+
     def test_mutation_removing_the_rejection_fails(self):
-        for old, new in (("if args.value is not None and not args.is_global:", "if False:"),
-                         ("if args.inherit:", "if False:")):
-            with self.subTest(old=old):
-                repo = os.path.join(self.tmp, "mut-" + str(abs(hash(old))))
-                os.makedirs(os.path.join(repo, "tools"))
-                shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
-                shutil.copy(os.path.join(TOOLS, "ui_config.py"), os.path.join(repo, "tools"))
-                with open(SCRIPT, "rb") as f:
-                    text = f.read().decode("ascii")
-                self.assertEqual(text.count(old), 1)
-                mutant = os.path.join(repo, "tools", "sl_cli.py")
-                write(mutant, text.replace(old, new))
-                t = os.path.join(repo, "mt")
-                o = os.path.join(repo, "mo")
-                os.makedirs(t)
-                os.makedirs(o)
-                self.assertNotEqual(phase9_problems(mutant, t, o), [])
+        main_old = "if args.value is not None and not args.is_global:"
+        level_old = "if not args.is_global:"
+        # Quitar solo uno de los dos rechazos queda cubierto por el otro (defensa en profundidad); la prueba directa
+        # de cmd_level cubre el de cmd_level. Quitar los dos alcanza la escritura.
+        self.assertEqual(self.mutant_problems([(main_old, "if False:")], "main-only"), [])
+        self.assertEqual(self.mutant_problems([(level_old, "if False:")], "level-only"), [])
+        problems = self.mutant_problems([(main_old, "if False:"), (level_old, "if False:")], "both")
+        self.assertIn(("config", None), problems)
+        self.assertNotEqual(problems, [])
+        problems = self.mutant_problems([("if args.inherit:", "if False:")], "inherit")
+        self.assertNotEqual(problems, [])
+
+
+def canon(data):
+    return ui_config.serialize_config(data)
+
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+class WriteBase(Base):
+    @property
+    def cfg(self):
+        return os.path.join(self.target, CONFIG)
+
+    def reset(self):
+        if os.path.lexists(self.cfg):
+            os.unlink(self.cfg)
+
+    def listing(self):
+        return sorted(os.listdir(self.target))
+
+
+class WriteForms(WriteBase):
+    """Casos 26, 27 y 28."""
+
+    def test_case26_each_form_writes_the_serialized_file(self):
+        cases = (
+            (["level", "3", "--global"], {"level": 3}, "Cambiado: level = 3"),
+            (["level", "5", "--global"], {"level": 5}, "Cambiado: level = 5"),
+            (["alias", ROLE, "mapa-x"], {"aliases": {ROLE: "mapa-x"}}, "Cambiado: alias %s -> mapa-x" % ROLE),
+            (["plans", "notas/planes"], {"plans_dir": "notas/planes"}, "Cambiado: plans_dir = notas/planes"),
+        )
+        for form, data, line in cases:
+            with self.subTest(form=form):
+                self.reset()
+                code, out, err = self.cli(*form)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(out, SCOPE + line + "\n" + PENDING)
+                self.assertEqual(read_bytes(self.cfg), canon(data))
+                self.assertEqual(self.listing(), [CONFIG])
+
+    def test_the_three_keys_accumulate_in_canonical_form(self):
+        for form in (["plans", "notas/planes"], ["alias", ROLE, "mapa-x"], ["level", "2", "--global"]):
+            self.assertEqual(self.cli(*form)[0], 0)
+        self.assertEqual(read_bytes(self.cfg),
+                         canon({"level": 2, "aliases": {ROLE: "mapa-x"}, "plans_dir": "notas/planes"}))
+
+    def test_case27_dash_removes_the_key(self):
+        self.assertEqual(self.cli("plans", "notas/planes")[0], 0)
+        self.assertEqual(self.cli("alias", ROLE, "mapa-x")[0], 0)
+        self.assertEqual(self.cli("alias", OTHER_ROLE, "mapa-y")[0], 0)
+        self.assertEqual(self.cli("level", "2", "--global")[0], 0)
+        full = {"level": 2, "aliases": {ROLE: "mapa-x", OTHER_ROLE: "mapa-y"}, "plans_dir": "notas/planes"}
+        self.assertEqual(read_bytes(self.cfg), canon(full))
+        code, out, err = self.cli("alias", ROLE, "-")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, SCOPE + "Cambiado: alias %s quitado\n" % ROLE + PENDING)
+        full["aliases"] = {OTHER_ROLE: "mapa-y"}
+        self.assertEqual(read_bytes(self.cfg), canon(full))
+        # quitar el ultimo alias quita la clave aliases entera (no queda un objeto vacio)
+        self.assertEqual(self.cli("alias", OTHER_ROLE, "-")[0], 0)
+        del full["aliases"]
+        self.assertEqual(read_bytes(self.cfg), canon(full))
+        self.assertNotIn(b"aliases", read_bytes(self.cfg))
+        code, out, err = self.cli("level", "-", "--global")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, SCOPE + "Cambiado: level quitado (vuelve al valor por defecto)\n" + PENDING)
+        self.assertEqual(read_bytes(self.cfg), canon({"plans_dir": "notas/planes"}))
+        code, out, err = self.cli("plans", "-")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, SCOPE + "Cambiado: plans_dir quitado (vuelve al valor por defecto)\n" + PENDING)
+        # quitar la ultima clave deja {} (el archivo no se borra)
+        self.assertEqual(read_bytes(self.cfg), b"{}\n")
+        self.assertEqual(self.listing(), [CONFIG])
+
+    def test_case27_removing_what_is_not_there_does_not_write(self):
+        level, alias, plans = ["level", "-", "--global"], ["alias", ROLE, "-"], ["plans", "-"]
+        cases = (
+            (None, (level, alias, plans)),
+            (b"{}\n", (level, alias, plans)),
+            (canon({"plans_dir": "notas/planes"}), (level, alias)),
+            (canon({"level": 2}), (alias, plans)),
+            (canon({"aliases": {OTHER_ROLE: "mapa-y"}}), (level, alias, plans)),
+            (b'{"aliases":{}}', (level, alias, plans)),
+        )
+        for seed, forms in cases:
+            for form in forms:
+                with self.subTest(seed=seed, form=form):
+                    self.reset()
+                    if seed is not None:
+                        write(self.cfg, seed.decode("ascii"))
+                    before = tree_hash(self.target)
+                    code, out, err = self.cli(*form)
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertTrue(out.startswith("Sin cambios: "), out)
+                    self.assertNotIn("Pendiente", out)
+                    self.assertEqual(tree_hash(self.target), before)
+
+    def test_same_value_is_not_written(self):
+        """Fijar el valor que ya habia (archivo valido existente): sin escribir, 'Sin cambios', exit 0. No
+        canonicaliza un archivo ya valido: sus bytes quedan como estaban."""
+        forms = (["level", "3", "--global"], ["alias", ROLE, "mapa-x"], ["plans", "notas/planes"])
+        seeds = (
+            b'{ "level" : 3, "aliases" : {"%s": "mapa-x"}, "plans_dir" : "notas/planes" }' % ROLE.encode("ascii"),
+            canon({"level": 3, "aliases": {ROLE: "mapa-x"}, "plans_dir": "notas/planes"}),
+        )
+        for seed in seeds:
+            for form in forms:
+                with self.subTest(seed=seed, form=form):
+                    self.reset()
+                    write(self.cfg, seed.decode("ascii"))
+                    before = tree_hash(self.target)
+                    code, out, err = self.cli(*form)
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertTrue(out.startswith("Sin cambios: "), out)
+                    self.assertNotIn("Alcance", out)
+                    self.assertNotIn("Pendiente", out)
+                    self.assertEqual(tree_hash(self.target), before)
+                    self.assertEqual(read_bytes(self.cfg), seed)
+
+    def test_case28_changing_one_key_keeps_the_others_in_canonical_form(self):
+        seed = ('{"plans_dir":"notas/planes","aliases":{"%s":"mapa-y","%s":"mapa-x"},"level":2}'
+                % (OTHER_ROLE, ROLE))
+        base = {"level": 2, "aliases": {ROLE: "mapa-x", OTHER_ROLE: "mapa-y"}, "plans_dir": "notas/planes"}
+        cases = (
+            (["level", "4", "--global"], dict(base, level=4)),
+            (["level", "-", "--global"], {k: v for k, v in base.items() if k != "level"}),
+            (["alias", ROLE, "mapa-z"], dict(base, aliases={ROLE: "mapa-z", OTHER_ROLE: "mapa-y"})),
+            (["alias", ROLE, "-"], dict(base, aliases={OTHER_ROLE: "mapa-y"})),
+            (["plans", "otras/notas"], dict(base, plans_dir="otras/notas")),
+            (["plans", "-"], {k: v for k, v in base.items() if k != "plans_dir"}),
+        )
+        for form, expected in cases:
+            with self.subTest(form=form):
+                write(self.cfg, seed)
+                code, _out, err = self.cli(*form)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(read_bytes(self.cfg), canon(expected))
+        # el resto de las claves, byte a byte: lo que produce serialize_config para esas claves
+        write(self.cfg, seed)
+        self.assertEqual(self.cli("level", "4", "--global")[0], 0)
+        rest = {k: v for k, v in json.loads(read_bytes(self.cfg).decode("ascii")).items() if k != "level"}
+        self.assertEqual(rest, {k: v for k, v in base.items() if k != "level"})
+
+
+@unittest.skipUnless(POWERSHELL, NO_POWERSHELL)
+class InstallerAcceptsWhatIsWritten(WriteBase):
+    """Caso 26: install.ps1 -DryRun real acepta lo que graba sl_cli."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = os.path.join(self.tmp, "origen")
+        os.makedirs(self.src)
+        shutil.copyfile(os.path.join(ROOT, "install.ps1"), os.path.join(self.src, "install.ps1"))
+        shutil.copyfile(os.path.join(ROOT, "install-manifest.json"), os.path.join(self.src, "install-manifest.json"))
+        for rel in pr.managed_paths():
+            dest = os.path.join(self.src, *rel.split("/"))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.copyfile(os.path.join(ROOT, *rel.split("/")), dest)
+
+    def dryrun(self):
+        drive, tail = os.path.splitdrive(self.home)
+        env = dict(os.environ)
+        env.update({"HOME": self.home, "USERPROFILE": self.home, "HOMEDRIVE": drive, "HOMEPATH": tail or self.home})
+        argv = uj.build_dryrun_argv(POWERSHELL, os.path.join(self.src, "install.ps1"), self.target)
+        return uj.run_job(argv, uj.DRYRUN_TIMEOUT, uj.MAX_STREAM_BYTES, env=env, cwd=self.tmp)
+
+    def test_case26_a_real_dryrun_accepts_each_written_file(self):
+        steps = (
+            (["level", "3", "--global"], ["Nivel: 3 (synclayer-config.json)"], ["Alias:", "Planes:"]),
+            (["alias", ROLE, "mapa-x"], ["Alias: %s -> mapa-x (agents/mapa-x.md)" % ROLE], ["Planes:"]),
+            (["plans", "notas/planes"], ["Planes: notas/planes"], []),
+            (["alias", ROLE, "-"], ["Planes: notas/planes"], ["Alias:"]),
+            (["plans", "-"], ["Nivel: 3 (synclayer-config.json)"], ["Alias:", "Planes:"]),
+            (["level", "-", "--global"], ["Nivel: 5"], ["Alias:", "Planes:"]),
+        )
+        for form, want, absent in steps:
+            with self.subTest(form=form):
+                code, _out, err = self.cli(*form)
+                self.assertEqual((code, err), (0, ""))
+                result = self.dryrun()
+                self.assertEqual(result.code, 0, result.stdout + result.stderr)
+                self.assertFalse(result.timed_out or result.truncated)
+                lines = result.stdout.splitlines()
+                for line in want:
+                    self.assertTrue(any(l.startswith(line) for l in lines), line + "\n" + result.stdout)
+                for prefix in absent:
+                    self.assertFalse(any(l.startswith(prefix) for l in lines), prefix + "\n" + result.stdout)
+                self.assertEqual(self.listing(), [CONFIG])
+
+
+class InvalidValues(WriteBase):
+    """Caso 29: un valor invalido no escribe y nunca se repite en la salida."""
+
+    def check_refused(self, form, value, seed):
+        before = tree_hash(self.target)
+        code, out, err = self.cli(*form)
+        self.assertEqual(code, 2, (form, out, err))
+        self.assertEqual(out, "")
+        self.assertEqual(tree_hash(self.target), before)
+        self.assertEqual(self.listing(), [CONFIG] if seed is not None else [])
+        if len(value) >= 4 and value.strip():
+            self.assertNotIn(value, out + err)
+        return err
+
+    def test_levels(self):
+        for value in ("0", "6", "3.0", "-1", "03", "abc", "", " 3", "3 ", "1e0", "99", SECRET):
+            with self.subTest(value=value):
+                self.reset()
+                write(self.cfg, '{"level": 2}\n')
+                self.check_refused(["level", value, "--global"], value, '{"level": 2}\n')
+                self.assertEqual(read_bytes(self.cfg), b'{"level": 2}\n')
+
+    def test_plans_corpus(self):
+        for value in pr.PLANS_INVALID:
+            with self.subTest(invalid=value):
+                self.reset()
+                write(self.cfg, '{"level": 2}\n')
+                self.check_refused(["plans", value], value, '{"level": 2}\n')
+                self.assertEqual(read_bytes(self.cfg), b'{"level": 2}\n')
+        for value in pr.PLANS_VALID:
+            with self.subTest(valid=value):
+                self.reset()
+                code, _out, err = self.cli("plans", value)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(read_bytes(self.cfg), canon({"plans_dir": value}))
+
+    ALIAS_VALUES = ("Mapa", "1ab", "a b", "a" * 65, "ma" + chr(0xF1) + "a", "mapa" + chr(10), "yes", "null", "yess",
+                    "con", "com1", "lpt9", "explore", "explorer", "general-purpose", "plan", "plans", nm.QA,
+                    nm.QA + "-x", "x-" + nm.QA + "-y", nm.DEVELOPER, "a_b-c9", "a" * 64, "mapa", "con1x",
+                    ROLE, "mapa" + SECRET)
+
+    def test_alias_corpus_has_the_verdict_of_the_reference(self):
+        for value in self.ALIAS_VALUES:
+            with self.subTest(value=value):
+                self.reset()
+                write(self.cfg, '{"level": 2}\n')
+                expected_ok = ar.validate_table({ROLE: value}) is None
+                if expected_ok:
+                    code, _out, err = self.cli("alias", ROLE, value)
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertEqual(read_bytes(self.cfg), canon({"level": 2, "aliases": {ROLE: value}}))
+                else:
+                    self.check_refused(["alias", ROLE, value], value, '{"level": 2}\n')
+                    self.assertEqual(read_bytes(self.cfg), b'{"level": 2}\n')
+
+    def test_problems_use_the_closed_list_without_the_value(self):
+        write(self.cfg, '{"level": 2}\n')
+        code, out, err = self.cli("alias", ROLE, "yes")
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "valor invalido: aliases.%s: yaml_word\n" % ROLE)
+        code, out, err = self.cli("alias", ROLE, OTHER_ROLE)
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "valor invalido: aliases.%s: is_role_name\n" % ROLE)
+        code, out, err = self.cli("plans", "docs/" + nm.DEVELOPER)
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "valor invalido: plans_dir: contains_role_name\n")
+
+    def test_duplicate_alias_is_refused(self):
+        write(self.cfg, json.dumps({"aliases": {OTHER_ROLE: "mapa-y"}}) + "\n")
+        before = tree_hash(self.target)
+        code, out, err = self.cli("alias", ROLE, "mapa-y")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("duplicate_alias", err)
+        self.assertNotIn("mapa-y", err)
+        self.assertEqual(tree_hash(self.target), before)
+
+    def test_unknown_role_never_writes(self):
+        for form in (["alias", "no-such-role", "mapa"], ["alias", "no-such-role", "-"]):
+            with self.subTest(form=form):
+                code, out, err = self.cli(*form)
+                self.assertEqual((code, out), (2, ""))
+                self.assertNotIn("no-such-role", err)
+                self.assertEqual(self.listing(), [])
+
+
+FULL_TEXT = canon({"level": 2, "aliases": {ROLE: "mapa-x"}, "plans_dir": "notas/planes"}).decode("ascii")
+
+
+class BlockedWrites(WriteBase):
+    """Caso 30: lo que no se entiende o no es un archivo normal no se escribe (nunca replace_invalid)."""
+
+    FORMS = (["level", "3", "--global"], ["level", "-", "--global"], ["alias", ROLE, "mapa-z"],
+             ["alias", ROLE, "-"], ["plans", "otras/notas"], ["plans", "-"])
+
+    def check_all_blocked(self):
+        for form in self.FORMS:
+            with self.subTest(form=form):
+                before = tree_hash(self.target)
+                code, out, err = self.cli(*form)
+                self.assertEqual((code, out), (1, ""), err)
+                self.assertNotIn(SECRET, out + err)
+                self.assertNotIn(self.tmp, err)
+                self.assertEqual(tree_hash(self.target), before)
+                self.assertEqual([n for n in self.listing() if n.endswith(".tmp")], [])
+
+    def test_invalid_file_is_not_replaced(self):
+        for body in ("{" + SECRET, '{"level": 9, "%s": 1}' % SECRET, "[1]", "", '{"level": 3, "level": 4}',
+                     '{"aliases": {"%s": "x"}}' % SECRET):
+            with self.subTest(body=body):
+                write(self.cfg, body)
+                self.check_all_blocked()
+                self.assertEqual(read_bytes(self.cfg), body.encode("ascii"))
+
+    def test_invalid_file_message_is_fixed(self):
+        write(self.cfg, "{" + SECRET)
+        code, out, err = self.cli("level", "3", "--global")
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "configuracion no valida: bad_json; no se escribio nada. Arreglala a mano o con la UI "
+                              "local\n")
+
+    def test_folder_with_that_name(self):
+        os.makedirs(self.cfg)
+        self.check_all_blocked()
+        self.assertTrue(os.path.isdir(self.cfg))
+
+    def test_symbolic_link(self):
+        real = os.path.join(self.tmp, "real.json")
+        write(real, FULL_TEXT)
+        try:
+            os.symlink(real, self.cfg)
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("no se pueden crear enlaces simbolicos aqui")
+        self.check_all_blocked()
+        self.assertEqual(read_bytes(real), FULL_TEXT.encode("ascii"))
+
+    def test_more_than_one_hard_link(self):
+        other = os.path.join(self.tmp, "twin.json")
+        write(other, FULL_TEXT)
+        try:
+            os.link(other, self.cfg)
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("no se pueden crear enlaces duros aqui")
+        self.check_all_blocked()
+        self.assertEqual(read_bytes(other), FULL_TEXT.encode("ascii"))
+        self.assertEqual(read_bytes(self.cfg), FULL_TEXT.encode("ascii"))
+
+    def test_no_change_ignores_the_file_kind_by_design(self):
+        """Limite aceptado (T7): 'Sin cambios' no mira el tipo de archivo; el exit 1 uniforme del caso 30 aplica solo
+        cuando hay algo que escribir. Con enlace duro, quitar lo que no esta o fijar el mismo valor sale 0 sin escribir;
+        un cambio real sale 1."""
+        twin = os.path.join(self.tmp, "twin2.json")
+        write(twin, '{"level": 2}\n')
+        try:
+            os.link(twin, self.cfg)
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("no se pueden crear enlaces duros aqui")
+        before = tree_hash(self.target)
+        for form in (["plans", "-"], ["alias", ROLE, "-"], ["level", "2", "--global"]):
+            with self.subTest(form=form):
+                code, out, err = self.cli(*form)
+                self.assertEqual((code, err), (0, ""))
+                self.assertTrue(out.startswith("Sin cambios: "), out)
+                self.assertNotIn("Pendiente", out)
+                self.assertEqual(tree_hash(self.target), before)
+        code, out, _err = self.cli("level", "3", "--global")
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(read_bytes(twin), b'{"level": 2}\n')
+        self.assertEqual(tree_hash(self.target), before)
+
+
+class WriteConflict(WriteBase):
+    """Caso 31: el archivo cambia entre leer y grabar (inyectado en el mismo proceso)."""
+
+    def run_main(self, form):
+        import sl_cli
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = sl_cli.main(["--target", self.target] + form)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_change_between_the_read_and_write_config(self):
+        write(self.cfg, '{"level": 2}\n')
+        real = ui_config.read_config
+        calls = []
+
+        def spy(target):
+            result = real(target)
+            calls.append(1)
+            if len(calls) == 1:
+                write(self.cfg, '{"level": 4}\n')
+            return result
+        with mock.patch.object(ui_config, "read_config", spy):
+            code, out, err = self.run_main(["level", "3", "--global"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "el archivo de configuracion cambio desde que se leyo; repite el comando\n")
+        self.assertEqual(read_bytes(self.cfg), b'{"level": 4}\n')
+        self.assertEqual(self.listing(), [CONFIG])
+
+    def test_change_after_the_temporary_file_exists(self):
+        write(self.cfg, '{"level": 2}\n')
+        real = ui_config._open_temporary
+
+        def change_after(path):
+            fd = real(path)
+            write(self.cfg, '{"level": 4}\n')
+            return fd
+        with mock.patch.object(ui_config, "_open_temporary", change_after):
+            code, out, err = self.run_main(["plans", "notas/planes"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("cambio desde que se leyo", err)
+        self.assertEqual(read_bytes(self.cfg), b'{"level": 4}\n')
+        self.assertEqual(self.listing(), [CONFIG])
+
+    def test_file_appears_after_an_absent_read(self):
+        real = ui_config.read_config
+        calls = []
+
+        def spy(target):
+            result = real(target)
+            calls.append(1)
+            if len(calls) == 1:
+                write(self.cfg, '{"level": 4}\n')
+            return result
+        with mock.patch.object(ui_config, "read_config", spy):
+            code, _out, err = self.run_main(["alias", ROLE, "mapa-x"])
+        self.assertEqual(code, 1)
+        self.assertIn("cambio desde que se leyo", err)
+        self.assertEqual(read_bytes(self.cfg), b'{"level": 4}\n')
+        self.assertEqual(self.listing(), [CONFIG])
+
+    def test_write_failures_have_fixed_messages(self):
+        write(self.cfg, '{"level": 2}\n')
+        with mock.patch.object(ui_config, "_replace", lambda src, dst: False):
+            code, out, err = self.run_main(["level", "3", "--global"])
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, ui_config.ERROR_MESSAGES["replace"] + "\n")
+        self.assertEqual(read_bytes(self.cfg), b'{"level": 2}\n')
+        self.assertEqual(self.listing(), [CONFIG])
 
 
 class CwdIsReserved(Base):
@@ -554,7 +1038,8 @@ class CwdIsReserved(Base):
         return trap
 
     def test_output_is_identical_with_and_without_cwd(self):
-        write(os.path.join(self.target, "synclayer-config.json"), '{"level": 3}\n')
+        # forma canonica: `level 3 --global` (T7) reescribe el archivo y con otra forma el arbol cambiaria
+        write(os.path.join(self.target, "synclayer-config.json"), canon({"level": 3}).decode("ascii"))
         write_state(self.target, 5)
         trap = self.make_trap()
         before = tree_hash(trap)
@@ -610,6 +1095,10 @@ class CwdIsReserved(Base):
             "read-config-bare": "\n_x = read_config(os.curdir)\n",
             "abspath-dot": "\n_x = os.path.abspath('.')\n",
             "getcwdb": "\n_x = os.getcwdb()\n",
+            "write-config-cwd": "\nui_config.write_config(args.cwd_ignored, {}, 'x')\n",
+            "write-config-args": "\nui_config.write_config(target, args, 'x')\n",
+            "write-config-vars": "\nui_config.write_config(target, vars(args), 'x')\n",
+            "read-config-cwd": "\nui_config.read_config(args.cwd_ignored)\n",
         }
         for name, extra in mutants.items():
             with self.subTest(mutant=name):
@@ -666,8 +1155,11 @@ def cwd_problems(text):
     """--cwd no llega a ningun sitio: el valor solo existe como dest, 'args' solo se lee por atributo publico (o se pasa
     a COMMANDS[...]), ningun atributo de args que empiece por '_', ninguna forma de lectura indirecta (getattr fuera
     de _say, vars, argv y orig_argv por cualquier via, listados, el cwd del proceso, read_config con otro argumento
-    que 'target') ni 'cwd=' distinto de REPO_ROOT. Las listas prohibidas son el ALCANCE DE T6: T7 (write_config) y T8
-    (subprocess, ui_jobs) las ajustan a proposito. Cada problema es (clase, detalle, linea). Lista vacia = correcto."""
+    que 'target') ni 'cwd=' distinto de REPO_ROOT. Ajuste de T7: la escritura (ui_config.write_config) no cambia nada
+    aqui, porque este verificador ya cubre lo que importa a --cwd: ningun atributo ni constante con 'cwd' fuera del
+    destino unico y 'args' solo por atributo publico, de modo que el valor no puede llegar a write_config ni a ninguna
+    llamada de os u open (hay mutantes con write_config). T8 (subprocess, ui_jobs) ajusta lo que le toque. Cada
+    problema es (clase, detalle, linea). Lista vacia = correcto."""
     tree = ast.parse(text)
     docs = _docstring_ids(tree)
     parents = {}
@@ -735,8 +1227,11 @@ WRITE_ATTRS = ("write_text", "write_bytes", "touch", "mkdir", "unlink", "rmdir",
 
 def write_problems(text):
     """Ninguna llamada abre para escribir ni cambia el disco (AST: comillas simples o dobles, mode= por nombre,
-    Path.open, pathlib.write_*). Es el ALCANCE DE T6: T7 (write_config) lo ajusta a proposito. Cada problema es
-    (clase, detalle, linea). Lista vacia = correcto."""
+    Path.open, pathlib.write_*). Ajuste de T7: la unica escritura permitida es ui_config.write_config, que ESTE
+    verificador no ve (no es open, ni os.open, ni un metodo de pathlib: no abre nada por su cuenta); de ella se
+    ocupa write_config_problems, que fija una sola llamada con tres argumentos y sin replace_invalid. Todo lo demas
+    sigue prohibido (open con modo de escritura, os.open, pathlib). Cada problema es (clase, detalle, linea). Lista
+    vacia = correcto."""
     problems = []
     for node in ast.walk(ast.parse(text)):
         if not isinstance(node, ast.Call):
@@ -759,6 +1254,102 @@ def write_problems(text):
                     mode = kw.value
             if mode is not None and not (isinstance(mode, ast.Constant) and mode.value in ("r", "rb")):
                 problems.append(("open-mode", None, node.lineno))
+    return problems
+
+
+def write_config_problems(text):
+    """T7: la UNICA escritura de sl_cli es ui_config.write_config(target, data, etag) y replace_invalid nunca
+    existe. Exige exactamente una llamada (por ui_config.write_config o write_config) con tres argumentos
+    posicionales (el primero `target`, el tercero un etag: un nombre o atributo que termina en `etag`) y ninguna
+    palabra clave; ninguna otra mencion de write_config (un alias o una referencia que no sea la llamada); ninguna
+    aparicion de replace_invalid (como palabra clave, nombre, atributo o texto, tambien en una constante) ni de
+    `-Force` o `-BackupDir`. Es defensa en profundidad y se esquiva (getattr ya lo prohibe cwd_problems);
+    la garantia es la prueba de comportamiento. Cada problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    docs = _docstring_ids(tree)
+    calls = []
+    call_funcs = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _dotted(node.func) in ("ui_config.write_config", "write_config"):
+            calls.append(node)
+            call_funcs.add(id(node.func))
+    if len(calls) != 1:
+        problems.append(("write-config-count", len(calls), calls[1].lineno if len(calls) > 1 else None))
+    for call in calls:
+        first = call.args[0] if call.args else None
+        third = call.args[2] if len(call.args) > 2 else None
+        third_name = (third.id if isinstance(third, ast.Name) else third.attr if isinstance(third, ast.Attribute)
+                      else "")
+        if len(call.args) != 3 or call.keywords or any(isinstance(a, ast.Starred) for a in call.args):
+            problems.append(("write-config-args", None, call.lineno))
+        elif not (isinstance(first, ast.Name) and first.id == "target") or not third_name.endswith("etag"):
+            problems.append(("write-config-etag", None, call.lineno))
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", None)
+        name = None
+        if isinstance(node, ast.Name):
+            name = node.id
+        elif isinstance(node, ast.Attribute):
+            name = node.attr
+        elif isinstance(node, ast.keyword):
+            name = node.arg
+            line = node.value.lineno
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if "replace_invalid" in node.value or "-Force" in node.value or "-BackupDir" in node.value:
+                problems.append(("forbidden-text", node.value[:20], line))
+            if "write_config" in node.value and id(node) not in docs:
+                problems.append(("write-config-text", node.value[:20], line))
+            continue
+        elif isinstance(node, ast.alias):
+            name = node.name
+        if name == "replace_invalid":
+            problems.append(("replace-invalid", None, line))
+        if name == "write_config" and id(node) not in call_funcs:
+            problems.append(("write-config-reference", None, line))
+    return problems
+
+
+UI_CONFIG_MODULES = frozenset(n for n in dir(ui_config) if type(getattr(ui_config, n)) is type(os))
+OS_ALLOWED = ("lstat", "name", "path")
+
+
+def ui_config_problems(text):
+    """T7: de ui_config solo se usan nombres publicos y propios (nada que empiece por '_', ningun modulo que ui_config
+    importa: os, hashlib, json...). Defensa en profundidad (se esquiva con getattr, que cwd_problems prohibe); la
+    garantia es la prueba de comportamiento con el hook de eventos de audit. Cada problema es (clase, detalle, linea)."""
+    problems = []
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "ui_config":
+            if node.attr.startswith("_"):
+                problems.append(("ui-config-private", node.attr, node.lineno))
+            elif node.attr in UI_CONFIG_MODULES:
+                problems.append(("ui-config-module", node.attr, node.lineno))
+    return problems
+
+
+def os_problems(text):
+    """T7: LISTA BLANCA de lo que sl_cli usa de os: os.lstat, os.name y os.path.*. Todo lo demas (os.popen, os.spawn*,
+    os.exec*, os.startfile, os.posix_spawn, os.write, os.truncate, os.link, os.symlink, os.rmdir, os.removedirs,
+    os.renames, os.chmod...) esta prohibido; tambien `os` sin atributo (una copia o un getattr), `from os import` y
+    `import os as x`. Cada problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    attr_values = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os":
+            attr_values.add(id(node.value))
+            if node.attr not in OS_ALLOWED:
+                problems.append(("os-attr", node.attr, node.lineno))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "os" and id(node) not in attr_values:
+            problems.append(("os-bare", None, node.lineno))
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "os":
+            problems.append(("os-from", node.module, node.lineno))
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.split(".")[0] == "os" and (a.asname or a.name != "os"):
+                    problems.append(("os-import", a.name, node.lineno))
     return problems
 
 
@@ -789,7 +1380,8 @@ def path_problems(text):
 
 def import_problems(text, forbidden):
     """Nada de importar modulos de tests/ (la lista sale del listado de la carpeta) ni importacion dinamica. Es el
-    ALCANCE DE T6: T8 (subprocess, ui_jobs) lo ajusta a proposito. Cada problema es (clase, detalle, linea)."""
+    ALCANCE DE T6; T7 no lo cambia (write_config es de ui_config, no de tests/). T8 (subprocess, ui_jobs) lo ajusta
+    a proposito. Cada problema es (clase, detalle, linea)."""
     problems = []
     for node in ast.walk(ast.parse(text)):
         names = []
@@ -817,10 +1409,93 @@ class ModuleContract(unittest.TestCase):
     def test_no_file_is_opened_for_writing_and_no_process_runs(self):
         text = source_text()
         self.assertEqual(write_problems(text), [])
+        self.assertEqual(os_problems(text), [])
+        self.assertEqual(ui_config_problems(text), [])
         for forbidden in (r"\bos\.open\b", r"\bos\.replace\b", r"\bos\.remove\b", r"\bos\.unlink\b", r"\bos\.mkdir",
                           r"\bos\.makedirs\b", r"\bos\.rename\b", r"\bos\.system\b", r"\bsubprocess\b", r"\bshutil\b",
-                          r"\bwrite_config\b", r"\btempfile\b", r"shell\s*=\s*True", r"-Force", r"-BackupDir"):
+                          r"\btempfile\b", r"shell\s*=\s*True", r"-Force", r"-BackupDir", r"replace_invalid"):
             self.assertIsNone(re.search(forbidden, text), forbidden)
+
+    def test_the_only_write_is_write_config_and_replace_invalid_never_appears(self):
+        text = source_text()
+        self.assertEqual(write_config_problems(text), [])
+        self.assertEqual(len(re.findall(r"ui_config\.write_config\(target, data, read\.etag\)", text)), 1)
+        self.assertNotIn("replace_invalid", text)
+
+    def test_write_config_verifier_catches_mutants(self):
+        base = source_text()
+        good = "ui_config.write_config(target, data, read.etag)"
+        self.assertEqual(base.count(good), 1)
+
+        def swap(new):
+            return base.replace(good, new)
+        mutants = {
+            "replace-invalid-true": swap("ui_config.write_config(target, data, read.etag, replace_invalid=True)"),
+            "replace-invalid-false": swap("ui_config.write_config(target, data, read.etag, replace_invalid=False)"),
+            "fourth-positional": swap("ui_config.write_config(target, data, read.etag, True)"),
+            "no-etag": swap("ui_config.write_config(target, data)"),
+            "wrong-etag": swap("ui_config.write_config(target, data, 'x')"),
+            "wrong-target": swap("ui_config.write_config('x', data, read.etag)"),
+            "keyword-etag": swap("ui_config.write_config(target, data, etag=read.etag)"),
+            "star": swap("ui_config.write_config(*[target, data, read.etag])"),
+            "no-call": swap("None"),
+            "second-call": base + "\nui_config.write_config(target, {}, read.etag)\n",
+            "bare-second-call": base + "\nwrite_config(target, {}, read.etag)\n",
+            "alias": base + "\n_w = ui_config.write_config\n",
+            "from-import": base + "\nfrom ui_config import write_config\n",
+            "text": base + "\n_x = 'replace_invalid'\n",
+            "force-text": base + "\n_x = '-Force'\n",
+            "backup-text": base + "\n_x = '-BackupDir'\n",
+            "name": base + "\nreplace_invalid = True\n",
+            "attribute": base + "\n_x = ns.replace_invalid\n",
+        }
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                problems = write_config_problems(body)
+                self.assertNotEqual(problems, [])
+                self.assertTrue(all(len(p) == 3 for p in problems))
+        self.assertEqual(write_config_problems(base), [])
+
+    def test_only_whitelisted_os_and_public_ui_config_names(self):
+        text = source_text()
+        self.assertEqual(os_problems(text), [])
+        self.assertEqual(ui_config_problems(text), [])
+        self.assertIn("os", UI_CONFIG_MODULES)
+        self.assertIn("hashlib", UI_CONFIG_MODULES)
+
+    def test_os_and_ui_config_verifiers_catch_mutants(self):
+        base = source_text()
+        os_mutants = ("os.popen('x')", "os.spawnl(0, 'x')", "os.execv('x', [])", "os.startfile('x')",
+                      "os.posix_spawn('x', [], {})", "os.write(1, b'x')", "os.truncate('x', 0)", "os.link('a', 'b')",
+                      "os.symlink('a', 'b')", "os.rmdir('x')", "os.removedirs('x')", "os.renames('a', 'b')",
+                      "os.chmod('x', 0)", "os.remove('x')", "os.replace('a', 'b')", "os.system('x')",
+                      "os.open('x', 1)", "os.environ", "_o = os", "getattr(os, 'remove')")
+        for extra in os_mutants:
+            with self.subTest(os_mutant=extra):
+                self.assertNotEqual(os_problems(base + "\n" + extra + "\n"), [])
+        for extra in ("from os import remove", "from os.path import join", "import os as _o", "import os.path"):
+            with self.subTest(os_mutant=extra):
+                self.assertNotEqual(os_problems(base + "\n" + extra + "\n"), [])
+        for extra in ("os.lstat('x')", "os.name", "os.path.join('a', 'b')", "os.path.isabs('x')"):
+            with self.subTest(os_ok=extra):
+                self.assertEqual(os_problems(base + "\n" + extra + "\n"), [])
+        ui_mutants = ("ui_config._open_temporary('x')", "ui_config._replace('a', 'b')", "ui_config.os.remove('x')",
+                      "ui_config.hashlib.sha256()", "ui_config.json.dumps(1)", "ui_config.os")
+        for extra in ui_mutants:
+            with self.subTest(ui_config_mutant=extra):
+                self.assertNotEqual(ui_config_problems(base + "\n" + extra + "\n"), [])
+        for extra in ("ui_config.write_config", "ui_config.ConfigError", "ui_config.DEFAULT_LEVEL"):
+            with self.subTest(ui_config_ok=extra):
+                self.assertEqual(ui_config_problems(base + "\n" + extra + "\n"), [])
+        for extra in ("_x = 'write_config'", "_x = 'ui_config.write_config(a, b, c)'", "_x = ('a', 'x_write_config_y')"):
+            with self.subTest(text_mutant=extra):
+                self.assertNotEqual(write_config_problems(base + "\n" + extra + "\n"), [])
+
+    def test_other_writes_stay_forbidden_next_to_write_config(self):
+        base = source_text()
+        for extra in ("\nopen(_p, 'w')\n", "\nopen(_p, 'wb')\n", "\nos.open(_p, 1)\n", "\nPath(_p).write_text('x')\n"):
+            with self.subTest(extra=extra):
+                self.assertNotEqual(write_problems(base + extra), [])
 
     def test_write_verifier_catches_mutants(self):
         base = source_text()
@@ -869,6 +1544,123 @@ class ModuleContract(unittest.TestCase):
         calls = [n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                  and n.func.id == "open"]
         self.assertEqual(calls, [], "sl_cli no abre archivos por su cuenta")
+
+
+AUDIT_MARK = "AUDIT:"
+AUDIT_WRAPPER = '''
+import json, os, runpy, sys
+script = sys.argv[1]
+events = []
+live = [True]
+WATCH = {"os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.truncate", "os.link",
+         "os.symlink", "os.utime", "subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.startfile",
+         "os.posix_spawn", "shutil.rmtree", "shutil.move", "shutil.copyfile", "shutil.copytree", "shutil.chown"}
+MASK = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+
+def hook(event, args):
+    if not live[0]:
+        return
+    if event == "open":
+        flags = args[2]
+        if isinstance(flags, int) and flags & MASK:
+            events.append([event, str(args[0])])
+    elif event in WATCH:
+        events.append([event] + [str(a) for a in args[:2]])
+
+
+sys.addaudithook(hook)
+sys.argv = [script] + sys.argv[2:]
+code = 0
+try:
+    runpy.run_path(script, run_name="__main__")
+except SystemExit as exc:
+    code = exc.code
+live[0] = False
+sys.stderr.write("AUDIT:" + json.dumps(events) + "\\n")
+sys.stderr.flush()
+sys.exit(code)
+'''
+
+
+class AuditedBehavior(WriteBase):
+    """T7: garantia de comportamiento. sl_cli corre en un subproceso (python -I -B) con un sys.addaudithook inyectado
+    por un envoltorio que ejecuta el script con runpy; el hook registra apertura para escribir, cambios en disco y
+    procesos. En CPython 3.12 os.replace dispara el evento os.rename (mismos argumentos)."""
+
+    def wrapped(self, script, args):
+        wrapper = os.path.join(self.tmp, "audit_wrapper.py")
+        write(wrapper, AUDIT_WRAPPER)
+        env = dict(os.environ)
+        env["HOME"] = self.home
+        env["USERPROFILE"] = self.home
+        proc = subprocess.run([sys.executable, "-I", "-B", wrapper, script] + list(args), cwd=self.other, env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        err_lines = proc.stderr.decode("utf-8").splitlines()
+        marks = [l for l in err_lines if l.startswith(AUDIT_MARK)]
+        self.assertEqual(len(marks), 1, err_lines)
+        events = json.loads(marks[0][len(AUDIT_MARK):])
+        rest = "".join(l + "\n" for l in err_lines if not l.startswith(AUDIT_MARK))
+        return proc.returncode, proc.stdout.decode("utf-8"), rest, events
+
+    def audit(self, args):
+        return self.wrapped(SCRIPT, ["--target", self.target] + list(args))
+
+    def assert_only_the_config_write(self, events):
+        target = os.path.normcase(os.path.abspath(self.target))
+        tmp_re = re.compile(r"^\.synclayer-config\.json\.[0-9a-f]+\.tmp$")
+        self.assertEqual([e[0] for e in events], ["open", "os.rename"], events)
+        opened, renamed = events
+        for path in (opened[1], renamed[1], renamed[2]):
+            self.assertEqual(os.path.normcase(os.path.dirname(os.path.abspath(path))), target, events)
+        self.assertIsNotNone(tmp_re.match(os.path.basename(opened[1])), events)
+        self.assertEqual(renamed[1], opened[1])
+        self.assertEqual(os.path.basename(renamed[2]), CONFIG)
+
+    def test_write_forms_only_write_the_temporary_and_replace_it(self):
+        for form in (["level", "3", "--global"], ["alias", ROLE, "mapa-x"], ["plans", "notas/planes"]):
+            with self.subTest(form=form):
+                self.reset()
+                code, out, err, events = self.audit(form)
+                self.assertEqual((code, err), (0, ""))
+                self.assertTrue(out.startswith(SCOPE), out)
+                self.assert_only_the_config_write(events)
+                self.assertEqual(self.listing(), [CONFIG])
+
+    def test_a_change_over_an_existing_file_has_the_same_footprint(self):
+        write(self.cfg, '{"level": 2}\n')
+        code, _out, err, events = self.audit(["plans", "notas/planes"])
+        self.assertEqual((code, err), (0, ""))
+        self.assert_only_the_config_write(events)
+
+    def test_read_only_forms_and_no_op_forms_have_no_write_or_process_events(self):
+        write(self.cfg, canon({"level": 2, "aliases": {ROLE: "mapa-x"}, "plans_dir": "notas/planes"}).decode("ascii"))
+        forms = (["status"], ["level"], ["alias"], ["alias", ROLE], ["plans"], ["dryrun"], ["apply"],
+                 ["level", "2", "--global"], ["alias", ROLE, "mapa-x"], ["plans", "notas/planes"],
+                 ["alias", OTHER_ROLE, "-"], ["level", "3"], ["level", "--inherit"])
+        for form in forms:
+            with self.subTest(form=form):
+                code, _out, _err, events = self.audit(form)
+                self.assertIn(code, (0, 1))
+                self.assertEqual(events, [])
+        self.reset()
+        for form in (["status"], ["level"], ["plans"], ["plans", "-"], ["level", "-", "--global"]):
+            with self.subTest(empty=form):
+                code, _out, _err, events = self.audit(form)
+                self.assertEqual(code, 0)
+                self.assertEqual(events, [])
+        self.assertEqual(self.listing(), [])
+
+    def test_the_hook_sees_a_real_write(self):
+        """Control: el hook no esta ciego (un escritor cualquiera dentro del mismo envoltorio si deja evento)."""
+        script = os.path.join(self.tmp, "writer.py")
+        write(script, "import os\n"
+                      "p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'x.txt')\n"
+                      "open(p, 'w').close()\n"
+                      "os.remove(p)\n")
+        code, _out, _err, events = self.wrapped(script, [])
+        self.assertEqual(code, 0)
+        self.assertEqual([e[0] for e in events], ["open", "os.remove"])
 
 
 class RunsFromAForeignCwd(Base):

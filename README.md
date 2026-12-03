@@ -82,7 +82,7 @@ SyncLayer/
 │   ├── ui_config.py       UI local: leer, validar y escribir synclayer-config.json
 │   ├── ui_jobs.py         UI local: listas de argumentos y ejecución de procesos con topes
 │   ├── ui_server.py       UI local: servidor en 127.0.0.1 y arranque por línea de comandos
-│   ├── sl_cli.py          Comandos /sl-*: lectura y gramática (se ejecuta desde el clon; la escritura llega en T7 y T8)
+│   ├── sl_cli.py          Comandos /sl-*: lectura, gramática y escritura de la configuración (se ejecuta desde el clon; el ensayo y la aplicación llegan en T8)
 │   └── ui_static/         UI local: la página (index.html, app.js y app.css)
 ├── agents/            Un archivo por agente (frontmatter + prompt)
 │   ├── heimdall.md  hermes.md  atlas.md  sindri.md  anubis.md
@@ -122,7 +122,7 @@ SyncLayer/
     ├── test_ui_server.py    UI local: controles S1 a S10, arranque y paneles
     ├── test_ui_api.py       UI local: rutas de configuración, ensayo y reporte
     ├── test_ui_static.py    UI local: la página, comprobaciones estáticas sin motor de JavaScript
-    ├── test_sl_cli.py       Comandos /sl-*: gramática, estado de solo lectura y salida segura
+    ├── test_sl_cli.py       Comandos /sl-*: gramática, estado, escritura de la configuración y salida segura
     ├── names.py           Nombres vigentes y anteriores de los agentes: única fuente de las pruebas
     ├── rename_ref.py      Tabla del renombrado, textos del repositorio y frontmatter fijado (auxiliar de las pruebas)
     ├── test_rename.py     Renombrado de la Fase 6: tabla, coherencia del repositorio, nombres anteriores, parametrización
@@ -1549,13 +1549,13 @@ Sin licencia definida todavía.
 
 ## Línea de tiempo y avance
 
-> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-02** (Fase 8 en la rama `feat/comandos-sl`: 6 de 14 unidades, T1 a T6 cerradas; Fase 7 cerrada e integrada en `main`, 11 de 11).
+> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-02** (Fase 8 en la rama `feat/comandos-sl`: 7 de 14 unidades, T1 a T7 cerradas; Fase 7 cerrada e integrada en `main`, 11 de 11).
 
-**El proyecto completo va en 93%:** ocho fases con el mismo peso, (7 × 100 + 100 × 6 ÷ 14) ÷ 8 = (700 + 42,86) ÷ 8 = 742,86 ÷ 8 = 92,86 %, mostrado 93 % (9 cuadros); la fase 8 va en 6 ÷ 14 = 42,86 %, mostrado 43 % (4 cuadros); al sumar `handoff` (T10b) la fase pasó de 13 a 14 unidades. Bajó del 100 % al sumar la fase 8 al plan: es lo esperado. La fase 7 va en 11 ÷ 11 = 100 % (10 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 2 de 2 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
+**El proyecto completo va en 94%:** ocho fases con el mismo peso, (7 × 100 + 100 × 7 ÷ 14) ÷ 8 = (700 + 50,00) ÷ 8 = 750,00 ÷ 8 = 93,75 %, mostrado 94 % (9 cuadros); la fase 8 va en 7 ÷ 14 = 50,00 %, mostrado 50 % (5 cuadros); al sumar `handoff` (T10b) la fase pasó de 13 a 14 unidades. Bajó del 100 % al sumar la fase 8 al plan: es lo esperado. La fase 7 va en 11 ÷ 11 = 100 % (10 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 2 de 2 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
 
 | Fase | Avance | % | Unidades | Estado |
 |:--|:--|--:|:--|:--|
-| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **93%** | 8 fases | |
+| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **94%** | 8 fases | |
 | 1. Instalador | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 7 de 7 | Cerrada |
 | 2. Reporte de uso de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada |
 | 3. Esfuerzo configurable | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 8 de 8 | Cerrada (G1 pendiente) |
@@ -1563,8 +1563,8 @@ Sin licencia definida todavía.
 | 5. Otras configuraciones dinámicas | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1 pendiente) |
 | 6. Renombrado de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (G1 pendiente) |
 | 7. UI local | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (T1 a T10 y el cierre), integrada en `main`; V1 y V2 del propietario no restan |
-| 8. Comandos `/sl-*` | 🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜ | **43%** | 6 de 14 | En curso en la rama `feat/comandos-sl`; T1 a T6 cerradas (investigación de `HUERFANO`; lista permitida y rutas de dos carpetas; puntero `synclayer-source.json`; catálogo de modelos que sigue al nivel; vocabulario y rutas en las reglas y la guía; `sl_cli` de lectura) |
+| 8. Comandos `/sl-*` | 🟩🟩🟩🟩🟩⬜⬜⬜⬜⬜ | **50%** | 7 de 14 | En curso en la rama `feat/comandos-sl`; T1 a T7 cerradas (investigación de `HUERFANO`; lista permitida y rutas de dos carpetas; puntero `synclayer-source.json`; catálogo de modelos que sigue al nivel; vocabulario y rutas en las reglas y la guía; `sl_cli` de lectura; `sl_cli` de escritura de la configuración) |
 
 La fase 7 se divide en cuatro frentes (núcleo sin red 3 unidades, servidor 4, página 2, documentación y cierre 2); el detalle está en [PLAN.md](PLAN.md) y en el [plan](docs/plans/2026-11-30-fase7-ui-local.md).
 
-**Ahora:** la fase 8 (comandos `/sl-*` globales, 6 de 14, rama `feat/comandos-sl`, [plan](docs/plans/2026-12-01-fase8-comandos-sl.md)): T1 a T6 cerradas, sigue T7 (`sl_cli`: escritura de la configuración); V0 de la fase 8 y V1 y V2 de la fase 7 del propietario, que no restan. La fase 7 (UI local, 11 de 11) ya está integrada en `main`. La fase 7 cerró con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) y el cierre (suite completa, `hector` y `salomon` sin Critical ni Important); las seis primeras fases también están cerradas. Planeada y sin implementar, fuera del conteo: la fase 9 (nivel por proyecto, 5 unidades), con su rama tras cerrar e integrar la fase 8; todavía no suma al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** las fases 8 y 9, planeadas; tarea aparte de `Get-Prop` (P11).
+**Ahora:** la fase 8 (comandos `/sl-*` globales, 7 de 14, rama `feat/comandos-sl`, [plan](docs/plans/2026-12-01-fase8-comandos-sl.md)): T1 a T7 cerradas, sigue T8 (`sl_cli`: ensayo, pendiente y aplicar); V0 de la fase 8 y V1 y V2 de la fase 7 del propietario, que no restan. La fase 7 (UI local, 11 de 11) ya está integrada en `main`. La fase 7 cerró con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) y el cierre (suite completa, `hector` y `salomon` sin Critical ni Important); las seis primeras fases también están cerradas. Planeada y sin implementar, fuera del conteo: la fase 9 (nivel por proyecto, 5 unidades), con su rama tras cerrar e integrar la fase 8; todavía no suma al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** las fases 8 y 9, planeadas; tarea aparte de `Get-Prop` (P11).
