@@ -1064,6 +1064,60 @@ Tamaños: S, M, L como en la Fase 7.
   mensajes fijos sin rutas; el destino sale de su ubicación, no del entorno.
 - **Dependencias:** T3 y T6. **Revisa:** `salomon` y `hector` (ejecuta código según un archivo).
 
+- **Notas de T9 (HECHA, 2026-12-03; revisada por `salomon` y `hector` en dos rondas):**
+  - Enmienda de T9 (2026-12-03), sin reescribir lo anterior de 3.7 ni de T9: (1) `-h` y `--help` no pasan el lanzador (exit 2): un valor
+    no empieza por `-` salvo `-` solo, que quita una clave; el plan 3.7 no lo decía así. (2) El archivo de pruebas es `tests/test_sl_launcher.py`
+    (el plan ya lo nombraba así; en la ejecución hubo un nombre provisional). (3) Plazo propio del hijo: `RUN_TIMEOUT` = 580 s, más que
+    `APPLY_TIMEOUT` (540) y menos que los 600 s de la herramienta Bash. (4) Solo se acepta unidad fija (tipo 3 de `GetDriveTypeW`). (5) El
+    lanzador es MÁS estricto que el instalador en el origen: alinear `install.ps1` queda SIN TAREA ASIGNADA (T11 lo limita a comentarios y
+    `.SYNOPSIS`); hasta entonces el instalador puede escribir un puntero que el lanzador rechaza, ahora con un mensaje distinto. Decidir en
+    T11, T12 o backlog.
+  - Qué hace: `synclayer/launcher.py` (carpeta nueva `synclayer/` en la raíz; solo biblioteca estándar, ASCII, ningún import del clon; aún no es
+    archivo gestionado: lo instala T11, así que `_GUARDED_PREFIXES`, `git ls-files` y el manifiesto no cambian). Deduce `<claude_dir>` de
+    `__file__`; lee `<claude_dir>/synclayer-source.json` (tope de 64 KiB, sin enlaces ni reanálisis, forma exacta `{"schema": 1, "source": ...}`,
+    claves repetidas, `NaN` y UTF-8 inválido rechazados); valida `source` con la definición de `Get-SourceProblem` más `realpath` estricto, UNC y
+    `\\?\` o `\\.\` rechazados tras resolver, recorrido de cada componente sin puntos de reanálisis, `GetDriveTypeW` consultada antes del
+    recorrido y solo unidad fija, `:` tras la unidad y `<>"|?*` rechazados, categorías Cc, Cf, Cs, Co, Cn, Zl y Zp, selectores de variante y
+    U+034F. Exige `tools/sl_cli.py` e `install.ps1` como archivos regulares y `tools/` como carpeta sin reanálisis. Lanza `python -I -B
+    <clon>/tools/sl_cli.py --target <claude_dir> --cwd <cwd real> <args>` con lista, sin shell, `stdin` nulo, `cwd` del hijo = el clon y entorno
+    mínimo (`ENV_NAMES`, copia de `JOB_ENV_NAMES` de `tools/ui_server.py` atada por prueba, más las dos variables `CLAUDE_CODE_*` si existen).
+    Código del hijo fuera de 0 a 255, informado como 1. `MSG_INTERRUPTED` en Ctrl+C solo para `apply ... --confirm` (exit 130).
+  - Argumentos: de 1 a 5; el primero es el subcomando (`status`, `level`, `alias`, `plans`, `dryrun`, `apply`); valores `[a-z0-9_/-]{1,64}`;
+    `--global`, `--inherit` y `--show-paths` solo tras el subcomando; `--confirm` con 12 hex en minúscula; opciones repetidas rechazadas;
+    `--target` y `--cwd` del usuario dan exit 2 sin lanzar. Se validan antes de tocar el disco.
+  - Dos grupos de rechazo del origen: `MSG_SOURCE` (el instalador TAMBIÉN lo rechaza: «reinstala» lo arregla; incluye unidad de red, unidad
+    inexistente, controles, Cf comunes, ZWNJ y ZWJ) y `MSG_SOURCE_STRICT` (exclusivo del lanzador: enlace o reanálisis, unidad no fija,
+    caracteres no admitidos; el instalador sí escribe ese puntero, así que «reinstala» no lo arreglaría y el mensaje manda a mover el clon).
+    Para una junction basta correr `install.ps1` desde la ruta real. `_STRICT_CF` (20 Cf: U+0890, U+0891, U+08E2, U+110CD y U+13430 a U+1343F)
+    son los que las tablas Unicode de .NET en Windows PowerShell 5.1 no rechazan: con el mensaje genérico habría un bucle de reinstalar.
+  - Pruebas (`tests/test_sl_launcher.py`, casos 39, 40, 41 en versión T9 y 49; en `PARAMETRIZED` de `tests/test_rename.py`): clases
+    `Case39PointerAndClone`, `Case40Arguments`, `Launching`, `Case49Cwd`, `Case41EndToEnd` (lanzador copiado a `<tmp>/synclayer/launcher.py`,
+    puntero sintético al clon real, HOME señuelo; el caso 41 completo, con el instalador copiando el lanzador, queda para T11),
+    `SourceDefinition` (PowerShell 5.1 real contra `Get-SourceProblem`, corpus de T3 más los 170 Cf de `unicodedata`; junctions reales) y
+    `StaticGuarantees` (`capability_problems`, verificador estático con mutantes ejecutados: defensa en profundidad, se esquiva).
+  - Revisión: ronda 1, `salomon` CAMBIOS REQUERIDOS (I1: el instalador escribe orígenes que el lanzador rechaza siempre y el mensaje mandaba a
+    reinstalar en bucle; I2: una prueba no podía fallar) más 9 Minor; `hector` sin Critical ni High, 2 Medium (M1 ACL del clon; M2 una
+    aprobación «no volver a preguntar» sobre el lanzador podría cubrir `apply --confirm`) y 5 Low. Ronda 2: ambos aprobaron con observaciones
+    sin Critical, Important, High ni Medium nuevos (`salomon`: 5 Minor; `hector`: 3 Low). Una tanda final corrigió el resto (20 Cf, unidad
+    inexistente, `MSG_INTERRUPTED` solo con `apply`, verificador, limpieza); la verificó la sesión principal con pruebas, sin tercera revisión de
+    los agentes. Los cinco Low de T3 que pasaron a T9 quedan cerrados (enlace a UNC por `realpath` y recorrido; tipos de unidad; tablas
+    Unicode distintas; U+2028, U+2029 e invisibles; ZWNJ y ZWJ rechazados también por el instalador).
+  - Pendientes para otras tareas: **T10**: la skill de `/sl-apply` fija `timeout: 600000` y no usa `run_in_background`; las de `status` y
+    `dryrun` fijan plazo explícito (el de Bash por defecto es 120 s); las skills no pueden ejecutar `install.ps1` directamente; regla
+    `permissions.ask` sobre `Bash(python -I -B "$HOME/.claude/synclayer/launcher.py" apply:*)` y sobre las formas que escriben, con la
+    advertencia de no aceptar un «no volver a preguntar» genérico sobre el lanzador; fijar por contrato y prueba que el subcomando vaya siempre
+    justo después de la ruta del script; texto de H1 de las «Notas de T8». NO verificado (G1): la precedencia deny, ask, allow y el prefijo que
+    guarda Claude Code. **T11**: `Case41EndToEnd` (docstring, `setUp`, listado `["synclayer", "synclayer-source.json"]`),
+    `test_the_message_groups_match_what_the_installer_accepts` (falla a propósito si se alinea `Get-SourceProblem`) y `_GUARDED_PREFIXES` de
+    `tests/test_manifest.py`. **T12** («Límites»): usar un clon dedicado dentro de `%USERPROFILE%` o con la herencia de la ACL cortada y no
+    hacer checkout de ramas ajenas en el clon de instalación (la rama activa del clon es base de confianza; opcional en backlog: comprobar
+    dueño y DACL); el lanzador rechaza clones bajo un reanálisis (una carpeta de OneDrive con marcadores en la nube: posible, sin verificar) y
+    unidades no fijas; ZWNJ y ZWJ se rechazan (nombres persas o índicos); sin candado entre procesos (dos `apply --confirm` pueden correr dos
+    instaladores; un candado `O_EXCL` en el destino va al backlog); si el arnés mata solo al lanzador, `sl_cli` y el instalador siguen (un nieto
+    fuera del Job: carrera conocida de T7); Ctrl+C real sin verificar.
+  - No verificado: suite completa; rama POSIX; unidad de red mapeada real; enlace simbólico real (2 pruebas saltadas sin privilegio);
+    PowerShell 7; Claude Code real.
+
 #### T10. Plantillas, generador y las doce skills de los seis comandos con lanzador — tamaño M — revisión de seguridad
 
 - **Objetivo:** 3.2 y 3.5. La prueba y el generador, `sindri`; los textos, `shakespeare` sobre las

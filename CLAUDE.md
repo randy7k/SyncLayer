@@ -83,6 +83,16 @@ python -I -B tools/sl_cli.py --target DIR apply [--global] [--confirm HUELLA]
 
 Subcomandos: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`. Exit 0, 1 (entorno o datos), 2 (uso o valor inválido), 130.
 
+Lanzador de los comandos `/sl-*` (Fase 8, T9; las skills lo invocarán). Aún no se instala (lo hace T11); en las pruebas se copia a
+`<carpeta-temporal>/synclayer/launcher.py` con un puntero sintético al clon. Forma de uso una vez instalado:
+
+```
+python -I -B ~/.claude/synclayer/launcher.py <subcomando> [argumentos]
+```
+
+Pone él mismo `--target` y `--cwd`; si vienen en los argumentos, exit 2 sin lanzar nada. `apply ... --confirm` INSTALA DE VERDAD: no lo
+ejecutes contra el `~/.claude` real en las pruebas.
+
 Regenerar los assets de marca (necesita `fontTools` y `uharfbuzz`):
 
 ```
@@ -281,8 +291,8 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - `tests/names.py` es la ÚNICA fuente de los nombres para las pruebas (`PLANNER`, `ANALYST`, `RESEARCHER`,
     `DEVELOPER`, `QA`, `REVIEWER`, `SECURITY`, la constante del noveno rol, `WRITER`, `ROLES`, `LEVEL_ROLES`, `FIXED`, `GUARDED` y
     `LEGACY`, que guarda los anteriores como `viejo: nuevo`). Una prueba no lleva un nombre de agente como literal:
-    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (18
-    archivos: `test_install.py`, `test_aliases.py`, `aliases_ref.py`, `test_levels.py`, `levels_ref.py`,
+    la prueba `Parametrization` de `tests/test_rename.py` escanea SOLO la lista cerrada `PARAMETRIZED` (21
+    archivos al cierre de T9 de la Fase 8; la cuenta vigente está en `tests/test_rename.py`: además de los de abajo, `test_phase8_docs.py`, `test_sl_cli.py` y `test_sl_launcher.py`; archivos: `test_install.py`, `test_aliases.py`, `aliases_ref.py`, `test_levels.py`, `levels_ref.py`,
     `test_plans.py`, `plans_ref.py`, `test_manifest.py`, `test_phase5_docs.py`, `test_brand_agents.py`,
     `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_server.py`, `test_ui_api.py`, `test_ui_jobs_dynamic.py`, `test_ui_static.py`, `test_phase7_docs.py` y el propio `test_rename.py`) y falla si aparece un nombre (con control de mutación). `test_rename.py` se escanea por los
     anteriores y sólo queda exento de los vigentes. NO se escanean y usan nombres a propósito:
@@ -982,7 +992,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
-    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T8 hechas (8 de 14), ya sumada al
+    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, hechas T1 a T9 (9 de 14), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
     planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
   - Fase 8, T3 (puntero, 2026-12-02): `install.ps1` escribe `<Target>/synclayer-source.json` (`ConvertTo-SourceBytes`, `Get-SourceProblem`,
@@ -1084,6 +1094,55 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     de PowerShell en codificación OEM, pueden salir sin filtrar; el aviso de HOME solo sale en la instalación real; `status` no reenvía los avisos
     de entorno; tocar la fecha de `install.ps1` entre `apply` y `--confirm` invalida la huella (falla cerrado). Sin verificar: suite completa,
     POSIX, PowerShell 7, Ctrl+C real con instalación en curso, que 540 s basten y Claude Code real. Detalle en las «Notas de T8» del plan.
+  - Fase 8, T9 (lanzador, HECHA, 2026-12-03): `synclayer/launcher.py` (carpeta nueva `synclayer/` en la raíz; solo biblioteca estándar, ASCII,
+    ningún import del clon; aún NO es archivo gestionado: lo instala T11, así que `_GUARDED_PREFIXES`, `git ls-files` y el manifiesto no
+    cambian). `<claude_dir>` sale de `__file__` (`claude_dir_of`), nunca de HOME, USERPROFILE, el directorio actual ni un argumento. Lee
+    `<claude_dir>/synclayer-source.json` (`read_source`: tope de 64 KiB, sin enlaces ni reanálisis, forma exacta `{"schema": 1, "source": texto}`,
+    claves repetidas y `NaN` rechazados, UTF-8 estricto) y valida `source` (`resolve_source`) con la definición de `Get-SourceProblem` MÁS:
+    unidad consultada con `GetDriveTypeW` ANTES de tocar el disco y solo tipo fijo (3), recorrido de cada componente sin puntos de reanálisis,
+    `realpath` estricto, rechazo de UNC, `\\?\` y `\\.\` tras resolver, `:` tras la unidad y `<>"|?*`, y categorías Cc, Cf, Cs, Co, Cn, Zl, Zp,
+    selectores de variante y U+034F. Exige `tools/sl_cli.py` e `install.ps1` como archivos regulares y `tools/` como carpeta sin reanálisis
+    (`find_clone`). Rama POSIX sin verificar.
+  - T9, dos grupos de mensajes: `MSG_SOURCE` (lo que el instalador TAMBIÉN rechaza: «reinstala» lo arregla; incluye unidad de red, unidad
+    inexistente, controles, Cf comunes, ZWNJ y ZWJ) y `MSG_SOURCE_STRICT` (exclusivo del lanzador: el instalador escribe ese puntero y el
+    lanzador lo rechaza siempre: enlace o reanálisis, unidad no fija, caracteres no admitidos; manda a mover el clon; para una junction basta
+    correr `install.ps1` desde la ruta real). `_STRICT_CF` (lista cerrada de 20 Cf: 0x890, 0x891, 0x8E2, 0x110CD y 0x13430 a 0x1343F) cubre los
+    que las tablas Unicode de .NET en Windows PowerShell 5.1 no rechazan: con el mensaje genérico habría un bucle de reinstalar. Todos los
+    mensajes son fijos, ASCII y sin rutas ni eco; `sys.tracebacklimit = 0`.
+  - T9, proceso hijo: `python -I -B <clon>/tools/sl_cli.py --target <claude_dir> --cwd <cwd real> <args>` con lista (sin shell),
+    `stdin=DEVNULL`, `cwd` del hijo = el clon, entorno mínimo (`ENV_NAMES`, copia de `JOB_ENV_NAMES` de `tools/ui_server.py` atada por prueba,
+    más `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` y `CLAUDE_CODE_EFFORT_LEVEL` si existen), intérprete `python_executable()` (absoluto y `.exe` en
+    Windows; en un venv, `sys._base_executable` solo si es absoluto, existe y es `.exe`). `RUN_TIMEOUT` = 580 s (más que `APPLY_TIMEOUT` de
+    540 y menos que los 600 s de la herramienta Bash). El código del hijo fuera de 0 a 255 sale como 1. `MSG_INTERRUPTED` en Ctrl+C solo
+    para `apply ... --confirm` (exit 130). No crea Job Object propio: `subprocess.run` mata al hijo directo al vencer.
+  - T9, argumentos (`args_valid`, validados ANTES de tocar el disco): de 1 a 5 elementos; el primero es el subcomando (`status`, `level`,
+    `alias`, `plans`, `dryrun`, `apply`); valores `[a-z0-9_/-]{1,64}` que no empiezan por `-` salvo `-` solo (quita una clave);
+    `--global`, `--inherit` y `--show-paths` solo tras el subcomando; `--confirm` con 12 hex en minúscula; opciones repetidas rechazadas.
+    `--target` y `--cwd` del usuario: exit 2 sin lanzar. `-h` y `--help` dan exit 2 (enmienda al plan 3.7). Exit 1 entorno o datos, 2 uso, 130
+    Ctrl+C, el resto el de `sl_cli`.
+  - T9, contrato con las pruebas: `tests/test_sl_launcher.py` está en `PARAMETRIZED` (sin nombres de agente como literal). Clases:
+    `Case39PointerAndClone`, `Case40Arguments`, `Launching`, `Case49Cwd`, `Case41EndToEnd` (versión T9: lanzador copiado a
+    `<tmp>/synclayer/launcher.py`, puntero sintético al clon real, HOME señuelo), `SourceDefinition` (PowerShell 5.1 real contra
+    `Get-SourceProblem`, corpus de T3 más los 170 Cf de `unicodedata`; junctions reales) y `StaticGuarantees` (`capability_problems`, verificador
+    estático con `ast` y mutantes EJECUTADOS: defensa en profundidad, se esquiva). El caso 41 completo (con el instalador copiando el lanzador)
+    queda para T11.
+  - T9, enmienda al plan («Enmienda de T9, 2026-12-03»): `-h` y `--help` no pasan; plazo propio de 580 s; solo unidad fija; el lanzador es MÁS
+    estricto que el instalador en el origen. PENDIENTE sin tarea asignada: alinear `install.ps1` (T11 lo limita a comentarios y `.SYNOPSIS`);
+    hasta entonces el instalador puede escribir un puntero que el lanzador rechaza, ahora con mensaje distinto. Decidir en T11, T12 o backlog.
+  - T9, pendientes por tarea: T10: las skills fijan plazo explícito (`timeout: 600000` en `/sl-apply`, sin `run_in_background`; plazo propio en
+    `status` y `dryrun`, porque el de Bash por defecto es 120 s), no pueden ejecutar `install.ps1` directamente, el subcomando va siempre justo
+    después de la ruta del script, y se añade una regla `permissions.ask` sobre `Bash(python -I -B "$HOME/.claude/synclayer/launcher.py" apply:*)`
+    y las formas que escriben (advertir de no aceptar un «no volver a preguntar» genérico sobre el lanzador: podría cubrir `apply --confirm`);
+    la precedencia deny, ask, allow y el prefijo que guarda Claude Code NO están verificados (G1); texto de H1 de T8. T11: `Case41EndToEnd`
+    (docstring, `setUp`, listado `["synclayer", "synclayer-source.json"]`), `test_the_message_groups_match_what_the_installer_accepts` (falla a
+    propósito si se alinea `Get-SourceProblem`) y `_GUARDED_PREFIXES` de `tests/test_manifest.py`. T12 («Límites»): usar un clon dedicado
+    dentro de `%USERPROFILE%` o con la herencia de la ACL cortada y no hacer checkout de ramas ajenas en el clon de instalación (la rama activa
+    es base de confianza); el lanzador rechaza clones bajo un reanálisis (una carpeta de OneDrive con marcadores en la nube: posible, sin
+    verificar) y unidades no fijas; ZWNJ y ZWJ se rechazan (nombres persas o índicos); sin candado entre procesos (dos `apply --confirm` pueden
+    correr dos instaladores); si el arnés mata solo al lanzador, `sl_cli` y el instalador siguen (carrera conocida de T7); Ctrl+C real sin verificar.
+  - T9, revisión: `salomon` y `hector` en dos rondas, sin Critical, Important ni High abiertos; una tanda final la verificó la sesión principal
+    con pruebas. Sin verificar: suite completa, rama POSIX, unidad de red mapeada real, enlace simbólico real (2 pruebas saltadas sin
+    privilegio), PowerShell 7 y Claude Code real. Detalle en las «Notas de T9» del plan.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con

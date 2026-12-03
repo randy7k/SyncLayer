@@ -20,6 +20,24 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, T9)
+
+- T9: `synclayer/launcher.py`, el lanzador de los comandos `/sl-*` (carpeta nueva en la raíz del repo; solo biblioteca estándar, ASCII,
+  ningún import del clon). Aún no es archivo gestionado: lo instala T11, así que el manifiesto no cambia. Deduce `<claude_dir>` de su
+  propia ubicación (nunca de HOME, USERPROFILE, el directorio actual ni un argumento), lee el puntero `synclayer-source.json` (tope de
+  64 KiB, sin enlaces, forma exacta `{"schema": 1, "source": ...}`, claves repetidas y `NaN` rechazados), valida `source` con la definición de
+  `Get-SourceProblem` más realpath estricto, recorrido de cada componente sin puntos de reanálisis y solo unidad fija, y lanza
+  `python -I -B <clon>/tools/sl_cli.py --target <destino> --cwd <cwd> <args>` con lista, sin shell, `stdin` nulo, entorno mínimo y plazo
+  propio de 580 s. Argumentos: de 1 a 5, subcomando de lista cerrada, valores `[a-z0-9_/-]{1,64}`, `--confirm` con 12 hex; `--target`,
+  `--cwd`, `-h` y `--help` dan exit 2 sin lanzar nada. Dos grupos de rechazo del origen con mensaje distinto: los que el instalador también
+  rechaza («reinstala» lo arregla) y los exclusivos del lanzador (enlace, unidad no fija, caracteres no admitidos: «mueve el clon»). Mensajes
+  fijos, sin rutas ni eco. `tests/test_sl_launcher.py` (casos 39, 40, 41 en versión T9 y 49, verificador estático con mutantes, PowerShell
+  5.1 real, junctions reales). Revisada por `salomon` y `hector` en dos rondas, sin Critical, Important ni High abiertos; una tanda final
+  la verificó la sesión principal. Enmienda de T9 (2026-12-03): `-h` y `--help` no pasan el lanzador; solo unidad fija; el lanzador es más
+  estricto que el instalador y alinear `install.ps1` queda sin tarea asignada. Pendientes: T10 (permisos `ask`, plazos de las skills), T11
+  (caso 41 completo, `_GUARDED_PREFIXES`), T12 («Límites»). Suite completa, POSIX, unidad de red real, enlace simbólico real, PowerShell 7 y
+  Claude Code real sin verificar. Avance de la fase: 9 de 14 unidades (T1 a T9); el cálculo del global está en `PLAN.md`.
+
 ### Añadido (Fase 8, T8)
 
 - T8: `tools/sl_cli.py` ejecuta el instalador. `dryrun` corre `install.ps1 -DryRun`; `status` lo usa para la línea `Pendiente de aplicar`.

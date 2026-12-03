@@ -1,0 +1,1476 @@
+"""Pruebas de synclayer/launcher.py, Fase 8 T9 (solo biblioteca estandar).
+
+Casos del plan docs/plans/2026-12-01-fase8-comandos-sl.md, seccion 3.11: 39 (puntero y clon invalidos: exit 1 con
+mensaje fijo, sin rutas y sin lanzar nada), 40 (argumentos fuera del alfabeto: exit 2 sin eco y sin lanzar nada), 41
+(version de T9: el lanzador se COPIA a mano a un destino temporal, con un puntero sintetico que apunta al clon real;
+el instalador aun no lo copia, eso es T11) y 49 (--cwd con espacios, comilla simple y caracteres no ASCII llega
+intacto). Cada prueba usa destinos, HOME y USERPROFILE temporales y nunca toca ~/.claude. El archivo es ASCII y no lleva
+ningun nombre de agente como literal (salen de names). La garantia de "no lanza nada" se prueba con un clon falso que
+deja un registro si se ejecuta, y en proceso con subprocess.run parchado (con control de mutacion).
+"""
+
+import ast
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import types
+import unicodedata
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+TOOLS = os.path.join(ROOT, "tools")
+LAUNCHER = os.path.join(ROOT, "synclayer", "launcher.py")
+INSTALL = os.path.join(ROOT, "install.ps1")
+sys.path.insert(0, HERE)
+sys.path.insert(0, TOOLS)
+
+import names as nm  # noqa: E402
+import sl_cli  # noqa: E402
+import ui_config  # noqa: E402
+
+BS = chr(92)
+POWERSHELL = shutil.which("powershell")
+NO_POWERSHELL = "no hay powershell.exe en el PATH: la prueba real con install.ps1 se omite"
+ROLE = nm.ROLES[0]
+TOKEN = "0123456789ab"
+RECORD = "record.json"
+
+FAKE_SL_CLI = '''\
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(here, "record.json"), "w", encoding="ascii") as f:
+    json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "env": sorted(os.environ), "executable": sys.executable,
+               "flags_isolated": sys.flags.isolated}, f)
+sys.stdout.buffer.write(b"hola\\n")
+sys.stderr.buffer.write(b"err\\n")
+sys.exit(7)
+'''
+
+
+def load_launcher():
+    """El modulo del lanzador cargado por ruta. Restaura sys.tracebacklimit (el modulo lo pone en 0 al cargar)."""
+    saved = getattr(sys, "tracebacklimit", None)
+    spec = importlib.util.spec_from_file_location("sl_launcher_under_test", LAUNCHER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if saved is None:
+        try:
+            del sys.tracebacklimit
+        except AttributeError:
+            pass
+    else:
+        sys.tracebacklimit = saved
+    return module
+
+
+L = load_launcher()
+
+
+def mutant_module(old, new):
+    """El lanzador con UN reemplazo exacto en su texto, cargado como modulo aparte (control de mutacion: la prueba que lo
+    recibe debe fallar con el mutante). Restaura sys.tracebacklimit."""
+    with open(LAUNCHER, "rb") as f:
+        base = f.read().decode("ascii")
+    if base.count(old) != 1:
+        raise AssertionError("el texto a mutar no aparece exactamente una vez: %r" % old)
+    saved = getattr(sys, "tracebacklimit", None)
+    module = types.ModuleType("sl_launcher_mutant")
+    module.__file__ = LAUNCHER
+    try:
+        exec(compile(base.replace(old, new), LAUNCHER, "exec"), module.__dict__)
+    finally:
+        if saved is None:
+            try:
+                del sys.tracebacklimit
+            except AttributeError:
+                pass
+        else:
+            sys.tracebacklimit = saved
+    return module
+
+
+def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def tree_hash(folder):
+    out = {}
+    for base, dirs, files in os.walk(folder):
+        for d in dirs:
+            out[os.path.relpath(os.path.join(base, d), folder)] = "<dir>"
+        for f in files:
+            out[os.path.relpath(os.path.join(base, f), folder)] = hashlib.sha256(read(os.path.join(base, f))).hexdigest()
+    return out
+
+
+def pointer_bytes(source, schema=1):
+    return (json.dumps({"schema": schema, "source": source}, indent=2) + "\n").encode("ascii")
+
+
+def make_junction(link, target):
+    proc = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    return proc.returncode == 0
+
+
+class Base(unittest.TestCase):
+    """Un destino temporal con el lanzador copiado a <destino>/synclayer/launcher.py y un clon FALSO (sl_cli que deja un
+    registro) con el puntero sintetico apuntando a el."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="sl-launcher-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.claude = os.path.join(self.tmp, "claude")
+        self.launcher = os.path.join(self.claude, "synclayer", "launcher.py")
+        write(self.launcher, read(LAUNCHER))
+        self.clone = os.path.join(self.tmp, "clone")
+        write(os.path.join(self.clone, "tools", "sl_cli.py"), FAKE_SL_CLI)
+        write(os.path.join(self.clone, "install.ps1"), "# falso\n")
+        self.record = os.path.join(self.clone, "tools", RECORD)
+        self.pointer = os.path.join(self.claude, "synclayer-source.json")
+        self.home = os.path.join(self.tmp, "home")
+        os.makedirs(self.home)
+        self.work = os.path.join(self.tmp, "work")
+        os.makedirs(self.work)
+
+    def point_to(self, source):
+        write(self.pointer, pointer_bytes(source))
+
+    def env(self, extra=None):
+        env = dict(os.environ)
+        env["HOME"] = self.home
+        env["USERPROFILE"] = self.home
+        env.update(extra or {})
+        return env
+
+    def launch(self, args, cwd=None, env=None, launcher=None):
+        proc = subprocess.run([sys.executable, "-I", "-B", launcher or self.launcher] + list(args),
+                              cwd=cwd or self.work, env=env or self.env(), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        return proc.returncode, proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
+
+    def record_data(self):
+        return json.loads(read(self.record).decode("ascii"))
+
+    def run_main(self, mod, args, run_result=0, run_effect=None):
+        """main del modulo `mod` en proceso con subprocess.run parchado: (codigo, stderr, mock)."""
+        buf = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        fake = mock.Mock(return_value=mock.Mock(returncode=run_result), side_effect=run_effect)
+        with mock.patch.object(mod.subprocess, "run", fake), mock.patch.object(sys, "stderr", buf):
+            code = mod.main(args, here=self.launcher)
+        buf.flush()
+        return code, buf.buffer.getvalue().decode("utf-8"), fake
+
+    def call_main(self, args, run_result=0, run_effect=None):
+        """main en proceso con subprocess.run parchado: (codigo, stderr, mock)."""
+        return self.run_main(L, args, run_result, run_effect)
+
+    def assert_fixed_failure(self, code, out, err, message, expected_code):
+        self.assertEqual(code, expected_code, (out, err))
+        self.assertEqual(out, "")
+        self.assertEqual(err, message + "\n")
+        for private in (self.tmp, self.clone, self.claude, os.path.dirname(self.tmp)):
+            self.assertNotIn(private.lower(), err.lower())
+        self.assertFalse(os.path.exists(self.record), "se lanzo sl_cli")
+
+
+class Case39PointerAndClone(Base):
+    """Caso 39: sin puntero, ilegible, de mas de 64 KiB, clave de mas, source relativo, UNC o con control, enlace, clon
+    sin tools/sl_cli.py: exit 1 con mensaje fijo, sin rutas y sin lanzar nada."""
+
+    def refuse(self, message=L.MSG_POINTER):
+        code, out, err = self.launch(["status"])
+        self.assert_fixed_failure(code, out, err, message, 1)
+        code, err2, fake = self.call_main(["status"])
+        self.assertEqual((code, err2), (1, message + "\n"))
+        fake.assert_not_called()
+
+    def test_no_pointer(self):
+        self.refuse()
+
+    def test_pointer_is_a_folder(self):
+        os.makedirs(self.pointer)
+        self.refuse()
+
+    def test_pointer_too_big(self):
+        base = pointer_bytes(self.clone)
+        self.assertEqual(base[-2:], b"}\n")
+        pad = b" " * (65537 - len(base))
+        write(self.pointer, base[:-2] + pad + base[-2:])
+        self.assertGreater(len(read(self.pointer)), 65536)
+        self.refuse()
+
+    def test_pointer_exactly_at_the_limit_is_read(self):
+        base = pointer_bytes(self.clone)
+        pad = b" " * (65536 - len(base))
+        write(self.pointer, base[:-2] + pad + base[-2:])
+        self.assertEqual(len(read(self.pointer)), 65536)
+        code, _out, err = self.launch(["status"])
+        self.assertEqual((code, err), (7, "err\n"))
+
+    def test_bad_forms(self):
+        good = json.dumps({"schema": 1, "source": self.clone})
+        cases = {
+            "extra key": json.dumps({"schema": 1, "source": self.clone, "x": 1}),
+            "missing source": '{"schema": 1}',
+            "missing schema": json.dumps({"source": self.clone}),
+            "schema 2": json.dumps({"schema": 2, "source": self.clone}),
+            "schema text": json.dumps({"schema": "1", "source": self.clone}),
+            "schema bool": '{"schema": true, "source": %s}' % json.dumps(self.clone),
+            "schema float": '{"schema": 1.0, "source": %s}' % json.dumps(self.clone),
+            "source number": '{"schema": 1, "source": 5}',
+            "source null": '{"schema": 1, "source": null}',
+            "source list": '{"schema": 1, "source": [%s]}' % json.dumps(self.clone),
+            "duplicate key": '{"schema": 1, "source": %s, "source": %s}' % (json.dumps(self.clone),
+                                                                           json.dumps(self.clone)),
+            "nan": '{"schema": NaN, "source": %s}' % json.dumps(self.clone),
+            "not an object": "[1]",
+            "empty": "",
+            "garbage": "no es json",
+            "truncated": good[:-3],
+        }
+        for name, text in cases.items():
+            with self.subTest(case=name):
+                write(self.pointer, text.encode("ascii"))
+                self.refuse()
+        for name, raw in (("invalid utf-8", b'{"schema": 1, "source": "\xff"}'),
+                          ("bom", b"\xef\xbb\xbf" + good.encode("ascii"))):
+            with self.subTest(case=name):
+                write(self.pointer, raw)
+                self.refuse()
+
+    def test_pointer_as_a_symlink(self):
+        real = os.path.join(self.tmp, "real-pointer.json")
+        write(real, pointer_bytes(self.clone))
+        try:
+            os.symlink(real, self.pointer)
+        except (OSError, NotImplementedError):
+            self.skipTest("no se puede crear un enlace simbolico sin privilegio")
+        self.refuse()
+
+    def test_a_pointer_whose_identity_changes_after_the_open_is_refused(self):
+        self.point_to(self.clone)
+        real_fstat = os.fstat
+
+        def other_identity(fd):
+            info = tuple(real_fstat(fd))
+            return os.stat_result((info[0], info[1] + 1) + info[2:])
+
+        def outcome(mod):
+            with mock.patch.object(mod.os, "fstat", side_effect=other_identity):
+                return self.run_main(mod, ["status"])
+        code, err, fake = outcome(L)
+        self.assertEqual((code, err), (1, L.MSG_POINTER + "\n"))
+        fake.assert_not_called()
+        mutant = mutant_module(" or not os.path.samestat(before, info)", "")
+        self.assertEqual(outcome(mutant)[0], 0)
+
+    def test_a_pointer_that_is_a_link_is_refused_without_privilege(self):
+        """Equivalente de la prueba con enlace simbolico real (que se salta sin privilegio): os.lstat devuelve un modo
+        de enlace simbolico o el atributo de punto de reanalisis para el puntero."""
+        self.point_to(self.clone)
+        real_lstat = os.lstat
+        fakes = {"symlink mode": types.SimpleNamespace(st_mode=stat.S_IFLNK | 0o777, st_file_attributes=0),
+                 "reparse attribute": types.SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_file_attributes=0x400)}
+
+        def outcome(mod, fake_info):
+            def lstat(path, *a, **k):
+                if os.path.normcase(path) == os.path.normcase(self.pointer):
+                    return fake_info
+                return real_lstat(path, *a, **k)
+            with mock.patch.object(mod.os, "lstat", side_effect=lstat):
+                return self.run_main(mod, ["status"])
+        for name, fake_info in fakes.items():
+            with self.subTest(case=name):
+                code, err, fake = outcome(L, fake_info)
+                self.assertEqual((code, err), (1, L.MSG_POINTER + "\n"))
+                fake.assert_not_called()
+        mutant = mutant_module("if _is_link(before) or not stat.S_ISREG(before.st_mode):",
+                               "if not stat.S_ISREG(before.st_mode):")
+        self.assertNotEqual(outcome(mutant, fakes["reparse attribute"])[0:2], (1, L.MSG_POINTER + "\n"))
+
+    def test_invalid_sources(self):
+        cases = {
+            "relative": "clone",
+            "relative with dots": ".." + BS + "clone",
+            "empty": "",
+            "unc": BS + BS + "srv" + BS + "share" + BS + "clone",
+            "unc slashes": "//srv/share/clone",
+            "device prefix": BS + BS + "?" + BS + "C:" + BS + "x",
+            "device unc": BS + BS + "?" + BS + "UNC" + BS + "srv" + BS + "share",
+            "dot device": BS + BS + "." + BS + "C:" + BS + "x",
+            "drive without slash": "C:clone",
+            "drive with slash": "C:/clone",
+            "control": self.clone + chr(1),
+            "newline": self.clone + chr(10),
+            "nul": self.clone + chr(0),
+            "del": self.clone + chr(127),
+            "c1": self.clone + chr(0x85),
+            "line separator": self.clone + chr(0x2028),
+            "paragraph separator": self.clone + chr(0x2029),
+            "bidi": self.clone + chr(0x202E),
+            "zero width": self.clone + chr(0x200B),
+            "zwnj": self.clone + chr(0x200C),
+            "zwj": self.clone + chr(0x200D),
+            "soft hyphen": self.clone + chr(0xAD),
+            "private use": self.clone + chr(0xE000),
+            "unassigned": self.clone + chr(0x0378),
+            "lone surrogate": self.clone + chr(0xD800),
+            "variation selector": self.clone + chr(0xFE0F),
+            "supplementary tag": self.clone + chr(0xE0001),
+            "supplementary variation selector": self.clone + chr(0xE0100),
+            "combining grapheme joiner": self.clone + chr(0x034F),
+            "plane 15 private use": self.clone + chr(0xF0000),
+            "trailing dot": self.clone + ".",
+            "trailing space": self.clone + " ",
+            "dot component": self.clone + BS + "." + BS + "x",
+            "dotdot component": self.clone + BS + ".." + BS + "clone",
+            "stream": self.clone + ":stream",
+            "wildcard": self.clone + "*",
+            "missing folder": self.clone + "-no-existe",
+            "a file": os.path.join(self.clone, "install.ps1"),
+        }
+        strict_only = {"line separator", "paragraph separator", "private use", "unassigned", "lone surrogate",
+                       "variation selector", "supplementary variation selector", "combining grapheme joiner",
+                       "plane 15 private use", "stream", "wildcard"}
+        for name, source in cases.items():
+            with self.subTest(case=name):
+                self.point_to(source)
+                if name == "a file":
+                    message = L.MSG_CLONE
+                elif name in strict_only:
+                    message = L.MSG_SOURCE_STRICT
+                else:
+                    message = L.MSG_SOURCE
+                self.refuse(message)
+
+    def test_clone_without_the_command(self):
+        os.remove(os.path.join(self.clone, "tools", "sl_cli.py"))
+        self.point_to(self.clone)
+        self.refuse(L.MSG_CLONE)
+
+    def test_clone_command_is_a_folder(self):
+        os.remove(os.path.join(self.clone, "tools", "sl_cli.py"))
+        os.makedirs(os.path.join(self.clone, "tools", "sl_cli.py"))
+        self.point_to(self.clone)
+        self.refuse(L.MSG_CLONE)
+
+    def test_clone_without_the_installer(self):
+        os.remove(os.path.join(self.clone, "install.ps1"))
+        self.point_to(self.clone)
+        self.refuse(L.MSG_CLONE)
+
+    def test_clone_without_tools(self):
+        shutil.rmtree(os.path.join(self.clone, "tools"))
+        self.point_to(self.clone)
+        self.refuse(L.MSG_CLONE)
+
+    def test_clone_command_as_a_symlink(self):
+        real = os.path.join(self.tmp, "otro-sl-cli.py")
+        write(real, FAKE_SL_CLI)
+        os.remove(os.path.join(self.clone, "tools", "sl_cli.py"))
+        try:
+            os.symlink(real, os.path.join(self.clone, "tools", "sl_cli.py"))
+        except (OSError, NotImplementedError):
+            self.skipTest("no se puede crear un enlace simbolico sin privilegio")
+        self.point_to(self.clone)
+        self.refuse(L.MSG_CLONE)
+
+    @unittest.skipUnless(os.name == "nt", "los puntos de reanalisis son de Windows")
+    def test_junction_as_the_clone_or_as_a_parent_component(self):
+        link = os.path.join(self.tmp, "enlace")
+        if not make_junction(link, self.clone):
+            self.skipTest("no se pudo crear la junction")
+        self.addCleanup(os.rmdir, link)
+        for source in (link, link + BS):
+            with self.subTest(source=source.replace(self.tmp, "<tmp>")):
+                self.point_to(source)
+                self.refuse(L.MSG_SOURCE_STRICT)
+        self.point_to(os.path.join(link, "tools", ".."))   # componente '..': tambien rechazado por el texto
+        self.refuse(L.MSG_SOURCE)
+        inner = os.path.join(self.tmp, "arriba")
+        os.makedirs(inner)
+        parent_link = os.path.join(inner, "j")
+        if make_junction(parent_link, self.tmp):
+            self.addCleanup(os.rmdir, parent_link)
+            self.point_to(os.path.join(parent_link, "clone"))
+            self.refuse(L.MSG_SOURCE_STRICT)
+
+    @unittest.skipUnless(os.name == "nt", "los puntos de reanalisis son de Windows")
+    def test_junction_inside_the_clone(self):
+        tools = os.path.join(self.clone, "tools")
+        moved = os.path.join(self.tmp, "tools-real")
+        os.rename(tools, moved)
+        if not make_junction(tools, moved):
+            os.rename(moved, tools)
+            self.skipTest("no se pudo crear la junction")
+        self.addCleanup(os.rmdir, tools)
+        self.point_to(self.clone)
+        self.refuse(L.MSG_CLONE)
+
+    RESOLVED = (
+        (BS + BS + "srv" + BS + "share" + BS + "clone", "source"),
+        (BS + BS + "?" + BS + "UNC" + BS + "srv" + BS + "s", "source"),
+        (BS + BS + "?" + BS + "C:" + BS + "clone", "source"),
+        (BS + BS + "." + BS + "C:" + BS + "clone", "source"),
+        ("C:" + BS + "clone" + chr(0x2028), "source_strict"),
+        ("C:" + BS + "clone.", "source"),
+    )
+
+    def resolved_outcome(self, mod, resolved):
+        """El motivo con que resolve_source rechaza un realpath que cambia el texto, con la unidad y los componentes
+        aislados (aceptan todo): solo queda la capa del texto resuelto. None si lo acepta."""
+        with mock.patch.object(mod, "_drive_problem", return_value=False), \
+                mock.patch.object(mod, "_walk_problem", return_value=False), \
+                mock.patch.object(mod.os.path, "realpath", return_value=resolved):
+            try:
+                mod.resolve_source(self.clone)
+            except mod.LauncherError as exc:
+                return exc.reason
+        return None
+
+    def test_a_resolved_path_that_turns_unc_or_device_is_refused_by_the_text_layer_alone(self):
+        for resolved, reason in self.RESOLVED:
+            with self.subTest(resolved=resolved):
+                self.assertEqual(self.resolved_outcome(L, resolved), reason)
+        self.point_to(self.clone)
+        with mock.patch.object(L.os.path, "realpath", return_value=self.RESOLVED[0][0]):
+            code, err, fake = self.call_main(["status"])
+        self.assertEqual((code, err), (1, L.MSG_SOURCE + "\n"))
+        fake.assert_not_called()
+
+    def test_control_of_mutation_dropping_the_text_check_of_the_resolved_path_is_caught(self):
+        mutant = mutant_module("    _refuse(_text_reason(real))\n", "")
+        for resolved, _reason in self.RESOLVED:
+            with self.subTest(resolved=resolved):
+                self.assertIsNone(self.resolved_outcome(mutant, resolved))
+
+    def test_a_realpath_failure_is_refused(self):
+        self.point_to(self.clone)
+        with mock.patch.object(L.os.path, "realpath", side_effect=OSError("x")):
+            code, err, fake = self.call_main(["status"])
+        self.assertEqual((code, err), (1, L.MSG_SOURCE + "\n"))
+        fake.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "GetDriveTypeW es de Windows")
+    def test_drive_types(self):
+        """Solo DRIVE_FIXED (3) se acepta. 1 (letra inexistente) y 4 (red) los rechaza tambien el instalador: mensaje
+        generico; el resto (0 desconocida, 2, 5, 6 y una consulta que falla), el estricto del lanzador."""
+        self.point_to(self.clone)
+        expected = {0: L.MSG_SOURCE_STRICT, 1: L.MSG_SOURCE, 2: L.MSG_SOURCE_STRICT, 3: None,
+                    4: L.MSG_SOURCE, 5: L.MSG_SOURCE_STRICT, 6: L.MSG_SOURCE_STRICT, 7: L.MSG_SOURCE_STRICT}
+        for kind, message in expected.items():
+            with self.subTest(kind=kind):
+                with mock.patch("ctypes.windll", create=True) as windll:
+                    windll.kernel32.GetDriveTypeW.return_value = kind
+                    code, err, fake = self.call_main(["status"])
+                if message is not None:
+                    self.assertEqual((code, err), (1, message + "\n"))
+                    fake.assert_not_called()
+                else:
+                    self.assertEqual((code, err), (0, ""))
+                    fake.assert_called_once()
+        with mock.patch("ctypes.windll", create=True) as windll:
+            windll.kernel32.GetDriveTypeW.side_effect = OSError("x")
+            code, err, fake = self.call_main(["status"])
+        self.assertEqual((code, err), (1, L.MSG_SOURCE_STRICT + "\n"))
+        fake.assert_not_called()
+
+    def test_the_two_rejection_groups_have_distinct_fixed_messages(self):
+        self.assertNotEqual(L.MSG_SOURCE, L.MSG_SOURCE_STRICT)
+        for message in (L.MSG_SOURCE, L.MSG_SOURCE_STRICT):
+            self.assertTrue(message.isascii())
+        self.assertIn("enlace", L.MSG_SOURCE_STRICT)
+        self.assertIn("reanalisis", L.MSG_SOURCE_STRICT)
+        self.assertIn("caracteres no admitidos", L.MSG_SOURCE_STRICT)
+        self.assertIn("mueve el clon", L.MSG_SOURCE_STRICT)
+        self.assertNotIn("mueve", L.MSG_SOURCE)
+
+    @unittest.skipUnless(os.name == "nt", "la definicion es de rutas de Windows")
+    def test_text_reasons_split_the_installer_group_from_the_launcher_only_group(self):
+        for s in STRICT_ONLY_TEXTS:
+            with self.subTest(strict=s):
+                self.assertEqual(L._text_reason(s), "source_strict")
+                self.assertTrue(L.source_text_problem(s))
+        for s in SOURCE_BAD + INSTALLER_CF_TEXTS:
+            with self.subTest(both=s):
+                self.assertEqual(L._text_reason(s), "source")
+                self.assertTrue(L.source_text_problem(s))
+        for s in SOURCE_GOOD:
+            with self.subTest(good=s):
+                self.assertIsNone(L._text_reason(s))
+                self.assertFalse(L.source_text_problem(s))
+
+    def test_a_missing_component_is_the_generic_message_and_a_link_is_the_strict_one(self):
+        self.assertEqual(L._walk_problem(os.path.join(self.tmp, "no-existe")), "source")
+        self.assertFalse(L._walk_problem(self.clone))
+        real = os.lstat
+        fake_link = types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_file_attributes=0x400)
+
+        def lstat(path, *a, **k):
+            if os.path.normcase(path) == os.path.normcase(self.clone):
+                return fake_link
+            return real(path, *a, **k)
+        with mock.patch.object(L.os, "lstat", side_effect=lstat):
+            self.assertEqual(L._walk_problem(self.clone), "source_strict")
+
+    def test_the_drive_is_asked_before_any_component_is_walked(self):
+        def order(mod):
+            calls = []
+            with mock.patch.object(mod, "_drive_problem", side_effect=lambda p: calls.append(("drive", p)) or False), \
+                    mock.patch.object(mod, "_walk_problem", side_effect=lambda p: calls.append(("walk", p)) or False):
+                mod.resolve_source(self.clone)
+            return calls
+        calls = order(L)
+        self.assertEqual([k for k, _p in calls], ["drive", "walk", "drive", "walk"])
+        self.assertEqual(calls[0][1], self.clone)
+        self.assertEqual(calls[1][1], self.clone)
+        mutant = mutant_module("    _refuse(_drive_problem(path))\n    _refuse(_walk_problem(path))\n",
+                               "    _refuse(_walk_problem(path))\n    _refuse(_drive_problem(path))\n")
+        self.assertEqual([k for k, _p in order(mutant)][:2], ["walk", "drive"])
+
+    @unittest.skipUnless(os.name == "nt", "GetDriveTypeW es de Windows")
+    def test_a_network_drive_is_refused_before_a_single_lstat(self):
+        """Con una unidad rechazada, resolve_source no toca el disco para esa ruta."""
+        with mock.patch("ctypes.windll", create=True) as windll, mock.patch.object(L.os, "lstat") as lstat:
+            windll.kernel32.GetDriveTypeW.return_value = 4
+            with self.assertRaises(L.LauncherError) as ctx:
+                L.resolve_source(self.clone)
+        self.assertEqual(ctx.exception.reason, "source")
+        lstat.assert_not_called()
+
+    def test_the_message_set_is_closed_and_has_no_placeholders(self):
+        for message in L.MESSAGES.values():
+            self.assertTrue(message.isascii())
+            self.assertNotIn("%", message)
+            self.assertNotIn("{", message)
+
+
+VALID_FORMS = (
+    ["status"], ["status", "--show-paths"], ["level"], ["level", "3", "--global"], ["level", "-", "--global"],
+    ["level", "--inherit"], ["level", "--inherit", "--confirm", TOKEN], ["alias"], ["alias", ROLE],
+    ["alias", ROLE, "mapa-x"], ["alias", ROLE, "-"], ["plans"], ["plans", "notas/planes"], ["plans", "-"],
+    ["dryrun"], ["dryrun", "--global"], ["apply"], ["apply", "--global"], ["apply", "--confirm", TOKEN],
+    ["apply", "--global", "--confirm", TOKEN, "--show-paths"], ["apply", "--show-paths", "--confirm", TOKEN],
+    ["level", "5", "--show-paths", "--global"],
+)
+
+
+class Case40Arguments(Base):
+    """Caso 40: fuera del alfabeto, de mas, subcomando u opcion desconocidos: exit 2 sin eco y sin lanzar nada."""
+
+    BAD = (
+        [], [""], ["handoff"], ["STATUS"], ["stat"], ["status "], [" status"], ["level2"], ["-h"], ["--help"],
+        ["status", "-h"], ["status", "--help"], ["--show-paths", "status"], ["status", "--target", "x"],
+        ["status", "--target=x"], ["--target", "x", "status"], ["status", "--cwd", "x"], ["status", "--cwd=x"],
+        ["--cwd", "x", "status"], ["status", "--glob"], ["status", "--global=1"], ["status", "--force"],
+        ["level", "--inherit=1"], ["status", "-x"], ["status", "-global"], ["level", "--"], ["level", "---"],
+        ["status", "$HOME"], ["status", "$(id)"], ["status", "`id`"], ["status", "a;b"], ["status", "a b"],
+        ["status", "a|b"], ["status", "a&b"], ["status", "a>b"], ["status", "a<b"], ["status", "a'b"],
+        ["status", 'a"b'], ["status", "a" + BS + "b"], ["status", "a*"], ["status", "a?"], ["status", "a\nb"],
+        ["status", "a\tb"], ["status", "a\0b"], ["status", "Mapa"], ["status", "ma" + chr(0xF1) + "a"],
+        ["status", chr(0x4E2D)], ["plans", "a" * 65], ["plans", "docs/plans" + chr(0x202E)],
+        ["plans", "a:b"], ["plans", "a.b"], ["alias", ROLE.upper()],
+        ["level", "1", "2", "3", "4", "5"], ["status", "a", "b", "c", "d", "e"],
+        ["apply", "--confirm"], ["apply", "--confirm", "abc"], ["apply", "--confirm", TOKEN.upper()],
+        ["apply", "--confirm", TOKEN + "0"], ["apply", "--confirm", TOKEN[:-1]], ["apply", "--confirm", "--global"],
+        ["apply", "--confirm", "--confirm", TOKEN], ["apply", "--confirm=" + TOKEN],
+        ["apply", "--confirm", TOKEN, "--confirm", TOKEN], ["apply", "--global", "--global"],
+        ["level", "3", "--global", "--global"], ["apply", "--show-paths", "--show-paths"],
+        ["apply", "--confirm", "g" * 12], ["apply", "--confirm", TOKEN + "\n"], ["apply", "--confirm", " " + TOKEN],
+    )
+
+    def test_invalid_lists_are_refused_without_launching_and_without_echo(self):
+        self.point_to(self.clone)
+        for args in self.BAD:
+            with self.subTest(args=args):
+                if not any(chr(0) in a for a in args):   # un NUL no cabe en una linea de comandos: solo en proceso
+                    code, out, err = self.launch(args)
+                    self.assertEqual((code, out, err), (2, "", L.MSG_USAGE + "\n"))
+                    for a in args:
+                        if len(a) >= 4:
+                            self.assertNotIn(a, err)
+                    self.assertFalse(os.path.exists(self.record), "se lanzo sl_cli")
+                code, err2, fake = self.call_main(args)
+                self.assertEqual((code, err2), (2, L.MSG_USAGE + "\n"))
+                fake.assert_not_called()
+
+    def test_arguments_are_validated_before_the_disk_is_touched(self):
+        """Sin puntero alguno: un argumento invalido da exit 2 (uso), no exit 1 (puntero)."""
+        self.assertFalse(os.path.exists(self.pointer))
+        for args in (["status", "--target", "x"], ["status", "--cwd", "x"], ["handoff"], []):
+            with self.subTest(args=args):
+                code, out, err = self.launch(args)
+                self.assertEqual((code, out, err), (2, "", L.MSG_USAGE + "\n"))
+                code, err2, fake = self.call_main(args)
+                self.assertEqual((code, err2), (2, L.MSG_USAGE + "\n"))
+                fake.assert_not_called()
+        mutant = mutant_module(
+            '    if not args_valid(args):\n        raise LauncherError("usage")\n    claude_dir = claude_dir_of(here)\n'
+            '    clone, sl_cli = find_clone(claude_dir)\n',
+            '    claude_dir = claude_dir_of(here)\n    clone, sl_cli = find_clone(claude_dir)\n'
+            '    if not args_valid(args):\n        raise LauncherError("usage")\n')
+        code, err, _fake = self.run_main(mutant, ["status", "--target", "x"])
+        self.assertEqual((code, err), (1, L.MSG_POINTER + "\n"))
+
+    def test_the_user_cannot_pass_target_or_cwd(self):
+        self.point_to(self.clone)
+        for args in (["status", "--target", self.tmp], ["level", "--cwd", self.tmp, "3"], ["status", "--target"],
+                     ["status", "--cwd"]):
+            with self.subTest(args=[a.replace(self.tmp, "<tmp>") for a in args]):
+                code, out, err = self.launch(args)
+                self.assertEqual((code, out, err), (2, "", L.MSG_USAGE + "\n"))
+                self.assertFalse(os.path.exists(self.record))
+
+    def test_non_text_arguments_are_refused(self):
+        for args in (None, ("status",), "status", [b"status"], ["status", 3], ["status", None]):
+            with self.subTest(args=repr(args)):
+                self.assertFalse(L.args_valid(args))
+
+    def test_the_valid_forms_pass_the_launcher_and_the_command_grammar(self):
+        for args in VALID_FORMS:
+            with self.subTest(args=args):
+                self.assertTrue(L.args_valid(list(args)))
+                parser = sl_cli.build_parser()
+                parsed = parser.parse_args(["--target", "C:" + BS + "x", "--cwd", "C:" + BS + "y"] + list(args))
+                self.assertEqual(parsed.command, args[0])
+
+    def test_the_subcommands_and_flags_are_the_ones_of_the_command(self):
+        self.assertEqual(sorted(L.SUBCOMMANDS), sorted(sl_cli.COMMANDS))
+        parser = sl_cli.build_parser()
+        flags = set()
+        for action in parser._subparsers._group_actions[0].choices.values():
+            for opt in action._option_string_actions:
+                if opt.startswith("--"):
+                    flags.add(opt)
+        self.assertEqual(flags - {"--help", "--confirm"}, set(L.OPTION_FLAGS))
+        self.assertEqual(L.CONFIRM_FLAG, "--confirm")
+
+    def test_control_of_mutation_removing_the_check_launches(self):
+        """Si se quita la validacion, un argumento invalido llega a subprocess.run: la prueba de arriba distingue."""
+        self.point_to(self.clone)
+        with mock.patch.object(L, "args_valid", return_value=True):
+            code, err, fake = self.call_main(["status", "--target", "x"])
+        self.assertEqual(code, 0)
+        fake.assert_called_once()
+        self.assertEqual(fake.call_args[0][0][-3:], ["status", "--target", "x"])
+
+
+class Launching(Base):
+    """El lanzamiento: lista de argumentos, entorno, cwd, salida y codigo."""
+
+    def test_arguments_environment_cwd_and_exit_code(self):
+        self.point_to(self.clone)
+        code, out, err = self.launch(["level", "3", "--global", "--show-paths"],
+                                     env=self.env({"PYTHONPATH": self.tmp, "PSModulePath": self.tmp, "BROWSER": "x",
+                                                   "MY_SECRET_VAR": "s", "CLAUDE_CODE_EFFORT_LEVEL": "high",
+                                                   "CLAUDE_CODE_SUBAGENT_MODEL_FORCE": ""}))
+        self.assertEqual((code, out, err), (7, "hola\n", "err\n"))
+        rec = self.record_data()
+        self.assertEqual(rec["argv"], ["--target", self.claude, "--cwd", self.work, "level", "3", "--global",
+                                       "--show-paths"])
+        self.assertEqual(os.path.normcase(rec["cwd"]), os.path.normcase(self.clone))
+        names = {n.upper() for n in rec["env"]}
+        for gone in ("PYTHONPATH", "PSMODULEPATH", "BROWSER", "MY_SECRET_VAR", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE"):
+            self.assertNotIn(gone, names)
+        self.assertIn("CLAUDE_CODE_EFFORT_LEVEL", names)
+        self.assertEqual(rec["flags_isolated"], 1)
+        # el hijo se lanza con el interprete absoluto que eligio el lanzador
+        self.assertTrue(os.path.isabs(rec["executable"]))
+        self.assertEqual(os.path.normcase(os.path.realpath(rec["executable"])),
+                         os.path.normcase(os.path.realpath(L.python_executable())))
+
+    def test_the_extra_variables_only_if_they_exist(self):
+        self.point_to(self.clone)
+        env = self.env()
+        env.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
+        env.pop("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", None)
+        self.launch(["status"], env=env)
+        names = {n.upper() for n in self.record_data()["env"]}
+        self.assertNotIn("CLAUDE_CODE_EFFORT_LEVEL", names)
+        self.assertNotIn("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", names)
+
+    def test_the_target_is_the_launchers_own_parent_not_the_environment(self):
+        self.point_to(self.clone)
+        decoy = os.path.join(self.tmp, "decoy")
+        write(os.path.join(decoy, "synclayer-source.json"), pointer_bytes(os.path.join(self.tmp, "no-existe")))
+        env = self.env({"CLAUDE_CONFIG_DIR": decoy, "XDG_CONFIG_HOME": decoy, "HOMEPATH": decoy,
+                        "HOMEDRIVE": os.path.splitdrive(decoy)[0]})
+        other_cwd = decoy
+        code, _out, err = self.launch(["status"], cwd=other_cwd, env=env)
+        self.assertEqual((code, err), (7, "err\n"))
+        argv = self.record_data()["argv"]
+        self.assertEqual(argv[argv.index("--target") + 1], self.claude)
+
+    def test_in_process_the_list_is_exact_and_has_no_shell(self):
+        self.point_to(self.clone)
+        code, err, fake = self.call_main(["apply", "--confirm", TOKEN], run_result=3)
+        self.assertEqual((code, err), (3, ""))
+        fake.assert_called_once()
+        (argv,), kwargs = fake.call_args
+        self.assertEqual(argv, [L.python_executable(), "-I", "-B", os.path.join(self.clone, "tools", "sl_cli.py"),
+                                "--target",
+                                self.claude, "--cwd", os.getcwd(), "apply", "--confirm", TOKEN])
+        self.assertEqual(sorted(kwargs), ["cwd", "env", "stdin", "timeout"])
+        self.assertEqual(kwargs["timeout"], L.RUN_TIMEOUT)
+        self.assertEqual(kwargs["cwd"], self.clone)
+        self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["env"], L.child_env())
+        for name in kwargs["env"]:
+            self.assertNotIn(name.upper(), ("PYTHONPATH", "PYTHONHOME", "PSMODULEPATH", "BROWSER"))
+
+    def test_child_env_drops_everything_outside_the_list(self):
+        environ = {"SystemRoot": "C:" + BS + "Windows", "PYTHONPATH": "x", "PYTHONHOME": "x", "PSModulePath": "x",
+                   "BROWSER": "x", "OTHER": "x", "HOME": "h", "TEMP": "", "TMP": "a" + chr(0) + "b",
+                   "CLAUDE_CODE_EFFORT_LEVEL": "high"}
+        env = L.child_env(environ, "nt")
+        self.assertEqual(env, {"SystemRoot": "C:" + BS + "Windows", "HOME": "h", "CLAUDE_CODE_EFFORT_LEVEL": "high",
+                               "PATH": "C:" + BS + "Windows" + BS + "System32;C:" + BS + "Windows"})
+        self.assertEqual(L.child_env({"HOME": "h"}, "posix"), {"HOME": "h", "PATH": "/usr/bin:/bin"})
+
+    def test_the_environment_names_follow_the_ui_list(self):
+        import ui_server
+        self.assertEqual(L.ENV_NAMES, ui_server.JOB_ENV_NAMES)
+        import sl_cli as cli
+        self.assertEqual(L.ENV_EXTRA_NAMES, cli.ENV_EXTRA_NAMES)
+
+    def test_unexpected_failures_print_only_the_class(self):
+        self.point_to(self.clone)
+        with mock.patch.object(L, "run", side_effect=RuntimeError("SECRETVALUE " + self.tmp)):
+            buf = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with mock.patch.object(sys, "stderr", buf):
+                code = L.main(["status"], here=self.launcher)
+            buf.flush()
+        self.assertEqual(code, 1)
+        self.assertEqual(buf.buffer.getvalue().decode("utf-8"), "error inesperado: RuntimeError\n")
+
+    def test_ctrl_c_is_130_and_a_spawn_failure_is_1(self):
+        self.point_to(self.clone)
+        with mock.patch.object(L, "run", side_effect=KeyboardInterrupt):
+            self.assertEqual(L.main(["status"], here=self.launcher), 130)
+        self.point_to(self.clone)
+        fake = mock.Mock(side_effect=OSError("x"))
+        buf = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with mock.patch.object(L.subprocess, "run", fake), mock.patch.object(sys, "stderr", buf):
+            code = L.main(["status"], here=self.launcher)
+        buf.flush()
+        self.assertEqual((code, buf.buffer.getvalue().decode("utf-8")), (1, L.MSG_SPAWN + "\n"))
+
+    def test_an_exit_code_outside_0_to_255_is_reported_as_1(self):
+        self.point_to(self.clone)
+        for value in (256, -1, 3221225786, 2 ** 40, True, False, None, 1.0, "3"):
+            with self.subTest(value=repr(value)):
+                code, err, _fake = self.call_main(["status"], run_result=value)
+                self.assertEqual((code, err), (1, ""))
+        for value in (0, 1, 7, 130, 255):
+            with self.subTest(value=value):
+                self.assertEqual(self.call_main(["status"], run_result=value)[0], value)
+        mutant = mutant_module("type(code) is int and 0 <= code <= 255 else 1", "type(code) is int else 1")
+        self.assertEqual(self.run_main(mutant, ["status"], run_result=3221225786)[0], 3221225786)
+
+    @unittest.skipUnless(os.name == "nt", "los codigos de salida de 32 bits son de Windows")
+    def test_a_real_child_exiting_with_a_ntstatus_code_is_reported_as_1(self):
+        write(os.path.join(self.clone, "tools", "sl_cli.py"), "import os\nos._exit(-1073741510)\n")
+        self.point_to(self.clone)
+        code, out, err = self.launch(["status"])
+        self.assertEqual((code, out, err), (1, "", ""))
+
+    def test_ctrl_c_during_a_confirmed_apply_warns_about_a_half_done_install(self):
+        self.point_to(self.clone)
+        for args in (["apply", "--confirm", TOKEN], ["apply", "--global", "--confirm", TOKEN, "--show-paths"],
+                     ["apply", "--confirm", TOKEN, "--global"]):
+            with self.subTest(args=args):
+                code, err, _fake = self.call_main(args, run_effect=KeyboardInterrupt)
+                self.assertEqual((code, err), (130, L.MSG_INTERRUPTED + "\n"))
+        for args in (["apply"], ["status"], ["apply", "--global"], ["dryrun"],
+                     ["level", "--inherit", "--confirm", TOKEN]):
+            with self.subTest(args=args):
+                code, err, _fake = self.call_main(args, run_effect=KeyboardInterrupt)
+                self.assertEqual((code, err), (130, ""))
+        self.assertTrue(L.MSG_INTERRUPTED.isascii())
+        self.assertIn("/sl-dryrun", L.MSG_INTERRUPTED)
+        mutant = mutant_module('        if args[:1] == ["apply"] and CONFIRM_FLAG in args:\n            _say(MSG_INTERRUPTED)\n', "")
+        self.assertEqual(self.run_main(mutant, ["apply", "--confirm", TOKEN], run_effect=KeyboardInterrupt)[:2],
+                         (130, ""))
+        mutant = mutant_module('args[:1] == ["apply"] and CONFIRM_FLAG in args', "CONFIRM_FLAG in args")
+        self.assertEqual(self.run_main(mutant, ["level", "--inherit", "--confirm", TOKEN],
+                                       run_effect=KeyboardInterrupt)[:2], (130, L.MSG_INTERRUPTED + "\n"))
+
+    def test_the_child_has_its_own_deadline_between_the_apply_timeout_and_the_tool_limit(self):
+        self.assertEqual(L.RUN_TIMEOUT, 580)
+        self.assertGreater(L.RUN_TIMEOUT, sl_cli.APPLY_TIMEOUT)
+        self.assertLess(L.RUN_TIMEOUT, 600)
+        self.point_to(self.clone)
+        code, err, fake = self.call_main(["apply"], run_effect=subprocess.TimeoutExpired(["x"], 580))
+        self.assertEqual((code, err), (1, L.MSG_TIMEOUT + "\n"))
+        self.assertTrue(L.MSG_TIMEOUT.isascii())
+        mutant = mutant_module("    except subprocess.TimeoutExpired:\n        raise LauncherError(\"timeout\") from None\n", "")
+        code, err, _fake = self.run_main(mutant, ["apply"], run_effect=subprocess.TimeoutExpired(["x"], 580))
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith("error inesperado: TimeoutExpired"), err)
+
+    def test_a_real_child_that_overruns_is_killed_and_reported(self):
+        held = os.path.join(self.clone, "tools", "held.txt")
+        write(os.path.join(self.clone, "tools", "sl_cli.py"),
+              "import os, time\nf = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'held.txt'), 'w')\n"
+              "time.sleep(60)\n")
+        self.point_to(self.clone)
+        buf = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        started = time.monotonic()
+        with mock.patch.object(L, "RUN_TIMEOUT", 3), mock.patch.object(sys, "stderr", buf):
+            code = L.main(["status"], here=self.launcher)
+        buf.flush()
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual((code, buf.buffer.getvalue().decode("utf-8")), (1, L.MSG_TIMEOUT + "\n"))
+        self.assertTrue(os.path.exists(held), "el hijo no llego a arrancar")
+        if os.name == "nt":   # un archivo abierto por un proceso vivo no se puede borrar en Windows
+            for _ in range(30):
+                try:
+                    os.remove(held)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            self.assertFalse(os.path.exists(held), "el hijo sigue vivo")
+
+    def test_the_interpreter_must_be_an_absolute_path_and_an_exe_on_windows(self):
+        self.point_to(self.clone)
+        good = sys.executable
+        bad = ["", None, 5, "python", "python.exe", "." + BS + "python.exe"]
+        if os.name == "nt":
+            bad += ["C:" + BS + "x" + BS + "python", "C:" + BS + "x" + BS + "python.cmd"]
+        for value in bad:
+            with self.subTest(value=repr(value)):
+                with mock.patch.object(sys, "executable", value):
+                    code, err, fake = self.call_main(["status"])
+                self.assertEqual((code, err), (1, L.MSG_PYTHON + "\n"))
+                fake.assert_not_called()
+        with mock.patch.object(sys, "executable", good):
+            self.assertEqual(self.call_main(["status"])[0], 0)
+        if os.name == "nt":
+            with mock.patch.object(sys, "executable", "C:" + BS + "x" + BS + "PYTHON.EXE"):
+                self.assertEqual(L.python_executable(), "C:" + BS + "x" + BS + "PYTHON.EXE")
+        mutant = mutant_module('or not os.path.isabs(exe) or', "or")
+        with mock.patch.object(sys, "executable", "python.exe"):
+            self.assertEqual(mutant.python_executable(), "python.exe")
+
+    def test_inside_a_venv_the_base_interpreter_is_used_only_if_absolute_existing_and_an_exe(self):
+        import ui_server
+        valid = os.path.join(self.tmp, "py.exe")
+        write(valid, b"")
+        txt = os.path.join(self.tmp, "py.txt")
+        write(txt, b"")
+        cases = [(valid, valid), (os.path.join(self.tmp, "falta.exe"), sys.executable), ("py.exe", sys.executable),
+                 ("", sys.executable), (None, sys.executable), (5, sys.executable)]
+        if os.name == "nt":
+            cases.append((txt, sys.executable))
+        for base, expected in cases:
+            with self.subTest(base=repr(base).replace(self.tmp, "<tmp>")):
+                with mock.patch.object(sys, "prefix", "venv-prefix"), mock.patch.object(sys, "base_prefix", "base"), \
+                        mock.patch.object(sys, "_base_executable", base, create=True):
+                    self.assertEqual(L.python_executable(), expected)
+                    self.assertEqual(ui_server._job_python(), expected)
+        # un _base_executable relativo no vale aunque el archivo "exista" (isfile devuelve True para cualquier ruta)
+        mutant = mutant_module("os.path.isabs(base) and ", "")
+        with mock.patch.object(sys, "prefix", "venv-prefix"), mock.patch.object(sys, "base_prefix", "base"), \
+                mock.patch.object(sys, "_base_executable", "py.exe", create=True), \
+                mock.patch("os.path.isfile", return_value=True):
+            self.assertEqual(L.python_executable(), sys.executable)
+            self.assertEqual(ui_server._job_python(), sys.executable)
+            with self.assertRaises(mutant.LauncherError):
+                mutant.python_executable()
+
+    def test_a_failure_in_the_real_process_shows_no_traceback(self):
+        proc = subprocess.run([sys.executable, "-I", "-B", self.launcher, "status"], cwd=self.work, env=self.env(),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn(b"Traceback", proc.stderr)
+        self.assertEqual(proc.stderr.decode("ascii"), L.MSG_POINTER + "\n")
+
+
+class Case49Cwd(Base):
+    """Caso 49: el lanzador pasa su directorio de trabajo real como --cwd y una ruta con espacios, comilla simple y
+    caracteres no ASCII llega intacta."""
+
+    def test_awkward_cwd_arrives_intact(self):
+        self.point_to(self.clone)
+        name = "dir con espacios y 'comilla' " + chr(0xF1) + chr(0x4E2D) + chr(0x1F600)
+        cwd = os.path.join(self.tmp, name)
+        os.makedirs(cwd)
+        code, _out, err = self.launch(["status"], cwd=cwd)
+        self.assertEqual((code, err), (7, "err\n"))
+        argv = self.record_data()["argv"]
+        self.assertEqual(argv[0:2], ["--target", self.claude])
+        self.assertEqual(argv[2], "--cwd")
+        self.assertEqual(argv[3], cwd)
+        self.assertEqual(argv[4:], ["status"])
+
+    def test_cwd_with_spaces_in_a_component(self):
+        self.point_to(self.clone)
+        cwd = os.path.join(self.tmp, "a b")
+        os.makedirs(cwd)
+        code, _out, _err = self.launch(["status"], cwd=cwd)
+        self.assertEqual(code, 7)
+        self.assertEqual(self.record_data()["argv"][3], cwd)
+
+    def test_the_real_command_never_opens_the_cwd(self):
+        """Carpeta trampa con una configuracion de proyecto preparada: la salida es la misma con y sin ella."""
+        write(os.path.join(self.claude, "synclayer-config.json"), '{"level": 2}\n')
+        self.point_to(ROOT)
+        if L.source_text_problem(ROOT) or L._walk_problem(ROOT):
+            self.skipTest("el clon esta bajo un punto de reanalisis")
+        trap = os.path.join(self.tmp, "trampa " + chr(0xF1))
+        write(os.path.join(trap, ".synclayer", "synclayer-config.json"), '{"level": 1}\n')
+        write(os.path.join(trap, "synclayer-config.json"), '{"level": 1}\n')
+        before = tree_hash(trap)
+        for form in (["level"], ["alias"], ["plans"]):
+            with self.subTest(form=form):
+                plain = self.launch(form, cwd=self.work)
+                trapped = self.launch(form, cwd=trap)
+                self.assertEqual(plain[0], 0, plain)
+                self.assertEqual(plain, trapped)
+        self.assertEqual(tree_hash(trap), before)
+
+
+class Case41EndToEnd(Base):
+    """Caso 41 (version de T9): el lanzador copiado a mano a <destino>/synclayer/launcher.py, con un puntero sintetico al
+    clon REAL. El instalador aun no copia el lanzador (T11). El destino es el suyo aunque HOME apunte a otra carpeta."""
+
+    def setUp(self):
+        super().setUp()
+        if L.source_text_problem(ROOT) or L._walk_problem(ROOT):
+            self.skipTest("el clon esta bajo un punto de reanalisis")
+        self.point_to(ROOT)
+        self.decoy = os.path.join(self.home, ".claude")
+        write(os.path.join(self.decoy, "synclayer-source.json"), pointer_bytes(self.clone))
+        self.decoy_before = tree_hash(self.decoy)
+
+    def run_it(self, *args):
+        return self.launch(list(args), cwd=self.work)
+
+    def test_read_and_write_forms_hit_the_launchers_own_destination(self):
+        code, out, err = self.run_it("level")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("5", out)
+        self.assertNotIn(self.tmp.lower(), out.lower())
+        code, out, err = self.run_it("level", "3", "--global")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(read(os.path.join(self.claude, "synclayer-config.json")),
+                         ui_config.serialize_config({"level": 3}))
+        self.assertTrue(out.startswith("Alcance: global\n"), out)
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
+        self.assertFalse(os.path.exists(self.record))
+
+    def test_invalid_use_reaches_the_command_only_when_the_launcher_allows_it(self):
+        code, out, err = self.run_it("level", "3")
+        self.assertEqual(code, 1)
+        self.assertIn("nivel por proyecto: Fase 9, no disponible", err)
+        self.assertFalse(os.path.exists(os.path.join(self.claude, "synclayer-config.json")))
+        code, out, err = self.run_it("level", "9", "--global")
+        self.assertEqual((code, out), (2, ""))
+        self.assertFalse(os.path.exists(os.path.join(self.claude, "synclayer-config.json")))
+
+    @unittest.skipUnless(POWERSHELL, NO_POWERSHELL)
+    def test_status_dryrun_apply_and_confirm(self):
+        code, out, err = self.run_it("status")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Nivel de SyncLayer configurado: 5", out)
+        self.assertIn("Nivel por proyecto: Fase 9, no disponible", out)
+        self.assertNotIn(self.tmp.lower(), (out + err).lower())
+        self.assertEqual(sorted(os.listdir(self.claude)), ["synclayer", "synclayer-source.json"])
+        code, out, err = self.run_it("level", "3", "--global")
+        self.assertEqual(code, 0, out + err)
+        before = tree_hash(self.claude)
+        code, out, err = self.run_it("dryrun")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Resumen:", out)
+        self.assertIn("Instalador: codigo 0", out)
+        self.assertEqual(tree_hash(self.claude), before)
+        code, out, err = self.run_it("apply")
+        self.assertEqual(code, 0, out + err)
+        found = re.findall(r"Huella del plan: ([0-9a-f]{12})\.", out)
+        self.assertEqual(len(found), 1, out)
+        self.assertEqual(tree_hash(self.claude), before)
+        code, out, err = self.run_it("apply", "--confirm", "0" * 12)
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(tree_hash(self.claude), before)
+        code, out, err = self.run_it("apply", "--confirm", found[0])
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Instalador: codigo 0", out)
+        self.assertNotIn(self.tmp.lower(), (out + err).lower())
+        installed = tree_hash(self.claude)
+        self.assertIn(os.path.join("agents", nm.PLANNER + ".md"), installed)
+        self.assertIn("synclayer-manifest.json", installed)
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
+        self.assertFalse(os.path.exists(self.record))
+        with open(os.path.join(self.claude, "agents", nm.PLANNER + ".md"), "rb") as f:
+            self.assertIn(b"model: opus", f.read())
+
+
+# --- origen valido: misma definicion que Get-SourceProblem ---
+
+SOURCE_GOOD = ["C:" + BS + "Users" + BS + "a b" + BS + "o'k", "D:" + BS + "x", "C:" + BS, "z:" + BS + "a" + BS + "b" + BS,
+               "C:" + BS + "caf" + chr(0xE9) + BS + chr(0x4E2D), "C:" + BS + "x" + chr(0x1F600)]
+SOURCE_BAD = ["", "-", "//srv/share", BS + BS + "srv" + BS + "share", BS + BS + "?" + BS + "UNC" + BS + "srv" + BS + "share",
+              BS + "/srv", BS + BS + "?" + BS + "C:" + BS + "x", "C:", "C:/x", "x" + BS + "y",
+              "C:" + BS + "x" + chr(0x85), "C:" + BS + "x" + chr(0x80), "C:" + BS + "x" + chr(0x9F),
+              "C:" + BS + "x" + chr(0x202E), "C:" + BS + "x" + chr(0x200B), "C:" + BS + "x" + chr(0xAD),
+              "C:" + BS + "x" + chr(0x2066), "C:" + BS + "x." + BS + "y", "C:" + BS + "x " + BS + "y",
+              "C:" + BS + "x.", "C:" + BS + "x ", "C:" + BS + "a" + chr(1), "C:" + BS + "a" + chr(0),
+              "C:" + BS + "a" + chr(127), "C:" + BS + "a" + chr(10)]
+# Cf que el instalador TAMBIEN rechaza (dan "source", no "source_strict"): ZWNJ, ZWJ, U+E0001 y U+1D173.
+INSTALLER_CF_TEXTS = ["C:" + BS + "x" + chr(0x200C), "C:" + BS + "x" + chr(0x200D), "C:" + BS + "x" + chr(0xE0001),
+                      "C:" + BS + "x" + chr(0x1D173)]
+# Los veinte Cf que Get-SourceProblem en PowerShell 5.1 NO rechaza (tablas Unicode de .NET mas viejas): el lanzador los
+# rechaza con el mensaje estricto, no con "reinstala" (que no lo arreglaria: bucle).
+INSTALLER_BLIND_CF = [0x890, 0x891, 0x8E2, 0x110CD] + list(range(0x13430, 0x13440))
+# Lo que el instalador escribe (su definicion lo acepta) y el lanzador rechaza siempre: el mensaje manda a mover el clon
+# (decision de T9: otras categorias, selectores de variante, ':' y caracteres reservados, mas los Cf de arriba).
+STRICT_ONLY_TEXTS = (["C:" + BS + "x" + chr(c) for c in (0x2028, 0x2029, 0xE000, 0x0378, 0xD800, 0xFE0F, 0x034F, 0xE0100,
+                                                          0xF0000)] +
+                     ["C:" + BS + "x" + chr(c) for c in INSTALLER_BLIND_CF] +
+                     ["C:" + BS + "x:s", "C:" + BS + "x*", "C:" + BS + "x?", "C:" + BS + "x<", "C:" + BS + 'x"',
+                      "C:" + BS + "x|", "C:" + BS + "x>"])
+
+
+def powershell_verdicts(tmp, sources):
+    """Veredicto de Get-SourceProblem de install.ps1 (Windows PowerShell 5.1) por cada texto: 'OK' o 'PROBLEM'."""
+    lines = []
+    for s in sources:
+        if s in ("", "-"):
+            lines.append("-")
+            continue
+        raw = s.encode("utf-16-le", "surrogatepass")
+        lines.append(",".join("%04x" % (raw[i] | raw[i + 1] << 8) for i in range(0, len(raw), 2)))
+    text = read(INSTALL).decode("ascii").replace("\r\n", "\n")
+    start = text.index("function Get-SourceProblem(")
+    fn = text[start:text.index("\n}\n", start) + 3]
+    harness = ("$ErrorActionPreference = 'Stop'\n" + fn +
+               "foreach ($line in [System.IO.File]::ReadAllLines($args[0])) {\n"
+               "    $s = ''\n"
+               "    if ($line -ne '-') {\n"
+               "        $sb = New-Object System.Text.StringBuilder\n"
+               "        foreach ($h in $line.Split(',')) { [void]$sb.Append([char][System.Convert]::ToInt32($h, 16)) }\n"
+               "        $s = $sb.ToString()\n"
+               "    }\n"
+               "    $p = Get-SourceProblem $s\n"
+               "    if ($null -eq $p) { [System.Console]::Out.WriteLine('OK') } else { [System.Console]::Out.WriteLine('PROBLEM') }\n"
+               "}\n")
+    script = os.path.join(tmp, "src.ps1")
+    data = os.path.join(tmp, "origenes.txt")
+    write(script, harness.encode("ascii"))
+    write(data, "\n".join(lines).encode("ascii") + b"\n")
+    proc = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
+                           data], cwd=tmp, timeout=120, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE)
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr.decode("utf-8", "replace"))
+    return proc.stdout.decode("ascii").split()
+
+
+class SourceDefinition(unittest.TestCase):
+    """El origen se valida con la misma definicion que el instalador (corpus de T3) y con mas rechazos."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="sl-launcher-src-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    @unittest.skipUnless(os.name == "nt", "la definicion es de rutas de Windows")
+    def test_the_blind_cf_characters_are_category_cf_and_twenty(self):
+        self.assertEqual(len(INSTALLER_BLIND_CF), 20)
+        for c in INSTALLER_BLIND_CF:
+            self.assertEqual(unicodedata.category(chr(c)), "Cf", hex(c))
+
+    @unittest.skipUnless(os.name == "nt" and POWERSHELL, NO_POWERSHELL)
+    def test_it_agrees_with_get_source_problem_and_is_stricter(self):
+        corpus = SOURCE_GOOD + SOURCE_BAD + INSTALLER_CF_TEXTS + STRICT_ONLY_TEXTS
+        verdicts = powershell_verdicts(self.tmp, corpus)
+        self.assertEqual(len(verdicts), len(corpus))
+        got = dict(zip(range(len(corpus)), verdicts))
+        n_t3 = len(SOURCE_GOOD) + len(SOURCE_BAD)
+        # sobre el corpus de T3 coinciden exactamente
+        for i, s in enumerate(SOURCE_GOOD + SOURCE_BAD):
+            with self.subTest(t3=s):
+                self.assertEqual(L.source_text_problem(s), got[i] == "PROBLEM")
+        # el lanzador rechaza todo lo que rechaza el instalador y ademas lo suyo
+        for i, s in enumerate(corpus):
+            with self.subTest(any=s):
+                if got[i] == "PROBLEM":
+                    self.assertTrue(L.source_text_problem(s))
+        for i in range(n_t3 + len(INSTALLER_CF_TEXTS), len(corpus)):
+            self.assertTrue(L.source_text_problem(corpus[i]))
+
+    @unittest.skipUnless(os.name == "nt" and POWERSHELL, NO_POWERSHELL)
+    def test_the_message_groups_match_what_the_installer_accepts(self):
+        """Lo que el lanzador reporta como "el instalador tambien lo rechaza" lo rechaza el instalador; lo exclusivo,
+        el instalador lo acepta (por eso reinstalar no lo arregla). El corpus lleva TODOS los Cf de unicodedata: ningun
+        Cf que el instalador acepta puede dar "source" (bucle: "reinstala" no lo arregla)."""
+        all_cf = ["C:" + BS + "x" + chr(c) for c in range(0x110000) if unicodedata.category(chr(c)) == "Cf"]
+        corpus = SOURCE_GOOD + SOURCE_BAD + INSTALLER_CF_TEXTS + STRICT_ONLY_TEXTS + all_cf
+        verdicts = powershell_verdicts(self.tmp, corpus)
+        self.assertEqual(len(verdicts), len(corpus))
+        accepted_cf = 0
+        for s, verdict in zip(corpus, verdicts):
+            reason = L._text_reason(s)
+            with self.subTest(source=s, reason=reason):
+                if reason == "source":
+                    self.assertEqual(verdict, "PROBLEM")
+                elif reason == "source_strict":
+                    self.assertEqual(verdict, "OK")
+        for s, verdict in zip(all_cf, verdicts[len(corpus) - len(all_cf):]):
+            if verdict == "OK":
+                accepted_cf += 1
+                with self.subTest(accepted_cf=hex(ord(s[-1]))):
+                    self.assertEqual(L._text_reason(s), "source_strict")
+        self.assertEqual(accepted_cf, len(INSTALLER_BLIND_CF), "la lista cerrada del lanzador no coincide con el instalador")
+
+    def test_the_resolved_real_clone_is_accepted(self):
+        if L.source_text_problem(ROOT) or L._walk_problem(ROOT):
+            self.skipTest("el clon esta bajo un punto de reanalisis")
+        real = L.resolve_source(ROOT)
+        self.assertTrue(os.path.samefile(real, ROOT))
+
+    def test_a_missing_or_file_path_is_refused(self):
+        for path in (os.path.join(self.tmp, "no-existe"), INSTALL):
+            with self.subTest(path=os.path.basename(path)):
+                if path == INSTALL:
+                    self.assertTrue(os.path.isfile(path))
+                    # un archivo pasa el texto pero el clon sin tools/ lo rechaza en find_clone
+                    pointer_dir = os.path.join(self.tmp, "c")
+                    write(os.path.join(pointer_dir, "synclayer-source.json"), pointer_bytes(path))
+                    with self.assertRaises(L.LauncherError) as ctx:
+                        L.find_clone(pointer_dir)
+                    self.assertIn(ctx.exception.reason, ("source", "clone"))
+                else:
+                    with self.assertRaises(L.LauncherError):
+                        L.resolve_source(path)
+
+
+# --- verificadores estaticos con control de mutacion ---
+
+ALLOWED_IMPORTS = {"json", "os", "re", "stat", "subprocess", "sys", "unicodedata", "ctypes"}
+ENV_READERS = {"environ", "getenv", "expanduser", "expandvars"}
+FORBIDDEN_TEXT = ("-Force", "-BackupDir", "shell=True", "shell = True", "os.system", "os.popen")
+CTYPES_ALLOWED_CHAIN = ["ctypes", "windll", "kernel32", "GetDriveTypeW"]
+PROCESS_PREFIXES = ("spawn", "exec", "posix_spawn")
+FORBIDDEN_NAMES = frozenset(("environb", "getenvb", "shutil", "fdopen"))
+OS_WRITE_ATTRS = frozenset(("remove", "unlink", "replace", "rename", "renames", "mkdir", "makedirs", "rmdir",
+                            "removedirs", "truncate", "ftruncate", "write", "chmod", "fchmod", "symlink", "link",
+                            "utime", "chown", "kill", "putenv", "unsetenv"))
+SUBPROCESS_ALLOWED = frozenset(("run", "DEVNULL", "TimeoutExpired"))
+PATH_WRITE_ATTRS = frozenset(("write_text", "write_bytes", "touch"))
+WRITE_FLAGS = frozenset(("O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_APPEND", "O_EXCL"))
+FLAGS_ALLOWED_STRINGS = frozenset(("O_BINARY", "O_NOFOLLOW"))
+
+
+def static_problems(text):
+    """Problemas del texto del lanzador: no ASCII, banderas o llamadas prohibidas, roles, imports fuera de la
+    biblioteca estandar, lectura del entorno fuera de child_env y llamadas a procesos distintas de la unica run."""
+    problems = []
+    if not text.isascii():
+        problems.append("not-ascii")
+    for word in FORBIDDEN_TEXT:
+        if word in text:
+            problems.append("text:" + word)
+    for name in list(nm.ROLES) + list(nm.LEGACY):
+        if re.search(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"(?![A-Za-z0-9_])", text, re.I):
+            problems.append("role:" + name)
+    if re.search(r"[A-Za-z0-9_.-]+/plans/", text):
+        problems.append("plans-literal")
+    if re.search(r"\bshell\s*=(?!=)", text):
+        problems.append("text:shell=")
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name not in ALLOWED_IMPORTS:
+                    problems.append("import:" + alias.name)
+                if alias.asname is not None:
+                    problems.append("import-as:" + alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            problems.append("from-import:" + str(node.module))
+        elif isinstance(node, ast.Call):
+            f = node.func
+            dotted = f.attr if isinstance(f, ast.Attribute) else (f.id if isinstance(f, ast.Name) else "")
+            if any(k.arg == "shell" for k in node.keywords):
+                problems.append("shell-keyword")
+            if dotted in ("Popen", "call", "check_call", "check_output", "system", "popen", "startfile", "spawnl",
+                          "exec", "eval", "__import__", "execv", "execl", "run_path"):
+                problems.append("call:" + dotted)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    problems += capability_problems(tree, parents)
+    for node in ast.walk(tree):
+        name = node.attr if isinstance(node, ast.Attribute) else (node.id if isinstance(node, ast.Name) else None)
+        if name in ENV_READERS:
+            cur = node
+            while id(cur) in parents and not isinstance(cur, ast.FunctionDef):
+                cur = parents[id(cur)]
+            owner = cur.name if isinstance(cur, ast.FunctionDef) else "<module>"
+            if owner != "child_env":
+                problems.append("env:%s in %s" % (name, owner))
+    runs = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "run" and isinstance(n.func.value, ast.Name) and n.func.value.id == "subprocess"]
+    if len(runs) != 1:
+        problems.append("runs:%d" % len(runs))
+    else:
+        call = runs[0]
+        if sorted(k.arg for k in call.keywords) != ["cwd", "env", "stdin", "timeout"]:
+            problems.append("run-keywords")
+        if not (len(call.args) == 1 and isinstance(call.args[0], ast.Name) and call.args[0].id == "argv"):
+            problems.append("run-args")
+        kws = {k.arg: k.value for k in call.keywords}
+        env = kws.get("env")
+        if not (isinstance(env, ast.Call) and isinstance(env.func, ast.Name) and env.func.id == "child_env"
+                and not env.args and not env.keywords):
+            problems.append("run-env")
+        timeout_kw = kws.get("timeout")
+        if not (isinstance(timeout_kw, ast.Name) and timeout_kw.id == "RUN_TIMEOUT"):
+            problems.append("run-timeout")
+        cwd_kw = kws.get("cwd")
+        if not (isinstance(cwd_kw, ast.Name) and cwd_kw.id == "clone"):
+            problems.append("run-cwd")
+    getcwd = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+              and n.func.attr == "getcwd"]
+    if len(getcwd) != 1:
+        problems.append("getcwd:%d" % len(getcwd))
+    return problems
+
+
+def _name_of(node):
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Name):
+        return node.id
+    return None
+
+
+def capability_problems(tree, parents):
+    """Lo que el lanzador no puede hacer: de ctypes solo la cadena exacta de GetDriveTypeW; ningun nombre que lance o
+    reemplace procesos (spawn, exec, posix_spawn; sys.executable es el interprete, no una llamada); ningun shell=;
+    nada de os.environb; y no escribe ni borra (open con modo de escritura, os.remove y compania, shutil, banderas
+    O_WRONLY, O_RDWR, O_CREAT, O_TRUNC, O_APPEND, O_EXCL, tambien como cadena). Ademas: ningun import con alias, de
+    subprocess solo run (llamada directa), DEVNULL y TimeoutExpired, getattr solo con nombre constante, ningun ** en una
+    llamada, ni __dict__, sys.modules, os.kill ni os.putenv. Sigue siendo defensa en profundidad sobre el texto: se
+    esquiva con indirecciones que un AST no ve (por ejemplo un nombre armado en tiempo de ejecucion)."""
+    problems = []
+    for node in ast.walk(tree):
+        name = _name_of(node)
+        if isinstance(node, ast.Name) and node.id == "ctypes":
+            chain = ["ctypes"]
+            cur = node
+            while isinstance(parents.get(id(cur)), ast.Attribute) and parents[id(cur)].value is cur:
+                cur = parents[id(cur)]
+                chain.append(cur.attr)
+            if chain != CTYPES_ALLOWED_CHAIN:
+                problems.append("ctypes:" + ".".join(chain))
+        if name is not None:
+            lowered = name.lower()
+            is_sys_executable = (isinstance(node, ast.Attribute) and name == "executable"
+                                 and isinstance(node.value, ast.Name) and node.value.id == "sys")
+            if lowered.startswith(PROCESS_PREFIXES) and not is_sys_executable:
+                problems.append("process-name:" + name)
+            if name in FORBIDDEN_NAMES:
+                problems.append("name:" + name)
+            if name in WRITE_FLAGS:
+                problems.append("write-flag:" + name)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in WRITE_FLAGS:
+            problems.append("write-flag-string:" + node.value)
+        if name == "__dict__":
+            problems.append("dunder-dict")
+        if isinstance(node, ast.Name) and node.id == "subprocess":
+            parent = parents.get(id(node))
+            if not (isinstance(parent, ast.Attribute) and parent.value is node):
+                problems.append("subprocess-bare")
+        if isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name) and node.value.id == "os" and node.attr in OS_WRITE_ATTRS:
+                problems.append("os-write:" + node.attr)
+            if isinstance(node.value, ast.Name) and node.value.id == "sys" and node.attr == "modules":
+                problems.append("sys-modules")
+            if isinstance(node.value, ast.Name) and node.value.id == "subprocess":
+                if node.attr not in SUBPROCESS_ALLOWED:
+                    problems.append("subprocess-attr:" + node.attr)
+                elif node.attr == "run":
+                    parent = parents.get(id(node))
+                    if not (isinstance(parent, ast.Call) and parent.func is node):
+                        problems.append("subprocess-run-indirect")
+            if node.attr in PATH_WRITE_ATTRS:
+                problems.append("path-write:" + node.attr)
+        if isinstance(node, ast.Call):
+            func = node.func
+            if any(k.arg is None for k in node.keywords):
+                problems.append("double-star")
+            if isinstance(func, ast.Name) and func.id == "getattr":
+                second = node.args[1] if len(node.args) > 1 else None
+                if not (isinstance(second, ast.Constant) and isinstance(second.value, str)):
+                    problems.append("getattr-dynamic")
+            opens_file = (isinstance(func, ast.Name) and func.id == "open") or (
+                isinstance(func, ast.Attribute) and func.attr == "open"
+                and not (isinstance(func.value, ast.Name) and func.value.id == "os"))
+            if opens_file:
+                mode = node.args[1] if len(node.args) > 1 else next((k.value for k in node.keywords if k.arg == "mode"),
+                                                                    None)
+                if mode is not None and not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)
+                                             and set(mode.value) <= set("rbt")):
+                    problems.append("open-mode")
+            if isinstance(func, ast.Attribute) and func.attr == "open" and isinstance(func.value, ast.Name) \
+                    and func.value.id == "os":
+                second = node.args[1] if len(node.args) > 1 else None
+                if not (isinstance(second, ast.Name) and second.id == "flags"):
+                    problems.append("os-open-flags")
+        if isinstance(node, ast.Assign) and any(isinstance(x, ast.Name) and x.id == "flags" for x in node.targets):
+            for sub_node in ast.walk(node.value):
+                if isinstance(sub_node, ast.Constant):
+                    if not ((isinstance(sub_node.value, str) and sub_node.value in FLAGS_ALLOWED_STRINGS)
+                            or (type(sub_node.value) is int and sub_node.value == 0)):
+                        problems.append("flags-constant")
+                elif isinstance(sub_node, ast.Attribute):
+                    if sub_node.attr != "O_RDONLY":
+                        problems.append("flags-attribute")
+                elif isinstance(sub_node, ast.Name):
+                    if sub_node.id not in ("os", "getattr"):
+                        problems.append("flags-name:" + sub_node.id)
+                elif not isinstance(sub_node, (ast.BinOp, ast.BitOr, ast.Call, ast.Load)):
+                    problems.append("flags-node")
+    return problems
+
+
+def launcher_text():
+    return read(LAUNCHER).decode("utf-8")
+
+
+class StaticGuarantees(unittest.TestCase):
+    def test_the_launcher_is_clean(self):
+        self.assertEqual(static_problems(launcher_text()), [])
+
+    def test_no_line_ending_other_than_lf_and_a_final_newline(self):
+        data = read(LAUNCHER)
+        self.assertNotIn(b"\r", data)
+        self.assertTrue(data.endswith(b"\n"))
+
+    def test_the_destination_does_not_depend_on_the_environment(self):
+        text = launcher_text()
+        tree = ast.parse(text)
+        funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+        src = ast.get_source_segment(text, funcs["claude_dir_of"])
+        self.assertNotIn("environ", src)
+        self.assertNotIn("expanduser", src)
+        self.assertIn("os.path.abspath(here)", src)
+        run_src = ast.get_source_segment(text, funcs["run"])
+        self.assertIn("claude_dir_of(here)", run_src)
+        main_src = ast.get_source_segment(text, funcs["main"])
+        self.assertIn("__file__", main_src)
+
+    def test_control_of_mutation(self):
+        base = launcher_text()
+
+        def swap(old, new):
+            self.assertEqual(base.count(old), 1, old)
+            return base.replace(old, new)
+        mutants = {
+            "force-flag": base + "\n_x = '-Force'\n",
+            "backup-flag": base + "\n# -BackupDir\n",
+            "shell-true": swap("timeout=RUN_TIMEOUT)", "timeout=RUN_TIMEOUT, shell=True)"),
+            "os-system": base + "\nos.system('x')\n",
+            "popen": base + "\nsubprocess.Popen([])\n",
+            "second-run": base + "\nsubprocess.run([])\n",
+            "role-name": base + "\n# " + nm.ROLES[0] + "\n",
+            "legacy-name": base + "\n_x = '" + sorted(nm.LEGACY)[0].upper() + "'\n",
+            "non-ascii": base + "\n# " + chr(0xE9) + "\n",
+            "clone-import": base + "\nimport ui_config\n",
+            "from-import": base + "\nfrom os import path\n",
+            "home-in-destination": swap("return os.path.dirname(os.path.dirname(os.path.abspath(here)))",
+                                        "return os.path.expanduser('~')"),
+            "environ-in-run": swap("claude_dir = claude_dir_of(here)",
+                                   "claude_dir = os.environ.get('HOME') or claude_dir_of(here)"),
+            "env-none": swap("env=child_env(), stdin", "env=None, stdin"),
+            "extra-keyword": swap("timeout=RUN_TIMEOUT)", "timeout=RUN_TIMEOUT, check=True)"),
+            "timeout-literal": swap("timeout=RUN_TIMEOUT)", "timeout=1)"),
+            "timeout-removed": swap("stdin=subprocess.DEVNULL,\n                              timeout=RUN_TIMEOUT)",
+                                    "stdin=subprocess.DEVNULL)"),
+            "ctypes-other-function": swap("ctypes.windll.kernel32.GetDriveTypeW(", "ctypes.windll.kernel32.TerminateProcess("),
+            "ctypes-other-library": swap("ctypes.windll.kernel32.GetDriveTypeW(", "ctypes.windll.shell32.GetDriveTypeW("),
+            "ctypes-bare": base + "\n_c = ctypes\n",
+            "ctypes-cdll": base + "\n_c = ctypes.CDLL\n",
+            "ctypes-submodule-import": swap("        import ctypes\n", "        import ctypes.wintypes\n"),
+            "spawn-name": base + "\n_s = os.spawnl\n",
+            "posix-spawn-name": base + "\n_s = os.posix_spawn\n",
+            "exec-name": base + "\n_s = os.execv\n",
+            "exec-variable": base + "\nexecute = 1\n",
+            "shell-false": base + "\n_s = dict(shell=False)\n",
+            "shell-spaced": base + "\n_s = dict(shell = 0)\n",
+            "environb": base + "\n_e = os.environb\n",
+            "open-write": base + "\n_f = open('x', 'w')\n",
+            "open-append-keyword": base + "\n_f = open('x', mode='a')\n",
+            "open-update": base + "\n_f = open('x', 'rb+')\n",
+            "open-mode-variable": base + "\n_f = open('x', _m)\n",
+            "io-open-write": base + "\n_f = io.open('x', 'w')\n",
+            "os-remove": base + "\nos.remove('x')\n",
+            "os-unlink": base + "\nos.unlink('x')\n",
+            "os-replace": base + "\nos.replace('x', 'y')\n",
+            "os-rename": base + "\nos.rename('x', 'y')\n",
+            "os-mkdir": base + "\nos.mkdir('x')\n",
+            "shutil": base + "\nshutil.rmtree('x')\n",
+            "o-wronly": base + "\n_w = os.O_WRONLY\n",
+            "o-rdwr": base + "\n_w = os.O_RDWR\n",
+            "o-creat": base + "\n_w = os.O_CREAT\n",
+            "o-trunc": base + "\n_w = os.O_TRUNC\n",
+            "o-append": base + "\n_w = os.O_APPEND\n",
+            "o-by-string": base + "\n_w = getattr(os, 'O_WRONLY')\n",
+            "os-open-literal-flags": swap("fd = os.open(path, flags)", "fd = os.open(path, 1)"),
+            "flags-writable": swap("flags = os.O_RDONLY |", "flags = 1 | os.O_RDONLY |"),
+            "path-write": base + "\n_p.write_text('x')\n",
+            "cwd-twice": base + "\n_y = os.getcwd()\n",
+            "plans-literal": base + "\n_z = 'docs/plans/'\n",
+            "import-ctypes-as": swap("        import ctypes\n", "        import ctypes as k\n"),
+            "import-os-as": swap("import os\n", "import os as o\n"),
+            "subprocess-getoutput": base + "\n_x = subprocess.getoutput('x')\n",
+            "subprocess-getstatusoutput": base + "\n_x = subprocess.getstatusoutput('x')\n",
+            "subprocess-call": base + "\n_x = subprocess.call([])\n",
+            "subprocess-pipe": base + "\n_x = subprocess.PIPE\n",
+            "subprocess-bare": base + "\n_s = subprocess\n",
+            "subprocess-run-indirect": base + "\n_r = subprocess.run\n_r([])\n",
+            "getattr-dynamic": base + "\n_g = getattr(os, _n)\n",
+            "getattr-two-args-non-string": base + "\n_g = getattr(os, 5)\n",
+            "double-star": base + "\n_d = dict(**_k)\n",
+            "dunder-dict": base + "\n_d = os.__dict__\n",
+            "dunder-dict-name": base + "\n_d = __dict__\n",
+            "sys-modules": base + "\n_m = sys.modules\n",
+            "os-kill": base + "\nos.kill(1, 9)\n",
+            "os-putenv": base + "\nos.putenv('a', 'b')\n",
+        }
+        for name, text in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(static_problems(text), [])
+        self.assertEqual(static_problems(base), [])
+
+    def test_the_command_static_checks_include_the_launcher(self):
+        """Los verificadores del caso 36 de test_sl_cli recorren el lanzador cuando existe."""
+        import test_sl_cli as t
+        text = launcher_text()
+        self.assertEqual(t.flag_problems(text), [])
+        self.assertEqual(t.banned_call_problems(text), [])
+        self.assertNotEqual(t.flag_problems(text + "\n_x = '-Force'\n"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

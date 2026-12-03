@@ -1,0 +1,421 @@
+"""Lanzador de los comandos /sl-* de SyncLayer (Fase 8, T9).
+
+Se ejecuta con `python -I -B ~/.claude/synclayer/launcher.py <subcomando> [argumentos]`. Solo biblioteca estandar y
+ningun import del clon: localiza el clon con el puntero `<destino>/synclayer-source.json` (lo escribe install.ps1) y
+delega en `<clon>/tools/sl_cli.py` con una lista de argumentos, sin shell.
+
+Reglas:
+- El destino es la carpeta padre de la carpeta de este archivo (de `__file__`): nunca sale de HOME, de
+  USERPROFILE, del directorio actual ni de un argumento.
+- Los argumentos del usuario tienen una lista cerrada y un alfabeto cerrado. `--target` y `--cwd` los fija este
+  lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
+- Todo mensaje es fijo y no lleva rutas ni valores recibidos. Exit 1: entorno o datos (puntero, clon); 2: uso
+  incorrecto; 130: Ctrl+C; el resto es el codigo de sl_cli.
+- El origen del puntero se valida con la misma definicion que Get-SourceProblem de install.ps1 (unidad local con letra
+  y barra invertida, no de red, sin controles C0, DEL ni C1, sin la categoria Unicode Format, sin componentes que
+  terminen en punto o espacio) MAS: ruta resuelta con realpath sin UNC ni prefijo de dispositivo, ningun componente
+  que sea enlace o punto de reanalisis (una carpeta de OneDrive con marcadores en la nube tambien lo es) y rechazo de
+  los caracteres invisibles (categorias Cf, Zl, Zp, Cc, Cn, Co y Cs y los selectores de variante). Esto rechaza mas que
+  el instalador a proposito: categorias Zl, Zp, Cc, Cn, Co y Cs, selectores de variante y U+034F, y tampoco se aceptan
+  en la ruta los caracteres <>"|?* ni un ':' despues de la unidad (flujos alternos de NTFS). ZWNJ y ZWJ (Format)
+  los rechaza tambien el instalador, aunque falsean nombres persas o indicos (decision de producto: una ruta con ellos
+  no es un origen valido). Rama POSIX sin verificar.
+- Dos grupos de rechazo, con mensaje distinto: los que el instalador TAMBIEN rechaza (ruta sin unidad local con
+  letra, controles, categoria Format, componente que termina en punto o espacio, unidad de red, componente que no
+  existe) dan el mensaje generico de puntero invalido ("reinstala" lo arregla); los exclusivos del lanzador (clon bajo
+  un enlace o punto de reanalisis, ':' o <>"|?* en la ruta, categorias Zl, Zp, Cs, Co y Cn, selectores de variante y
+  U+034F, unidad que no es de tipo fijo) dan MSG_SOURCE_STRICT: el instalador si los escribe, asi que "reinstala" no
+  los arreglaria y el mensaje manda a mover el clon. Para una junction basta con correr install.ps1 desde la ruta
+  real (la del destino de la junction): el puntero queda sin enlaces y no hace falta mover nada.
+  Los Cf tambien se reparten: el instalador rechaza ZWNJ y ZWJ (U+200C, U+200D), U+E0001 y U+1D173 (dan "source"), pero
+  Get-SourceProblem en Windows PowerShell 5.1 NO rechaza veinte Cf (U+0890, U+0891, U+08E2, U+110CD y U+13430 a
+  U+1343F: sus tablas Unicode de .NET son mas viejas que las de Python). Esos veinte (_STRICT_CF, lista cerrada) dan
+  "source_strict": con el mensaje generico habria un bucle (reinstala, el instalador lo acepta, el lanzador lo rechaza).
+  PENDIENTE sin tarea asignada: alinear install.ps1 con estas reglas (T11 limita install.ps1 a comentarios y
+  .SYNOPSIS; va al backlog o a una enmienda del plan en T11 o T12).
+- Solo se acepta una unidad de tipo DRIVE_FIXED (3 de GetDriveTypeW). Se rechazan 0 (desconocida), 2 (extraible), 5
+  (CD), 6 (disco RAM) y una consulta que falla (falla cerrado) con el mensaje estricto, y 1 (letra inexistente, sin
+  raiz) y 4 (red) con el generico: el instalador tambien los rechaza. T12 lo lleva al README.
+- El interprete es sys.executable (o sys._base_executable dentro de un venv, solo si es absoluto, existe y, en Windows,
+  es .exe, igual que _job_python de tools/ui_server.py); debe ser una ruta absoluta y, en Windows, un .exe.
+- El hijo tiene plazo propio (RUN_TIMEOUT, 580 s: mas que APPLY_TIMEOUT de sl_cli y menos que los 600 s de la
+  herramienta Bash); subprocess.run mata al hijo directo al vencer. Un codigo de salida fuera de 0 a 255 se informa como 1.
+- Este lanzador NO crea un Job Object propio: no lo necesita mientras ui_jobs.run_job sea el unico camino de sl_cli a
+  un proceso hijo (el verificador estatico de las pruebas de sl_cli lo exige); el hijo directo de este lanzador es
+  sl_cli y subprocess.run lo mata al vencer el plazo.
+"""
+
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import unicodedata
+
+sys.tracebacklimit = 0
+
+SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
+OPTION_FLAGS = ("--global", "--inherit", "--show-paths")
+CONFIRM_FLAG = "--confirm"
+MAX_ARGS = 5
+RUN_TIMEOUT = 580
+POINTER_NAME = "synclayer-source.json"
+POINTER_MAX_BYTES = 65536
+_VALUE_RE = re.compile(r"[a-z0-9_/-]{1,64}\Z")
+_TOKEN_RE = re.compile(r"[0-9a-f]{12}\Z")
+
+MSG_USAGE = "uso incorrecto: argumentos no validos para este comando"
+MSG_POINTER = "no se pudo leer el puntero al clon de SyncLayer; reinstala desde el clon"
+MSG_SOURCE = "el puntero al clon de SyncLayer no es valido; reinstala desde el clon"
+MSG_SOURCE_STRICT = ("el clon esta bajo un enlace o punto de reanalisis, en una unidad no fija, o su ruta tiene caracteres "
+                     "no admitidos; mueve el clon a una ruta normal y reinstala")
+MSG_PYTHON = "no se pudo determinar el interprete de Python para lanzar el comando"
+MSG_TIMEOUT = "el comando de SyncLayer excedio el plazo y se detuvo; corre /sl-dryrun para ver el estado"
+MSG_INTERRUPTED = "la instalacion pudo quedar a medias; corre /sl-dryrun para ver el estado"
+MSG_CLONE = "no se encuentra el clon de SyncLayer; reinstala desde el clon"
+MSG_CWD = "no se pudo determinar el directorio de trabajo"
+MSG_SPAWN = "no se pudo lanzar el comando de SyncLayer"
+MESSAGES = {"usage": MSG_USAGE, "pointer": MSG_POINTER, "source": MSG_SOURCE, "source_strict": MSG_SOURCE_STRICT,
+            "clone": MSG_CLONE, "cwd": MSG_CWD, "spawn": MSG_SPAWN, "python": MSG_PYTHON, "timeout": MSG_TIMEOUT,
+            "interrupted": MSG_INTERRUPTED}
+EXIT_CODES = {"usage": 2}
+
+# Mismos nombres que JOB_ENV_NAMES de tools/ui_server.py (copiados: este archivo no importa nada del clon).
+ENV_NAMES = ("SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "HOMEDRIVE",
+             "HOMEPATH", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)",
+             "ProgramW6432", "COMPUTERNAME", "USERNAME", "USERDOMAIN", "PROCESSOR_ARCHITECTURE",
+             "NUMBER_OF_PROCESSORS", "OS", "PATHEXT", "LANG", "LC_ALL")
+ENV_EXTRA_NAMES = ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_EFFORT_LEVEL")
+
+_REPARSE_POINT = 0x400
+_STRICT_CATEGORIES = frozenset(("Cs", "Co", "Cn", "Zl", "Zp"))
+# Cf que Get-SourceProblem en Windows PowerShell 5.1 no rechaza (ver el docstring): el lanzador los rechaza con
+# MSG_SOURCE_STRICT, no con el mensaje de "reinstala".
+_STRICT_CF = frozenset([0x0890, 0x0891, 0x08E2, 0x110CD] + list(range(0x13430, 0x13440)))
+_INVISIBLE = frozenset([0x034F, 0x180B, 0x180C, 0x180D, 0x180F] + list(range(0xFE00, 0xFE10)) +
+                       list(range(0xE0100, 0xE01F0)))
+_BAD_NAME_CHARS = frozenset('<>"|?*')
+_BACKSLASH = chr(92)
+if os.name == "nt":
+    _ROOT_RE = re.compile(r"[A-Za-z]:\\")
+else:
+    _ROOT_RE = re.compile(r"/(?!/)")
+
+
+class LauncherError(Exception):
+    """Fallo con motivo de MESSAGES; el mensaje no lleva datos."""
+
+    def __init__(self, reason):
+        Exception.__init__(self, reason)
+        self.reason = reason
+
+
+def _say(text, stream=None):
+    stream = sys.stderr if stream is None else stream
+    data = (text + "\n").encode("utf-8")
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        buffer.write(data)
+        buffer.flush()
+    else:
+        stream.write(text + "\n")
+        stream.flush()
+
+
+# --- argumentos del usuario: lista cerrada y alfabeto cerrado ---
+
+def args_valid(args):
+    """True solo si los argumentos del usuario caben en la lista cerrada: de 1 a MAX_ARGS elementos; el primero un
+    subcomando; el resto, valores de [a-z0-9_/-]{1,64} (un valor no empieza por '-' salvo el '-' solo, que quita una
+    clave), opciones de OPTION_FLAGS y la pareja --confirm con 12 hex en minuscula. Sin repetidos. Nada fuera de ahi
+    (--target, --cwd, -h, abreviaturas) pasa."""
+    if type(args) is not list or not 1 <= len(args) <= MAX_ARGS:
+        return False
+    if any(type(a) is not str for a in args):
+        return False
+    if args[0] not in SUBCOMMANDS:
+        return False
+    seen = set()
+    i = 1
+    while i < len(args):
+        a = args[i]
+        if a == CONFIRM_FLAG:
+            if CONFIRM_FLAG in seen or i + 1 >= len(args) or not _TOKEN_RE.match(args[i + 1]):
+                return False
+            seen.add(CONFIRM_FLAG)
+            i += 2
+            continue
+        if a.startswith("--"):
+            if a not in OPTION_FLAGS or a in seen:
+                return False
+            seen.add(a)
+        elif a == "-" or (not a.startswith("-") and _VALUE_RE.match(a)):
+            pass
+        else:
+            return False
+        i += 1
+    return True
+
+
+# --- origen valido (misma definicion que Get-SourceProblem, mas lo que paso a T9) ---
+
+def _is_link(info):
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
+def _text_reason(path):
+    """None si el texto es valido; "source" si el instalador TAMBIEN lo rechaza; "source_strict" si solo el lanzador."""
+    if type(path) is not str or path == "" or _ROOT_RE.match(path) is None:
+        return "source"
+    strict = False
+    for ch in path:
+        code = ord(ch)
+        category = unicodedata.category(ch)
+        if code < 32 or 127 <= code <= 159 or (category == "Cf" and code not in _STRICT_CF):
+            return "source"
+        if code in _INVISIBLE or code in _STRICT_CF or category in _STRICT_CATEGORIES or ch in _BAD_NAME_CHARS:
+            strict = True
+    for part in re.split(r"[\\/]", path):
+        if part != "" and (part.endswith(".") or part.endswith(" ")):
+            return "source"
+    if os.name == "nt" and ":" in path[2:]:
+        strict = True
+    return "source_strict" if strict else None
+
+
+def source_text_problem(path):
+    """True si el TEXTO de la ruta no es un origen valido. Solo mira el texto (no toca el disco)."""
+    return _text_reason(path) is not None
+
+
+def _drive_problem(path):
+    """False, "source" (letra inexistente, 1, o unidad de red, 4: el instalador tambien las rechaza) o "source_strict"
+    (cualquier otra que no sea DRIVE_FIXED, 3, incluida la desconocida, 0). Una consulta que falla se rechaza (falla
+    cerrado)."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        kind = ctypes.windll.kernel32.GetDriveTypeW(path[:3])
+    except Exception:
+        return "source_strict"
+    if kind == 3:
+        return False
+    return "source" if kind in (1, 4) else "source_strict"
+
+
+def _walk_problem(path):
+    """False, "source" (un componente no existe) o "source_strict" (un componente, desde la raiz, es un enlace o punto
+    de reanalisis)."""
+    drive, rest = os.path.splitdrive(path)
+    current = drive + os.sep
+    prefixes = [current]
+    for part in re.split(r"[\\/]+", rest):
+        if part:
+            current = os.path.join(current, part)
+            prefixes.append(current)
+    for prefix in prefixes:
+        try:
+            info = os.lstat(prefix)
+        except (OSError, ValueError):
+            return "source"
+        if _is_link(info):
+            return "source_strict"
+    return False
+
+
+def _refuse(reason):
+    if reason:
+        raise LauncherError(reason)
+
+
+def resolve_source(path):
+    """La ruta del clon ya resuelta con realpath, o lanza LauncherError('source' o 'source_strict'). Orden: texto,
+    unidad (antes de tocar el disco: una unidad de red mapeada haria lstat por SMB), componentes sin reanalisis,
+    realpath estricto, y el mismo texto, unidad y componentes sobre lo resuelto."""
+    _refuse(_text_reason(path))
+    _refuse(_drive_problem(path))
+    _refuse(_walk_problem(path))
+    try:
+        real = os.path.realpath(path, strict=True)
+    except (OSError, ValueError):
+        raise LauncherError("source") from None
+    _refuse(_text_reason(real))
+    _refuse(_drive_problem(real))
+    _refuse(_walk_problem(real))
+    return real
+
+
+# --- puntero ---
+
+def _no_duplicates(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("clave repetida")
+        out[key] = value
+    return out
+
+
+def _no_constant(_name):
+    raise ValueError("constante no permitida")
+
+
+def read_source(claude_dir):
+    """El campo `source` del puntero de `claude_dir`, sin validarlo. Lectura unica con tope, sin enlaces, UTF-8 estricto,
+    JSON estricto y forma exacta {"schema": 1, "source": texto}. Lanza LauncherError('pointer')."""
+    path = os.path.join(claude_dir, POINTER_NAME)
+    fd = None
+    try:
+        before = os.lstat(path)
+        if _is_link(before) or not stat.S_ISREG(before.st_mode):
+            raise LauncherError("pointer")
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not os.path.samestat(before, info):
+            raise LauncherError("pointer")
+        chunks = []
+        total = 0
+        while total <= POINTER_MAX_BYTES:
+            chunk = os.read(fd, POINTER_MAX_BYTES + 1 - total)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        data = b"".join(chunks)
+    except LauncherError:
+        raise
+    except (OSError, ValueError):
+        raise LauncherError("pointer") from None
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    if len(data) > POINTER_MAX_BYTES:
+        raise LauncherError("pointer")
+    try:
+        obj = json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        raise LauncherError("pointer") from None
+    if type(obj) is not dict or set(obj) != {"schema", "source"}:
+        raise LauncherError("pointer")
+    if type(obj["schema"]) is not int or obj["schema"] != 1 or type(obj["source"]) is not str:
+        raise LauncherError("pointer")
+    return obj["source"]
+
+
+def _regular_file(path):
+    try:
+        info = os.lstat(path)
+    except (OSError, ValueError):
+        return False
+    return stat.S_ISREG(info.st_mode) and not _is_link(info)
+
+
+def find_clone(claude_dir):
+    """(clon resuelto, ruta de sl_cli.py). Lanza LauncherError: pointer, source o clone."""
+    clone = resolve_source(read_source(claude_dir))
+    tools = os.path.join(clone, "tools")
+    try:
+        info = os.lstat(tools)
+    except (OSError, ValueError):
+        raise LauncherError("clone") from None
+    if _is_link(info) or not stat.S_ISDIR(info.st_mode):
+        raise LauncherError("clone")
+    sl_cli = os.path.join(tools, "sl_cli.py")
+    if not _regular_file(sl_cli) or not _regular_file(os.path.join(clone, "install.ps1")):
+        raise LauncherError("clone")
+    return clone, sl_cli
+
+
+# --- proceso hijo ---
+
+def child_env(environ=None, os_name=None):
+    """Entorno minimo: solo los nombres de ENV_NAMES (texto tal cual, sin NUL) y un PATH de carpetas del sistema, mas
+    las dos variables de ENV_EXTRA_NAMES si existen. Nunca PYTHONPATH, PYTHONHOME, PSModulePath ni BROWSER."""
+    environ = os.environ if environ is None else environ
+    os_name = os.name if os_name is None else os_name
+    env = {}
+    for name in ENV_NAMES + ENV_EXTRA_NAMES:
+        value = environ.get(name)
+        if type(value) is str and value != "" and chr(0) not in value:
+            env[name] = value
+    if os_name == "nt":
+        root = env.get("SystemRoot")
+        if root is not None:
+            env["PATH"] = root + _BACKSLASH + "System32;" + root
+    else:
+        env["PATH"] = "/usr/bin:/bin"
+    return env
+
+
+def build_argv(python, sl_cli, claude_dir, cwd, args):
+    """La lista que se lanza: --target y --cwd los pone el lanzador, antes de los argumentos del usuario."""
+    return [python, "-I", "-B", sl_cli, "--target", claude_dir, "--cwd", cwd] + list(args)
+
+
+def python_executable():
+    """El interprete del hijo: sys.executable, o sys._base_executable dentro de un venv si es absoluto, existe y (en
+    Windows) es .exe. Debe ser una ruta absoluta y, en Windows, un .exe; si no, LauncherError('python')."""
+    exe = sys.executable
+    if sys.prefix != sys.base_prefix:
+        base = getattr(sys, "_base_executable", None)
+        if (type(base) is str and base != "" and os.path.isabs(base) and os.path.isfile(base)
+                and (os.name != "nt" or base.lower().endswith(".exe"))):
+            exe = base
+    if type(exe) is not str or exe == "" or not os.path.isabs(exe) or (os.name == "nt" and not exe.lower().endswith(".exe")):
+        raise LauncherError("python")
+    return exe
+
+
+def claude_dir_of(here):
+    """~/.claude a partir de .../synclayer/launcher.py: la carpeta padre de la carpeta del archivo."""
+    return os.path.dirname(os.path.dirname(os.path.abspath(here)))
+
+
+def run(args, here):
+    if not args_valid(args):
+        raise LauncherError("usage")
+    claude_dir = claude_dir_of(here)
+    clone, sl_cli = find_clone(claude_dir)
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        raise LauncherError("cwd") from None
+    python = python_executable()
+    argv = build_argv(python, sl_cli, claude_dir, cwd, args)
+    try:
+        done = subprocess.run(argv, cwd=clone, env=child_env(), stdin=subprocess.DEVNULL,
+                              timeout=RUN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise LauncherError("timeout") from None
+    except (OSError, ValueError):
+        raise LauncherError("spawn") from None
+    code = done.returncode
+    return code if type(code) is int and 0 <= code <= 255 else 1
+
+
+def main(argv=None, here=None):
+    """Devuelve el codigo de salida. `here` solo lo cambian las pruebas; sale de __file__, nunca de un argumento."""
+    args = []
+    try:
+        args = list(sys.argv[1:] if argv is None else argv)
+        return run(args, __file__ if here is None else here)
+    except LauncherError as exc:
+        _say(MESSAGES.get(exc.reason, MSG_USAGE))
+        return EXIT_CODES.get(exc.reason, 1)
+    except KeyboardInterrupt:
+        if args[:1] == ["apply"] and CONFIRM_FLAG in args:
+            _say(MSG_INTERRUPTED)
+        return 130
+    except Exception as exc:
+        _say("error inesperado: %s" % type(exc).__name__)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
