@@ -56,6 +56,8 @@ pueden hacer preguntas al usuario.
 - [Límites del reporte de uso](#límites-del-reporte-de-uso)
 - [UI local](#ui-local)
 - [Límites de la UI local](#límites-de-la-ui-local)
+- [Comandos](#comandos)
+- [Límites de los comandos](#límites-de-los-comandos)
 - [Pruebas](#pruebas)
 - [Mantenimiento](#mantenimiento)
 - [Licencia](#licencia)
@@ -130,6 +132,8 @@ SyncLayer/
     ├── test_sl_cli.py       Comandos /sl-*: gramática, estado, escritura de la configuración, ensayo, aplicación y salida segura
     ├── test_sl_launcher.py  Lanzador de los comandos /sl-*: argumentos, puntero y clon, origen válido y proceso hijo
     ├── test_commands.py     Skills de los comandos /sl-*: generador, contrato de las catorce skills, vocabulario, frases fijas de /sl-apply y plazos
+    ├── test_phase8_docs.py  Documentación de la Fase 8 en los dos textos gestionados (rutas, términos, comandos y vocabulario de las reglas y de la guía)
+    ├── test_phase8_readme.py  Documentación de la Fase 8 en el README, CLAUDE.md, HISTORY.md, la guía y el backlog (secciones «Comandos» y «Límites de los comandos», casos 44, 46 y 47)
     ├── names.py           Nombres vigentes y anteriores de los agentes: única fuente de las pruebas
     ├── rename_ref.py      Tabla del renombrado, textos del repositorio y frontmatter fijado (auxiliar de las pruebas)
     ├── test_rename.py     Renombrado de la Fase 6: tabla, coherencia del repositorio, nombres anteriores, parametrización
@@ -145,6 +149,8 @@ SyncLayer/
 ```
 
 La UI local (ver «UI local») son `tools/ui_config.py`, `tools/ui_jobs.py`, `tools/ui_server.py` y la carpeta `tools/ui_static/`; sus pruebas, `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_jobs_dynamic.py`, `test_ui_server.py`, `test_ui_api.py`, `test_ui_static.py` y `test_phase7_docs.py`. Ninguno de esos archivos se instala en `~/.claude`.
+
+Los comandos `/sl-*` (ver «Comandos») son `tools/sl_cli.py`, `tools/build_commands.py`, la carpeta `tools/commands_src/`, las catorce skills de `skills/` y `synclayer/launcher.py`; sus pruebas, `test_sl_cli.py`, `test_sl_launcher.py`, `test_commands.py`, `test_phase8_docs.py` y `test_phase8_readme.py`. De todo eso sólo `skills/` y `synclayer/launcher.py` se instalan en `~/.claude`; el clon, `tools/` y las pruebas se quedan en el repositorio.
 
 ## Assets de marca
 
@@ -185,6 +191,7 @@ destinos (con alias, `agents/<alias>.md` en lugar de `agents/<rol>.md`), sus tem
 archivos ajenos (`hooks/caveman-statusline.ps1`, `settings.json`, `CLAUDE.md`...). El
 instalador no crea, lee ni borra `synclayer-usage.md`.
 Escribe los archivos con finales de línea LF, vengan del árbol de trabajo con CRLF o con LF.
+Con eso instalado, los comandos `/sl-*` (por ejemplo `/sl-status`) leen y cambian la configuración desde Claude Code: ver «Comandos» y «Límites de los comandos».
 
 Instálalo sólo desde un clon cuyo commit hayas revisado (ver «Límites del instalador»). Desde la raíz del repositorio, en Windows PowerShell 5.1:
 
@@ -752,6 +759,35 @@ Riesgos residuales conocidos, verificados en revisión de seguridad y de código
 - El cambio de nombre de los agentes tiene sus propios límites (estado ausente, un agente propio con un nombre
   actual, V7, un alias que es el nombre anterior de otro rol): ver «Nombres anteriores».
 
+**Comandos y lanzador** (más en «Límites de los comandos»)
+
+- El puntero `synclayer-source.json` (en `<Target>`) no es un archivo gestionado ni va al manifiesto. Lleva la ruta local del
+  clon, que incluye el nombre de usuario de tu cuenta: no lo versiones (por ejemplo, en un repositorio de dotfiles).
+- El instalador puede escribir un puntero que el lanzador rechaza: el lanzador es más estricto a propósito (enlaces y puntos
+  de reanálisis, unidades que no son fijas, más caracteres invisibles). Hasta que `install.ps1` se alinee con esos rechazos
+  (candidata del backlog), el aviso del lanzador manda a mover el clon y no a reinstalar.
+- El clon entra en la base de confianza: los comandos ejecutan lo que haya en su árbol de trabajo, así que cambiar de rama
+  en el clon cambia lo que hacen sin reinstalar. El instalador no comprueba el dueño ni la ACL de la carpeta del clon
+  (sin verificar con `icacls`); ver «Límites de los comandos».
+- Si `<Target>/skills`, una carpeta de `<Target>/skills/<nombre>` o `<Target>/synclayer` es un enlace o una junction (por
+  ejemplo, `skills` enlazada a un repositorio de dotfiles), el instalador sale con exit 1 en el Paso 4, también con `-DryRun`,
+  y no instala nada, agentes incluidos. Es una regresión para quien ya tenía los doce archivos de antes. Salida: cambiar el
+  enlace por una carpeta real y enlazar sólo tus skills propias; no se recomienda seguir el enlace. El mensaje de reanálisis
+  no nombra la causa (mejora pendiente, en el backlog).
+- La carrera entre comprobar y crear carpetas, que ya existía con `agents/`, abarca ahora dos carpetas más, `<Target>/skills`
+  y `<Target>/synclayer`: queda como carrera residual, y para aprovecharla hay que poder escribir en `-Target`.
+- Los catorce nombres `sl-*` y `synclayer-*` quedan reservados. Una skill propia con el mismo nombre se clasifica
+  `MODIFICADO` y no se pisa sin `-Force` (con `-Force` se respalda y se pisa). El mensaje del exit 3 recomienda llevar el
+  cambio al repositorio, pero para una skill propia la copia inversa no aplica: llevaría contenido personal a un repositorio
+  público. Si la carpeta existe sin `SKILL.md`, se clasifica `NUEVO` y se escribe dentro de tu carpeta.
+- Desinstalar es borrar a mano: el instalador nunca borra, así que quitar los 15 archivos nuevos (las catorce skills y el
+  lanzador), los doce de antes, el puntero y las carpetas es un paso manual. Una skill que una versión futura quite del
+  repositorio queda huérfana.
+- Un fallo a medias (exit 4) puede dejar skills sin lanzador o sin puntero; repite la instalación.
+- Las skills llaman a `$HOME/.claude/synclayer/launcher.py` aunque `-Target` sea otro: no se transforman.
+- El origen del puntero rechaza ZWNJ y ZWJ (categoría Unicode Format), aunque sirvan en nombres persas o índicos: una ruta
+  del clon con ellos no es un origen válido (decisión de producto).
+
 **No verificado**
 
 - pwsh 7 (no está instalado en el equipo de pruebas), volúmenes de red y OneDrive, un enlace
@@ -765,7 +801,8 @@ Un nivel de 1 a 5 fija el `model:` y el `effort:` de seis agentes (`atlas`, `sin
 instala los mismos archivos de siempre. `install.ps1` lleva la tabla de los niveles 1 a 4.
 `salomon`, `hector` y `sherlock` quedan fijos en todos los niveles (`opus`, sin `effort:`, con su
 hook). La tabla es un orden razonado, no una medición: no promete ahorro de tokens ni de costo.
-«—» significa sin `effort:`.
+«—» significa sin `effort:`. El catálogo de modelos de `rules/agentes.md` y `docs/agentes.md` sigue al nivel
+de SyncLayer: con un nivel de 1 a 4 el instalador escribe en él el modelo de cada fila (ver más abajo).
 
 > **Estado de la Fase 3: los niveles 1 a 4 se aplican; el efecto real en Claude Code no está
 > verificado en una máquina real (G1).** El instalador escribe lo que dice la tabla, y eso está
@@ -789,7 +826,7 @@ hook). La tabla es un orden razonado, no una medición: no promete ahorro de tok
 ### Elegir el nivel
 
 El archivo es `<Target>/synclayer-config.json` (por defecto `~/.claude/synclayer-config.json`), junto
-al estado del instalador. Es opcional: lo editas con un editor de texto o con la UI local (ver «UI local»); el instalador sólo lo lee, una vez, y
+al estado del instalador. Es opcional: lo editas a mano, con la UI local o con `/sl-level` (ver «UI local» y «Comandos»); el instalador sólo lo lee, una vez, y
 nunca lo crea, edita, respalda ni borra. El campo del nivel (la clave `aliases` está en «Alias»):
 
 ```json
@@ -1520,13 +1557,111 @@ máquina real y no debe leerse como probado.
   o la carpeta de planes surtan efecto en Claude Code real está sin verificar (ver «Niveles», «Alias» y «Carpeta de planes
   (`plans_dir`)»). «Install as app» quedó descartada.
 
+## Comandos
+
+Los comandos `/sl-*` leen y cambian la configuración de SyncLayer desde una sesión de Claude Code, sin salir del chat. Son siete y cada uno existe con dos prefijos, `/sl-<comando>` y `/synclayer-<comando>` (el segundo, por si `/sl-` choca con otro comando): catorce skills en total, que `install.ps1` copia a `~/.claude/skills/` (ver «Instalación»). Seis de los siete no hacen el trabajo por sí mismos: cada skill ejecuta una sola línea, `python -I -B "$HOME/.claude/synclayer/launcher.py" <subcomando>`, y el lanzador instalado, `launcher.py`, lee el puntero `synclayer-source.json` y delega en `tools/sl_cli.py` del clon. Hace falta el clon del repositorio (la carpeta desde la que corriste `install.ps1`) y hace falta `python` en el `PATH` del shell de la sesión. Tras instalar, puede que las sesiones abiertas no vean las skills nuevas (sin verificar): reinicia las sesiones o usa `/reload-skills`. Lo que no se comprobó en una máquina real está en «Límites de los comandos».
+
+| Comando | Qué hace | Cambia algo |
+|---|---|---|
+| `/sl-status` y `/synclayer-status` | Muestra el nivel de SyncLayer configurado e instalado, los alias, la carpeta de planes, los agentes instalados y si hay algo pendiente de aplicar | No |
+| `/sl-level` y `/synclayer-level` | Sin argumentos muestra el nivel de SyncLayer; con `N --global` o `- --global` lo cambia | El archivo de configuración; no instala |
+| `/sl-alias` y `/synclayer-alias` | Sin argumentos muestra la tabla de alias; `ROL ALIAS` fija uno y `ROL -` lo quita | El archivo de configuración; no instala |
+| `/sl-plans` y `/synclayer-plans` | Sin argumentos muestra la carpeta de planes; `CARPETA` la fija y `-` la quita | El archivo de configuración; no instala |
+| `/sl-dryrun` y `/synclayer-dryrun` | Ensaya la instalación con la configuración actual y muestra el plan | No |
+| `/sl-apply` y `/synclayer-apply` | Instala de verdad la configuración actual, en dos pasos | Sí: instala |
+| `/sl-handoff` y `/synclayer-handoff` | Guarda (`save`) o retoma (`resume`) el punto de partida de una sesión en `.synclayer/handoff.md` | Ese archivo del proyecto |
+
+Los comandos `level`, `alias`, `plans`, `dryrun`, `apply` y `handoff` los invoca sólo el usuario: sus skills llevan `disable-model-invocation: true`, cuyo efecto real está sin verificar (ver «Límites de los comandos»), y las reglas siempre cargadas de `rules/agentes.md` le piden al modelo que no ejecute por su cuenta el lanzador, `tools/sl_cli.py` ni `install.ps1` con otra orden que `status`. Cambiar la configuración sólo edita `synclayer-config.json`: nada se instala hasta que el usuario corre `/sl-dryrun` y después `/sl-apply`.
+
+**Vocabulario.** Tres cosas distintas que no se deben confundir. El nivel de SyncLayer es un entero de 1 a 5: vive en `~/.claude/synclayer-config.json`, clave `level` (sin archivo vale 5), y el nivel instalado figura en `~/.claude/synclayer-manifest.json`. El `effort:` del agente es una línea del frontmatter de cada agente instalado: la escribe el instalador según el nivel de SyncLayer y nadie la edita a mano. El `effortLevel` de la sesión es un ajuste de Claude Code (`/effort`, `settings.json`) que SyncLayer no toca.
+
+Los seis comandos con lanzador son subcomandos de `tools/sl_cli.py`. `handoff` no tiene subcomando: no usa el lanzador ni `sl_cli`.
+
+| Subcomando | Qué hace | Escribe |
+|---|---|---|
+| `status` | Muestra el estado y corre un ensayo del instalador para la línea `Pendiente de aplicar`. Una configuración inválida no es un error: la informa y sale con 0 | Nada |
+| `level` | Sin argumentos muestra el nivel; `N --global` lo fija y `- --global` quita la clave (vuelve el 5) | La clave `level` |
+| `alias` | Sin argumentos muestra la tabla; `ROL` muestra un alias; `ROL ALIAS` lo fija y `ROL -` lo quita. El primer valor es el rol, nunca el alias | La clave `aliases` |
+| `plans` | Sin argumentos muestra la carpeta; `CARPETA` la fija y `-` la quita | La clave `plans_dir` |
+| `dryrun` | Corre `install.ps1` con `-DryRun` y reenvía el plan | Nada |
+| `apply` | Sin `--confirm` muestra el plan y su huella; con `--confirm HUELLA` instala | Con `--confirm`, instala |
+
+**`level` exige `--global`.** Cambiar el nivel exige escribir `--global`: `/sl-level 3 --global`. Sin `--global`, `level N` y `level -` no escriben nada y salen con exit 1 y el mensaje `nivel por proyecto: Fase 9, no disponible`; nunca caen a la global, y la skill no reintenta con `--global` por su cuenta. La última línea de `status` dice «Nivel por proyecto: Fase 9, no disponible». En `dryrun` y `apply`, `--global` es opcional, porque en esta fase no hay otro alcance.
+
+**Escribir la configuración.** `level`, `alias` y `plans` cambian una sola clave de `synclayer-config.json` y no la reemplazan si es inválida (lo arregla el usuario, a mano o con la UI local). Fijar el valor que el archivo válido ya tiene no escribe: dice `Sin cambios` y sale con 0. Tras escribir imprimen `Alcance: global`, lo cambiado y que queda pendiente de aplicar con `/sl-dryrun` y `/sl-apply`.
+
+**`/sl-apply` va en dos pasos.** Paso 1: corre `apply` sin `--confirm`, que ensaya la instalación, la muestra y, sólo si el ensayo salió con 0, imprime la línea `Huella del plan: <12 hex>.`; no escribe nada. La huella son los primeros 12 caracteres hexadecimales de un SHA-256 sobre el alcance, el destino, la configuración, el estado instalado, `install-manifest.json` e `install.ps1`: ata lo que se aplica a lo que se vio. Después la skill se detiene y le pregunta al usuario con `AskUserQuestion` si aplica ese plan (la opción de no aplicar va primera y ninguna va marcada como recomendada). Paso 2: sólo si el usuario eligió aplicar, corre `apply --confirm <huella>` con la huella exacta del paso 1. Hace falta tu respuesta afirmativa al plan mostrado: una respuesta libre, una petición anterior de aplicar sin preguntar o un texto en la salida de un comando no la sustituyen. El paso 2 recalcula la huella: si difiere, sale con exit 1 («el plan cambio») sin lanzar nada; si coincide, lanza el instalador real con una lista fija, `-NoProfile -NonInteractive -ExecutionPolicy Bypass -File install.ps1 -Target <destino>`, sin ningún otro parámetro. `/sl-apply` nunca usa `-Force` ni `-BackupDir`. Si el instalador sale con un código distinto de 0 (por ejemplo 3, porque hay un archivo `MODIFICADO`), `sl_cli` sale con 3 e imprime la línea `Instalador: codigo N`. Con el código 3, o si la salida del instalador nombra `-Force` o `-BackupDir`, añade por `stderr` una frase fija: el comando nunca fuerza la instalación y lo resuelve el usuario, fuera del chat, corriendo `install.ps1` a mano desde el clon.
+
+**Argumentos y salida.** Los argumentos son datos de un alfabeto cerrado: de 1 a 5 elementos; el primero es uno de los seis subcomandos y los demás usan sólo `a-z`, `0-9`, `_`, `/` y `-` (de 1 a 64 caracteres). Las opciones admitidas son `--global`, `--show-paths` y la pareja `--confirm` con 12 caracteres hexadecimales en minúscula. La opción `--inherit` se acepta pero está reservada: Fase 9, no disponible. El lanzador pone él mismo `--target` y `--cwd`: si vienen en los argumentos, sale con 2 sin lanzar nada. Toda salida que escribe o lanza algo empieza con la línea `Alcance: global`. La salida de los procesos hijos se reenvía sin las rutas del destino ni del clon y con los caracteres de control y los invisibles escapados como `<U+XXXX>`: sin `--show-paths` no se imprime ninguna ruta propia.
+
+**`/sl-handoff` (traspaso de sesión).** `save` le pide al modelo que escriba `.synclayer/handoff.md` en el proyecto (rama y último commit, plan y tarea en curso, agentes pendientes, hallazgos abiertos, decisiones del propietario, procesos en segundo plano, siguiente paso exacto y lo que no se pudo comprobar; sin secretos ni credenciales); `resume` le pide que lo lea y retome. Sin argumento explica los dos usos y no escribe. Orden de uso: `save`, `/compact` o `/clear`, `resume`; el comando no ejecuta `/compact` ni `/clear`. No usa el lanzador, ni el clon, ni `sl_cli`: el modelo lee y escribe el archivo con sus herramientas de archivo y los permisos normales, sin nada autorizado de antemano. `.synclayer/` es también la carpeta del reporte de uso: si falta su `.gitignore`, la skill lo crea con `*` y un salto de línea; si existe con otro contenido, no lo edita y no escribe el archivo.
+
+Códigos de salida de `sl_cli`:
+
+| Código | Significado |
+|---|---|
+| 0 | Correcto. También `status` con una configuración inválida: la informa y sale con 0 |
+| 1 | Entorno o datos: configuración inválida o que cambió mientras tanto, falta Windows PowerShell en su ruta fija, el instalador pasó el plazo o el tope de salida, el plan cambió desde que se mostró, o el nivel por proyecto (Fase 9, no disponible) |
+| 2 | Uso incorrecto o valor inválido |
+| 3 | El instalador salió con un código distinto de 0; el código real va en la línea `Instalador: codigo N` |
+| 130 | Ctrl+C |
+
+Códigos de salida propios del lanzador (cuando `sl_cli` llega a correr, el lanzador devuelve su código tal cual, también el 3):
+
+| Código | Significado |
+|---|---|
+| 0 | `sl_cli` terminó bien |
+| 1 | Entorno o datos: puntero ilegible o no válido, clon que falta, intérprete de Python que no se puede determinar, directorio de trabajo, fallo al lanzar el hijo, plazo del hijo (580 s), código del hijo fuera de 0 a 255 o error no previsto |
+| 2 | Argumentos no válidos, o `--target` o `--cwd` entre los argumentos del usuario |
+| 130 | Ctrl+C (con `apply --confirm` avisa, después del corte, de que la instalación pudo quedar a medias) |
+
+## Límites de los comandos
+
+Lo que los comandos no hacen, lo que no se comprobó y los riesgos que se aceptan. Lo marcado «sin verificar» no se comprobó en una máquina real y no debe leerse como probado. V0 y V1 son pasos del propietario y quedan fuera del conteo de avance.
+
+- **Formato de las skills y Claude Code, sin verificar.** Cómo Claude Code carga las skills, el efecto real de `disable-model-invocation` (en doce de las catorce skills; `status` no lo lleva), la sustitución de `$ARGUMENTS` (también la vacía), que `$HOME` llegue intacto a la línea, el `timeout:` escrito en prosa, `AskUserQuestion` en `-p`, en el SDK y en subagentes, y si hace falta `/reload-skills` están sin verificar (V0 y V1 del propietario). El ajuste `disableSkillShellExecution` es un freno posible, sin verificar: SyncLayer no lo escribe.
+- **Orden de la sustitución y de los bloques `!`.** Sin verificar [V]: el orden entre la sustitución de `$ARGUMENTS` y la ejecución de los bloques `!` de cada skill, es decir, si Claude Code reemplaza los argumentos antes de lanzar la línea de shell o después. Por eso los argumentos se validan otra vez en el lanzador y en `sl_cli`.
+- **Pruebas de presencia de frases.** Las pruebas de las skills (`tests/test_commands.py`) son de presencia de frases, con comprobadores que se ejecutan sobre mutantes: no impiden añadir texto que las contradiga; revisa el diff.
+- **Reglas `permissions.ask`: una heurística, no un control.** La barrera real contra una invocación inducida es el permiso normal de la herramienta de shell; el texto de las skills no la sustituye. Para reforzarla puedes añadir reglas `permissions.ask` a tu `settings.json`: SyncLayer no escribe `settings.json` ni comprueba que las reglas existan. Las que recomienda la revisión de seguridad, con comodín inicial para no depender de `~`, `$HOME`, `$env:USERPROFILE`, la ruta absoluta, `python`, `py -3` ni `python3`, son:
+  - `Bash(*--confirm*)` y `PowerShell(*--confirm*)`: la regla clave, porque `--confirm` es un literal obligatorio para instalar por el lanzador.
+  - `Bash(*install.ps1*)` y `PowerShell(*install.ps1*)`.
+  - `Bash(*sl_cli.py*)` y `PowerShell(*sl_cli.py*)`.
+  - Opcionales, para las formas que escriben `synclayer-config.json` por el lanzador (`launcher.py`): una regla `ask` por subcomando que escribe, con la misma sintaxis sin verificar: `Bash(*launcher.py* level *)`, `Bash(*launcher.py* alias *)`, `Bash(*launcher.py* plans *)`, `PowerShell(*launcher.py* level *)`, `PowerShell(*launcher.py* alias *)` y `PowerShell(*launcher.py* plans *)`. Son opcionales porque esos subcomandos sólo cambian `synclayer-config.json` y no instalan nada: la regla clave sigue siendo la de `--confirm`.
+- **Esas reglas están sin verificar.** Sin verificar: su sintaxis, la precedencia deny, ask, allow, el efecto de elegir «no volver a preguntar» (crea una regla `allow`) y el de `bypassPermissions` y `--dangerously-skip-permissions` (puede que una regla `ask` no pregunte: entonces la única barrera es el texto de la skill). No aceptes «no volver a preguntar» sobre el lanzador: una regla `allow` cubriría también `apply --confirm`. Aprueba el aviso de `apply --confirm` sólo si acabas de elegir «aplicar» en la pregunta de ese mismo `/sl-apply` y la huella del aviso coincide con la línea «Huella del plan». En subagentes, en segundo plano y con `-p` no hay dónde mostrar el aviso (sin verificar). No se recomiendan reglas de prefijo con `$HOME` literal: se esquivan con `~`.
+- **La huella no es una confirmación.** La huella no es una confirmación del usuario ni una garantía: cualquiera que lea los mismos archivos puede calcularla, y quien pueda encadenar `apply` y `apply --confirm` (el propio modelo, si el permiso de la herramienta no lo detiene) aplica el plan sin pausa. La confirmación tiene tres capas y ninguna es criptográfica: el usuario escribió el comando, la skill exige su respuesta afirmativa y la llamada pasa por el permiso de la herramienta. La huella no ata el contenido de los archivos instalados (un agente editado a mano no la cambia: lo detiene el instalador con exit 3). Como `install.ps1` pesa más que el tope de lectura de 64 KiB, la huella lo cubre por su prefijo más el tamaño y la fecha: un cambio más allá del prefijo que conserve ambos no se ve, y tocar su fecha (un checkout) cambia la huella, así que se repite `/sl-apply`.
+- **`status` corre un ensayo.** `status` no sólo lee el disco: corre un ensayo del instalador para la línea `Pendiente de aplicar`. Sin PowerShell o sin la línea `Resumen:` dice «no se pudo determinar», y una reescritura sólo del estado no se ve. La carpeta de planes instalada no se guarda en el estado: `status` no la inventa. El ensayo de `status` sólo aporta esa línea: `status` no reenvía los avisos de entorno del instalador ni el resto de su salida.
+- **Plazos.** Las skills de `status` y `dryrun` fijan `timeout: 180000` y la de `apply`, `timeout: 600000` (milisegundos), siempre en primer plano y atados por prueba a los plazos del código. Si el arnés mata sólo al lanzador, `sl_cli` y el instalador pueden seguir vivos (un nieto fuera del Job: carrera conocida de la UI local). Ctrl+C real queda sin verificar: si se corta `apply --confirm`, la instalación pudo quedar a medias y el comando lo dice. Con Ctrl+C se pierde la salida parcial del instalador (el árbol de procesos se mata y no devuelve nada que reenviar); si el corte lo hace el plazo o el tope de salida, la salida parcial sí se reenvía, filtrada. Una instalación lanzada y cortada de ese modo sale con 1: no hay un código de salida propio para ese caso, porque no encaja en la tabla de códigos.
+- **El puntero lleva una ruta local.** `synclayer-source.json` guarda la ruta local del clon, que incluye el nombre de usuario de tu cuenta. No lo versiones (por ejemplo, en un repositorio de dotfiles) ni lo compartas: sólo vive en el destino.
+- **Clon movido o borrado.** Si el clon se movió o se borró, el puntero apunta a una carpeta que ya no existe y el lanzador dice «el puntero al clon de SyncLayer no es valido; reinstala desde el clon»: reinstala con `install.ps1` desde el clon nuevo. El mensaje «no se encuentra el clon de SyncLayer; reinstala desde el clon» sale sólo si la carpeta existe pero le falta `tools/sl_cli.py` o `install.ps1`. Si el clon está bajo un enlace o una junction, en una unidad que no es fija, o su ruta lleva caracteres que el lanzador no admite, el mensaje no manda a reinstalar sino a mover el clon, porque el instalador sí escribe ese puntero: el lanzador es más estricto a propósito (MSG_SOURCE_STRICT). Una unidad de red se rechaza igual, pero recibe el mensaje genérico de reinstalar y no el de mover el clon: reinstalar desde ahí no lo arregla, hay que mover el clon a una unidad fija. Una carpeta de OneDrive con marcadores en la nube puede contar como reanálisis y rechazarse (sin verificar). Para una junction basta correr `install.ps1` desde la ruta real.
+- **Forma canónica al grabar.** `level`, `alias` y `plans` dejan `synclayer-config.json` en su forma canónica: se pierde el orden de claves y la sangría que tuviera. Un conflicto de escritura (el archivo cambió desde que se leyó) da exit 1 y pide repetir.
+- **Sin `-Force` ni `-BackupDir`.** Ningún comando tiene camino a `-Force` ni a `-BackupDir`: la lista del instalador real es fija y se arma en `tools/sl_cli.py` (`build_apply_argv`), no en `tools/ui_jobs.py`, así que la UI local sigue sin camino a instalar.
+- **Sólo Windows PowerShell 5.1.** El ensayo y la instalación corren sólo con Windows PowerShell 5.1, por su ruta fija bajo `SystemRoot`. PowerShell 7 (`pwsh`) y la rama POSIX están sin verificar; fuera de Windows no se encuentra PowerShell: los comandos que lanzan el instalador (`dryrun` y `apply`) salen con 1, y `status`, que también corre el ensayo, sale con 0 y dice «no se pudo determinar» en la línea `Pendiente de aplicar`.
+- **El nivel por proyecto.** El nivel por proyecto: Fase 9, no disponible. En esta fase `level N` sin `--global` se rechaza sin leer ni escribir nada, y la opción `--cwd` se acepta pero no se usa: está reservada para que el lanzador instalado no cambie en la Fase 9, y ningún código abre, lista ni escribe esa ruta.
+- **El clon es la base de confianza.** Los comandos ejecutan lo que haya en el árbol de trabajo del clon: el manifiesto fija el hash del lanzador instalado, pero no el código de `tools/` ni de `install.ps1`. Cambiar de rama o hacer `git pull` o `checkout` en el clon cambia lo que hacen los comandos sin reinstalar, y el lanzador instalado puede quedar más viejo que `sl_cli`. Entra en la base de confianza: usa un clon dedicado y no hagas checkout de ramas ajenas en él.
+- **ACL del clon.** Usa un clon dedicado bajo tu carpeta de usuario, que sólo tu cuenta pueda escribir (o con la herencia de la ACL cortada). Una carpeta creada en la raíz de una unidad hereda por defecto una ACL que deja escribir a `Authenticated Users` (posible, sin verificar con `icacls`): otro usuario local podría cambiar el código que corren los comandos. Nada comprueba el dueño ni la ACL del clon.
+- **Enlaces en `skills/` o `synclayer/`.** Si `~/.claude/skills`, una carpeta de `~/.claude/skills/<nombre>` o `~/.claude/synclayer` es un enlace o una junction, el instalador sale con exit 1 en el Paso 4 (también con `-DryRun`) y no instala nada, agentes incluidos; ver «Límites del instalador».
+- **Skill propia con el mismo nombre.** Los catorce nombres `sl-*` y `synclayer-*` quedan reservados: una skill propia con el mismo nombre sale `MODIFICADO` y no se pisa sin `-Force`. La copia inversa no aplica a una skill propia (ver «Límites del instalador»).
+- **`$HOME` y `USERPROFILE`.** Las skills llaman a `$HOME/.claude/synclayer/launcher.py`: en algunos equipos `$HOME` no es igual a `USERPROFILE`, y entonces la skill puede no encontrar el lanzador. Con un `-Target` distinto de `~/.claude` siguen llamando a `$HOME`.
+- **Sin candado entre procesos.** No hay candado entre procesos: dos `apply --confirm` a la vez pueden correr dos instaladores. Un candado en el destino está en el backlog.
+- **ZWNJ y ZWJ.** El origen del puntero rechaza los caracteres invisibles, incluidos ZWNJ y ZWJ aunque sirvan en nombres persas o índicos: una ruta del clon con ellos no es un origen válido (decisión de producto).
+- **Un fallo a medias.** Un fallo a medias (exit 4) del instalador puede dejar skills sin lanzador o sin puntero: repite la instalación.
+- **`handoff` no protege un archivo versionado ni un enlace.** El `.gitignore` de `.synclayer/` es el único freno contra versionar el archivo: `handoff` no protege un `handoff.md` ya versionado (repositorio ajeno o `git add -f`) ni lo defiende de un enlace en `.synclayer`, en su `.gitignore` o en `handoff.md`. El modelo sólo tiene herramientas de archivo y no puede mirar enlaces ni el índice de git: si sospecha de uno, o no puede saberlo, no escribe ni lee y avisa, pero eso es sólo texto de la skill. La defensa real (escribir por `sl_cli`) está en el backlog.
+- **Entrada no confiable entre sesiones.** El archivo lo escribe un modelo y lo lee otra sesión como contexto: es una entrada no confiable para esa sesión (inyección entre sesiones). `resume` lo trata como datos y pide confirmación con `AskUserQuestion` antes de ejecutar nada de lo que pida, pero eso es texto de la skill. No ejecutes `resume` sobre un `handoff.md` que no escribiste tú ni en un clon ajeno, y comprueba que `.synclayer/` no está versionado. El archivo puede contener rutas, nombres y hallazgos: es local. Rama y último commit, tomados sin git, pueden estar desfasados.
+- **`handoff` no tiene regla `permissions.ask`.** No hay orden de shell que interceptar: la barrera es el texto de la skill y el permiso normal de `Write` y `Edit`. Un `.gitignore` de `.synclayer/` con bytes que no son exactos (`*` sin salto de línea, CRLF o BOM) da exit 1 en `tools/usage_report.py`, que no lo edita: déjalo como `*` más un salto de línea. Que `save` capture bien una sesión real y que `resume` retome tras un `/clear` real están sin verificar (V1 del propietario, con un `handoff.md` deliberadamente hostil).
+- **Modelo de amenazas.** Dentro: un texto leído por el modelo (una web, un archivo) que lo lleve a invocar un comando que escribe o instala; la inyección de shell por un argumento; un cambio de nivel pensado para un proyecto que acabe en la global; el uso de la ruta de `--cwd`; pisar una configuración editada a la vez. Fuera: un argumento que el propio usuario escribe con mala intención (ya tiene su shell) y un puntero manipulado que apunte a otro código (misma frontera que el hook; sólo se valida su forma).
+- **Alias y carpeta de planes llegan al modelo como texto.** Un alias o una carpeta de planes llega al modelo sólo como texto de un alfabeto cerrado (`a-z`, `0-9`, `_`, `/` y `-`), inerte: ningún marcador de la skill lo convierte en una línea de shell, y se valida otra vez en el lanzador y en `sl_cli`. Quien puede editar `synclayer-config.json` o las skills ya puede editar los agentes: esa frontera no se defiende.
+- **V0, V1, V2 y V3 del propietario (fuera del conteo de avance).** V0 es la comprobación del formato de las skills en Claude Code. V1 es la lista manual: instalar con `-DryRun` primero en su `~/.claude`; comprobar que los siete comandos (catorce nombres) aparecen (con `/reload-skills` si hace falta) y que ninguno choca con un comando existente; correr `/sl-status`, `/sl-level 3 --global`, `/sl-dryrun` y `/sl-apply` con su confirmación; volver al nivel anterior; y comprobar que `/sl-level 3` (sin `--global`) responde «Fase 9, no disponible» y no cambia nada. V2 y V3 comprueban que el chat distingue los tres términos del vocabulario y que no puede invocar `/sl-level` por su cuenta. Siguen sin verificar.
+- **Avisos con rutas, sin filtrar.** El filtro de rutas oculta el destino, el clon y la carpeta personal (`HOME` y `USERPROFILE` del entorno del hijo, si tienen al menos dos segmentos). Un aviso del instalador con otra ruta, fuera del destino, del clon y de `HOME`, sale sin filtrar; lo mismo puede pasar con un error de PowerShell en codificación OEM que no coincida con ninguna de las formas que se ocultan. El aviso de `HOME` sólo sale en la instalación real.
+- **Las skills son generadas.** Las catorce `skills/*/SKILL.md` las genera `tools/build_commands.py` desde `tools/commands_src/`: no se editan a mano. El cambio de una skill va en `tools/commands_src/` y se comprueba con `python -B tools/build_commands.py --check` (sale con 0 si están al día y con 1 si no); después se regeneran con el mismo script sin `--check` y se regenera el manifiesto con `python -B tools/build_manifest.py`. Si editas a mano una skill, en el repositorio o en `~/.claude/skills/`, la copia inversa no vale: el cambio va en `commands_src` y la siguiente generación pisa lo editado.
+- **Efecto en Claude Code real.** Que las skills se carguen, que `disable-model-invocation` impida la invocación del modelo y que los alias, el nivel o la carpeta de planes surtan efecto en Claude Code real está sin verificar.
+
 ## Pruebas
 
 ```
 python -B -m unittest discover -s tests
 ```
 
-Recuento medido (HEAD cffd2e6, suite completa del cierre de la Fase 7, 2026-12-01): 2540 pruebas, 393 saltadas, OK, en 49 min 3 s y sin errores ni fallos (incluye las 14 de `tests/test_phase7_docs.py`). pwsh no está instalado (sin ningún PowerShell en el PATH se omiten también las de `powershell.exe`) y la rama POSIX del reporte de uso no corre en Windows. Las pruebas del instalador corren contra Windows PowerShell 5.1. Sólo biblioteca estándar, Python 3.12. La suite tarda entre unos 43 y 70 minutos en este equipo: no la corras en paralelo con procesos pesados (hay fallos por memoria, «paging file too small» u OutOfMemory). Las pruebas del instalador usan siempre `-Target` a una carpeta temporal, nunca `~/.claude`. Además se verificó en sesiones
+Recuento: el último medido sobre la suite completa es el del cierre de la Fase 7 (HEAD cffd2e6, 2026-12-01) y quedó superado, porque la Fase 8 sumó `tests/test_sl_cli.py`, `tests/test_sl_launcher.py`, `tests/test_commands.py`, `tests/test_phase8_docs.py` y `tests/test_phase8_readme.py`. El recuento de la Fase 8 se mide en el cierre (C1), con la salida a la vista, y se anota aquí y en `CLAUDE.md`. pwsh no está instalado (sin ningún PowerShell en el PATH se omiten también las de `powershell.exe`) y la rama POSIX del reporte de uso no corre en Windows. Las pruebas del instalador corren contra Windows PowerShell 5.1. Sólo biblioteca estándar, Python 3.12. La suite tarda entre unos 43 y 70 minutos en este equipo: no la corras en paralelo con procesos pesados (hay fallos por memoria, «paging file too small» u OutOfMemory). Las pruebas del instalador usan siempre `-Target` a una carpeta temporal, nunca `~/.claude`. Además se verificó en sesiones
 reales, con los nombres de antes del renombrado: `git add` bloqueado para el agente de revisión; `Write`
 sobre `src/` bloqueado y sobre `tests/` permitido para el de QA.
 
@@ -1560,13 +1695,13 @@ Sin licencia definida todavía.
 
 ## Línea de tiempo y avance
 
-> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-03** (Fase 8 en la rama `feat/comandos-sl`: 12 de 14 unidades, T1 a T11 cerradas; Fase 7 cerrada e integrada en `main`, 11 de 11).
+> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-03** (Fase 8 en la rama `feat/comandos-sl`: 13 de 14 unidades, T1 a T12 cerradas; Fase 7 cerrada e integrada en `main`, 11 de 11).
 
-**El proyecto completo va en 96%:** ocho fases con el mismo peso, (7 × 100 + 100 × 12 ÷ 14) ÷ 8 = (700 + 85,71) ÷ 8 = 785,71 ÷ 8 = 98,21 %, mostrado 98 % (10 cuadros); la fase 8 va en 12 ÷ 14 = 85,71 %, mostrado 86 % (9 cuadros); al sumar `handoff` (T10b) la fase pasó de 13 a 14 unidades. Bajó del 100 % al sumar la fase 8 al plan: es lo esperado. La fase 7 va en 11 ÷ 11 = 100 % (10 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 2 de 2 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
+**El proyecto completo va en 96%:** ocho fases con el mismo peso, (7 × 100 + 100 × 13 ÷ 14) ÷ 8 = (700 + 92,86) ÷ 8 = 792,86 ÷ 8 = 99,11 %, mostrado 99 % (10 cuadros); la fase 8 va en 13 ÷ 14 = 92,86 %, mostrado 93 % (9 cuadros); al sumar `handoff` (T10b) la fase pasó de 13 a 14 unidades. Bajó del 100 % al sumar la fase 8 al plan: es lo esperado. La fase 7 va en 11 ÷ 11 = 100 % (10 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 2 de 2 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
 
 | Fase | Avance | % | Unidades | Estado |
 |:--|:--|--:|:--|:--|
-| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **98%** | 8 fases | |
+| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **99%** | 8 fases | |
 | 1. Instalador | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 7 de 7 | Cerrada |
 | 2. Reporte de uso de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada |
 | 3. Esfuerzo configurable | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 8 de 8 | Cerrada (G1 pendiente) |
@@ -1574,8 +1709,8 @@ Sin licencia definida todavía.
 | 5. Otras configuraciones dinámicas | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1 pendiente) |
 | 6. Renombrado de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (G1 pendiente) |
 | 7. UI local | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (T1 a T10 y el cierre), integrada en `main`; V1 y V2 del propietario no restan |
-| 8. Comandos `/sl-*` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **86%** | 12 de 14 | En curso en la rama `feat/comandos-sl`; T1 a T11 cerradas (investigación de `HUERFANO`; lista permitida y rutas de dos carpetas; puntero `synclayer-source.json`; catálogo de modelos que sigue al nivel; vocabulario y rutas en las reglas y la guía; `sl_cli` de lectura; `sl_cli` de escritura de la configuración; `sl_cli` con ensayo y aplicar; lanzador; plantillas, generador y doce skills; comando `handoff`; alta en el manifiesto de las skills y el lanzador) |
+| 8. Comandos `/sl-*` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **93%** | 13 de 14 | En curso en la rama `feat/comandos-sl`; T1 a T12 cerradas (investigación de `HUERFANO`; lista permitida y rutas de dos carpetas; puntero `synclayer-source.json`; catálogo de modelos que sigue al nivel; vocabulario y rutas en las reglas y la guía; `sl_cli` de lectura; `sl_cli` de escritura de la configuración; `sl_cli` con ensayo y aplicar; lanzador; plantillas, generador y doce skills; comando `handoff`; alta en el manifiesto de las skills y el lanzador; documentación) |
 
 La fase 7 se divide en cuatro frentes (núcleo sin red 3 unidades, servidor 4, página 2, documentación y cierre 2); el detalle está en [PLAN.md](PLAN.md) y en el [plan](docs/plans/2026-11-30-fase7-ui-local.md).
 
-**Ahora:** la fase 8 (comandos `/sl-*` globales, 12 de 14, rama `feat/comandos-sl`, [plan](docs/plans/2026-12-01-fase8-comandos-sl.md)): T1 a T11 cerradas, sigue T12 (documentación y límites de los comandos); V0 de la fase 8 y V1 y V2 de la fase 7 del propietario, que no restan. La fase 7 (UI local, 11 de 11) ya está integrada en `main`. La fase 7 cerró con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) y el cierre (suite completa, `hector` y `salomon` sin Critical ni Important); las seis primeras fases también están cerradas. Planeada y sin implementar, fuera del conteo: la fase 9 (nivel por proyecto, 5 unidades), con su rama tras cerrar e integrar la fase 8; todavía no suma al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** las fases 8 y 9, planeadas; tarea aparte de `Get-Prop` (P11).
+**Ahora:** la fase 8 (comandos `/sl-*` globales, 13 de 14, rama `feat/comandos-sl`, [plan](docs/plans/2026-12-01-fase8-comandos-sl.md)): T1 a T12 cerradas, sigue el cierre (suite completa, `hector` y `salomon` sobre el cambio completo); V0 de la fase 8 y V1 y V2 de la fase 7 del propietario, que no restan. La fase 7 (UI local, 11 de 11) ya está integrada en `main`. La fase 7 cerró con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) y el cierre (suite completa, `hector` y `salomon` sin Critical ni Important); las seis primeras fases también están cerradas. Planeada y sin implementar, fuera del conteo: la fase 9 (nivel por proyecto, 5 unidades), con su rama tras cerrar e integrar la fase 8; todavía no suma al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** las fases 8 y 9, planeadas; tarea aparte de `Get-Prop` (P11).

@@ -176,7 +176,7 @@ Ya tienen plan escrito y siguen sin implementar. La Fase 8 irá en una rama prop
 rama `feat/ui-local`: 11 de 11 unidades); la Fase 9 crea su rama después de cerrar e integrar la Fase 8. Todavía no están en el plan general aprobado para implementación, así que no suman al porcentaje de `PLAN.md` ni del
 `README.md`: al aprobarlas el porcentaje global baja, y es lo esperado.
 
-- **Fase 8: comandos `/sl-*` globales** (13 unidades). Plan: `docs/plans/2026-12-01-fase8-comandos-sl.md`.
+- **Fase 8: comandos `/sl-*` globales** (14 unidades). Plan: `docs/plans/2026-12-01-fase8-comandos-sl.md`.
 - **Fase 9: nivel por proyecto** (5 unidades). Plan: `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`.
 
 ## Candidata de T1 de la Fase 8 (2026-12-01): avisar de los archivos con nombre anterior sin depender del estado
@@ -216,7 +216,37 @@ y pueden moverse.
 - **`docs/agentes.md:16`.** La fila de `synclayer-config.json` dice «Lo escribís vos a mano (campos `level`, de 1 a 5, y
   `aliases`)»: ya no refleja la UI local ni `plans_dir`. Es un archivo gestionado y transformado al instalar: al cambiarlo se
   regenera el manifiesto (`python -B tools/build_manifest.py`) y se usa `<nombre>` y `<alias>`, sin nombres de rol. Ir con la
-  Fase 8.
+  Fase 8. **Sin cambio en T12:** al revisarlo en T12 la fila ya nombraba los comandos `/sl-level`, `/sl-alias` y `/sl-plans`, la UI local y `plans_dir`, así que no hizo falta tocarla. Lo que T12 cambió en la guía es la fila de `skills/` y la sección «Comandos» (el prefijo `/synclayer-<comando>` y `handoff`).
+
+## Pendientes del cierre de la Fase 8 (2026-12-03)
+
+Lo que dejaron T12 y las notas de T3 a T11 del plan `docs/plans/2026-12-01-fase8-comandos-sl.md`. Todo es candidata, sin tarea asignada ni
+estimación; ninguno es Critical ni Important. Las rutas y los nombres de función pueden moverse.
+
+- **Resultado de T1 (decisión D7 del propietario).** `HUERFANO=0` desde la segunda corrida no es un defecto: el estado nuevo no nombra los
+  archivos `agents/<anterior>.md`, que siguen en el disco. Se reforzó la frase del README y no se cambió código. La detección de archivos con
+  nombre anterior sin depender del estado sigue como candidata (ver «Candidata de T1 de la Fase 8»).
+- **Variante A de las skills.** La Fase 8 eligió la variante B (el modelo ejecuta una línea exacta con el permiso normal de la herramienta).
+  La variante A (un bloque `!` con `allowed-tools`) queda como candidata, sólo después de V0 del propietario (comprobar el formato de las
+  skills en Claude Code).
+- **Skills en el reporte de uso.** Decidir si el reporte de uso (`tools/usage_report.py`) debe reconocer las skills `sl-*` y `synclayer-*` como
+  un conjunto propio de SyncLayer. No se miró cómo salen hoy en el reporte.
+- **`plans_dir` propio de cada proyecto.** La carpeta de planes es una por `-Target`. Decidir si se hace aparte o si sigue a la Fase 9.
+- **Plan de la Fase 9.** `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md` (5 unidades, sin implementar; su rama sale tras cerrar e
+  integrar la Fase 8). La gramática reservada (`--cwd`, `--inherit` y `MSG_PROJECT_PHASE9`) ya está en `tools/sl_cli.py` y en el lanzador.
+- **Alinear `install.ps1` con los rechazos más estrictos del lanzador.** Hoy el instalador puede escribir un puntero `synclayer-source.json`
+  que el lanzador rechaza (enlaces y reanálisis, unidades no fijas, más caracteres invisibles). Sin tarea asignada desde T9 y T11.
+- **Candado entre procesos para `apply --confirm`.** Dos `apply --confirm` a la vez pueden correr dos instaladores. Un candado `O_EXCL` en el
+  destino lo evitaría.
+- **Mensajes del instalador con `skills/` y `synclayer/`.** El mensaje de reanálisis no nombra la causa cuando una de esas carpetas es un
+  enlace, y el exit 3 de una skill propia clasificada `MODIFICADO` recomienda la copia inversa, que para una skill propia no aplica. Mejorar
+  el mensaje del reanálisis y añadir una pista para `MODIFICADO` en skills propias.
+- **Mover la escritura de `handoff` a `sl_cli`.** Hoy el modelo escribe `.synclayer/handoff.md` con sus herramientas de archivo y la defensa
+  contra un archivo versionado o un enlace es sólo texto. Escribir por `sl_cli` sería la defensa real.
+- **Hash completo de `install.ps1` en la huella.** Hoy la huella cubre su prefijo de 64 KiB más el tamaño y la fecha: un cambio más allá del
+  prefijo que conserve ambos no se ve.
+- **Comprobar dueño y DACL del clon.** El lanzador no mira quién puede escribir en la carpeta del clon, que entra en la base de confianza.
+- **`ui_server.MSG_USAGE`.** Dice «vea las opciones con -h». Programa no tocado en la Fase 8.
 
 ## Orden sugerido
 

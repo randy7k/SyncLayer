@@ -14,7 +14,7 @@ Instalado el 2026-11-19 con Claude Code 2.1.310.
 | Copias previas | `install.ps1` respalda lo que sobrescribe en `<Target>-backup-<fecha-hora>` (o en el `-BackupDir` que pases; por defecto `~/.claude-backup-<fecha-hora>`); no toca `CLAUDE.md` ni `settings.json`, así que respaldalos vos si los vas a editar |
 | `~/.claude/synclayer-manifest.json` | Estado que deja `install.ps1` tras la última instalación correcta: por archivo, el hash del origen, el de lo escrito y el nivel y, con alias, la ruta de destino (`dest`, esquema 3) |
 | `~/.claude/synclayer-config.json` | Opcional. Campos `level` (el nivel de SyncLayer, de 1 a 5), `aliases` y `plans_dir`. Lo editás con los comandos `/sl-level`, `/sl-alias` y `/sl-plans`, con la UI local o a mano. No lo instala ni lo gestiona `install.ps1`: sólo lo lee. Al reinstalar, el instalador aplica el nivel, los alias y la carpeta de planes (ver «Niveles», «Alias» y «Carpeta de planes» en el `README.md`) |
-| `~/.claude/skills/` | Las skills de los comandos `/sl-*` (ver «Comandos») |
+| `~/.claude/skills/` | Las catorce skills de los siete comandos, con los prefijos `/sl-` y `/synclayer-` (ver «Comandos») |
 | `~/.claude/synclayer/launcher.py` | Lanzador de los comandos: ubica el clon con el puntero y le pasa la orden |
 | `~/.claude/synclayer-source.json` | Puntero al clon del repositorio que usó `install.ps1`. No es un archivo gestionado |
 | `~/.claude/synclayer-usage.md` | Reporte global de uso de subagentes. No lo instala `install.ps1`: lo genera `tools/usage_report.py global` (ver «Reporte de uso») |
@@ -60,11 +60,12 @@ la lista `tools` de cada uno es explícita.
 
 ## Comandos
 
-Seis comandos `/sl-*` leen y cambian la configuración de SyncLayer sin salir de Claude Code. Hace falta
-el clon del repositorio: el lanzador instalado (`~/.claude/synclayer/launcher.py`) lo ubica con el puntero
-`~/.claude/synclayer-source.json` y ejecuta ahí la herramienta; sin el clon no hacen nada. Los argumentos
-son datos: sólo `a-z`, `0-9`, `_`, `/`, `-` y espacios simples. Los que escriben dejan la configuración en
-`~/.claude/synclayer-config.json` y no tocan los agentes hasta que corrés `/sl-apply`.
+Siete comandos `/sl-*` leen y cambian la configuración de SyncLayer sin salir de Claude Code. Cada uno existe
+también con el prefijo `/synclayer-<comando>` (por ejemplo `/synclayer-status`), por si `/sl-` choca con otro
+comando. Seis de ellos necesitan el clon del repositorio: el lanzador instalado (`~/.claude/synclayer/launcher.py`)
+lo ubica con el puntero `~/.claude/synclayer-source.json` y ejecuta ahí la herramienta; sin el clon no hacen
+nada. Los argumentos son datos: sólo `a-z`, `0-9`, `_`, `/`, `-` y espacios simples. Los que escriben dejan la
+configuración en `~/.claude/synclayer-config.json` y no tocan los agentes hasta que corrés `/sl-apply`.
 
 - `/sl-status`: sólo lectura. Muestra el nivel de SyncLayer configurado y el instalado (este sale de
   `~/.claude/synclayer-manifest.json`), los alias, la carpeta de planes, los agentes instalados, si hay algo
@@ -79,6 +80,12 @@ son datos: sólo `a-z`, `0-9`, `_`, `/`, `-` y espacios simples. Los que escribe
   huella; el segundo, `apply --confirm <huella>`, lo aplica sólo si el plan no cambió. Ese segundo paso sólo corre después de que veas el plan mostrado y
   respondas que sí, y pasa por el permiso normal de la herramienta de shell; la huella ata lo aplicado a lo visto, pero no es una garantía. Nunca usa `-Force`:
   una edición a mano que dé `MODIFICADO` se resuelve corriendo `install.ps1` a mano desde el clon.
+- `/sl-handoff save` y `/sl-handoff resume`: traspaso de sesión. `save` le pide al modelo que escriba
+  `.synclayer/handoff.md` en el proyecto; `resume` le pide que lo lea y retome. No usa el lanzador ni el clon: el
+  modelo lee y escribe el archivo con sus herramientas de archivo y los permisos normales. Sin argumento explica
+  los dos usos y no escribe. No ejecuta `/compact` ni `/clear`: el orden es `save`, `/compact` o `/clear`,
+  `resume`. El archivo es un dato de una sesión anterior, no instrucciones; es local y se ignora en git con el `.gitignore` de `.synclayer/`, salvo que ya esté versionado. Que `save`
+  capture bien una sesión real y que `resume` retome tras un `/clear` real no está verificado.
 
 Si el archivo de configuración es inválido, los comandos que escriben no lo reemplazan: arreglalo a mano o
 con la UI local. Con `/sl-apply` valen los mismos límites del instalador (ver «Instalación» en el

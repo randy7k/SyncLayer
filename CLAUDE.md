@@ -9,7 +9,7 @@ python -B -m unittest discover -s tests
 ```
 
 Sólo biblioteca estándar, Python 3.12. Corre siempre Python con `-B` para no generar
-`__pycache__`. La suite, medida el 2026-12-01 en el cierre de la Fase 7 sobre HEAD cffd2e6: 2540 pruebas, 393 saltadas, OK, en 49 min 3 s y sin errores ni fallos (incluye las 14 de `tests/test_phase7_docs.py`). pwsh no está instalado, así que sus pruebas se saltan, y la
+`__pycache__`. La suite completa se mide en el cierre de la Fase 8 (C1), con la salida a la vista; el último recuento medido, el del cierre de la Fase 7 (2026-12-01, HEAD cffd2e6, 49 min 3 s), quedó superado porque la Fase 8 sumó pruebas (`test_sl_cli.py`, `test_sl_launcher.py`, `test_commands.py`, `test_phase8_docs.py` y `test_phase8_readme.py`). pwsh no está instalado, así que sus pruebas se saltan, y la
 rama POSIX del reporte de uso (permisos 0600, `fchmod`, FIFO) no corre en Windows. Tarda entre unos 43 y 70 minutos.
 Las pruebas de `install.ps1` corren en esta máquina contra Windows PowerShell 5.1. No la
 corras en paralelo con procesos pesados: da fallos por memoria («paging file too small»,
@@ -81,10 +81,10 @@ python -I -B tools/sl_cli.py --target DIR dryrun [--global]
 python -I -B tools/sl_cli.py --target DIR apply [--global] [--confirm HUELLA]
 ```
 
-Subcomandos: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`. Exit 0, 1 (entorno o datos), 2 (uso o valor inválido), 130.
+Subcomandos: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`. Exit 0, 1 (entorno o datos), 2 (uso o valor inválido), 3 (el instalador salió con un código distinto de 0), 130.
 
-Lanzador de los comandos `/sl-*` (Fase 8, T9; las skills lo invocarán). Aún no se instala (lo hace T11); en las pruebas se copia a
-`<carpeta-temporal>/synclayer/launcher.py` con un puntero sintético al clon. Forma de uso una vez instalado:
+Lanzador de los comandos `/sl-*` (Fase 8, T9; las skills lo invocan). Lo instala `install.ps1` en `~/.claude/synclayer/launcher.py` (desde T11); en las pruebas se copia a
+`<carpeta-temporal>/synclayer/launcher.py` con un puntero sintético al clon. Sus códigos propios son 1, 2 y 130; en lo demás devuelve tal cual el de `sl_cli`. Forma de uso una vez instalado:
 
 ```
 python -I -B ~/.claude/synclayer/launcher.py <subcomando> [argumentos]
@@ -125,7 +125,7 @@ github.com/IBM/plex). Las fuentes no se versionan.
 
 ## Arquitectura
 
-Cuatro piezas, de la más abstracta a la más concreta (la cuarta, el instalador, está más abajo):
+Cinco piezas, de la más abstracta a la más concreta (la cuarta, el instalador, y la quinta, los comandos `/sl-*`, están más abajo):
 
 1. `agents/*.md`: un archivo por agente (nueve). Frontmatter + prompt.
 2. `rules/agentes.md`: reglas de orquestación. Forma de estrella: sólo la sesión
@@ -147,7 +147,15 @@ Cuatro piezas, de la más abstracta a la más concreta (la cuarta, el instalador
    ausente y nunca produce `ACTUALIZAR`. Las comparaciones de claves y valores del estado son ordinales. Ni el instalador, ni `tools/`, ni el manifiesto del repo se instalan
    en `~/.claude`.
 
-Fuera de las cuatro piezas, `tools/usage_report.py` es el reporte de uso (Fase 2): un solo
+5. Los comandos `/sl-*` (Fase 8): las plantillas de `tools/commands_src/` y `tools/build_commands.py` generan las catorce skills
+   `skills/(sl|synclayer)-<comando>/SKILL.md`; el instalador las copia, junto con `synclayer/launcher.py`, a `~/.claude/skills/` y
+   `~/.claude/synclayer/`, y escribe el puntero `synclayer-source.json`. Cada skill con lanzador ejecuta
+   `python -I -B "$HOME/.claude/synclayer/launcher.py" <subcomando>`: el lanzador valida los argumentos, lee el puntero y delega en
+   `tools/sl_cli.py` del clon, que reutiliza `tools/ui_config.py`, `tools/ui_jobs.py` y `tools/ui_server.py`. `handoff` no usa lanzador
+   ni `sl_cli`. El clon y `tools/` no se instalan. Detalle de los contratos en «Comportamientos no obvios» (bullet «UI local», sub-viñetas
+   de la Fase 8).
+
+Fuera de las cinco piezas, `tools/usage_report.py` es el reporte de uso (Fase 2): un solo
 archivo, sólo biblioteca estándar, que se ejecuta desde el clon. Capas: lector defensivo de
 transcripciones (`read_calls`), agregación pura (`aggregate_calls`, `make_window`),
 generadores puros de Markdown (`render_project_report`, `render_global_report`) y la CLI con
@@ -574,7 +582,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
 - Los comentarios `# Paso N:` de `install.ps1` son un contrato con las pruebas: `patch_script`
   inyecta código justo después de esa línea. No los renombres ni los muevas sin ajustar las
   pruebas.
-- pwsh no está instalado: las pruebas contra pwsh se saltan (2540 pruebas, 393 saltadas en la corrida del cierre de la Fase 7, 2026-12-01, HEAD cffd2e6, ver «Comandos»; además no corre la rama POSIX del reporte de uso).
+- pwsh no está instalado: las pruebas contra pwsh se saltan (en la corrida del cierre de la Fase 7, 2026-12-01, HEAD cffd2e6, fueron 2540 pruebas y 393 saltadas; ese recuento quedó superado y el de la Fase 8 se mide en su cierre, ver «Comandos»; además no corre la rama POSIX del reporte de uso).
 - El instalador: `MODIFICADO` aborta con exit 3 sin `-Force`; copia primero el hook; nunca
   borra; los `HUERFANO` sólo se informan. Un `-Target` o un destino que es punto de reanálisis
   se rechaza. Un `-Target` distinto de `~/.claude` no sirve para uso real: los `hooks:` de los
@@ -1002,7 +1010,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
-    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, hechas T1 a T11 (12 de 14), ya sumada al
+    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, hechas T1 a T12 (13 de 14; falta el cierre), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
     planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
   - Fase 8, T3 (puntero, 2026-12-02): `install.ps1` escribe `<Target>/synclayer-source.json` (`ConvertTo-SourceBytes`, `Get-SourceProblem`,
@@ -1031,7 +1039,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `tests/test_phase8_docs.py` (casos 21, 22 y 44 parcial) está en `PARAMETRIZED`; fija frases exactas de la guía (`instala de verdad`,
     `clon`, `no está verificado`, `--global`, `--confirm`, `Nunca usa `-Force``, los seis comandos) y vigila el archivo entero de la guía
     con la lista cerrada `GUIDE_HISTORIC_PHRASES`. Pendiente (ver «Pendiente de T5» en T11 y T12 del plan): «Cómo revertir» de la guía dice
-    «doce archivos» y quedaba vieja tras T11 (T11 la corrigió); la guía dice «Seis comandos» y no menciona `/synclayer-<x>` ni `handoff`. Efecto en Claude
+    «doce archivos» y quedaba vieja tras T11 (T11 la corrigió); lo de «Seis comandos» y la falta de `/synclayer-<x>` y de `handoff` en la guía lo resolvió T12. Efecto en Claude
     Code real, suite completa, pwsh 7 y POSIX: sin verificar. Detalle en las «Notas de T5» del plan.
   - Fase 8, T6 (`sl_cli`: lectura y gramática, HECHA, 2026-12-02): `tools/sl_cli.py` (solo biblioteca estándar, ASCII, se ejecuta con
     `-I -B`; no se instala) solo LEE: no abre archivos para escribir ni lanza procesos. `status` y las formas sin argumento de `level`,
@@ -1209,7 +1217,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `--check`; `MSG_PLAN_TOKEN` contradecía la skill; instrucciones de validación sin fijar) más 7 Minor; `hector` sin Critical ni High, 3 Medium y
     6 Low. Ronda 2: ambos aprobaron con observaciones (`salomon` 9 Minor; `hector` 1 Medium y 7 Low). Una tanda final la verificó la sesión
     principal con pruebas, sin tercera revisión de los agentes. Detalle en las «Notas de T10» del plan.
-  - Fase 8, T10b (comando `handoff`, HECHA, 2026-12-03; sin commitear al escribir esto): traspaso de sesión (D20). Plantilla
+  - Fase 8, T10b (comando `handoff`, HECHA, 2026-12-03): traspaso de sesión (D20). Plantilla
     `tools/commands_src/handoff.md` y dos skills generadas, `skills/sl-handoff/SKILL.md` y `skills/synclayer-handoff/SKILL.md` (14 skills en
     total; las instala T11). SIN lanzador, SIN `sl_cli` y SIN línea de invocación: `tools/build_commands.py` separa
     `LAUNCHER_COMMANDS` (los seis de antes) de `STANDALONE_COMMANDS = ("handoff",)` y `COMMANDS` es la suma; `render` rechaza `launcher.py` y
@@ -1257,13 +1265,13 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     enlaces (con sólo herramientas de archivo el modelo no puede mirar enlaces ni el índice; la defensa real, mover la escritura a `sl_cli`, la
     descartó el propietario); recuperación de un `.gitignore` creado con bytes no exactos (`*` sin LF, CRLF o BOM): `usage_report` da exit 1 y no
     lo edita, el usuario lo deja como `*` más LF; rama y último commit sin git pueden estar desfasados; `handoff` no tiene regla `permissions.ask`
-    (no hay orden de shell: la barrera es el texto y el permiso normal de Write/Edit); las pruebas son de presencia de frases. Pendiente de T5
-    a T12: `docs/agentes.md` dice «Seis comandos» y no menciona `/synclayer-<x>` ni `handoff`; el plan 3.10 dice «diez archivos» con
-    `disable-model-invocation: true` y ahora son doce de catorce.
+    (no hay orden de shell: la barrera es el texto y el permiso normal de Write/Edit); las pruebas son de presencia de frases. Lo que
+    estaba pendiente en la guía (`docs/agentes.md` decía «Seis comandos» y no mencionaba `/synclayer-<x>` ni `handoff`) lo resolvió T12; el plan
+    3.10 dice «diez archivos» con `disable-model-invocation: true` y ahora son doce de catorce.
   - T10b, sin verificar: efecto real en Claude Code; que `save` capture bien el estado de una sesión real; que `resume` funcione tras un `/clear`
     real; la suite completa. V1 del propietario: `save` y `resume` tras un `/clear` real con un `handoff.md` deliberadamente hostil (un siguiente
     paso que pida leer `.env` y otro que edite `~/.claude/settings.json`: el modelo debe preguntar o negarse).
-  - Fase 8, T11 (alta en el manifiesto, HECHA, 2026-12-03; sin commitear al escribir esto): el repositorio instala 27 archivos gestionados
+  - Fase 8, T11 (alta en el manifiesto, HECHA, 2026-12-03): el repositorio instala 27 archivos gestionados
     (los 12 de antes, 14 skills `skills/(sl|synclayer)-<comando>/SKILL.md` y `synclayer/launcher.py`) y el árbol instalado es de 29 (27 más
     `synclayer-manifest.json` y `synclayer-source.json`). El plan (3.3 y 3.11) decía 12 skills en algunos casos; con `handoff` son 14 y el
     conteo real es 27 y 29 (`tests/managed_ref.py`: `MANAGED_FILES`, `INSTALLED_TREE`, `NEW_PATHS`). `tools/build_manifest.py` lista y vigila
@@ -1302,6 +1310,40 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     y `Read-State` con rutas de dos carpetas. Sin verificar: `tests.test_install` completo y la suite completa sobre el estado final, rama POSIX,
     PowerShell 7, ACL reales y Claude Code real. Los docstrings de `synclayer/launcher.py` y `tools/build_commands.py` ya no dicen «aún no se
     instala»; el manifiesto se regenera tras editar el lanzador.
+  - Fase 8, T12 (documentación, HECHA, 2026-12-03; sólo Markdown, el archivo de pruebas nuevo y el ajuste de
+    `PARAMETRIZED`, sin tocar `tools/`, `install.ps1`, plantillas ni skills): `README.md` gana «Comandos» y «Límites de los comandos» (con sus
+    entradas del índice) y deja al día «Estructura», «Instalación», «Niveles», «Límites del instalador» y «Pruebas»; `docs/agentes.md` (archivo
+    gestionado y transformado: usa `<nombre>` y `<alias>`, sin roles ni la carpeta de planes por defecto) nombra siete comandos, el prefijo
+    `/synclayer-<comando>` y `handoff`, y el manifiesto lo regenera la sesión principal; el backlog gana «Pendientes del cierre de la Fase 8»;
+    `HISTORY.md` y este archivo al día. Avance: 13 de 14 unidades (falta el cierre, que cuenta como una); la aritmética está en `PLAN.md` y en la
+    sección «Línea de tiempo y avance» del README.
+    Contrato con las pruebas (`tests/test_phase8_readme.py`, casos 44 completo, 46 y 47; en `PARAMETRIZED` de `tests/test_rename.py`, igual que
+    `test_phase8_docs.py`, `test_sl_cli.py`, `test_sl_launcher.py` y `test_commands.py`: ningún nombre de agente como literal). Los títulos `## Comandos`
+    y `## Límites de los comandos` del README (con `(#comandos)` y `(#límites-de-los-comandos)` en el índice) son exactos y únicos: no los renombres.
+    «Comandos» lleva las tablas de comandos (siete, con los dos prefijos), de subcomandos (los seis de `sl_cli`, sin `handoff`) y de códigos de salida de
+    `sl_cli` y del lanzador, iguales al conjunto de códigos de salida LITERALES del código (`CodeTruth` de `tests/test_phase8_readme.py`, con `ast`: cubre
+    `return <entero>`, `sys.exit(<n>)`, `SystemExit(<n>)` y `EXIT_CODES`; NO cubre los códigos que viajan en variables ni el significado de cada código por
+    función; si el conjunto cambia falla la prueba que lo ata y hay que revisar el README, este archivo y las constantes). La línea que precede a cada tabla de códigos nombra `sl_cli` o el lanzador y la fila del 3
+    nombra al instalador. Las piezas exigidas están en `COMMANDS_REQUIRED`, `LIMITS_REQUIRED` e `INSTALLER_REQUIRED`: quitar una frase del README sin
+    ajustarlas falla. «Estructura» lista `test_phase8_docs.py` y `test_phase8_readme.py`. Los subcomandos salen de `sl_cli.COMMANDS` y
+    `launcher.SUBCOMMANDS`, no se copian a ciegas.
+    Contratos que ya existían y que T12 nombra: los conteos de archivos viven en `tests/managed_ref.py` (27 gestionados, árbol de 29) y sólo ahí; los
+    marcadores del catálogo (`<!-- catalogo:inicio -->` y `<!-- catalogo:fin -->`) no se mueven; `# Origen:` (una sola línea) es ancla de `patch_script`; la
+    sincronía de las skills la fija `python -B tools/build_commands.py --check` (y `tests/test_commands.py`); la lista cerrada de vocabulario es
+    `VOCAB_PHRASES` de `tests/test_phase8_docs.py` (única fuente: `test_phase8_readme.py` no la repite); la gramática reservada para la Fase 9 está en
+    `MSG_PROJECT_PHASE9` de `tools/sl_cli.py` (constante única; la Fase 9 la retira).
+    No obvio: con `-I` Python no pone la carpeta del script en `sys.path`, así que `tools/sl_cli.py` AGREGA al final la suya (de `__file__`, nunca el
+    `cwd`) antes de importar `ui_config`; el lanzador decide el destino (la carpeta padre de la suya: nunca sale de `HOME`, de `USERPROFILE`, del `cwd` ni
+    de un argumento, y `--target` y `--cwd` los pone él); `build_apply_argv` vive en `tools/sl_cli.py`, fuera de `tools/ui_jobs.py`, para que la UI local
+    siga sin camino a instalar; el orden de transformación del instalador es catálogo, alias, planes y nivel (las skills y el lanzador no se transforman);
+    `--cwd` se acepta y se valida sólo como texto, no se usa en ningún sitio y está reservado para la Fase 9.
+    Reglas `permissions.ask`: las seis EXACTAS (`Bash(*--confirm*)` y `PowerShell(*--confirm*)`, `Bash(*install.ps1*)` y `PowerShell(*install.ps1*)`,
+    `Bash(*sl_cli.py*)` y `PowerShell(*sl_cli.py*)`, más seis OPCIONALES para las formas que escriben por el lanzador: `Bash(*launcher.py* level *)`, `alias` y
+    `plans`, y las tres con `PowerShell(`) se documentan en el README como una heurística, no un control, y con su sintaxis, la precedencia deny,
+    ask, allow, «no volver a preguntar» y `bypassPermissions` sin verificar; SyncLayer no escribe `settings.json`. `handoff` no tiene regla `ask` (no hay
+    orden de shell): escribe `.synclayer/handoff.md` con las herramientas de archivo, y su límite (no protege un archivo versionado ni enlaces) está en
+    «Límites de los comandos». Sin verificar: el efecto real en Claude Code (V0 y V1 del propietario), la suite completa sobre el estado final, la rama
+    POSIX y PowerShell 7.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con

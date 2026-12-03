@@ -20,6 +20,25 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, T12)
+
+- T12: documentación de los comandos `/sl-*`. `README.md` gana la sección «Comandos» (los siete comandos con los dos prefijos, el vocabulario,
+  la tabla de subcomandos de `sl_cli`, `level` con `--global`, `apply` en dos pasos con huella y `--confirm`, `handoff` y las tablas de códigos
+  de salida de `sl_cli` y del lanzador) y la sección «Límites de los comandos» (el puntero y la ruta local, el clon movido, la forma canónica al
+  grabar, sin `-Force`, sólo Windows PowerShell 5.1, la huella que no es una confirmación, las seis reglas `permissions.ask` como heurística y
+  sin verificar, la base de confianza y la ACL del clon, los enlaces en `skills/` y `synclayer/`, la skill propia, `$HOME` frente a `USERPROFILE`,
+  la falta de candado entre procesos, los límites de `handoff`, y V0 y V1 del propietario). Quedan al día «Estructura», «Instalación»,
+  «Niveles» («a mano, con la UI o con `/sl-level`»), «Límites del instalador» (grupo «Comandos y lanzador») y «Pruebas» (el recuento de la Fase 8
+  se mide en el cierre).
+- `docs/agentes.md` (la guía; archivo gestionado y transformado al instalar): el apartado «Comandos» pasa de seis a siete comandos y nombra el
+  prefijo `/synclayer-<comando>` y `/sl-handoff` (`save`, `resume`, `.synclayer/handoff.md`; sin lanzador ni clon). El manifiesto lo regenera la
+  sesión principal tras ese cambio.
+- `CLAUDE.md`: cinco piezas, subcomandos con el exit 3, lanzador ya instalado y los contratos de T12. Backlog: sección «Pendientes del cierre de la
+  Fase 8» (variante A de las skills, skills en el reporte de uso, detección de archivos con nombre anterior, carpeta de planes propia de cada
+  proyecto, resultado de T1, plan de la Fase 9 y las candidatas sin tarea). `tests/test_phase8_readme.py` (casos 44, 46 y 47).
+- Sin verificar: el efecto en Claude Code real de las skills y de las reglas `permissions.ask`, la suite completa sobre el estado final, la rama
+  POSIX y PowerShell 7. Avance de la fase: 13 de 14 unidades; el cálculo del global está en `PLAN.md`.
+
 ### Añadido (Fase 8, T11)
 
 - T11: el repositorio instala 27 archivos gestionados (los 12 de antes, las 14 skills `skills/(sl|synclayer)-<comando>/SKILL.md` y
