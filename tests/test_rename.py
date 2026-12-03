@@ -377,8 +377,10 @@ class RenamedRepository(unittest.TestCase):
     def test_case17_manifest_paths_and_hashes(self):
         with open(os.path.join(ROOT, "install-manifest.json"), "rb") as f:
             listed = {e["path"]: e["sha256"] for e in json.loads(f.read().decode("utf-8"))["files"]}
+        # Fase 8, T11: los doce de siempre, las 14 skills y el lanzador.
         self.assertEqual(sorted(listed), sorted(["agents/%s.md" % r for r in nm.ROLES]
-                                                + ["docs/agentes.md", "hooks/agent_guard.py", "rules/agentes.md"]))
+                                                + ["docs/agentes.md", "hooks/agent_guard.py", "rules/agentes.md"]
+                                                + list(mr.NEW_PATHS)))
         for path, digest in rr.repo_hashes().items():
             self.assertEqual(listed[path], digest, path)
 

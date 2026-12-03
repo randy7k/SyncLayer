@@ -4,19 +4,19 @@ Las pruebas que cuentan archivos importan estas constantes en vez de escribir 12
 proposito: derivarlas de install-manifest.json haria la prueba tautologica (el manifiesto cambiaria y
 la asercion con el). Al cambiar el conjunto gestionado se cambian aqui, una sola vez.
 
-Valores de hoy (12 archivos instalados): nueve agentes, reglas, hook y guia. T3 de la Fase 8 subio
-STATE_FILES a 2 (el puntero synclayer-source.json) y T11 sube MANAGED_FILES a 25.
+Valores finales de la Fase 8 (T11): 27 archivos gestionados (nueve agentes, reglas, hook y guia, mas 14 skills y el
+lanzador). T3 subio STATE_FILES a 2 (el puntero synclayer-source.json); el arbol instalado es de 29.
 """
 
-MANAGED_FILES = 12      # entradas de install-manifest.json
+MANAGED_FILES = 27      # entradas de install-manifest.json: 12 de antes, 14 skills y el lanzador
 TRANSFORMED_TEXTS = 11  # nueve agentes, reglas y guia
 STATE_FILES = 2         # synclayer-manifest.json y el puntero synclayer-source.json (T3 de la Fase 8)
 INSTALLED_TREE = MANAGED_FILES + STATE_FILES   # arbol instalado sin synclayer-config.json
 
-# Rutas nuevas de la Fase 8 que la lista permitida debe aceptar desde T2 (aun no las instala el repositorio):
-# doce skills (dos prefijos por seis verbos) y el lanzador. Y rutas parecidas que debe rechazar.
+# Rutas nuevas de la Fase 8 que la lista permitida acepta (T2) y que el repositorio instala desde T11:
+# catorce skills (dos prefijos por siete comandos, handoff incluido) y el lanzador. Y rutas parecidas que debe rechazar.
 SKILL_PREFIXES = ("sl", "synclayer")
-SKILL_VERBS = ("status", "level", "alias", "plans", "dryrun", "apply")
+SKILL_VERBS = ("status", "level", "alias", "plans", "dryrun", "apply", "handoff")
 SKILL_PATHS = tuple("skills/%s-%s/SKILL.md" % (pre, verb) for pre in SKILL_PREFIXES for verb in SKILL_VERBS)
 LAUNCHER_PATH = "synclayer/launcher.py"
 NEW_PATHS = SKILL_PATHS + (LAUNCHER_PATH,)
@@ -29,6 +29,8 @@ NOT_ALLOWED_PATHS = (
     "skills/sl-status/x/SKILL.md",
     "skills/SL-status/SKILL.md",
     "skills/sl-statusx/SKILL.md",
+    "skills/sl-handoffs/SKILL.md",
+    "skills/sl-Handoff/SKILL.md",
     "skills/synclayer-/SKILL.md",
     "skills/sl-status/SKILL.md ",
     "skills//SKILL.md",
@@ -38,4 +40,12 @@ NOT_ALLOWED_PATHS = (
     "synclayer/launcher.pyc",
     "synclayer/sub/launcher.py",
     "Synclayer/launcher.py",
+    # Fase 8, T11 (revision de seguridad): recorridos, separador de Windows, punto final, dos puntos (unidad o flujo de
+    # datos alterno NTFS) y una letra cirilica parecida a una latina (todo no ASCII va con chr, nunca literal).
+    "skills/sl-handoff/../x",
+    "skills" + chr(92) + "sl-status" + chr(92) + "SKILL.md",
+    "skills/sl-status/SKILL.md.",
+    "synclayer/launcher.py:x",
+    "skills/sl-status/SKILL.md::$DATA",
+    "skills/" + chr(0x455) + "l-status/SKILL.md",
 )

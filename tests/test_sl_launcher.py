@@ -3,7 +3,7 @@
 Casos del plan docs/plans/2026-12-01-fase8-comandos-sl.md, seccion 3.11: 39 (puntero y clon invalidos: exit 1 con
 mensaje fijo, sin rutas y sin lanzar nada), 40 (argumentos fuera del alfabeto: exit 2 sin eco y sin lanzar nada), 41
 (version de T9: el lanzador se COPIA a mano a un destino temporal, con un puntero sintetico que apunta al clon real;
-el instalador aun no lo copia, eso es T11) y 49 (--cwd con espacios, comilla simple y caracteres no ASCII llega
+la version completa de T11, Case41InstalledEndToEnd, lo instala con install.ps1) y 49 (--cwd con espacios, comilla simple y caracteres no ASCII llega
 intacto). Cada prueba usa destinos, HOME y USERPROFILE temporales y nunca toca ~/.claude. El archivo es ASCII y no lleva
 ningun nombre de agente como literal (salen de names). La garantia de "no lanza nada" se prueba con un clon falso que
 deja un registro si se ejecuta, y en proceso con subprocess.run parchado (con control de mutacion).
@@ -35,6 +35,7 @@ INSTALL = os.path.join(ROOT, "install.ps1")
 sys.path.insert(0, HERE)
 sys.path.insert(0, TOOLS)
 
+import managed_ref as mr  # noqa: E402
 import names as nm  # noqa: E402
 import sl_cli  # noqa: E402
 import ui_config  # noqa: E402
@@ -951,7 +952,7 @@ class Case49Cwd(Base):
 
 class Case41EndToEnd(Base):
     """Caso 41 (version de T9): el lanzador copiado a mano a <destino>/synclayer/launcher.py, con un puntero sintetico al
-    clon REAL. El instalador aun no copia el lanzador (T11). El destino es el suyo aunque HOME apunte a otra carpeta."""
+    clon REAL (el caso completo, con el instalador, es Case41InstalledEndToEnd). El destino es el suyo aunque HOME apunte a otra carpeta."""
 
     def setUp(self):
         super().setUp()
@@ -1022,6 +1023,168 @@ class Case41EndToEnd(Base):
         self.assertFalse(os.path.exists(self.record))
         with open(os.path.join(self.claude, "agents", nm.PLANNER + ".md"), "rb") as f:
             self.assertIn(b"model: opus", f.read())
+
+
+@unittest.skipUnless(POWERSHELL, NO_POWERSHELL)
+class Case41InstalledEndToEnd(unittest.TestCase):
+    """Caso 41 COMPLETO (T11) y casos 6 y 8: instalar el repositorio REAL con install.ps1 -Target <temporal> (HOME y
+    USERPROFILE temporales), ejecutar el lanzador INSTALADO con status, level 3 --global, dryrun, apply y apply
+    --confirm. El destino es el suyo aunque HOME apunte a otra carpeta. Nunca toca ~/.claude."""
+
+    def setUp(self):
+        if L.source_text_problem(ROOT) or L._walk_problem(ROOT):
+            self.skipTest("el clon esta bajo un punto de reanalisis")
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="sl-t11-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.claude = os.path.join(self.tmp, "claude")
+        os.makedirs(self.claude)
+        self.home = os.path.join(self.tmp, "home")
+        self.work = os.path.join(self.tmp, "work")
+        os.makedirs(self.work)
+        # una carpeta ~/.claude SENUELO bajo HOME: el lanzador instalado no debe tocarla
+        self.decoy = os.path.join(self.home, ".claude")
+        write(os.path.join(self.decoy, "synclayer-source.json"), pointer_bytes(self.tmp))
+        self.decoy_before = tree_hash(self.decoy)
+        self.installed = os.path.join(self.claude, "synclayer", "launcher.py")
+
+    def env(self):
+        env = dict(os.environ)
+        env["HOME"] = self.home
+        env["USERPROFILE"] = self.home
+        return env
+
+    def install(self, *args):
+        proc = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", INSTALL,
+                               "-Target", self.claude] + list(args), cwd=self.work, env=self.env(),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        return proc.returncode, proc.stdout.decode("utf-8", "replace"), proc.stderr.decode("utf-8", "replace")
+
+    def run_it(self, *args):
+        proc = subprocess.run([sys.executable, "-I", "-B", self.installed] + list(args), cwd=self.work, env=self.env(),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+        return proc.returncode, proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
+
+    def test_case6_clean_install_then_reinstall_writes_nothing(self):
+        listing = sorted(os.listdir(self.tmp))
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        lines = out.splitlines()
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % mr.MANAGED_FILES, lines)
+        self.assertIn("Origen: synclayer-source.json actualizado.", lines)
+        tree = tree_hash(self.claude)
+        files = sorted(p.replace(BS, "/") for p, h in tree.items() if h != "<dir>")
+        self.assertEqual(len(files), mr.INSTALLED_TREE, files)
+        for rel in mr.NEW_PATHS:
+            self.assertIn(rel, files)
+            self.assertEqual(read(os.path.join(self.claude, *rel.split("/"))),
+                             read(os.path.join(ROOT, *rel.split("/"))).replace(b"\r\n", b"\n"), rel)
+        self.assertEqual(sorted(set(files) - set(mr.NEW_PATHS) - {"synclayer-manifest.json", "synclayer-source.json"}),
+                         sorted(e["path"] for e in json.loads(read(os.path.join(ROOT, "install-manifest.json")))["files"]
+                                if e["path"] not in mr.NEW_PATHS))
+        before = tree_hash(self.claude)
+        mtimes = {p: os.stat(p).st_mtime_ns for p in
+                  (os.path.join(b, f) for b, _d, fs in os.walk(self.claude) for f in fs)}
+        self.assertEqual(len(mtimes), mr.INSTALLED_TREE)
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        lines = out.splitlines()
+        self.assertIn("Resumen: NUEVO=0 IGUAL=%d ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % mr.MANAGED_FILES, lines)
+        self.assertFalse([l for l in lines if l.startswith("Origen:")], out)
+        self.assertNotIn("Respaldo", out)
+        self.assertFalse([l for l in lines if l.startswith(("Verificado:", "Copiado"))], out)
+        # nada se reescribio: ni un archivo cambio de fecha de modificacion (un reescrito identico no lo delataria el hash)
+        self.assertEqual({p: os.stat(p).st_mtime_ns for p in mtimes}, mtimes)
+        self.assertEqual(tree_hash(self.claude), before)
+        self.assertEqual(sorted(os.listdir(self.tmp)), listing)
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
+
+    def test_case8_the_new_files_ignore_aliases_level_and_plans_folder(self):
+        aliases = {role: "amigo-%d" % i for i, role in enumerate(nm.ROLES)}
+        config = {"level": 3, "aliases": aliases, "plans_dir": "docs/mis-planes"}
+        write(os.path.join(self.claude, "synclayer-config.json"), ui_config.serialize_config(config))
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        for rel in mr.NEW_PATHS:
+            self.assertEqual(read(os.path.join(self.claude, *rel.split("/"))),
+                             read(os.path.join(ROOT, *rel.split("/"))).replace(b"\r\n", b"\n"), rel)
+        state = json.loads(read(os.path.join(self.claude, "synclayer-manifest.json")))
+        self.assertEqual(state["schema"], 3)
+        by_path = {f["path"]: f for f in state["files"]}
+        self.assertEqual(len(by_path), mr.MANAGED_FILES)
+        for rel in mr.NEW_PATHS:
+            self.assertEqual(by_path[rel]["dest"], rel)
+            self.assertEqual(by_path[rel]["level"], 3)
+            self.assertEqual(by_path[rel]["sha256"], by_path[rel]["written"])
+        self.assertEqual(sorted(p for p in by_path if p.startswith("agents/")),
+                         sorted("agents/%s.md" % r for r in nm.ROLES))
+        for alias in aliases.values():
+            self.assertTrue(os.path.isfile(os.path.join(self.claude, "agents", alias + ".md")), alias)
+        self.assertTrue(all(by_path["agents/%s.md" % r]["dest"] == "agents/%s.md" % aliases[r] for r in nm.ROLES))
+
+    def test_case7_update_from_a_previous_install_of_twelve(self):
+        # Instalacion previa de los doce de antes (origen reducido), luego el repositorio completo: 15 NUEVO, 12 IGUAL.
+        old = os.path.join(self.tmp, "old-source")
+        os.makedirs(old)
+        shutil.copyfile(INSTALL, os.path.join(old, "install.ps1"))
+        manifest = json.loads(read(os.path.join(ROOT, "install-manifest.json")))
+        manifest["files"] = [e for e in manifest["files"] if e["path"] not in mr.NEW_PATHS]
+        self.assertEqual(len(manifest["files"]), mr.MANAGED_FILES - len(mr.NEW_PATHS))
+        write(os.path.join(old, "install-manifest.json"), (json.dumps(manifest, indent=2) + "\n").encode("ascii"))
+        for e in manifest["files"]:
+            write(os.path.join(old, *e["path"].split("/")), read(os.path.join(ROOT, *e["path"].split("/"))))
+        proc = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                               os.path.join(old, "install.ps1"), "-Target", self.claude], cwd=self.work, env=self.env(),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        out = proc.stdout.decode("utf-8", "replace")
+        self.assertEqual(proc.returncode, 0, out + proc.stderr.decode("utf-8", "replace"))
+        self.assertEqual(len(tree_hash(self.claude)) - len([1 for h in tree_hash(self.claude).values() if h == "<dir>"]),
+                         mr.INSTALLED_TREE - len(mr.NEW_PATHS))
+        backups = os.path.join(self.tmp, "respaldos")
+        code, out, err = self.install("-BackupDir", backups)
+        self.assertEqual(code, 0, out + err)
+        lines = out.splitlines()
+        n_new = len(mr.NEW_PATHS)
+        self.assertIn("Resumen: NUEVO=%d IGUAL=%d ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % (n_new, mr.MANAGED_FILES - n_new),
+                      lines)
+        self.assertIn("Origen: synclayer-source.json actualizado.", lines)
+        # el estado anterior se respalda (cambia su contenido) y los archivos IGUAL no
+        saved = sorted(p.replace(BS, "/") for p, h in tree_hash(backups).items() if h != "<dir>") if os.path.isdir(backups) else []
+        self.assertTrue(any(p.endswith("synclayer-manifest.json") for p in saved), saved)
+        self.assertFalse(any(p.endswith(".md") or p.endswith(".py") for p in saved), saved)
+
+    def test_case41_status_level_dryrun_apply_and_confirm_from_the_installed_launcher(self):
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(os.path.isfile(self.installed))
+        code, out, err = self.run_it("status")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Nivel de SyncLayer configurado: 5", out)
+        self.assertNotIn(self.tmp.lower(), (out + err).lower())
+        code, out, err = self.run_it("level", "3", "--global")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(read(os.path.join(self.claude, "synclayer-config.json")), ui_config.serialize_config({"level": 3}))
+        before = tree_hash(self.claude)
+        code, out, err = self.run_it("dryrun")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Resumen:", out)
+        self.assertIn("Instalador: codigo 0", out)
+        self.assertEqual(tree_hash(self.claude), before)
+        code, out, err = self.run_it("apply")
+        self.assertEqual(code, 0, out + err)
+        found = re.findall(r"Huella del plan: ([0-9a-f]{12})\.", out)
+        self.assertEqual(len(found), 1, out)
+        self.assertEqual(tree_hash(self.claude), before)
+        code, out, err = self.run_it("apply", "--confirm", found[0])
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Instalador: codigo 0", out)
+        self.assertNotIn(self.tmp.lower(), (out + err).lower())
+        self.assertIn(b"model: opus", read(os.path.join(self.claude, "agents", nm.PLANNER + ".md")))
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
+        # tras aplicar, el plan es todo IGUAL (las skills y el lanzador siguen intactos)
+        code, out, err = self.run_it("dryrun")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("NUEVO=0", out)
+        self.assertIn("MODIFICADO=0", out)
 
 
 # --- origen valido: misma definicion que Get-SourceProblem ---

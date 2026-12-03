@@ -14,7 +14,7 @@ Infraestructura global de agentes especializados para Claude Code. Identidad y v
 Este repositorio es la copia versionada de un ecosistema de nueve subagentes de
 Claude Code, sus reglas de orquestación y un hook de seguridad. Claude Code lee los
 archivos vivos desde la carpeta personal (`~/.claude/`); este repositorio es la copia
-que se versiona. Se instala con `install.ps1`, que copia doce archivos dentro de
+que se versiona. Se instala con `install.ps1`, que copia 27 archivos dentro de
 `~/.claude/` (ver «Instalación»).
 
 La orquestación tiene forma de estrella: sólo la sesión principal decide a qué agente
@@ -74,7 +74,7 @@ pueden hacer preguntas al usuario.
 ```
 SyncLayer/
 ├── install.ps1        Instalador (Windows PowerShell 5.1)
-├── install-manifest.json  Manifiesto: los doce archivos que se instalan y su hash
+├── install-manifest.json  Manifiesto: los 27 archivos que se instalan y su hash
 ├── tools/
 │   ├── build_manifest.py  Genera y comprueba el manifiesto
 │   ├── usage_report.py    Reporte de uso de subagentes (se ejecuta desde el clon)
@@ -86,9 +86,9 @@ SyncLayer/
 │   ├── build_commands.py  Genera y comprueba (--check) las catorce skills de los comandos /sl-* y /synclayer-* (se ejecuta desde el clon)
 │   ├── commands_src/      Plantillas de las skills: una por comando (status, level, alias, plans, dryrun, apply, handoff) y _common.md
 │   └── ui_static/         UI local: la página (index.html, app.js y app.css)
-├── skills/                Las catorce skills generadas (skills/<sl|synclayer>-<comando>/SKILL.md); no se editan a mano y aún no se instalan
+├── skills/                Las catorce skills generadas (skills/<sl|synclayer>-<comando>/SKILL.md); no se editan a mano; el instalador las copia a ~/.claude/skills/
 ├── synclayer/
-│   └── launcher.py    Lanzador de los comandos /sl-*: valida los argumentos y el puntero al clon y delega en tools/sl_cli.py (aún no se instala: la Fase 8 lo instalará)
+│   └── launcher.py    Lanzador de los comandos /sl-*: valida los argumentos y el puntero al clon y delega en tools/sl_cli.py (el instalador lo copia a ~/.claude/synclayer/)
 ├── agents/            Un archivo por agente (frontmatter + prompt)
 │   ├── heimdall.md  hermes.md  atlas.md  sindri.md  anubis.md
 │   └── salomon.md  hector.md  sherlock.md  shakespeare.md
@@ -173,11 +173,15 @@ Settings > Social preview.
 
 ## Instalación
 
-`install.ps1` copia a `~/.claude/` doce archivos, los que lista `install-manifest.json`:
-los nueve `agents/*.md`, `rules/agentes.md`, `hooks/agent_guard.py` y `docs/agentes.md`.
+`install.ps1` copia a `~/.claude/` 27 archivos, los que lista `install-manifest.json`:
+los nueve `agents/*.md`, `rules/agentes.md`, `hooks/agent_guard.py` y `docs/agentes.md`, más las catorce
+skills `skills/<sl|synclayer>-<comando>/SKILL.md` y el lanzador `synclayer/launcher.py`. Las skills y el lanzador
+se copian tal cual: ni los alias, ni la carpeta de planes, ni el nivel los transforman. Además escribe el puntero
+`synclayer-source.json` (no es un archivo gestionado ni va al manifiesto). El árbol instalado es de 29 archivos
+(los 27, el estado `synclayer-manifest.json` y el puntero).
 No instala `docs/brand/`, `assets/`, `tests/` ni `tools/` (tampoco `tools/usage_report.py`:
-el reporte de uso se ejecuta desde el clon). Sólo escribe esos doce
-destinos (con alias, `agents/<alias>.md` en lugar de `agents/<rol>.md`), sus temporales, el archivo de estado y el respaldo; no borra nada y no toca
+el reporte de uso se ejecuta desde el clon). Sólo escribe esos 27
+destinos (con alias, `agents/<alias>.md` en lugar de `agents/<rol>.md`), sus temporales, el archivo de estado, el puntero y el respaldo; no borra nada y no toca
 archivos ajenos (`hooks/caveman-statusline.ps1`, `settings.json`, `CLAUDE.md`...). El
 instalador no crea, lee ni borra `synclayer-usage.md`.
 Escribe los archivos con finales de línea LF, vengan del árbol de trabajo con CRLF o con LF.
@@ -977,7 +981,7 @@ Con al menos un alias efectivo (distinto de su rol), el instalador:
 
 No cambia: `hooks/agent_guard.py` (nunca se transforma) ni los bloques `hooks:` de los agentes, que quedan
 byte a byte; `README.md`, `PLAN.md`, `HISTORY.md`, `docs/plans/` y `docs/brand/` (no se instalan); el manifiesto
-(los alias no entran en él: los doce archivos gestionados siguen siendo los mismos); el reporte de uso (un
+(los alias no entran en él: los 27 archivos gestionados siguen siendo los mismos); el reporte de uso (un
 agente con alias sale como `(otro agente)`, salvo que el alias sea un nombre anterior (ver «Nombres anteriores»): ver «Límites del reporte de uso»).
 
 **Límite de palabra.** Una letra es un carácter de `[A-Za-z0-9_]` o una letra latina acentuada del texto
@@ -1102,7 +1106,7 @@ describe no está verificado en un Claude Code real (G1).
 
 | Candidata | Motivo del descarte | Qué se ofrece |
 |:--|:--|:--|
-| Activar o desactivar agentes por usuario | Las pruebas fijan nueve agentes y doce archivos; habría que redefinir el manifiesto, el catálogo de las reglas y de la guía, la tabla de precedencia y los flujos cuando falta un agente (por ejemplo, sin `salomon`) | `permissions.deny` con `Agent(<nombre>)` o `--disallowedTools` |
+| Activar o desactivar agentes por usuario | Las pruebas fijan nueve agentes y 27 archivos; habría que redefinir el manifiesto, el catálogo de las reglas y de la guía, la tabla de precedencia y los flujos cuando falta un agente (por ejemplo, sin `salomon`) | `permissions.deny` con `Agent(<nombre>)` o `--disallowedTools` |
 | `tools:` por agente | El mínimo seguro depende del rol (un agente de revisión con `Edit` deja de ser una revisión independiente) y no hay transformación de la línea `tools:` | Editar la línea `tools:` a mano (sale `MODIFICADO`) o un agente de proyecto |
 | Estrictez de la guarda | Exige transformar el bloque `hooks:`, que hoy debe quedar byte a byte; un modo «sin guarda» contradice la falla cerrada y cualquier grado intermedio invita a tomarla por un sandbox | Nada: la guarda es la del repositorio |
 | Convención de commits | Nada la lee ni la hace cumplir: sería una opción sin efecto | El `CLAUDE.md` de cada proyecto |
@@ -1544,8 +1548,8 @@ Resumen; la guía completa está en [`docs/agentes.md`](docs/agentes.md).
   fila en el catálogo de `rules/agentes.md` y de `docs/agentes.md`.
 - **Variables de entorno que alteran los modelos y el esfuerzo:** `CLAUDE_CODE_SUBAGENT_MODEL`,
   `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, `CLAUDE_CODE_EFFORT_LEVEL`, `ANTHROPIC_DEFAULT_*_MODEL`.
-- Tras cambiar cualquiera de los doce archivos gestionados (los nueve agentes,
-  `rules/agentes.md`, `hooks/agent_guard.py`, `docs/agentes.md`), regenera el manifiesto con
+- Tras cambiar cualquiera de los 27 archivos gestionados (los nueve agentes,
+  `rules/agentes.md`, `hooks/agent_guard.py`, `docs/agentes.md`, las catorce skills y `synclayer/launcher.py`), regenera el manifiesto con
   `python -B tools/build_manifest.py` (`--check` sólo comprueba y sale con 1 si no está al
   día) y vuelve a instalar con `install.ps1`. La prueba de sincronía falla si el manifiesto
   quedó viejo.
@@ -1556,13 +1560,13 @@ Sin licencia definida todavía.
 
 ## Línea de tiempo y avance
 
-> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-03** (Fase 8 en la rama `feat/comandos-sl`: 11 de 14 unidades, T1 a T10b cerradas; Fase 7 cerrada e integrada en `main`, 11 de 11).
+> **Sección viva.** Resumen; el detalle (frentes por fase, línea de tiempo completa y reglas de cálculo) está en [PLAN.md](PLAN.md). Se actualiza en el mismo commit que cierra una sub-fase. Última actualización: **2026-12-03** (Fase 8 en la rama `feat/comandos-sl`: 12 de 14 unidades, T1 a T11 cerradas; Fase 7 cerrada e integrada en `main`, 11 de 11).
 
-**El proyecto completo va en 96%:** ocho fases con el mismo peso, (7 × 100 + 100 × 11 ÷ 14) ÷ 8 = (700 + 78,57) ÷ 8 = 778,57 ÷ 8 = 97,32 %, mostrado 97 % (10 cuadros); la fase 8 va en 11 ÷ 14 = 78,57 %, mostrado 79 % (8 cuadros); al sumar `handoff` (T10b) la fase pasó de 13 a 14 unidades. Bajó del 100 % al sumar la fase 8 al plan: es lo esperado. La fase 7 va en 11 ÷ 11 = 100 % (10 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 2 de 2 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
+**El proyecto completo va en 96%:** ocho fases con el mismo peso, (7 × 100 + 100 × 12 ÷ 14) ÷ 8 = (700 + 85,71) ÷ 8 = 785,71 ÷ 8 = 98,21 %, mostrado 98 % (10 cuadros); la fase 8 va en 12 ÷ 14 = 85,71 %, mostrado 86 % (9 cuadros); al sumar `handoff` (T10b) la fase pasó de 13 a 14 unidades. Bajó del 100 % al sumar la fase 8 al plan: es lo esperado. La fase 7 va en 11 ÷ 11 = 100 % (10 cuadros), su frente A en 3 de 3 = 100 % (10 cuadros), su frente B en 4 de 4 = 100 % (10 cuadros), su frente C en 2 de 2 = 100 % (10 cuadros) y su frente D en 2 de 2 = 100 % (10 cuadros). Cada sub-fase cuenta una unidad; «cerrada» = commiteada en la rama de la fase con su suite verde y `salomon` sin Critical ni Important.
 
 | Fase | Avance | % | Unidades | Estado |
 |:--|:--|--:|:--|:--|
-| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **97%** | 8 fases | |
+| **Proyecto completo** | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **98%** | 8 fases | |
 | 1. Instalador | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 7 de 7 | Cerrada |
 | 2. Reporte de uso de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada |
 | 3. Esfuerzo configurable | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 8 de 8 | Cerrada (G1 pendiente) |
@@ -1570,8 +1574,8 @@ Sin licencia definida todavía.
 | 5. Otras configuraciones dinámicas | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 9 de 9 | Cerrada (G1 pendiente) |
 | 6. Renombrado de agentes | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (G1 pendiente) |
 | 7. UI local | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 | **100%** | 11 de 11 | Cerrada (T1 a T10 y el cierre), integrada en `main`; V1 y V2 del propietario no restan |
-| 8. Comandos `/sl-*` | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ | **79%** | 11 de 14 | En curso en la rama `feat/comandos-sl`; T1 a T10b cerradas (investigación de `HUERFANO`; lista permitida y rutas de dos carpetas; puntero `synclayer-source.json`; catálogo de modelos que sigue al nivel; vocabulario y rutas en las reglas y la guía; `sl_cli` de lectura; `sl_cli` de escritura de la configuración; `sl_cli` con ensayo y aplicar; lanzador; plantillas, generador y doce skills; comando `handoff`) |
+| 8. Comandos `/sl-*` | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ | **86%** | 12 de 14 | En curso en la rama `feat/comandos-sl`; T1 a T11 cerradas (investigación de `HUERFANO`; lista permitida y rutas de dos carpetas; puntero `synclayer-source.json`; catálogo de modelos que sigue al nivel; vocabulario y rutas en las reglas y la guía; `sl_cli` de lectura; `sl_cli` de escritura de la configuración; `sl_cli` con ensayo y aplicar; lanzador; plantillas, generador y doce skills; comando `handoff`; alta en el manifiesto de las skills y el lanzador) |
 
 La fase 7 se divide en cuatro frentes (núcleo sin red 3 unidades, servidor 4, página 2, documentación y cierre 2); el detalle está en [PLAN.md](PLAN.md) y en el [plan](docs/plans/2026-11-30-fase7-ui-local.md).
 
-**Ahora:** la fase 8 (comandos `/sl-*` globales, 11 de 14, rama `feat/comandos-sl`, [plan](docs/plans/2026-12-01-fase8-comandos-sl.md)): T1 a T10b cerradas, sigue T11 (alta en el manifiesto); V0 de la fase 8 y V1 y V2 de la fase 7 del propietario, que no restan. La fase 7 (UI local, 11 de 11) ya está integrada en `main`. La fase 7 cerró con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) y el cierre (suite completa, `hector` y `salomon` sin Critical ni Important); las seis primeras fases también están cerradas. Planeada y sin implementar, fuera del conteo: la fase 9 (nivel por proyecto, 5 unidades), con su rama tras cerrar e integrar la fase 8; todavía no suma al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** las fases 8 y 9, planeadas; tarea aparte de `Get-Prop` (P11).
+**Ahora:** la fase 8 (comandos `/sl-*` globales, 12 de 14, rama `feat/comandos-sl`, [plan](docs/plans/2026-12-01-fase8-comandos-sl.md)): T1 a T11 cerradas, sigue T12 (documentación y límites de los comandos); V0 de la fase 8 y V1 y V2 de la fase 7 del propietario, que no restan. La fase 7 (UI local, 11 de 11) ya está integrada en `main`. La fase 7 cerró con T1 (modelo y validación de la configuración), T2 (lectura, escritura y política del destino), T3 (listas de argumentos y ejecución de procesos), T4 (servidor y controles de seguridad), T5 (arranque por línea de comandos), T6 (API de configuración), T7 (API de ensayo y de reporte), T8 (página base y panel de configuración), T9 (paneles de ensayo y de reporte) y T10 (documentación) y el cierre (suite completa, `hector` y `salomon` sin Critical ni Important); las seis primeras fases también están cerradas. Planeada y sin implementar, fuera del conteo: la fase 9 (nivel por proyecto, 5 unidades), con su rama tras cerrar e integrar la fase 8; todavía no suma al porcentaje (ver el backlog). Pendiente del propietario, fuera del conteo: V1 y V2 de la fase 4 (efecto de los alias en Claude Code y aplicarlos a su `~/.claude`), V2 de la fase 6 (reinstalar, quitar a mano los ocho archivos viejos y editar el `CLAUDE.md` global), G1 (efecto real de `effort:`, de los alias, de la carpeta de planes y de los nombres nuevos en Claude Code), reiniciar las sesiones ya abiertas, la corrida real C4, el push y V1 y V2 de la fase 7 (la UI en un navegador real y con su `~/.claude`). «Install as app» quedó descartada. La revisión visual de los SVG de marca (V3 de la fase 6) fue aprobada por el propietario (2026-11-30). **Luego:** las fases 8 y 9, planeadas; tarea aparte de `Get-Prop` (P11).

@@ -41,7 +41,7 @@
     },
     {
       "path": "docs/agentes.md",
-      "sha256": "73b1921e6cd6021327e46583cd42dd628bc7bcb919ee80e6f22cacc3da90687f"
+      "sha256": "843b6f400aeeecbf737e6aa2d77de81238a8b920c1a79857464e1834ca49c8c2"
     },
     {
       "path": "hooks/agent_guard.py",
@@ -50,6 +50,66 @@
     {
       "path": "rules/agentes.md",
       "sha256": "d0da1482ec35c5d78e943206c437a10fbc61d201c79e7e182abe97cc38480f2e"
+    },
+    {
+      "path": "skills/sl-alias/SKILL.md",
+      "sha256": "87b79765fd163009a69961a3b1558d67b33f3227d998ab44c971e06dbab29943"
+    },
+    {
+      "path": "skills/sl-apply/SKILL.md",
+      "sha256": "adc4cc613d1c81f976dfbc1d19272065e5db12556d8c9c17d7b5758c33bcbcf7"
+    },
+    {
+      "path": "skills/sl-dryrun/SKILL.md",
+      "sha256": "af8b5e54b0092e6b3f241af5272d661c6f17194b259f18e06360f519d3590d09"
+    },
+    {
+      "path": "skills/sl-handoff/SKILL.md",
+      "sha256": "1fce5d173726b7792cb6e8dceb9409372726df1b75be921e0334d7b6eeee3bfb"
+    },
+    {
+      "path": "skills/sl-level/SKILL.md",
+      "sha256": "51972af9c3f032893158923f0435767b143e4bfbca0e75ed38c75be4478795c9"
+    },
+    {
+      "path": "skills/sl-plans/SKILL.md",
+      "sha256": "ee6e846612e6da5e45826e33a7d4a9d599770f69c056ff23e710a156d64f5ebb"
+    },
+    {
+      "path": "skills/sl-status/SKILL.md",
+      "sha256": "a2b78541635e95da2a6046d185b032c851108477857842bd389a3a568d62af20"
+    },
+    {
+      "path": "skills/synclayer-alias/SKILL.md",
+      "sha256": "e91fb730d96733590bfdfb0a9fb4a53bf969076a52007adf27ff7a6cae483ee1"
+    },
+    {
+      "path": "skills/synclayer-apply/SKILL.md",
+      "sha256": "e95baa369779acc9634f6020ee45f18e5648993693b5b3ff3896c538f2020ad5"
+    },
+    {
+      "path": "skills/synclayer-dryrun/SKILL.md",
+      "sha256": "69b14dc6e6774df73b3a2deb3c04c467d2d953247fe7dc2713c1ad183e67bf89"
+    },
+    {
+      "path": "skills/synclayer-handoff/SKILL.md",
+      "sha256": "25ddc9990c9b2f046e955407678d7c4fa2fa048d3216475551f88b64a3743081"
+    },
+    {
+      "path": "skills/synclayer-level/SKILL.md",
+      "sha256": "415e458bbc3fa4ce12ac2e187bbbc1f1da6261c587464c92aeeec177d7a4381d"
+    },
+    {
+      "path": "skills/synclayer-plans/SKILL.md",
+      "sha256": "a83767440e13da1c7d15c68c1d22a0b4ffcc5b6ebdf253b9b80746b7cc6a9b17"
+    },
+    {
+      "path": "skills/synclayer-status/SKILL.md",
+      "sha256": "e1373cbb216c0050118e76fb3131d579d3c45a3553fec8373175a562b63611a2"
+    },
+    {
+      "path": "synclayer/launcher.py",
+      "sha256": "84a23b651b79f61457709bae3fa35dcc8917cdd848c2472a1bb3c554f64415c3"
     }
   ]
 }

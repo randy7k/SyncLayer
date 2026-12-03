@@ -294,10 +294,13 @@ Si un agente no usa el modelo esperado, revisá estas variables primero.
 
 ## Cómo revertir
 
-1. Tocá sólo los doce archivos que lista `~/.claude/synclayer-manifest.json`:
-   `agents/<los nueve>.md`, `rules/agentes.md`, `hooks/agent_guard.py` y
-   `docs/agentes.md`. No borres `~/.claude/agents/` entero: es la carpeta estándar de
-   todos los agentes de usuario y puede tener archivos que no son de SyncLayer y que no
+1. Tocá sólo los 27 archivos que lista `~/.claude/synclayer-manifest.json`:
+   `agents/<los nueve>.md`, `rules/agentes.md`, `hooks/agent_guard.py`,
+   `docs/agentes.md`, las catorce skills (`skills/<nombre>/SKILL.md`) y
+   `synclayer/launcher.py`. Aparte quedan el puntero `~/.claude/synclayer-source.json`
+   y las carpetas `skills/<nombre>/` y `synclayer/`, que el instalador creó y nunca borra:
+   quitalos a mano si desinstalás. No borres `~/.claude/agents/` ni `~/.claude/skills/` enteras: son las carpetas estándar de
+   los agentes y las skills de usuario y pueden tener archivos que no son de SyncLayer y que no
    están en ningún respaldo (`install.ps1` sólo respalda lo que sobrescribe).
    - Los que el instalador creó como `NUEVO` (salen en su salida como `NUEVO  ruta`): borralos. Lo que está en la lista y no está en el respaldo fue `NUEVO` o `IGUAL`: si no guardaste la salida, comparalo con tu copia antes de borrar.
    - Los que sobrescribió: restauralos desde la carpeta de respaldo (`-BackupDir`). Si hubo un exit 4 y repetiste la instalación, hay dos carpetas de respaldo: para cada archivo usá el respaldo más antiguo, que tiene el original.

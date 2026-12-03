@@ -118,9 +118,9 @@ class AllowedPhase8Paths(unittest.TestCase):
             manifest = bm.build_manifest(d, [rel])
             self.assertEqual([e["path"] for e in manifest["files"]], [rel])
 
-    def test_guarded_prefixes_stay_as_before_until_t11(self):
-        # skills/ y synclayer/ entran en _GUARDED_PREFIXES y en la consulta de git en T11, con el repositorio.
-        self.assertEqual(bm._GUARDED_PREFIXES, ("agents/", "rules/", "hooks/"))
+    def test_guarded_prefixes_include_skills_and_synclayer_since_t11(self):
+        # T11: skills/ y synclayer/ se vigilan (un archivo ajeno ahi obliga a decidir) y la consulta de git los lista.
+        self.assertEqual(bm._GUARDED_PREFIXES, ("agents/", "rules/", "hooks/", "skills/", "synclayer/"))
 
 
 # Caso 4 (Fase 8, T2): los conteos de archivos gestionados salen de tests/managed_ref.py, no de literales.
@@ -128,7 +128,7 @@ class AllowedPhase8Paths(unittest.TestCase):
 # escribirlos aqui. Se miran enteros, textos y constantes bytes (decodificadas en latin-1). En los textos solo
 # los dos primeros: '11 de 11 unidades' de los planes no es un conteo de archivos.
 COUNT_FILES = ("test_install.py", "test_manifest.py", "test_phase5_docs.py", "test_phase7_docs.py", "test_plans.py",
-               "test_rename.py")
+               "test_rename.py", "test_sl_launcher.py", "test_commands.py", "test_phase8_docs.py")
 COUNT_NUMBERS = (mr.MANAGED_FILES, mr.INSTALLED_TREE, mr.TRANSFORMED_TEXTS)
 # El numero como palabra suelta en un texto; no cuenta el que sigue a una letra, un punto, un corchete o un guion
 # (`[char]13` del script de pruebas es un retorno de carro, no un conteo).
@@ -312,6 +312,33 @@ class GitRepo(unittest.TestCase):
                     bm.managed_files(self.root)
                 self.git("rm", "-q", "-f", "--", rel)
 
+    def test_phase8_paths_are_listed_by_git(self):
+        # Caso 5 (Fase 8, T11), lado positivo: las skills y el lanzador salen de la consulta de git.
+        self.put("agents/a.md")
+        for rel in mr.NEW_PATHS:
+            self.put(rel)
+        self.assertEqual(bm.managed_files(self.root), sorted(["agents/a.md"] + list(mr.NEW_PATHS)))
+
+    def test_foreign_file_under_skills_or_synclayer_fails(self):
+        # Caso 5 (Fase 8, T11): un archivo ajeno bajo skills/ o synclayer/ hace fallar build_manifest.
+        for rel in ["skills/sl-status/otro.md", "skills/sl-x/SKILL.md", "skills/notas.txt", "synclayer/otro.py",
+                    "synclayer/sub/launcher.py", "skills/sl-status/SKILL.md/x"]:
+            with self.subTest(rel=rel):
+                self.put("agents/a.md")
+                self.put(rel)
+                with self.assertRaises(bm.ManifestError) as cm:
+                    bm.managed_files(self.root)
+                self.assertIn(rel, str(cm.exception))
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(bm.main(["--root", self.root]), 1)
+                self.assertFalse(os.path.exists(os.path.join(self.root, "install-manifest.json")))
+                self.git("rm", "-q", "-f", "--", rel)
+
+    def test_untracked_foreign_file_under_skills_is_ignored(self):
+        self.put("agents/a.md")
+        self.put("skills/sl-status/otro.md", add=False)
+        self.assertEqual(bm.managed_files(self.root), ["agents/a.md"])
+
     def test_main_write_and_check(self):
         self.put("agents/a.md", b"hola\r\n")
         out = io.StringIO()
@@ -462,10 +489,10 @@ class ParseLsFiles(unittest.TestCase):
     "no hay .git en la raiz (copia sin historial, p. ej. zip de GitHub): pruebas del repositorio real omitidas",
 )
 class RealRepo(unittest.TestCase):
-    # CIERRE: cualquier cambio posterior en los doce archivos gestionados (los nueve
-    # agents/*.md, rules/agentes.md, hooks/agent_guard.py y docs/agentes.md) exige regenerar
+    # CIERRE: cualquier cambio posterior en los archivos gestionados (los nueve agents/*.md, rules/agentes.md,
+    # hooks/agent_guard.py, docs/agentes.md, las 14 skills y synclayer/launcher.py) exige regenerar
     # install-manifest.json con `python -B tools/build_manifest.py` en el mismo cambio; si no,
-    # estas pruebas fallan. Anadir o quitar un archivo gestionado exige ademas actualizar TWELVE.
+    # estas pruebas fallan. Anadir o quitar un archivo gestionado exige ademas actualizar TWELVE o tests/managed_ref.py.
     REGEN = "Regeneralo con: python -B tools/build_manifest.py"
 
     def load_manifest(self):
@@ -475,9 +502,11 @@ class RealRepo(unittest.TestCase):
             raw = f.read()
         return raw, json.loads(raw)
 
-    def test_real_repo_has_twelve_files(self):
+    def test_real_repo_has_the_managed_files(self):
+        # Fase 8, T11: los doce de siempre, las 14 skills y el lanzador (27 en total).
         files = bm.managed_files(ROOT)
-        self.assertEqual(files, TWELVE)
+        self.assertEqual(files, sorted(TWELVE + list(mr.NEW_PATHS)))
+        self.assertEqual(len(files), mr.MANAGED_FILES)
 
     def test_manifest_paths_match_git_ls_files(self):
         _, manifest = self.load_manifest()

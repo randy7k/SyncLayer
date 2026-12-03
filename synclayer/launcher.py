@@ -31,8 +31,8 @@ Reglas:
   Get-SourceProblem en Windows PowerShell 5.1 NO rechaza veinte Cf (U+0890, U+0891, U+08E2, U+110CD y U+13430 a
   U+1343F: sus tablas Unicode de .NET son mas viejas que las de Python). Esos veinte (_STRICT_CF, lista cerrada) dan
   "source_strict": con el mensaje generico habria un bucle (reinstala, el instalador lo acepta, el lanzador lo rechaza).
-  PENDIENTE sin tarea asignada: alinear install.ps1 con estas reglas (T11 limita install.ps1 a comentarios y
-  .SYNOPSIS; va al backlog o a una enmienda del plan en T11 o T12).
+  PENDIENTE sin tarea asignada: alinear install.ps1 con estas reglas (T11 no lo hizo: solo toco en install.ps1 la
+  lista permitida y los comentarios; va al backlog).
 - Solo se acepta una unidad de tipo DRIVE_FIXED (3 de GetDriveTypeW). Se rechazan 0 (desconocida), 2 (extraible), 5
   (CD), 6 (disco RAM) y una consulta que falla (falla cerrado) con el mensaje estricto, y 1 (letra inexistente, sin
   raiz) y 4 (red) con el generico: el instalador tambien los rechaza. T12 lo lleva al README.

@@ -23,20 +23,20 @@ MANIFEST_NAME = "install-manifest.json"
 
 # Lista permitida: tres rutas fijas (rules/agentes.md, hooks/agent_guard.py, docs/agentes.md)
 # y cualquier agents/<nombre>.md con nombre [a-z0-9_-]+. NO es una lista cerrada de doce
-# nombres: hoy se instalan doce archivos, pero el patron acepta cualquier agente nuevo.
-# Desde la Fase 8 (T2) suma dos alternativas cerradas: las doce skills
-# skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply)/SKILL.md y synclayer/launcher.py
-# (aun no las lista git ls-files: _GUARDED_PREFIXES y la consulta entran en T11).
+# nombres: hoy se instalan 27 archivos, pero el patron acepta cualquier agente nuevo.
+# Desde la Fase 8 (T2) suma dos alternativas cerradas: las catorce skills
+# skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply|handoff)/SKILL.md y synclayer/launcher.py
+# (T11: git ls-files las lista y _GUARDED_PREFIXES las vigila).
 # Las mayusculas de cada caracter estan fijas: las tablas @{} de Read-State y Get-ManifestEntries no distinguen
 # mayusculas, asi que no se admite [A-Za-z] ni IgnoreCase sin pasarlas antes a Dictionary ordinal.
 # install.ps1 lleva la misma regex, pero con \z: en .NET \Z (y $) aceptan un \n final, \z no.
 # El lookahead excluye los nombres reservados de Windows (con, prn, aux, nul, com0-9, lpt0-9).
 ALLOWED = re.compile(
-    r"^(agents/(?!(con|prn|aux|nul|com[0-9]|lpt[0-9])\.)[a-z0-9_-]+\.md|rules/agentes\.md|hooks/agent_guard\.py|docs/agentes\.md|skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply)/SKILL\.md|synclayer/launcher\.py)\Z"
+    r"^(agents/(?!(con|prn|aux|nul|com[0-9]|lpt[0-9])\.)[a-z0-9_-]+\.md|rules/agentes\.md|hooks/agent_guard\.py|docs/agentes\.md|skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply|handoff)/SKILL\.md|synclayer/launcher\.py)\Z"
 )
 
 # Carpetas donde un archivo fuera de la lista permitida obliga a decidir si se instala.
-_GUARDED_PREFIXES = ("agents/", "rules/", "hooks/")
+_GUARDED_PREFIXES = ("agents/", "rules/", "hooks/", "skills/", "synclayer/")
 
 
 class ManifestError(ValueError):
@@ -82,7 +82,7 @@ def managed_files(root: str) -> list[str]:
         raise ManifestError("la carpeta raiz no existe: " + root)
     try:
         proc = subprocess.run(
-            ["git", "ls-files", "-s", "-z", "--", "agents", "rules", "hooks", "docs/agentes.md"],
+            ["git", "ls-files", "-s", "-z", "--", "agents", "rules", "hooks", "skills", "synclayer", "docs/agentes.md"],
             cwd=root,
             env=_git_env(),
             check=True,
@@ -106,7 +106,7 @@ def managed_files(root: str) -> list[str]:
     ]
     if unexpected:
         raise ManifestError(
-            "archivos fuera de la lista permitida bajo agents/, rules/ o hooks/: "
+            "archivos fuera de la lista permitida bajo agents/, rules/, hooks/, skills/ o synclayer/: "
             + ", ".join(sorted(unexpected))
             + ". Alguien agrego un archivo: decide si se instala y ajusta ALLOWED "
             "(tools/build_manifest.py e install.ps1)."

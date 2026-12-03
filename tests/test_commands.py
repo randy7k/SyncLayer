@@ -14,6 +14,7 @@ de names y rename_ref). El archivo es ASCII.
 """
 
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -35,6 +36,8 @@ sys.path.insert(0, TOOLS)
 
 import aliases_ref as ar  # noqa: E402
 import build_commands as bc  # noqa: E402
+import build_manifest as bm  # noqa: E402
+import managed_ref as mr  # noqa: E402
 import names as nm  # noqa: E402
 import plans_ref as pr  # noqa: E402
 import rename_ref as rr  # noqa: E402
@@ -1612,6 +1615,36 @@ class Case50To52Handoff(unittest.TestCase):
                     self.assertEqual(proc.stdout, b"")
                     self.assertEqual(proc.stderr.decode("ascii"), L.MSG_USAGE + "\n")
             self.assertEqual(sorted(os.listdir(tmp)), ["synclayer"])
+
+
+class SkillsAreManaged(unittest.TestCase):
+    """T11: las 14 skills y el lanzador SON archivos gestionados: estan en el manifiesto con su hash canonico, la lista
+    permitida los acepta y no hay en skills/ ni en synclayer/ nada que el manifiesto no liste."""
+
+    def manifest(self):
+        with open(os.path.join(ROOT, "install-manifest.json"), "rb") as f:
+            return {e["path"]: e["sha256"] for e in json.loads(f.read().decode("ascii"))["files"]}
+
+    def test_every_skill_and_the_launcher_are_in_the_manifest_with_the_canonical_hash(self):
+        manifest = self.manifest()
+        self.assertEqual(len(mr.SKILL_PATHS), 14)
+        for rel in mr.NEW_PATHS:
+            with self.subTest(rel=rel):
+                self.assertTrue(bm.ALLOWED.match(rel))
+                with open(os.path.join(ROOT, *rel.split("/")), "rb") as f:
+                    self.assertEqual(manifest.get(rel), bm.canonical_sha256(f.read()))
+
+    def test_nothing_else_lives_under_skills_or_synclayer(self):
+        # Mismo criterio que build_manifest: lo versionado (git ls-files), no el arbol de trabajo; un archivo sin versionar
+        # (un temporal, un __pycache__) no lo rompe. managed_files lanza si hay algo versionado fuera de la lista permitida.
+        manifest = self.manifest()
+        found = [p for p in bm.managed_files(ROOT) if p.startswith(("skills/", "synclayer/"))]
+        self.assertEqual(sorted(found), sorted(mr.NEW_PATHS))
+        self.assertEqual(sorted(p for p in manifest if p.startswith(("skills/", "synclayer/"))), sorted(mr.NEW_PATHS))
+
+    def test_the_skill_names_are_the_seven_commands_in_both_prefixes(self):
+        names_on_disk = sorted(os.listdir(SKILLS))
+        self.assertEqual(names_on_disk, sorted("%s-%s" % (pre, verb) for pre in mr.SKILL_PREFIXES for verb in mr.SKILL_VERBS))
 
 
 def code_mentions_handoff(text):

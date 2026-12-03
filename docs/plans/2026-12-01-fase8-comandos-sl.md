@@ -1270,6 +1270,50 @@ Tamaños: S, M, L como en la Fase 7.
 - **Pendiente de T5:** «Cómo revertir» de `docs/agentes.md` dice «Tocá sólo los doce archivos» y queda vieja tras esta tarea (27
   archivos, skills, lanzador y puntero): actualizarla aquí o en T12 (archivo gestionado: regenerar el manifiesto).
 
+- **Notas de T11 (HECHA, 2026-12-03; sin commitear al escribirlas; revisada por `salomon` y `hector` en una ronda):**
+  - Qué hace: el repositorio instala 27 archivos gestionados (los 12 de antes, 14 skills y `synclayer/launcher.py`) y el árbol instalado es de
+    29 (los 27, `synclayer-manifest.json` y `synclayer-source.json`). `tools/build_manifest.py` lista y vigila `skills/` y `synclayer/`
+    (`_GUARDED_PREFIXES` y la consulta `git ls-files`); un archivo ajeno versionado bajo ellas da exit 1 (caso 5). El texto histórico de 3.3 y
+    3.11 no se reescribe: donde decía 12 skills, el conteo real con `handoff` es 14.
+  - Desviaciones del plan: (1) `$AllowedPattern` de `install.ps1` y `ALLOWED` de `build_manifest.py` suman `handoff` a la alternativa cerrada de
+    skills (el plan decía «install.ps1 sólo comentarios y `.SYNOPSIS`»; era imprescindible; siguen siendo la misma regex salvo `\z` y `\Z`).
+    (2) `F4T6_GOLDEN` NO cambió: su escenario usa un origen sintético `SAMPLE`; la premisa de que ganaba 15 filas era falsa. (3) Las pruebas
+    con origen sintético de 12 archivos comparaban contra `mr.MANAGED_FILES` y pasaron a `len(files)`. (4) Se actualizaron
+    `test_f5t4_case28` y `test_f6t7_case19` al conteo nuevo.
+  - No transformación: las skills y el lanzador no los tocan alias, carpeta de planes ni nivel (`dest` = `path`); una prueba sintética con un
+    rol, una carpeta de planes y `model: opus` lo fija con control de mutación (la primera versión de la prueba del caso 8 no podía fallar:
+    Important de `salomon`, corregido con un origen sintético).
+  - Pruebas: `Case41InstalledEndToEnd` en `tests/test_sl_launcher.py` cubre los casos 6, 7, 8 y 41 completo: instala desde el repositorio real a
+    una carpeta temporal (`NUEVO=27`, árbol de 29), reinstalar da 27 `IGUAL` sin línea `Origen:`, sin escrituras y sin cambio de `mtime_ns`,
+    actualización desde 12 (15 `NUEVO` y 12 `IGUAL`, estado respaldado), nueve alias con carpeta de planes (esquema 3, `dest` = `path`), y el
+    lanzador INSTALADO corre `status`, `level 3 --global`, `dryrun`, `apply` y `apply --confirm` con un `HOME` señuelo intacto.
+    `SkillsAreManaged` de `tests/test_commands.py` usa `git ls-files`. El estado de 27 entradas pesa unos 7 a 8 KB frente al tope de 1 MiB.
+  - Revisión: `salomon` aprobado con observaciones (1 Important y Minor, corregidos). `hector` sin Critical ni High, 2 Medium y 3 Low, NO
+    corregidos en código por decisión de la sesión principal. La tanda se verificó con pruebas, sin segunda revisión.
+  - Docs: «Cómo revertir» de `docs/agentes.md` actualizada (27 archivos, puntero y carpetas que el instalador no borra; manifiesto
+    regenerado por la sesión principal); docstrings de `synclayer/launcher.py` y `tools/build_commands.py` sin «aún no se instala».
+  - Límites con destino T12 («Límites del instalador» y «Límites de los comandos»): (1) `hector` M1 (POSIBLE): la cadena `status` (invocable por
+    el modelo) -> `~/.claude/synclayer/launcher.py` -> puntero -> `<clon>/tools/sl_cli.py` + `ui_*.py` + `install.ps1`; el manifiesto fija el
+    hash del lanzador pero NO el código del clon: se ejecuta lo que haya en el árbol de trabajo (cambiar de rama o `git pull` cambia los comandos
+    sin reinstalar; el lanzador instalado puede quedar más viejo que `sl_cli`). El clon debe estar en una carpeta que sólo el usuario pueda
+    escribir (bajo `%USERPROFILE%`); una carpeta creada en la raíz de `C:\` hereda por defecto `Authenticated Users:(OI)(CI)(IO)(M)` (POSIBLE,
+    no verificado con `icacls`). (2) `hector` M2: si `<Target>/skills`, `<Target>/skills/<nombre>` o `<Target>/synclayer` es un enlace o
+    junction (caso real: `~/.claude/skills` enlazado a un repo de dotfiles), el instalador sale con exit 1 en el Paso 4 (también con
+    `-DryRun`), sin escribir fuera, y NO instala nada, agentes incluidos: regresión para quien tenía los doce archivos; salida: cambiar el
+    enlace por una carpeta real y enlazar sólo las skills propias; no se recomienda seguir el enlace; el mensaje de reanálisis no nombra la
+    causa (mejora pendiente, backlog). (3) `hector` L3: una skill propia con el mismo nombre (los 14 nombres `sl-*` y `synclayer-*` quedan
+    reservados) se clasifica `MODIFICADO` y no se pisa sin `-Force`; el mensaje del exit 3 recomienda llevar el cambio al repositorio (regla de
+    copia inversa), que para una skill propia NO aplica; con `-Force` se respalda y se pisa; si la carpeta existe sin `SKILL.md` se clasifica
+    `NUEVO` y se escribe dentro de la carpeta del usuario. (4) `hector` L4: la base de confianza efectiva es el árbol de trabajo del clon (D6,
+    riesgo aceptado). (5) Las skills llaman a `$HOME/.claude/...` aunque `-Target` sea otro; no se transforman. (6) El instalador nunca borra:
+    desinstalar es borrar a mano los 15 archivos nuevos (14 skills y el lanzador) y los 12 de antes, el puntero y las carpetas; si una versión
+    futura quita una skill queda huérfana; un fallo a medias (exit 4) puede dejar skills sin lanzador o sin puntero; ACL heredadas del destino;
+    la copia inversa incluye `skills/` y `synclayer/`. (7) Pendiente SIN TAREA: alinear `install.ps1` con los rechazos más estrictos del
+    lanzador (hasta entonces el instalador puede escribir un puntero que el lanzador rechaza, con mensaje propio). (8) `Read-State` y rutas de
+    dos carpetas.
+  - No verificado: `tests.test_install` completo y la suite completa sobre el estado final; rama POSIX; PowerShell 7; ACL reales; Claude Code
+    real.
+
 ### Fase D: documentación y cierre
 
 #### T12. Documentación — tamaño M

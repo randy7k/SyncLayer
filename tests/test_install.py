@@ -1128,7 +1128,7 @@ class InstallCases:
         self.assertEqual(self.states(out)["agents/alfa.md"], "MODIFICADO")
 
     def test_real_repo_files_as_source_dryrun(self):
-        # Copia el instalador, el manifiesto y los doce archivos reales a un origen temporal.
+        # Copia el instalador, el manifiesto y todos los archivos gestionados reales a un origen temporal.
         raw = read(ROOT, "install-manifest.json")
         write(self.src, "install-manifest.json", raw)
         for entry in json.loads(raw)["files"]:
@@ -6371,7 +6371,7 @@ class InstallCases:
                 for role in ar.roles():
                     self.assertFalse([l for l in ajustes if l.startswith("Ajuste: agents/%s.md " % role)], role)
                 self.assertIn("Verificado: %d archivo(s) escritos coinciden con lo esperado para el nivel %d y los alias."
-                              % (mr.MANAGED_FILES, level), lines)
+                              % (len(files), level), lines)
                 self.assertEqual(read(self.target, "hooks/agent_guard.py"), files["hooks/agent_guard.py"])
 
     def test_f4t6_case41_alias_then_level_equals_level_then_alias(self):
@@ -6467,8 +6467,9 @@ class InstallCases:
         for role in ar.roles():
             self.assertEqual(st["agents/%s.md" % table[role]], "NUEVO")
             self.assertNotIn("agents/%s.md" % role, st)
-        self.assertEqual(len(st), mr.MANAGED_FILES)
-        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % mr.MANAGED_FILES, lines)
+        # origen sintetico de los nueve agentes y tres fijos: no es el repositorio, no lleva skills ni lanzador
+        self.assertEqual(len(st), len(files))
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % len(files), lines)
         ajustes = [l for l in lines if l.startswith("Ajuste:")]
         self.assertEqual(len(ajustes), 6)
         for role in lr.read_ps_list("LevelAgents"):
@@ -6496,7 +6497,7 @@ class InstallCases:
             with self.subTest(level=level, aliases=len(aliases), what=what):
                 self.f4t6_prepare(files, aliases, level)
                 out, err = self.install_ok()
-                self.assertIn("Verificado: %d archivo(s) escritos coinciden con %s." % (mr.MANAGED_FILES, what), out.splitlines())
+                self.assertIn("Verificado: %d archivo(s) escritos coinciden con %s." % (len(files), what), out.splitlines())
                 # Paso 7: bytes distintos de los esperados: exit 4 y el mismo texto
                 self.f4t6_prepare(files, aliases, level)
                 try:
@@ -8783,7 +8784,7 @@ class InstallCases:
     # alias, nivel y carpeta.
 
     def f5t4_repo(self):
-        """Repositorio real (doce archivos gestionados) como origen, con el manifiesto del repositorio."""
+        """Repositorio real (todos los archivos gestionados) como origen, con el manifiesto del repositorio."""
         files = self.f4t6_repo_files()
         self.f5t3_source(files)
         shutil.copyfile(os.path.join(ROOT, "install-manifest.json"), os.path.join(self.src, "install-manifest.json"))
@@ -8967,8 +8968,9 @@ class InstallCases:
                 rows = self.states(out)
                 self.assertEqual({d: rows[d] for d in three}, {d: "ACTUALIZAR" for d in three})
                 self.assertEqual({d: rows[d] for d in others}, {d: "IGUAL" for d in others})
-                self.assertEqual(len(others), 9)
-                self.assertIn("Resumen: NUEVO=0 IGUAL=9 ACTUALIZAR=3 MODIFICADO=0 HUERFANO=0", out.splitlines())
+                # Fase 8, T11: los otros nueve de antes mas 14 skills y el lanzador, que no se transforman (siempre IGUAL)
+                self.assertEqual(len(others), mr.MANAGED_FILES - len(three))
+                self.assertIn("Resumen: NUEVO=0 IGUAL=%d ACTUALIZAR=3 MODIFICADO=0 HUERFANO=0" % len(others), out.splitlines())
                 for d in three:
                     self.assertEqual(read(backup, d), old[d], d)
                 self.assert_plans_installed(files, folder, level=3, aliases=table)
@@ -9194,7 +9196,8 @@ class InstallCases:
                     self.assertFalse(os.path.exists(backup))
                 else:
                     out, err = self.install_ok("-BackupDir", backup)
-                self.assertEqual(self.f4t7_by_state(out, "NUEVO"), news)
+                # Fase 8, T11: las 14 skills y el lanzador tambien son NUEVO (la instalacion simulada es de los doce de antes)
+                self.assertEqual(self.f4t7_by_state(out, "NUEVO"), sorted(news + list(mr.NEW_PATHS)))
                 self.assertEqual(self.f4t7_by_state(out, "ACTUALIZAR"), changed)
                 self.assertEqual(self.f4t7_by_state(out, "IGUAL"), ["hooks/agent_guard.py"])
                 self.assertEqual(self.f4t7_by_state(out, "HUERFANO"), olds)
@@ -9238,9 +9241,10 @@ class InstallCases:
         # el destino de cada rol es el archivo viejo: no hay huerfanos ni avisos y todo lo intacto sale IGUAL
         self.assertEqual(self.f4t7_by_state(out, "HUERFANO"), [])
         self.assertEqual(self.f4t7_by_state(out, "MODIFICADO"), [])
-        self.assertEqual(self.f4t7_by_state(out, "NUEVO"), [])
+        # Fase 8, T11: solo las 14 skills y el lanzador son NUEVO (la instalacion simulada es de los doce de antes)
+        self.assertEqual(self.f4t7_by_state(out, "NUEVO"), sorted(mr.NEW_PATHS))
         # con las dos tablas inversas una a otra, lo que se escribiria es lo que ya hay: los doce salen IGUAL
-        self.assertEqual(set(self.states(out).values()), {"IGUAL"})
+        self.assertEqual({v for k, v in self.states(out).items() if k not in mr.NEW_PATHS}, {"IGUAL"})
         self.assertEqual(len(self.states(out)), mr.MANAGED_FILES)
         self.assertEqual(self.f4t7_avisos(err), [])
         self.assertEqual(len([l for l in out.splitlines() if l.startswith("Alias:")]), 8)
@@ -9426,6 +9430,55 @@ class InstallCases:
                 self.assert_clean_unreadable_warning(err)
                 self.assertEqual(snapshot(self.target), before)
         self.assertIsNotNone(control)
+
+    # --- Fase 8, T11 (caso 8, revision): las skills y el lanzador ignoran alias, nivel y carpeta de planes ---
+    # Con el repositorio real la igualdad con el origen no puede fallar (ningun archivo nuevo trae un rol, `docs/plans/` ni
+    # `model:`). Aqui el origen es SINTETICO y los trae a proposito.
+
+    def f8t11_files(self):
+        files = dict(PLANS_SAMPLE)
+        files[self.F8_SKILL] = (
+            f"---\nname: sl-status\nmodel: opus\neffort: high\n---\n"
+            f"Pide a {nm.DEVELOPER} y a {nm.QA.upper()} ({nm.PLANNER.capitalize()}); `{nm.WRITER}`.\n"
+            "Planes en docs/plans/x.md\nmodel: opus\neffort: high\n").encode("ascii")
+        files[self.F8_LAUNCHER] = (
+            f"# {nm.DEVELOPER} {nm.PLANNER.upper()} docs/plans/x\nprint('lanzador')\nmodel: opus\n").encode("ascii")
+        return files
+
+    def test_f8t11_case8_synthetic_skill_and_launcher_ignore_aliases_level_and_plans_folder(self):
+        files = self.f8t11_files()
+        self.f5t3_source(files)
+        self.f5t3_config(PLANS_DIR, level=3, aliases=ALIAS_FOUR)
+        out, err = self.install_ok()
+        new = (self.F8_SKILL, self.F8_LAUNCHER)
+        for rel in new:
+            self.assertEqual(read(self.target, rel), files[rel], rel)
+        by_path = self.f5t4_state_by_path()
+        for rel in new:
+            self.assertEqual(by_path[rel]["dest"], rel)
+            self.assertEqual(by_path[rel]["level"], 3)
+            self.assertEqual(by_path[rel]["sha256"], by_path[rel]["written"])
+        # control: los archivos que si se transforman cambiaron (alias, carpeta y nivel se aplicaron de verdad)
+        self.assertTrue(os.path.isfile(os.path.join(self.target, "agents", ALIAS_FOUR[nm.PLANNER] + ".md")))
+        self.assertIn(PLANS_DIR.encode("ascii") + b"/", read(self.target, "rules/agentes.md"))
+        self.assertNotEqual(by_path["agents/%s.md" % nm.PLANNER]["sha256"], by_path["agents/%s.md" % nm.PLANNER]["written"])
+
+    def test_f8t11_case8_mutation_a_script_that_transforms_skills_is_caught(self):
+        # Control de mutacion: se parchea la COPIA del instalador para que pase las skills y el lanzador por el bloque de
+        # alias y por el de planes; la igualdad con el origen del caso anterior debe romperse.
+        files = self.f8t11_files()
+        self.f5t3_source(files)
+        self.patch_script(
+            "$aliasBytes[$rel] = $bytesAlias",
+            "        if ($rel -like 'skills/*' -or $rel -like 'synclayer/*') { "
+            "$aliasBytes[$rel] = ConvertTo-AliasBytes $catalogBytes[$rel] 'text' '' $aliasForms }")
+        self.patch_script(
+            "$plansKind = $null",
+            "            if ($rel -like 'skills/*' -or $rel -like 'synclayer/*') { $plansKind = 'text' }")
+        self.f5t3_config(PLANS_DIR, level=3, aliases=ALIAS_FOUR)
+        out, err = self.install_ok()
+        for rel in (self.F8_SKILL, self.F8_LAUNCHER):
+            self.assertNotEqual(read(self.target, rel), files[rel], rel)
 
     # --- Fase 8, T4: el catalogo sigue al nivel (casos 15 a 20 del plan; 3.8) ---
 

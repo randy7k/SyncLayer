@@ -20,6 +20,23 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, T11)
+
+- T11: el repositorio instala 27 archivos gestionados (los 12 de antes, las 14 skills `skills/(sl|synclayer)-<comando>/SKILL.md` y
+  `synclayer/launcher.py`); el árbol instalado es de 29 (con `synclayer-manifest.json` y el puntero `synclayer-source.json`). El plan
+  hablaba de 12 skills en algunos casos; con `handoff` son 14. `tools/build_manifest.py` lista y vigila `skills/` y `synclayer/`
+  (`_GUARDED_PREFIXES` y `git ls-files`): un archivo ajeno versionado bajo ellas da exit 1. `$AllowedPattern` de `install.ps1` y `ALLOWED`
+  suman `handoff` (desviación del plan, que sólo preveía comentarios en `install.ps1`). Las skills y el lanzador no se transforman (alias,
+  carpeta de planes y nivel no los tocan). `tests/managed_ref.py`, `tests/test_manifest.py`, `tests/test_install.py` y
+  `tests/test_commands.py` con los conteos nuevos; `F4T6_GOLDEN` no cambió.
+- `tests/test_sl_launcher.py`, `Case41InstalledEndToEnd` (casos 6, 7, 8 y 41): instala desde el repositorio real a una carpeta temporal,
+  reinstala sin cambios, actualiza desde 12 archivos, aplica nueve alias con carpeta de planes y corre el lanzador instalado (`status`,
+  `level 3 --global`, `dryrun`, `apply`, `apply --confirm`) con un `HOME` señuelo intacto.
+- `docs/agentes.md` («Cómo revertir») y los docstrings del lanzador y del generador, al día con los archivos instalados. Revisada por
+  `salomon` (1 Important corregido) y `hector` (sin Critical ni High; 2 Medium y 3 Low sin corregir en código, documentados como límites en
+  T12). Sin verificar: `tests.test_install` completo y la suite completa sobre el estado final, rama POSIX, PowerShell 7, ACL reales y Claude
+  Code real. Avance de la fase: 12 de 14 unidades; el cálculo del global está en `PLAN.md`.
+
 ### Añadido (Fase 8, T10b)
 
 - T10b: comando `handoff` (traspaso de sesión, D20). Plantilla `tools/commands_src/handoff.md` y dos skills generadas,
