@@ -170,13 +170,12 @@ escanear el resto aparecieron cuatro líneas de fases anteriores.
 (U+202E) y `tests/test_usage_report.py` líneas 7106 y 7109 (U+202E). Después, extender `NoHiddenChars` a todo
 `tests/` y `hooks/`.
 
-## Planeadas (2026-12-01): Fase 8 y Fase 9
+## Planeada (2026-12-01): Fase 9
 
-Ya tienen plan escrito y siguen sin implementar. La Fase 8 irá en una rama propia tras integrar la Fase 7 (UI local, cerrada en la
-rama `feat/ui-local`: 11 de 11 unidades); la Fase 9 crea su rama después de cerrar e integrar la Fase 8. Todavía no están en el plan general aprobado para implementación, así que no suman al porcentaje de `PLAN.md` ni del
-`README.md`: al aprobarlas el porcentaje global baja, y es lo esperado.
+Ya tiene plan escrito y sigue sin implementar. Crea su rama después de cerrar e integrar la Fase 8 (comandos `/sl-*`, ya sumada al avance de
+`PLAN.md` y del `README.md`; plan: `docs/plans/2026-12-01-fase8-comandos-sl.md`). Todavía no está en el plan general aprobado para implementación, así que no suma al porcentaje: al aprobarla el
+porcentaje global baja, y es lo esperado.
 
-- **Fase 8: comandos `/sl-*` globales** (14 unidades). Plan: `docs/plans/2026-12-01-fase8-comandos-sl.md`.
 - **Fase 9: nivel por proyecto** (5 unidades). Plan: `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`.
 
 ## Candidata de T1 de la Fase 8 (2026-12-01): avisar de los archivos con nombre anterior sin depender del estado

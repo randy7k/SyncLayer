@@ -77,8 +77,10 @@ import stat
 import sys
 import unicodedata
 
-# Ningun traceback no capturado (fuera de main) imprime marcos ni rutas del clon.
-sys.tracebacklimit = 0
+# Como programa, ningun traceback no capturado (fuera de main) imprime marcos ni rutas del clon. Solo con __main__:
+# importar el modulo (las pruebas) no toca el limite del proceso.
+if __name__ == "__main__":
+    sys.tracebacklimit = 0
 
 
 def _say(text, stream=None):

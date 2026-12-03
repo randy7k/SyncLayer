@@ -1343,6 +1343,20 @@ Tamaños: S, M, L como en la Fase 7.
 - **Pendiente de T5:** la guía `docs/agentes.md` dice «Seis comandos» y no menciona el prefijo `/synclayer-<x>` ni `handoff` (D20,
   T10b): decidir en T10b o aquí; y, si no se hizo en T11, el punto de «Cómo revertir» (ver T11).
 
+- **Notas de T12 (HECHA, 2026-12-03):**
+  - Qué hace: `README.md` gana «Comandos» y «Límites de los comandos» (con sus entradas del índice) y deja al día «Estructura», «Instalación»,
+    «Niveles», «Límites del instalador» y «Pruebas». Las tablas de comandos, subcomandos y códigos de salida de `sl_cli` y del lanzador están
+    atadas al código por `CodeTruth` de `tests/test_phase8_readme.py` (con `ast`). `docs/agentes.md` nombra siete comandos, el prefijo
+    `/synclayer-<comando>` y `handoff` (archivo gestionado: el manifiesto lo regenera la sesión principal). `CLAUDE.md`, `HISTORY.md` y el backlog
+    («Pendientes del cierre de la Fase 8») al día. La prueba nueva es `tests/test_phase8_readme.py` (casos 44 completo, 46 y 47).
+  - Revisión: `salomon` en dos rondas. Ronda 1: 2 Important (el avance sin actualizar, y `CodeTruth` que sólo ataba parte de los códigos de
+    salida) y Minor, corregidos. Ronda 2 sobre las correcciones.
+  - Pasada de cierre: `hector` y `salomon` revisaron el cambio completo; sus hallazgos de texto (alcance de `Alcance: global`, las skills sin
+    bloques `!`, reglas `permissions.ask` esquivables, skill de proyecto con el mismo nombre, entorno de la sesión, ACL del clon, `sys.path` de
+    `sl_cli`, la garantía de la guía) se corrigieron en `README.md`, `docs/agentes.md`, `rules/agentes.md` y `CLAUDE.md`.
+  - No verificado: Claude Code real (V0 a V3 del propietario), la rama POSIX y PowerShell 7; la sintaxis y la precedencia de las reglas
+    `permissions.ask`; qué skill gana cuando una de proyecto o de plugin lleva el mismo nombre.
+
 #### Cierre (lo coordina la sesión principal; cuenta como una unidad)
 
 - **C1. `anubis`:** suite completa con la salida a la vista; los 49 casos cubiertos; conteos nuevos.
@@ -1402,7 +1416,7 @@ Por frente: 5 unidades (0, 20, 40, 60, 80, 100 %); 4 unidades (0, 25, 50, 75, 10
 cuadros); 3 unidades (0, 33, 67, 100 %: 0, 3, 7, 10 cuadros); 2 unidades (0, 50, 100 %). Con k de 9 a 13 el global muestra diez cuadros sin estar al
 100 %: manda el porcentaje escrito. La Fase 9 no figura en `PLAN.md` ni en el README hasta que se
 apruebe su inicio: entonces el global pasa a nueve fases y se recalcula (sección 4.6 de su plan).
-Si la decisión pendiente sobre T1 (D7) añade una tarea, las unidades cambian.
+La decisión sobre T1 (D7) se resolvió sin cambio de código (6.2): no añadió ninguna tarea y las unidades no cambian.
 
 ## 5. Riesgos
 
@@ -1460,6 +1474,9 @@ Si la decisión pendiente sobre T1 (D7) añade una tarea, las unidades cambian.
 
 - **Resultado de T1 (D7):** resuelto (2026-12-01): no era un defecto; sin cambio de código; la candidata queda en el backlog.
 - **V0** (propietario): si se corre antes de T10. No bloquea.
+- **Sin `.gitattributes` (2026-12-03):** decisión de la Fase 7, mantenida en la Fase 8. Con `core.autocrlf` git deja CRLF al hacer checkout o
+  merge; no se añade `.gitattributes` porque `tools/build_commands.py --check` y el hash del manifiesto normalizan CRLF a LF antes de comparar,
+  y las pruebas que leen texto lo normalizan.
 - Ninguna otra decisión de diseño está abierta.
 
 ## 7. Sin verificar (no se documenta como probado)

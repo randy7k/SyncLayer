@@ -101,6 +101,45 @@ def mutant_module(old, new):
     return module
 
 
+def TBDOT(node):
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Name):
+        parts.append(node.id)
+        return ".".join(reversed(parts))
+    return None
+
+
+def traceback_guard_problems(text):
+    """Verificador estatico: tras los imports (y el docstring) la primera sentencia debe ser
+    `if __name__ == "__main__":` con `sys.tracebacklimit = 0` como unica sentencia; ninguna otra asignacion al limite."""
+    tree = ast.parse(text)
+    body = [n for n in tree.body if not (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
+    problems = []
+    index = 0
+    while index < len(body) and isinstance(body[index], (ast.Import, ast.ImportFrom)):
+        index += 1
+    guard = body[index] if index < len(body) else None
+    ok = (isinstance(guard, ast.If) and not guard.orelse and isinstance(guard.test, ast.Compare)
+          and isinstance(guard.test.left, ast.Name) and guard.test.left.id == "__name__"
+          and len(guard.test.ops) == 1 and isinstance(guard.test.ops[0], ast.Eq)
+          and len(guard.test.comparators) == 1 and isinstance(guard.test.comparators[0], ast.Constant)
+          and guard.test.comparators[0].value == "__main__"
+          and len(guard.body) == 1 and isinstance(guard.body[0], ast.Assign)
+          and len(guard.body[0].targets) == 1 and TBDOT(guard.body[0].targets[0]) == "sys.tracebacklimit"
+          and isinstance(guard.body[0].value, ast.Constant) and type(guard.body[0].value.value) is int
+          and guard.body[0].value.value == 0)
+    if not ok:
+        problems.append("falta el guardia de __main__ con sys.tracebacklimit = 0 tras los imports")
+    assigns = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and any(TBDOT(t) == "sys.tracebacklimit"
+                                                                                for t in n.targets)]
+    if len(assigns) != 1:
+        problems.append("debe haber exactamente una asignacion a sys.tracebacklimit")
+    return problems
+
+
 def write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
@@ -897,6 +936,58 @@ class Launching(Base):
             self.assertEqual(ui_server._job_python(), sys.executable)
             with self.assertRaises(mutant.LauncherError):
                 mutant.python_executable()
+
+    def test_traceback_limit_is_set_only_when_run_as_a_program(self):
+        with open(LAUNCHER, "rb") as f:
+            self.check_traceback_guard_verifier(f.read().decode("ascii"))
+        self.check_import_does_not_set_limit(LAUNCHER)
+
+    def test_uncaught_exception_in_the_real_process_prints_no_frames_or_paths(self):
+        with open(LAUNCHER, "rb") as f:
+            text = f.read().decode("ascii")
+        marker = "\n\nif __name__ == \"__main__\":\n    sys.exit(main())"
+        self.assertEqual(text.count(marker), 1)
+        results = {}
+        for label, body in (("with", text), ("without", text.replace("    sys.tracebacklimit = 0", "    pass"))):
+            folder = os.path.join(self.tmp, "tb-" + label)
+            os.makedirs(folder)
+            script = os.path.join(folder, "launcher.py")
+            with open(script, "wb") as f:
+                f.write(body.replace(marker, "\n\nraise RuntimeError('boom')" + marker).encode("ascii"))
+            results[label] = subprocess.run([sys.executable, "-I", "-B", script, "status"], cwd=self.work,
+                                            env=self.env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, timeout=60)
+        err = results["with"].stderr.decode("utf-8", "replace")
+        self.assertNotEqual(results["with"].returncode, 0)
+        self.assertIn("RuntimeError: boom", err)
+        self.assertNotIn("File ", err)
+        self.assertNotIn(self.tmp, err)
+        # control: sin la sentencia salen los marcos con la ruta
+        self.assertIn("File ", results["without"].stderr.decode("utf-8", "replace"))
+
+    def check_traceback_guard_verifier(self, text):
+        self.assertEqual(traceback_guard_problems(text), [])
+        good = 'if __name__ == "__main__":\n    sys.tracebacklimit = 0\n'
+        base = text.replace(good, "@@GUARD@@")
+        self.assertEqual(base.count("@@GUARD@@"), 1)
+        for label, new in (
+                ("sin guardia", "sys.tracebacklimit = 0\n"),
+                ("valor 1", good.replace("= 0", "= 1")),
+                ("otro nombre", good.replace("__main__", "other")),
+                ("ausente", "pass\n"),
+                ("tras una sentencia", "pass\n" + good),
+                ("repetido", good + "sys.tracebacklimit = 0\n")):
+            with self.subTest(mutant=label):
+                self.assertTrue(traceback_guard_problems(base.replace("@@GUARD@@", new)), label)
+
+    def check_import_does_not_set_limit(self, path):
+        code = ("import sys; sys.path.insert(0, %r); sys.path.insert(0, %r); import %s; "
+                "print(hasattr(sys, 'tracebacklimit'))")
+        folder, name = os.path.split(path)
+        proc = subprocess.run([sys.executable, "-B", "-c", code % (os.path.join(ROOT, "tools"), folder, name[:-3])],
+                              cwd=self.tmp, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=60)
+        self.assertEqual((proc.returncode, proc.stdout.strip()), (0, b"False"), proc.stderr)
 
     def test_a_failure_in_the_real_process_shows_no_traceback(self):
         proc = subprocess.run([sys.executable, "-I", "-B", self.launcher, "status"], cwd=self.work, env=self.env(),

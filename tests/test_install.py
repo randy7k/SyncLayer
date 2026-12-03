@@ -3386,7 +3386,7 @@ class InstallCases:
                 if level != 5:
                     self.set_level(level)
                 out, err = self.install_ok()
-                self.assertIn("Verificado: %d archivo(s) escritos coinciden con %s." % (mr.MANAGED_FILES, what), out.splitlines())
+                self.assertIn("Verificado: %d archivo(s) escritos coinciden con %s." % (len(LEVEL_SAMPLE), what), out.splitlines())
                 shutil.rmtree(self.target)
                 # Paso 7: los bytes escritos no son los esperados (inyectado antes de la escritura): exit 4.
                 self.make_level_source()
@@ -8591,7 +8591,7 @@ class InstallCases:
                                           err.replace("\r\n", "\n") + "\n")
                         else:
                             out, err = self.install_ok()
-                            self.assertIn("Verificado: %d archivo(s) escritos coinciden con %s." % (mr.MANAGED_FILES, what), out.splitlines())
+                            self.assertIn("Verificado: %d archivo(s) escritos coinciden con %s." % (len(files), what), out.splitlines())
                     finally:
                         shutil.copyfile(SCRIPT, os.path.join(self.src, "install.ps1"))
 

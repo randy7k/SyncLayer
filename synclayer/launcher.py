@@ -53,7 +53,9 @@ import subprocess
 import sys
 import unicodedata
 
-sys.tracebacklimit = 0
+# Solo como programa: importar el modulo (las pruebas) no toca el limite del proceso.
+if __name__ == "__main__":
+    sys.tracebacklimit = 0
 
 SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
 OPTION_FLAGS = ("--global", "--inherit", "--show-paths")

@@ -2028,7 +2028,7 @@ class RoundSixFixes(GuardTestCase):
     def test_dot_globs_blocked(self):
         for cmd in ["cp tests/evil.py tests/.?/src/app.py", "echo PWNED > tests/.*/src/app.py",
                     "rm -rf tests/.?/src",
-                    "cp tests/x.py /c/Users/u/AppData/Local/Temp/.?/.?/.?/.?/.?/NotionGroup/x",
+                    "cp tests/x.py /c/Users/u/AppData/Local/Temp/.?/.?/.?/.?/.?/proyecto/x",
                     "rm tests/.*", "touch tests/.?x/a"]:
             with self.subTest(cmd=cmd):
                 self.assertIsNotNone(tests_bash(cmd))

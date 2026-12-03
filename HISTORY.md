@@ -20,6 +20,25 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, cierre)
+
+- Revisión de cierre sobre el cambio completo de la Fase 8: `hector` (sólo estática) y `salomon`, sin Critical ni High; el hallazgo H1 se
+  acepta como límite documentado.
+- Correcciones del cierre: dos pruebas de `tests/test_install.py` con un origen sintético de 12 archivos esperaban el conteo real de 27 y fallaron
+  en la suite completa (11 fallos); ahora cuentan `len(origen)`. `sys.tracebacklimit = 0` en `tools/sl_cli.py` y `synclayer/launcher.py` se fija
+  sólo cuando el módulo corre como programa (antes, al importarlo, y ocultaba los marcos de los errores en la suite). Un literal de una prueba
+  antigua pasa a uno neutro. El manifiesto se regenera tras editar el lanzador.
+- Textos: `README.md` («Comandos» y «Límites de los comandos») acota la línea `Alcance: global` a cinco subcomandos, aclara que las skills
+  `dryrun` y `apply` no aceptan argumentos, reescribe el límite del orden de sustitución como propio de la variante A (las skills no tienen
+  bloques `!`) y suma los límites de las reglas `permissions.ask` (texto literal, `allow` amplio), de una skill de proyecto o de plugin con el
+  mismo nombre (sin verificar; sumada a V1 del propietario), del entorno de la sesión, de la ACL heredada en la raíz de una unidad y del
+  `sys.path` de `sl_cli`; «Instalación» describe las dos alternativas nuevas de la lista permitida. `docs/agentes.md` dice que el segundo paso de
+  `/sl-apply` lo pide el texto de la skill y que la barrera real es el permiso de la herramienta de shell. `rules/agentes.md` nombra
+  `/sl-handoff` en la viñeta de comandos. `CLAUDE.md`, `PLAN.md`, el backlog y el plan de la fase al día (notas de T12, decisión de no añadir
+  `.gitattributes`).
+- Sin verificar: Claude Code real (V0 a V3 del propietario), la rama POSIX y PowerShell 7. El recuento de la suite final se mide en la corrida
+  final y no se escribe aquí.
+
 ### Añadido (Fase 8, T12)
 
 - T12: documentación de los comandos `/sl-*`. `README.md` gana la sección «Comandos» (los siete comandos con los dos prefijos, el vocabulario,

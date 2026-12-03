@@ -1234,7 +1234,7 @@ class Revision12(unittest.TestCase):
     SHARED_OK = {
         COMMANDS_TITLE: frozenset(("tools/sl_cli.py", "apply en dos pasos", "huella", "--confirm", "Instalador: codigo N",
                                    "handoff: archivo", "handoff: save y resume", "termino: nivel de SyncLayer")),
-        LIMITS_TITLE: frozenset(("disable-model-invocation", "propietario", "status corre un ensayo")),
+        LIMITS_TITLE: frozenset(("disable-model-invocation", "propietario", "status corre un ensayo", "modelo de amenazas")),
         INSTALLER_LIMITS_TITLE: frozenset(),
     }
     TABLES = ((COMMANDS_TITLE, COMMANDS_REQUIRED), (LIMITS_TITLE, LIMITS_REQUIRED), (INSTALLER_LIMITS_TITLE, INSTALLER_REQUIRED))

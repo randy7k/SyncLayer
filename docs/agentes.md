@@ -77,8 +77,9 @@ configuración en `~/.claude/synclayer-config.json` y no tocan los agentes hasta
 - `/sl-plans <carpeta>`: fija `plans_dir`. Con `-` quita la clave y vuelve la carpeta por defecto. Sin argumento muestra el valor actual y no escribe.
 - `/sl-dryrun`: ensayo del instalador (`-DryRun`). No escribe nada.
 - `/sl-apply`: instala de verdad. Va en dos pasos: el primero corre el ensayo y muestra el plan con una
-  huella; el segundo, `apply --confirm <huella>`, lo aplica sólo si el plan no cambió. Ese segundo paso sólo corre después de que veas el plan mostrado y
-  respondas que sí, y pasa por el permiso normal de la herramienta de shell; la huella ata lo aplicado a lo visto, pero no es una garantía. Nunca usa `-Force`:
+  huella; el segundo, `apply --confirm <huella>`, lo aplica sólo si el plan no cambió. La skill pide que ese segundo paso corra sólo después de que veas
+  el plan mostrado y respondas que sí, pero es texto: la barrera real es el permiso de la herramienta de shell (ver el `README.md`,
+  «La huella no es una confirmación»). La huella ata lo aplicado a lo visto, pero no es una garantía. Nunca usa `-Force`:
   una edición a mano que dé `MODIFICADO` se resuelve corriendo `install.ps1` a mano desde el clon.
 - `/sl-handoff save` y `/sl-handoff resume`: traspaso de sesión. `save` le pide al modelo que escriba
   `.synclayer/handoff.md` en el proyecto; `resume` le pide que lo lea y retome. No usa el lanzador ni el clon: el

@@ -9,7 +9,7 @@ python -B -m unittest discover -s tests
 ```
 
 Sólo biblioteca estándar, Python 3.12. Corre siempre Python con `-B` para no generar
-`__pycache__`. La suite completa se mide en el cierre de la Fase 8 (C1), con la salida a la vista; el último recuento medido, el del cierre de la Fase 7 (2026-12-01, HEAD cffd2e6, 49 min 3 s), quedó superado porque la Fase 8 sumó pruebas (`test_sl_cli.py`, `test_sl_launcher.py`, `test_commands.py`, `test_phase8_docs.py` y `test_phase8_readme.py`). pwsh no está instalado, así que sus pruebas se saltan, y la
+`__pycache__`. La suite completa, medida en el cierre de la Fase 8 (2026-12-03, sobre el árbol del cierre, 79 min 44 s, con la salida a la vista): 3079 pruebas, 446 saltadas, OK, sin errores ni fallos (la Fase 8 sumó `test_sl_cli.py`, `test_sl_launcher.py`, `test_commands.py`, `test_phase8_docs.py` y `test_phase8_readme.py`; el recuento anterior, el del cierre de la Fase 7, quedó superado). pwsh no está instalado, así que sus pruebas se saltan, y la
 rama POSIX del reporte de uso (permisos 0600, `fchmod`, FIFO) no corre en Windows. Tarda entre unos 43 y 70 minutos.
 Las pruebas de `install.ps1` corren en esta máquina contra Windows PowerShell 5.1. No la
 corras en paralelo con procesos pesados: da fallos por memoria («paging file too small»,
@@ -172,7 +172,7 @@ generadores (`build_brand.py`: símbolo, wordmark, lockups horizontal y apilado,
 de marca) y los exportadores (`export_social_png.py`, `export_favicons.py`, `ico.py`). No forma parte de la instalación en `~/.claude/`.
 
 Claude Code lee los archivos vivos de `~/.claude/` (`agents/`, `rules/agentes.md`,
-`hooks/agent_guard.py`, `docs/agentes.md`). Este repositorio es la copia versionada:
+`hooks/agent_guard.py`, `docs/agentes.md`, `skills/` y `synclayer/launcher.py`). Este repositorio es la copia versionada:
 editar uno no actualiza el otro. `tests/` sólo existe aquí.
 
 ## Convenciones
@@ -388,7 +388,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     conserva los textos de siempre. Caso 46: regresión de la salida del nivel 5 sin alias, idéntica byte a byte a
     la de antes de la fase (golden embebido `F4T6_GOLDEN`, calculado con el instalador anterior a la fase;
     normaliza las rutas temporales también en su forma escapada no ASCII). Casos 41 a 45: repositorio real con
-    nueve alias en los niveles 5 y 3 (14 archivos: 12 gestionados + estado + puntero; ningún nombre de rol en los once
+    nueve alias en los niveles 5 y 3 (en el cierre de la Fase 4 eran 14 archivos: 12 gestionados + estado + puntero; hoy los casos usan `mr.MANAGED_FILES`: 27 gestionados y un árbol de 29; ningún nombre de rol en los once
     textos; la aserción es estricta), `-DryRun` con alias sin
     escribir nada, el hook con el hash del manifiesto, `hooks:` de `anubis`, `salomon`, `hector` y
     `sherlock` intactos y verificación posterior alterada con exit 4 (`test_f4t6_*` en `tests/test_install.py`).
@@ -582,7 +582,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
 - Los comentarios `# Paso N:` de `install.ps1` son un contrato con las pruebas: `patch_script`
   inyecta código justo después de esa línea. No los renombres ni los muevas sin ajustar las
   pruebas.
-- pwsh no está instalado: las pruebas contra pwsh se saltan (en la corrida del cierre de la Fase 7, 2026-12-01, HEAD cffd2e6, fueron 2540 pruebas y 393 saltadas; ese recuento quedó superado y el de la Fase 8 se mide en su cierre, ver «Comandos»; además no corre la rama POSIX del reporte de uso).
+- pwsh no está instalado: las pruebas contra pwsh se saltan (en la corrida del cierre de la Fase 7, 2026-12-01, HEAD cffd2e6, fueron 2540 pruebas y 393 saltadas; ese recuento quedó superado: el del cierre de la Fase 8 son 3079 pruebas y 446 saltadas, ver «Comandos»; además no corre la rama POSIX del reporte de uso).
 - El instalador: `MODIFICADO` aborta con exit 3 sin `-Force`; copia primero el hook; nunca
   borra; los `HUERFANO` sólo se informan. Un `-Target` o un destino que es punto de reanálisis
   se rechaza. Un `-Target` distinto de `~/.claude` no sirve para uso real: los `hooks:` de los
@@ -1010,12 +1010,12 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
-    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, hechas T1 a T12 (13 de 14; falta el cierre), ya sumada al
+    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, hechas T1 a T12 (13 de 14) y el cierre (14 de 14; fase cerrada en la rama), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
     planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
   - Fase 8, T3 (puntero, 2026-12-02): `install.ps1` escribe `<Target>/synclayer-source.json` (`ConvertTo-SourceBytes`, `Get-SourceProblem`,
     marcador `# Origen:`, una sola línea y ancla de `patch_script`), sólo en una instalación real y sólo si difiere; no es un archivo
-    gestionado ni va al manifiesto. `STATE_FILES = 2` en `tests/managed_ref.py` (árbol instalado de 14). El origen inválido, o un puntero
+    gestionado ni va al manifiesto. `STATE_FILES = 2` en `tests/managed_ref.py` (árbol instalado de 14 en T3; hoy 29: 27 gestionados + estado + puntero). El origen inválido, o un puntero
     que es carpeta, enlace, de solo lectura o bloqueado, da exit 1 antes de escribir (también con `-DryRun`); un fallo al escribir, exit 4.
     El lanzador de T9 debe usar la misma definición de origen válido. Detalle en las «Notas de T3» del plan.
   - Fase 8, T4 (catálogo por nivel, HECHA, 2026-12-02): con nivel 1 a 4 `install.ps1` escribe la celda de modelo de los catálogos de
@@ -1344,6 +1344,13 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     orden de shell): escribe `.synclayer/handoff.md` con las herramientas de archivo, y su límite (no protege un archivo versionado ni enlaces) está en
     «Límites de los comandos». Sin verificar: el efecto real en Claude Code (V0 y V1 del propietario), la suite completa sobre el estado final, la rama
     POSIX y PowerShell 7.
+  - Cierre de la Fase 8 (2026-12-03; lo coordina la sesión principal): la suite completa del cierre midió 3076 pruebas con 11 fallos en dos pruebas de
+    `tests/test_install.py` que usan un origen sintético de 12 archivos y esperaban el conteo real de 27; se corrigieron con `len(origen)`. Lección:
+    toda expectativa con un origen sintético cuenta `len(origen)`, no `mr.MANAGED_FILES`. `sys.tracebacklimit = 0` ahora se fija sólo cuando
+    `tools/sl_cli.py` y `synclayer/launcher.py` corren como programa (bajo `if __name__ == "__main__"`); antes se fijaba al importar y ocultaba los
+    marcos de los errores en la suite. Revisión de cierre de `hector` y `salomon` sin Critical ni High (H1 aceptado). El recuento de la suite verde final
+    quedó medido en la corrida final del cierre: 3079 pruebas, 446 saltadas, OK (ver «Comandos»). Sin verificar: Claude Code real (V0 a V3 del propietario), la rama POSIX y
+    PowerShell 7. El manifiesto se regenera tras editar el lanzador.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con
@@ -1392,6 +1399,6 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas mas el cierre: 11 de 11 unidades; fase cerrada en la rama el 2026-12-01) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas mas el cierre: 11 de 11 unidades; fase cerrada en la rama el 2026-12-01) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». La Fase 8 (comandos `/sl-*`, rama `feat/comandos-sl`, plan `docs/plans/2026-12-01-fase8-comandos-sl.md`) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos están en los bullets «Fase 8» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.
