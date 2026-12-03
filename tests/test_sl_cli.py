@@ -48,7 +48,7 @@ PENDING = "Pendiente de aplicar: el usuario puede revisarlo con /sl-dryrun y apl
 ROLE = nm.ROLES[0]
 OTHER_ROLE = nm.ROLES[1]
 MSG_PHASE9 = "nivel por proyecto: Fase 9, no disponible"
-MSG_PHASE9_HINT = MSG_PHASE9 + ". Para la global: level N --global"
+MSG_PHASE9_HINT = MSG_PHASE9 + ". Para la global, el usuario escribe /sl-level N --global"
 TOKEN = "0123456789ab"
 BS = chr(92)
 MSG_TARGET = "destino invalido: use una ruta absoluta con unidad (no UNC)"
@@ -455,6 +455,19 @@ class Grammar(Base):
                 self.assertEqual(code, 2)
                 self.assertEqual(out, "")
                 self.assertNotIn(self.tmp, err)
+
+    def test_the_usage_line_never_teaches_confirm_or_inherit(self):
+        # H1: el uso que sale por stderr lo lee el modelo; --confirm y --inherit se aceptan pero no se muestran
+        for args in (["--target", self.target, "level", "0"], ["--target", self.target, "apply", "--confirm", "0123"],
+                     ["--target", self.target, "dryrun", "--confirm", TOKEN], ["--target", self.target, "alias", "--x"],
+                     ["--target", self.target, "level", "--inherit", "--global"],
+                     ["--target", self.target, "level", "--confirm", TOKEN], ["--target", self.target, "nope"]):
+            with self.subTest(args=args):
+                code, _out, err = run(args, cwd=self.other, home=self.home)
+                self.assertEqual(code, 2)
+                self.assertIn("usage:", err)
+                self.assertNotIn("--confirm", err)
+                self.assertNotIn("--inherit", err)
 
     def test_accepted_grammar(self):
         ok = (["level"], ["level", "--global"], ["alias"], ["alias", ROLE], ["plans"], ["status"],
@@ -909,8 +922,8 @@ class BlockedWrites(WriteBase):
         write(self.cfg, "{" + SECRET)
         code, out, err = self.cli("level", "3", "--global")
         self.assertEqual((code, out), (1, ""))
-        self.assertEqual(err, "configuracion no valida: bad_json; no se escribio nada. Arreglala a mano o con la UI "
-                              "local\n")
+        self.assertEqual(err, "configuracion no valida: bad_json; no se escribio nada. El usuario arregla el archivo a mano o con la "
+                              "UI local\n")
 
     def test_folder_with_that_name(self):
         os.makedirs(self.cfg)
@@ -986,7 +999,7 @@ class WriteConflict(WriteBase):
         with mock.patch.object(ui_config, "read_config", spy):
             code, out, err = self.run_main(["level", "3", "--global"])
         self.assertEqual((code, out), (1, ""))
-        self.assertEqual(err, "el archivo de configuracion cambio desde que se leyo; repite el comando\n")
+        self.assertEqual(err, "el archivo de configuracion cambio desde que se leyo; el usuario vuelve a escribir el comando\n")
         self.assertEqual(read_bytes(self.cfg), b'{"level": 4}\n')
         self.assertEqual(self.listing(), [CONFIG])
 
@@ -2128,16 +2141,17 @@ class Interrupt(unittest.TestCase):
 
 FAKE_PS = os.path.join(ROOT, "fake-ps", "powershell.exe")   # ruta absoluta de forma valida; nunca se ejecuta
 INSTALL = os.path.join(ROOT, "install.ps1")
-TOKEN_RE = re.compile(r"apply --confirm ([0-9a-f]{12})")
+TOKEN_RE = re.compile(r"Huella del plan: ([0-9a-f]{12})\.")
 MSG_NO_POWERSHELL = "no hay Windows PowerShell en su ruta fija: no se puede ejecutar el instalador"
 MSG_TIMED_OUT = "el instalador no termino en el plazo y se detuvo"
 MSG_TRUNCATED = "la salida del instalador paso el tope y se detuvo"
 MSG_NO_CODE = "el instalador no devolvio un codigo de salida"
 MSG_JOB = "no se pudo lanzar el instalador"
-MSG_PLAN_CHANGED = "el plan cambio; repite apply para ver el plan nuevo"
+MSG_PLAN_CHANGED = ("el plan cambio desde que se mostro: no se aplico nada. Para ver el plan nuevo, el usuario vuelve a "
+                    "escribir /sl-apply")
 MSG_NO_FORCE = ("/sl-apply nunca fuerza la instalacion; solo el usuario, fuera del chat, puede resolverlo corriendo "
                 "install.ps1 a mano desde el clon")
-MSG_HALF_DONE = "la instalacion pudo quedar a medias; corre /sl-dryrun para ver el estado"
+MSG_HALF_DONE = "la instalacion pudo quedar a medias; el usuario puede ver el estado con /sl-dryrun"
 
 
 def summary(n=0, i=0, a=0, m=0, h=0):
@@ -2469,12 +2483,13 @@ class ApplyPlanWithFakeRunner(FakeBase):
         self.assertEqual(lines[0], "Alcance: global")
         self.assertIn(self.PLAN.splitlines()[0], lines)
         self.assertIn("Instalador: codigo 0", lines)
-        self.assertRegex(lines[-1], r"^Huella del plan: [0-9a-f]{12}\. Aplicarlo es decision del usuario: solo si el "
-                                    r"usuario lo pide expresamente en este turno, /sl-apply --confirm [0-9a-f]{12}\.$")
+        self.assertRegex(lines[-1], r"^Huella del plan: [0-9a-f]{12}\. Aplicarlo es decision del usuario: hace falta "
+                                    r"su respuesta afirmativa a la pregunta de confirmacion de /sl-apply\.$")
         self.assertEqual(len(TOKEN_RE.findall(out)), 1)
         token = TOKEN_RE.search(out).group(1)
-        self.assertEqual(lines[-1].count(token), 2)
-        for word in ("confirmacion", "confirmar", "aprobado", "autorizad"):
+        self.assertEqual(lines[-1].count(token), 1)
+        # la salida no propone argumentos ni un turno: lo que la skill de apply acepta es la respuesta a la pregunta
+        for word in ("--confirm", "este turno", "expresamente", "aprobado", "autorizad", "ejecuta", "corre "):
             self.assertNotIn(word, lines[-1].lower())
 
     def test_the_token_is_stable_and_global_does_not_change_it(self):

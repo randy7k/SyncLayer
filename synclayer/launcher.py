@@ -71,8 +71,8 @@ MSG_SOURCE = "el puntero al clon de SyncLayer no es valido; reinstala desde el c
 MSG_SOURCE_STRICT = ("el clon esta bajo un enlace o punto de reanalisis, en una unidad no fija, o su ruta tiene caracteres "
                      "no admitidos; mueve el clon a una ruta normal y reinstala")
 MSG_PYTHON = "no se pudo determinar el interprete de Python para lanzar el comando"
-MSG_TIMEOUT = "el comando de SyncLayer excedio el plazo y se detuvo; corre /sl-dryrun para ver el estado"
-MSG_INTERRUPTED = "la instalacion pudo quedar a medias; corre /sl-dryrun para ver el estado"
+MSG_TIMEOUT = "el comando de SyncLayer excedio el plazo y se detuvo; el usuario puede ver el estado con /sl-dryrun"
+MSG_INTERRUPTED = "la instalacion pudo quedar a medias; el usuario puede ver el estado con /sl-dryrun"
 MSG_CLONE = "no se encuentra el clon de SyncLayer; reinstala desde el clon"
 MSG_CWD = "no se pudo determinar el directorio de trabajo"
 MSG_SPAWN = "no se pudo lanzar el comando de SyncLayer"

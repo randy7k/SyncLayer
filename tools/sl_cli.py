@@ -121,9 +121,9 @@ except (Exception, SystemExit):
 
 # Texto unico del rechazo del nivel por proyecto (la Fase 9 lo retira). Las otras dos formas salen de aqui.
 MSG_PROJECT_PHASE9 = "nivel por proyecto: Fase 9, no disponible"
-MSG_PROJECT_HINT = ". Para la global: level N --global"
-MSG_WRITE_INVALID = "configuracion no valida: %s; no se escribio nada. Arreglala a mano o con la UI local"
-MSG_REPEAT = "; repite el comando"
+MSG_PROJECT_HINT = ". Para la global, el usuario escribe /sl-level N --global"
+MSG_WRITE_INVALID = "configuracion no valida: %s; no se escribio nada. El usuario arregla el archivo a mano o con la UI local"
+MSG_REPEAT = "; el usuario vuelve a escribir el comando"
 MSG_VALUE_PROBLEM = "valor invalido: %s: %s"
 MSG_PENDING_APPLY = "Pendiente de aplicar: el usuario puede revisarlo con /sl-dryrun y aplicarlo con /sl-apply"
 SCOPE_LINE = "Alcance: global"
@@ -132,16 +132,17 @@ MSG_TIMED_OUT = "el instalador no termino en el plazo y se detuvo"
 MSG_TRUNCATED = "la salida del instalador paso el tope y se detuvo"
 MSG_NO_CODE = "el instalador no devolvio un codigo de salida"
 MSG_JOB = "no se pudo lanzar el instalador"
-MSG_PLAN_TOKEN = ("Huella del plan: %s. Aplicarlo es decision del usuario: solo si el usuario lo pide expresamente en "
-                  "este turno, /sl-apply --confirm %s.")
-MSG_PLAN_CHANGED = "el plan cambio; repite apply para ver el plan nuevo"
+MSG_PLAN_TOKEN = ("Huella del plan: %s. Aplicarlo es decision del usuario: hace falta su respuesta afirmativa a la "
+                  "pregunta de confirmacion de /sl-apply.")
+MSG_PLAN_CHANGED = ("el plan cambio desde que se mostro: no se aplico nada. Para ver el plan nuevo, el usuario vuelve a "
+                    "escribir /sl-apply")
 MSG_NO_FORCE = ("/sl-apply nunca fuerza la instalacion; solo el usuario, fuera del chat, puede resolverlo corriendo "
                 "install.ps1 a mano desde el clon")
-MSG_HALF_DONE = "la instalacion pudo quedar a medias; corre /sl-dryrun para ver el estado"
+MSG_HALF_DONE = "la instalacion pudo quedar a medias; el usuario puede ver el estado con /sl-dryrun"
 MSG_FILES_UNREADABLE = ("no se pudo leer install.ps1 o install-manifest.json del repositorio (enlace, no es archivo o "
                         "ilegible): no se aplica nada")
 MSG_HIDE_FAILED = "<salida omitida: no se pudieron ocultar las rutas>"
-MSG_USAGE = "uso incorrecto; vea las opciones con -h"
+MSG_USAGE = "uso incorrecto: argumentos no validos para este comando"
 MSG_UNKNOWN_ARGS = "argumentos no reconocidos"
 MSG_TEXT = "texto invalido: no puede estar vacio, empezar por - ni llevar caracteres de control"
 MSG_LEVEL = "nivel invalido: use un numero de 1 a 5 o -"
@@ -298,8 +299,9 @@ def build_parser():
     p = sub.add_parser("level", allow_abbrev=False, parents=[common], help="muestra o fija el nivel")
     p.add_argument("value", nargs="?", default=None, type=_level_arg)
     p.add_argument("--global", dest="is_global", action="store_true")
-    p.add_argument("--inherit", action="store_true")
-    p.add_argument("--confirm", default=None, type=_token_arg)
+    # --inherit y --confirm se aceptan (y main los rechaza aqui) pero no salen en el uso: el modelo lee stderr.
+    p.add_argument("--inherit", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     p = sub.add_parser("alias", allow_abbrev=False, parents=[common], help="muestra o fija el alias de un rol")
     p.add_argument("role", nargs="?", default=None, type=_role_arg)
     p.add_argument("alias", nargs="?", default=None, type=_alias_arg)
@@ -309,7 +311,7 @@ def build_parser():
     p.add_argument("--global", dest="is_global", action="store_true")
     p = sub.add_parser("apply", allow_abbrev=False, parents=[common], help="aplica el plan")
     p.add_argument("--global", dest="is_global", action="store_true")
-    p.add_argument("--confirm", default=None, type=_token_arg)
+    p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
 
 
@@ -849,7 +851,7 @@ def _apply_plan(target, show_paths):
         _say(MSG_PLAN_CHANGED, sys.stderr)
         return 1
     status = _report(ran, target, show_paths)
-    _say(MSG_PLAN_TOKEN % (before, before))
+    _say(MSG_PLAN_TOKEN % before)
     return status
 
 

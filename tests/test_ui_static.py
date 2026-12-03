@@ -1691,7 +1691,15 @@ class NoHiddenChars(unittest.TestCase):
     def files(self):
         found = (glob.glob(os.path.join(STATIC_DIR, "*")) + glob.glob(os.path.join(ROOT, "tools", "ui_*.py"))
                  + glob.glob(os.path.join(HERE, "test_ui_*.py")))
+        # Fase 8 (T10): las skills, el lanzador, sl_cli, las plantillas y el generador, que dirigen la ejecucion de comandos
+        found += glob.glob(os.path.join(ROOT, "skills", "*", "*"))
+        found += glob.glob(os.path.join(ROOT, "synclayer", "*"))
+        found += glob.glob(os.path.join(ROOT, "tools", "commands_src", "*"))
+        found += [os.path.join(ROOT, "tools", "sl_cli.py"), os.path.join(ROOT, "tools", "build_commands.py"),
+                  os.path.join(HERE, "test_commands.py")]
         self.assertGreaterEqual(len(found), 10)
+        for part in ("skills", "synclayer", "commands_src", "sl_cli.py", "build_commands.py"):
+            self.assertTrue(any(part in os.path.relpath(f, ROOT).split(os.sep) for f in found), part)
         return sorted(found)
 
     def test_no_bidi_zero_width_or_control_characters_in_ui_files(self):

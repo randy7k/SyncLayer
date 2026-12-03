@@ -129,3 +129,7 @@ copies los nueve.
   archivos; no confundas el nivel de SyncLayer con el `effortLevel` de la sesión.
 - Comandos: `/sl-status` (sólo lectura), `/sl-level`, `/sl-alias` y `/sl-plans` (cambian la
   configuración), `/sl-dryrun` (ensayo) y `/sl-apply` (instala).
+- `/sl-level`, `/sl-alias`, `/sl-plans`, `/sl-dryrun` y `/sl-apply` los invoca sólo el usuario. No ejecutes
+  por tu cuenta `~/.claude/synclayer/launcher.py`, `tools/sl_cli.py` ni `install.ps1` con otra orden que
+  `status`; si te piden cambiar la configuración o instalar, nombra el comando y deja que el usuario
+  lo escriba.

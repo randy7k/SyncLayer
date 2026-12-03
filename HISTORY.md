@@ -20,6 +20,32 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, T10)
+
+- T10: `tools/build_commands.py` (solo biblioteca estándar; modos generar y `--check`) genera las doce skills
+  `skills/(sl|synclayer)-<comando>/SKILL.md` desde `tools/commands_src/<comando>.md` más `_common.md`, para seis comandos (`status`,
+  `level`, `alias`, `plans`, `dryrun`, `apply`; `handoff` es T10b). Las gemelas difieren solo en `name:` y el título. `--check` compara
+  con CRLF normalizado a LF; el generador rechaza controles, enlaces, puntos de reanálisis y enlaces duros, y escribe con un temporal
+  `O_EXCL` y `os.replace`. Las skills aún no se instalan (lo hace T11): el manifiesto solo cambió por la viñeta nueva de `rules/agentes.md`.
+- Skills: cada una trae una sola línea de invocación, `python -I -B "$HOME/.claude/synclayer/launcher.py" <comando>`, con el subcomando
+  justo tras la ruta del script; los argumentos del usuario van como dato entre `<<<` y `>>>` con una regla de validación previa.
+  `disable-model-invocation: true` en todas menos `status`. Plazos en prosa: `timeout: 180000` en `status` y `dryrun`, `timeout: 600000`
+  en `apply`, siempre en primer plano. `/sl-apply` se detiene tras mostrar el plan con su huella y pregunta con `AskUserQuestion`; solo si
+  el usuario elige aplicar ejecuta el paso 2 con `--confirm`. La huella no es una confirmación del usuario.
+- Enmienda de T10: la unidad de confirmación es la respuesta a la pregunta de `AskUserQuestion`, no «otro turno». `MSG_PLAN_TOKEN` de
+  `tools/sl_cli.py` ahora dice que aplicar es decisión del usuario y que hace falta su respuesta afirmativa a la pregunta de confirmación
+  de `/sl-apply`. Los mensajes de `sl_cli` y del lanzador van en tercera persona, dirigidos al usuario; `--confirm` e `--inherit` ya no
+  salen en el uso de `argparse`.
+- `rules/agentes.md`: viñeta nueva en «Configuración de SyncLayer»: los comandos que cambian configuración o instalan los invoca solo el
+  usuario, y el modelo no ejecuta por su cuenta el lanzador, `tools/sl_cli.py` ni `install.ps1` con otra orden que `status`. Manifiesto
+  regenerado.
+- `tests/test_commands.py` (casos 42 a 45, H1, plazos atados al código, verificadores con mutantes ejecutados); `NoHiddenChars` de
+  `tests/test_ui_static.py` amplía su recorrido a `skills/`, `synclayer/`, `tools/sl_cli.py`, `tools/commands_src/` y
+  `tools/build_commands.py`. Revisada por `salomon` y `hector` en dos rondas, sin Critical ni High abiertos; una tanda final la verificó la
+  sesión principal. Pendientes: T12 (reglas `permissions.ask` recomendadas y límites), T10b (lista de plantillas y `COMMANDS`), T11 (las
+  skills con `install.ps1` en el texto las rechaza `test_commands` por diseño). Suite completa, rama POSIX del generador, enlace simbólico
+  real, `core.autocrlf` real y Claude Code real sin verificar. Avance de la fase: 10 de 14 unidades; el cálculo del global está en `PLAN.md`.
+
 ### Añadido (Fase 8, T9)
 
 - T9: `synclayer/launcher.py`, el lanzador de los comandos `/sl-*` (carpeta nueva en la raíz del repo; solo biblioteca estándar, ASCII,

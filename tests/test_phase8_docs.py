@@ -54,6 +54,15 @@ GUIDE_HISTORIC_PHRASES = (
     "`CLAUDE_CODE_EFFORT_LEVEL`: tiene prioridad sobre el `effort:` de los agentes.",
 )
 
+# H1 (T10, ultima ronda): ninguna regla siempre cargada debia dejar al modelo correr el lanzador fuera de la skill.
+NO_MODEL_RULE = ("`/sl-level`, `/sl-alias`, `/sl-plans`, `/sl-dryrun` y `/sl-apply` los invoca s" + O + "lo el usuario. "
+                 "No ejecutes por tu cuenta `~/.claude/synclayer/launcher.py`, `tools/sl_cli.py` ni `install.ps1` con otra "
+                 "orden que `status`; si te piden cambiar la configuraci" + O + "n o instalar, nombra el comando y deja que "
+                 "el usuario lo escriba.")
+NO_MODEL_PARTS = ("los invoca s" + O + "lo el usuario", "No ejecutes por tu cuenta", "`~/.claude/synclayer/launcher.py`",
+                  "`tools/sl_cli.py`", "ni `install.ps1`", "con otra orden que `status`", "nombra el comando",
+                  "deja que el usuario lo escriba")
+
 ASK_PHRASE = "usa `/sl-status` o lee esos dos archivos"
 NO_CONFUSE_PHRASE = "no confundas el nivel de SyncLayer con el " + TERM_SESSION
 GUIDE_INSTALLED_PATHS = ("~/.claude/skills/", "~/.claude/synclayer/launcher.py", "~/.claude/synclayer-source.json")
@@ -130,6 +139,8 @@ def rules_problems(md):
         problems.append("falta la frase '%s'" % ASK_PHRASE)
     if NO_CONFUSE_PHRASE not in f:
         problems.append("falta la frase '%s'" % NO_CONFUSE_PHRASE)
+    if NO_MODEL_RULE not in f:
+        problems.append("falta la regla de que los comandos que cambian algo los invoca solo el usuario")
     if len(body_lines(sec)) > RULES_MAX_LINES:
         problems.append("la seccion pasa de %d lineas (%d)" % (RULES_MAX_LINES, len(body_lines(sec))))
     for banned in ("Fase 9", "por proyecto"):
@@ -192,7 +203,8 @@ def good_rules():
             + ROUTES[1] + "`. El " + TERM_EFFORT + " lo escribe el instalador; el " + TERM_SESSION
             + " es de Claude Code.\n"
             "Si te preguntan por el nivel o por el modelo de un agente, " + ASK_PHRASE + "; " + NO_CONFUSE_PHRASE
-            + ".\nComandos: " + ", ".join("`%s`" % c for c in COMMANDS) + ".\n\n## Otra\n\ntexto\n")
+            + ".\nComandos: " + ", ".join("`%s`" % c for c in COMMANDS) + ".\n- " + NO_MODEL_RULE
+            + "\n\n## Otra\n\ntexto\n")
 
 
 def good_guide():
@@ -230,6 +242,10 @@ class SyntheticBaselines(unittest.TestCase):
             mutants["sin " + term + " en prosa"] = base.replace(term, "otra cosa", 1)
         mutants["sin frase de consulta"] = base.replace(ASK_PHRASE, "mira")
         mutants["sin regla de vocabulario"] = base.replace(NO_CONFUSE_PHRASE, "mira")
+        for part in NO_MODEL_PARTS:
+            mutants["regla del modelo sin " + part] = base.replace(part, "x")
+        mutants["regla del modelo con Ejecuta"] = base.replace("No ejecutes por tu cuenta", "Ejecuta por tu cuenta")
+        mutants["regla del modelo, status no"] = base.replace("otra orden que `status`", "cualquier orden")
         mutants["demasiado larga"] = base.replace("## Otra", "\n".join("linea %d" % i for i in range(16)) + "\n\n## Otra")
         mutants["nivel por proyecto"] = base.replace("## Otra", "Fase 9: nivel por proyecto.\n\n## Otra")
         for label, mutant in mutants.items():
@@ -298,6 +314,13 @@ class Case21RepositoryTexts(unittest.TestCase):
 
     def test_guide_names_routes_terms_and_commands(self):
         self.assertEqual(guide_problems(read_text(GUIDE)), [])
+
+    def test_rules_say_that_only_the_user_invokes_the_commands_that_change_something(self):
+        f = flat(section(read_text(RULES), RULES_TITLE))
+        self.assertIn(NO_MODEL_RULE, f)
+        for command in COMMANDS[1:]:
+            self.assertTrue(command_in(NO_MODEL_RULE, command))
+        self.assertFalse(command_in(NO_MODEL_RULE, COMMANDS[0]))
 
     def test_rules_paragraph_is_short(self):
         sec = section(read_text(RULES), RULES_TITLE)
