@@ -2029,5 +2029,16 @@ class NoAgentNames(unittest.TestCase):
             self.assertNotIn(bad, text)
 
 
+class PublicJobEnvAlias(unittest.TestCase):
+    """Fase 8, T8: tools/sl_cli.py reutiliza el entorno minimo de los hijos por un alias publico (sin copiar la lista)."""
+
+    def test_job_env_is_the_same_function_as_the_private_one(self):
+        self.assertIs(us.job_env, us._job_env)
+
+    def test_job_env_is_minimal_like_the_private_one(self):
+        env = us.job_env({"HOME": "/h", "PYTHONPATH": "x", "PSModulePath": "y", "BROWSER": "z"}, "posix")
+        self.assertEqual(env, {"HOME": "/h", "PATH": "/usr/bin:/bin"})
+
+
 if __name__ == "__main__":
     unittest.main()

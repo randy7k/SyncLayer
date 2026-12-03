@@ -68,14 +68,17 @@ Aviso de procesos de espera huérfanos (se ejecuta desde el clon, no se instala;
 python -I -B tools/orphan_check.py [--min-age MINUTOS] [--show-cmdline]
 ```
 
-CLI de los comandos `/sl-*` (Fase 8, T6 y T7; se ejecuta desde el clon, no se instala; lee y, desde T7, escribe la configuración con `--global`;
-`dryrun` y `apply` aún no, son de T8). `--target` es obligatorio (ruta absoluta con unidad); pasa una carpeta temporal en las pruebas:
+CLI de los comandos `/sl-*` (Fase 8, T6 a T8; se ejecuta desde el clon, no se instala; lee, escribe la configuración con `--global` y, desde T8,
+ejecuta el instalador con Windows PowerShell por su ruta fija). `--target` es obligatorio (ruta absoluta con unidad). `apply --confirm` INSTALA DE
+VERDAD: en las pruebas pasa siempre `--target` a una carpeta temporal, nunca el `~/.claude` real:
 
 ```
 python -I -B tools/sl_cli.py --target DIR [--show-paths] [--cwd RUTA] <subcomando>
 python -I -B tools/sl_cli.py --target DIR level (N | -) --global
 python -I -B tools/sl_cli.py --target DIR alias ROL (ALIAS | -)
 python -I -B tools/sl_cli.py --target DIR plans (CARPETA | -)
+python -I -B tools/sl_cli.py --target DIR dryrun [--global]
+python -I -B tools/sl_cli.py --target DIR apply [--global] [--confirm HUELLA]
 ```
 
 Subcomandos: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`. Exit 0, 1 (entorno o datos), 2 (uso o valor inválido), 130.
@@ -979,7 +982,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     luego el 5; el ensayo y la instalación con `install.ps1` los corrió a mano, fuera de la UI, que nunca instaló). V1 y V2 quedan
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
-    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T7 hechas (7 de 14), ya sumada al
+    `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, T1 a T8 hechas (8 de 14), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
     planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
   - Fase 8, T3 (puntero, 2026-12-02): `install.ps1` escribe `<Target>/synclayer-source.json` (`ConvertTo-SourceBytes`, `Get-SourceProblem`,
@@ -1044,6 +1047,43 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     herramienta (T10), y nada se instala sin `/sl-apply` con huella (T8); T9 nunca debe pasar `--target` desde los argumentos del usuario.
     Sin verificar: suite completa, enlace simbólico real (prueba saltada en Windows sin privilegio), POSIX, PowerShell 7 y Claude Code
     real. Detalle en las «Notas de T7» del plan.
+  - Fase 8, T8 (`sl_cli`: ensayo, pendiente y aplicar, HECHA, 2026-12-02): `dryrun` ejecuta `install.ps1 -DryRun` (`ui_jobs.build_dryrun_argv` y
+    `run_job`, PowerShell por ruta fija con `ui_server.resolve_powershell`, `cwd` = raíz del clon). Entorno del hijo: `_child_env()` =
+    `ui_server.job_env()` (alias público de `_job_env`, con prueba) más `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` y `CLAUDE_CODE_EFFORT_LEVEL` solo si
+    existen. `sl_cli` ahora importa `ui_jobs` y `ui_server` (arrastra `http.server`, sin efectos al importar). `status` lanza el ensayo para
+    `Pendiente de aplicar` (`si`, `no` o `no se pudo determinar`, según `Resumen:`). `apply` sin `--confirm` corre el ensayo y, si salió 0,
+    imprime la huella. `apply --confirm HUELLA` NO corre ensayo: recalcula la huella; si difiere, exit 1 sin lanzar nada; si coincide, la
+    recalcula otra vez dentro de `guarded` y lanza UN solo proceso, la instalación real (`build_apply_argv` = `build_dryrun_argv(...)[:-1]`,
+    definida en `sl_cli`; la UI no la nombra), sin `-Force` ni `-BackupDir`. `APPLY_TIMEOUT` = 540 s: la skill de T10 debe fijar
+    `timeout 600000` en esa llamada.
+  - T8, huella: una sola, 12 hex, SHA-256 sobre el destino (`normcase`), el alcance, el `etag` de la configuración, el hash del estado y el
+    de `install-manifest.json` e `install.ps1` (prefijo de 64 KiB más sello tamaño y `mtime_ns`, porque el lector acotado topa en 64 KiB). Si
+    `install.ps1` o el manifiesto es enlace, carpeta, ausente o ilegible, `apply` aborta con exit 1 sin lanzar nada. NO ata el destino
+    instalado ni el contenido de los archivos instalados (el instalador sigue abortando con `MODIFICADO`, exit 3) ni la salida del ensayo.
+  - T8, códigos y salida: instalador distinto de 0 → exit 3 con `Instalador: codigo N`; plazo, tope, `JobError` o sin PowerShell → exit 1;
+    `timed_out` y `truncated` antes de `code`. Un corte durante la instalación reenvía la salida parcial filtrada y `MSG_HALF_DONE`, solo si
+    se lanzó. La salida de los hijos cambia las rutas del destino y del clon por `<destino>` y `<clon>`, y HOME o USERPROFILE por `<home>`
+    (formas `/` y `\\`, la de `Format-Safe`, separador `(?:\\\\|\\|/)+`), CRLF a LF, `\r` suelto escapado y `visible_escapes`; si falla,
+    `MSG_HIDE_FAILED`. `MSG_NO_FORCE` va dirigido al usuario («solo el usuario, fuera del chat…»): el literal `-Force` no aparece en `sl_cli`
+    (caso 36), aunque la salida reenviada del instalador sí lo trae.
+  - T8, decisión H1 (propietario, 2026-12-02): el modelo puede ejecutar `apply`, leer la huella y confirmar solo; `disable-model-invocation`
+    solo oculta la skill y la barrera real es el permiso de la herramienta de shell. La huella NO es una confirmación del usuario. Las skills
+    (T10) deben DETENERSE tras mostrar el plan y terminar el turno con `AskUserQuestion`, y no llamar a `apply --confirm` en el mismo turno ni
+    sin un mensaje del usuario que lo pida. Barrera real recomendada: regla `ask` sobre `Bash(*sl_cli.py* apply --confirm*)` y sobre cualquier
+    invocación de `install.ps1` (sin ella el modelo puede correr `install.ps1 -Force` con Bash). `MSG_NO_FORCE` es un texto, no un control. NO
+    verificado: la precedencia de `ask` frente a `allow` ni qué prefijo guarda Claude Code al aprobar «no volver a preguntar». Se decide en T9 y T10.
+  - T8, pruebas (`tests/test_sl_cli.py`, casos 32 a 37 y los de 48 y 49): `DryrunWithFakeRunner`, `PendingLine`, `ApplyPlanWithFakeRunner`,
+    `ApplyConfirmWithFakeRunner`, `ApplyHardening`, `HidingHome`, `HideFailureBranch`, `ChildEnvironment`, `RealDryrun` y `RealApply` (PowerShell
+    real contra destino temporal; se saltan sin él). `AuditedBehavior` (hook de eventos del intérprete): eventos de proceso solo en `status`, `dryrun` y
+    `apply`, y solo el PowerShell fijo. Los verificadores AST con mutantes ejecutados se esquivan; la garantía es la prueba de comportamiento.
+    Cuatro pruebas de enlace simbólico se saltan sin privilegio. `tests.test_ui_server.BodyCheck.test_repeated_content_length_400` falla a
+    veces en una corrida combinada (carrera de red previa a T8; pasa sola).
+  - T8, pendientes (NO corregidos): sin candado entre procesos (dos `apply --confirm` simultáneos pueden correr dos instaladores); hash completo
+    de `install.ps1` (el sello no cubre un cambio que conserve tamaño y fecha, ni un estado de más de 64 KiB); sin código de salida propio para
+    «lanzado y cortado»; con Ctrl+C se pierde la salida parcial (sale `MSG_HALF_DONE` y 130); avisos del instalador con otras rutas, o errores
+    de PowerShell en codificación OEM, pueden salir sin filtrar; el aviso de HOME solo sale en la instalación real; `status` no reenvía los avisos
+    de entorno; tocar la fecha de `install.ps1` entre `apply` y `--confirm` invalida la huella (falla cerrado). Sin verificar: suite completa,
+    POSIX, PowerShell 7, Ctrl+C real con instalación en curso, que 540 s basten y Claude Code real. Detalle en las «Notas de T8» del plan.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con

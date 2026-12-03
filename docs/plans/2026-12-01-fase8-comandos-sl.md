@@ -994,6 +994,64 @@ Tamaños: S, M, L como en la Fase 7.
   existe `-Force` ni `-BackupDir`; la UI sigue sin camino sin `-DryRun`; un solo proceso hijo a la vez.
 - **Dependencias:** T7. **Revisa:** `salomon` y `hector` (ejecución de procesos, instalación real).
 
+- **Notas de T8 (HECHA, 2026-12-02; revisada por `salomon` y `hector` en dos rondas):**
+  - Enmienda de T8 (2026-12-02), sin reescribir lo anterior de 3.7 ni de T8: (a) el plazo de `apply` es `APPLY_TIMEOUT` = 540 s, no 600: deja
+    margen bajo el tope de 600 s de la herramienta Bash, y la skill de T10 debe fijar `timeout 600000` en esa llamada; (b) `MSG_NO_FORCE` no
+    dice «nunca usa -Force»: el caso 36 prohíbe el literal `-Force` en `sl_cli`, así que el texto va dirigido al usuario («solo el usuario,
+    fuera del chat, puede resolverlo corriendo install.ps1 a mano desde el clon»); (c) la huella NO incluye la salida del ensayo, y
+    `apply --confirm` no corre un segundo ensayo; (d) decisión H1 (abajo).
+  - Qué hace: `dryrun` ejecuta `install.ps1 -DryRun` (`ui_jobs.build_dryrun_argv` y `run_job`, PowerShell por su ruta fija de
+    `ui_server.resolve_powershell`, `cwd` = raíz del clon). `status` lanza el ensayo para la línea `Pendiente de aplicar` (`si`, `no` o
+    `no se pudo determinar`, según la línea `Resumen:`). `apply` sin `--confirm` corre el ensayo y, solo si salió 0, imprime
+    `Huella del plan: X. Aplicarlo es decision del usuario: solo si el usuario lo pide expresamente en este turno, /sl-apply --confirm X.`.
+    `apply --confirm HUELLA` NO corre ensayo: recalcula la huella; si difiere, exit 1 sin lanzar nada (`el plan cambio; repite apply...`); si
+    coincide, la recalcula otra vez dentro de `guarded` y lanza UN solo proceso, la instalación real (`build_apply_argv` =
+    `build_dryrun_argv(...)[:-1]`, definida en `sl_cli`; la UI no la nombra), sin `-Force` ni `-BackupDir`.
+  - Entorno del hijo: `_child_env()` = `ui_server.job_env()` (alias público de `_job_env`, con prueba en `tests/test_ui_server.py`) más
+    `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` y `CLAUDE_CODE_EFFORT_LEVEL` solo si existen (para los avisos del instalador; su valor no se imprime).
+  - Huella: una sola, 12 hex, SHA-256 de entradas canónicas sobre el destino (`normcase`: dos destinos distintos dan huellas distintas),
+    el alcance, el `etag` de la configuración, el hash del estado instalado y el de `install-manifest.json` e `install.ps1`. El lector acotado
+    topa en 64 KiB y `install.ps1` pesa más: entran el hash del prefijo y el sello (tamaño, `mtime_ns`). Si `install.ps1` o el manifiesto
+    es enlace, carpeta, ausente o ilegible, `apply` y `apply --confirm` salen con 1 (`MSG_FILES_UNREADABLE`) sin lanzar nada. La huella NO
+    ata el destino instalado ni el contenido de los archivos instalados (un agente editado a mano no la cambia: el instalador sigue
+    abortando con `MODIFICADO`, exit 3, árbol intacto) ni la salida del ensayo.
+  - Códigos: instalador con código distinto de 0 → exit 3 con `Instalador: codigo N`; plazo, tope, `JobError` o sin PowerShell → exit 1;
+    `timed_out` y `truncated` se miran antes de `code`. Si la instalación se corta después de lanzarse, se reenvía la salida parcial
+    filtrada y sale `MSG_HALF_DONE` («la instalacion pudo quedar a medias; corre /sl-dryrun para ver el estado»), solo si se lanzó el proceso.
+  - Salida de los hijos: se sustituyen las rutas del destino y del clon por `<destino>` y `<clon>`, y HOME y USERPROFILE por `<home>`
+    (formas `/` y `\\`, la escapada por `Format-Safe`, regex con separador `(?:\\\\|\\|/)+`); CRLF a LF, `\r` suelto escapado y
+    `visible_escapes`. Si ocultar falla, `MSG_HIDE_FAILED`. `--show-paths` las deja.
+  - Decisión H1 (propietario, 2026-12-02): el modelo puede ejecutar `apply`, leer la huella y confirmar solo; `disable-model-invocation` solo
+    oculta la skill y la barrera real es el permiso de la herramienta de shell. En T8 NO se añade confirmación fuera de banda; se decide en
+    T9 y T10. Texto recomendado por `hector` para el plan y las skills: «La huella NO es una confirmación del usuario: es reproducible a
+    partir de archivos legibles y el modelo la ve. Tras mostrar el plan, la skill se DETIENE y termina el turno con AskUserQuestion. Nunca
+    llama a `apply --confirm` en el mismo turno en que mostró el plan, ni sin un mensaje del usuario que lo pida. La barrera real es una
+    regla de permisos `ask` sobre `Bash(*sl_cli.py* apply --confirm*)` y sobre cualquier invocación de `install.ps1`, porque sin ella el
+    modelo también puede correr `install.ps1 -Force` directamente con Bash. `MSG_NO_FORCE` es un texto, no un control.» NO verificado: la
+    precedencia de `ask` frente a `allow` y qué prefijo guarda Claude Code al aprobar «no volver a preguntar».
+  - Pruebas (`tests/test_sl_cli.py`, casos 32 a 37 y los de 48 y 49): clases nuevas `DryrunWithFakeRunner`, `PendingLine`,
+    `ApplyPlanWithFakeRunner`, `ApplyConfirmWithFakeRunner`, `ApplyHardening`, `HidingHome`, `HideFailureBranch`, `ChildEnvironment`,
+    `RealDryrun` y `RealApply` (PowerShell real contra un destino temporal), más `ProcessVerifier` y `AuditedBehavior` ampliada (con hook de
+    auditoría: eventos de proceso solo en `status`, `dryrun` y `apply`, y solo el PowerShell fijo).
+  - Revisión: ronda 1, `salomon` CAMBIOS REQUERIDOS (2 Important: fuga de ruta con caracteres no ASCII; huella en dos mitades distinta del
+    plan) y `hector` sin Critical ni High, 1 Medium (H1) y 8 Low; el propietario decidió seguir el plan con la huella y no cambiar H1 en T8.
+    Ronda 2: ambos aprobaron con observaciones sin Critical, Important ni High (`hector`: H1 residual Medium aceptado y 7 Low, N1 a N7;
+    `salomon`: 4 Minor). Una última tanda corrigió N1 (destino en la huella), N2 (abortar con enlace), N5 (`MSG_HALF_DONE` solo si se
+    lanzó), N6 (verificadores), N7 y Minor 1 (ocultación con HOME), Minor 2 (rama de fallo con prueba), Minor 3 (huella vieja sobre destino
+    editado) y los textos de H1; la verificó la sesión principal con pruebas, sin tercera revisión de los agentes.
+  - Pendiente (NO corregido): sin candado entre procesos (dos `apply --confirm` simultáneos pueden correr dos instaladores; un candado
+    escribiría un archivo en el destino); hash completo de `install.ps1` (el sello tamaño y `mtime_ns` no cubre un cambio deliberado que
+    conserve ambos, ni un estado de más de 64 KiB); no hay código de salida propio para «lanzado y cortado» (no encaja en la tabla de 3.7);
+    con Ctrl+C se pierde la salida parcial (`run_job` mata el árbol y relanza; sale `MSG_HALF_DONE` y 130); los avisos del instalador con
+    otras rutas fuera del destino, el clon y HOME salen sin filtrar; errores no capturados de PowerShell (codificación OEM) podrían no
+    coincidir con ninguna forma; el aviso de HOME solo sale en la instalación real; `status` no reenvía los avisos de entorno; la fecha de
+    `install.ps1` en la huella invalida el plan si un checkout la toca entre `apply` y `--confirm` (falla cerrado); los verificadores AST se
+    esquivan y la garantía real es la prueba de comportamiento (necesita PowerShell; sin él se salta); cuatro pruebas de enlace simbólico se
+    saltan sin privilegio; `sl_cli` ahora importa `ui_jobs` y `ui_server` (arrastra `http.server`, sin efectos al importar);
+    `tests.test_ui_server.BodyCheck.test_repeated_content_length_400` falla a veces en una corrida combinada por una carrera de red previa a
+    T8 (pasa sola).
+  - No verificado: suite completa; rama POSIX; PowerShell 7; Ctrl+C real con una instalación en curso; que 540 s basten; Claude Code real.
+
 ### Fase C: lo que se instala
 
 #### T9. Lanzador — tamaño M — revisión de seguridad

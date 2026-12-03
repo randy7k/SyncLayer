@@ -20,6 +20,21 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, T8)
+
+- T8: `tools/sl_cli.py` ejecuta el instalador. `dryrun` corre `install.ps1 -DryRun`; `status` lo usa para la línea `Pendiente de aplicar`.
+  `apply` va en dos pasos: sin `--confirm` muestra el ensayo y, si salió 0, una huella de 12 hex sobre destino, alcance, configuración,
+  estado instalado, `install-manifest.json` e `install.ps1`; `apply --confirm HUELLA` recalcula la huella y, si coincide, lanza un solo
+  proceso, la instalación real, sin `-Force` ni `-BackupDir` (plazo de 540 s). Si la huella difiere o falta un archivo del clon, exit 1 sin
+  lanzar nada; instalador con código distinto de 0, exit 3. La salida de los hijos sustituye las rutas del destino, del clon y de HOME por
+  `<destino>`, `<clon>` y `<home>`. `ui_server.job_env` es el alias público del entorno mínimo de los procesos. Decisión del propietario
+  (H1): la huella no es una confirmación del usuario; la barrera real es el permiso de la herramienta de shell y las skills de T9 y T10
+  deben detenerse tras mostrar el plan. `tests/test_sl_cli.py` suma los casos 32 a 37 y los de 48 y 49, con ejecutor falso y con PowerShell
+  real contra un destino temporal. Revisada por `salomon` y `hector` en dos rondas, sin Critical, Important ni High abiertos; una última tanda
+  de endurecimiento la verificó la sesión principal. Pendientes: sin candado entre procesos, hash completo de `install.ps1`, sin código propio
+  para «lanzado y cortado», salida parcial perdida con Ctrl+C. Suite completa, POSIX, PowerShell 7, Ctrl+C real y Claude Code real sin
+  verificar. Avance de la fase: 8 de 14 unidades (T1 a T8); el cálculo del global está en `PLAN.md`.
+
 ### Añadido (Fase 8, T7)
 
 - T7: `tools/sl_cli.py` escribe la configuración. `level N --global`, `level - --global`, `alias ROL ALIAS`, `alias ROL -`, `plans CARPETA` y

@@ -1,4 +1,5 @@
-"""Pruebas de tools/sl_cli.py, Fase 8 T6 (lectura y gramatica; solo biblioteca estandar).
+"""Pruebas de tools/sl_cli.py, Fase 8 T6 a T8 (lectura, gramatica, escritura, ensayo y aplicar; solo biblioteca
+estandar).
 
 Casos del plan docs/plans/2026-12-01-fase8-comandos-sl.md, seccion 3.11: 23 (status en cinco destinos), 24 (status no
 escribe), 25 (level, alias y plans sin argumento muestran y no escriben), 37 (sin --show-paths ninguna salida lleva
@@ -20,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -35,13 +37,14 @@ import names as nm  # noqa: E402
 import plans_ref as pr  # noqa: E402
 import ui_config  # noqa: E402
 import ui_jobs as uj  # noqa: E402
+import ui_server as us  # noqa: E402
 
 ROLES, _PATHS = ui_config.read_manifest()
 CONFIG = "synclayer-config.json"
 POWERSHELL = shutil.which("powershell")
 NO_POWERSHELL = "no hay powershell.exe en el PATH: la prueba real de install.ps1 se omite"
 SCOPE = "Alcance: global\n"
-PENDING = "Pendiente de aplicar: usa /sl-dryrun y /sl-apply\n"
+PENDING = "Pendiente de aplicar: el usuario puede revisarlo con /sl-dryrun y aplicarlo con /sl-apply\n"
 ROLE = nm.ROLES[0]
 OTHER_ROLE = nm.ROLES[1]
 MSG_PHASE9 = "nivel por proyecto: Fase 9, no disponible"
@@ -53,9 +56,10 @@ MSG_LOAD = "no se pudo cargar el modulo de configuracion"
 SECRET = "SECRETVALUE"
 
 
-def run(args, cwd=None, script=SCRIPT, home=None):
+def run(args, cwd=None, script=SCRIPT, home=None, env_extra=None):
     """Corre el script con -I -B, sin shell. Devuelve (codigo, stdout, stderr) como texto UTF-8."""
     env = dict(os.environ)
+    env.update(env_extra or {})
     if home is not None:
         env["HOME"] = home
         env["USERPROFILE"] = home
@@ -127,17 +131,25 @@ class StatusFiveTargets(Base):
     def lines(self, out):
         return out.splitlines()
 
-    def check_labels(self, out):
+    def check_labels(self, out, pending=None):
+        """Con PowerShell real la linea Pendiente tiene el valor exacto de cada destino (`pending`); la forma laxa
+        (si, no o no se pudo determinar) solo vale sin PowerShell o sin valor esperado."""
         lines = self.lines(out)
         idx = [next(i for i, l in enumerate(lines) if l.startswith(lab)) for lab in self.LABELS]
         self.assertEqual(idx, sorted(idx))
         self.assertEqual(lines[-1], "Nivel por proyecto: Fase 9, no disponible")
-        self.assertIn("Pendiente de aplicar: no se pudo determinar", lines)
+        found = [l for l in lines if l.startswith("Pendiente de aplicar: ")]
+        self.assertEqual(len(found), 1)
+        if POWERSHELL and pending is not None:
+            self.assertEqual(found[0], "Pendiente de aplicar: " + pending)
+        else:
+            self.assertIn(found[0], ("Pendiente de aplicar: si", "Pendiente de aplicar: no",
+                                     "Pendiente de aplicar: no se pudo determinar"))
 
     def test_empty_target(self):
         code, out, err = self.cli("status")
         self.assertEqual((code, err), (0, ""))
-        self.check_labels(out)
+        self.check_labels(out, "si")   # nada instalado: todo es NUEVO
         self.assertIn("Nivel de SyncLayer configurado: 5 (por defecto; no hay synclayer-config.json)", out)
         self.assertIn("Nivel de SyncLayer instalado: desconocido (sin estado valido)", out)
         self.assertIn("Alias configurados: ninguno", out)
@@ -151,7 +163,7 @@ class StatusFiveTargets(Base):
         write_agents(self.target)
         code, out, err = self.cli("status")
         self.assertEqual((code, err), (0, ""))
-        self.check_labels(out)
+        self.check_labels(out, "si")   # nivel 3 configurado frente a un estado y archivos sinteticos
         self.assertIn("Nivel de SyncLayer configurado: 3 (synclayer-config.json)", out)
         self.assertIn("Nivel de SyncLayer instalado: 5", out.splitlines())
         self.assertIn("Alias instalados: ninguno", out)
@@ -167,7 +179,7 @@ class StatusFiveTargets(Base):
         write_agents(self.target, dests)
         code, out, err = self.cli("status")
         self.assertEqual((code, err), (0, ""))
-        self.check_labels(out)
+        self.check_labels(out, "si")   # alias y carpeta de planes frente a archivos sinteticos
         self.assertIn("Alias configurados: %s -> zeta-x" % ROLE, out)
         self.assertIn("Alias instalados: %s -> zeta-x" % ROLE, out)
         self.assertIn("Carpeta de planes configurada: notas/planes", out)
@@ -210,7 +222,7 @@ class StatusFiveTargets(Base):
                 write(os.path.join(self.target, "synclayer-manifest.json"), content)
                 code, out, err = self.cli("status")
                 self.assertEqual((code, err), (0, ""))
-                self.check_labels(out)
+                self.check_labels(out, "si")   # un estado ilegible cuenta como ausente: todo es NUEVO o MODIFICADO
                 self.assertIn("Nivel de SyncLayer instalado: desconocido (sin estado valido)", out)
                 self.assertIn("Alias instalados: desconocido", out)
 
@@ -239,14 +251,18 @@ class StatusFiveTargets(Base):
                     self.assertIn("Alias instalados: desconocido", out)
 
     def test_invalid_config_is_reported_without_echo(self):
-        bodies = ('{"level": 9, "%s": "%s"}' % (SECRET, SECRET), "{" + SECRET, "[1]", "",
-                  '{"level": 3, "level": 4}', '{"aliases": {"%s": "__type%s"}}' % (ROLE, SECRET))
-        for body in bodies:
+        # Pendiente esperado: el instalador falla (exit 1, sin Resumen) con una configuracion que no entiende; con la
+        # clave repetida es mas laxo que la UI (gana la ultima) y el ensayo sale 0 con todo NUEVO.
+        undetermined = "no se pudo determinar"
+        bodies = (('{"level": 9, "%s": "%s"}' % (SECRET, SECRET), undetermined), ("{" + SECRET, undetermined),
+                  ("[1]", undetermined), ("", undetermined), ('{"level": 3, "level": 4}', "si"),
+                  ('{"aliases": {"%s": "__type%s"}}' % (ROLE, SECRET), undetermined))
+        for body, pending in bodies:
             with self.subTest(body=body):
                 write(os.path.join(self.target, "synclayer-config.json"), body)
                 code, out, err = self.cli("status")
                 self.assertEqual((code, err), (0, ""))
-                self.check_labels(out)
+                self.check_labels(out, pending)
                 self.assertIn("configuracion no valida: ", out)
                 self.assertNotIn(SECRET, out + err)
 
@@ -329,18 +345,6 @@ class NoWrites(Base):
                 self.assertNotIn(SECRET, out + err)
         code, _out, _err = self.cli("alias", ROLE)
         self.assertEqual(code, 1)
-
-    def test_dryrun_and_apply_are_not_available_yet(self):
-        self.populate()
-        before = tree_hash(self.target)
-        forms = (["dryrun"], ["dryrun", "--global"], ["apply"], ["apply", "--global"],
-                 ["apply", "--confirm", TOKEN])
-        for form in forms:
-            with self.subTest(form=form):
-                code, out, err = self.cli(*form)
-                self.assertEqual((code, out), (1, ""))
-                self.assertEqual(err, "no disponible todavia en esta version\n")
-        self.assertEqual(tree_hash(self.target), before)
 
 
 class PathsAndEcho(Base):
@@ -569,7 +573,8 @@ class ProjectLevelReserved(Base):
         repo = os.path.join(self.tmp, "mut-" + name)
         os.makedirs(os.path.join(repo, "tools"))
         shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
-        shutil.copy(os.path.join(TOOLS, "ui_config.py"), os.path.join(repo, "tools"))
+        for name in ("ui_config.py", "ui_jobs.py", "ui_server.py"):
+            shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
         text = source_text()
         for old, new in replacements:
             self.assertEqual(text.count(old), 1, old)
@@ -1046,12 +1051,17 @@ class CwdIsReserved(Base):
         target_before = tree_hash(self.target)
         forms = (["status"], ["level"], ["alias"], ["plans"], ["dryrun"], ["apply"], ["level", "3"],
                  ["level", "--inherit"], ["level", "3", "--global"])
+
+        def same(result):
+            # el ensayo muestra la carpeta de respaldo por defecto, que lleva la hora: se compara sin ella
+            return tuple(re.sub(r"-backup-[0-9]{8}-[0-9]{6}", "-backup-X", part) if isinstance(part, str) else part
+                         for part in result)
         for form in forms:
             with self.subTest(form=form):
-                plain = run(["--target", self.target] + form, cwd=self.other, home=self.home)
-                with_cwd = run(["--target", self.target, "--cwd", trap] + form, cwd=self.other, home=self.home)
+                plain = same(run(["--target", self.target] + form, cwd=self.other, home=self.home))
+                with_cwd = same(run(["--target", self.target, "--cwd", trap] + form, cwd=self.other, home=self.home))
                 self.assertEqual(plain, with_cwd)
-                inside = run(["--target", self.target, "--cwd", trap] + form, cwd=trap, home=self.home)
+                inside = same(run(["--target", self.target, "--cwd", trap] + form, cwd=trap, home=self.home))
                 self.assertEqual(plain, inside)
         self.assertEqual(tree_hash(trap), before)
         self.assertEqual(tree_hash(self.target), target_before)
@@ -1120,6 +1130,19 @@ class CwdIsReserved(Base):
 def source_text(path=None):
     with open(SCRIPT if path is None else path, "rb") as f:
         return f.read().decode("ascii")
+
+
+def load_variant(old=None, new=None, count=1):
+    """Modulo sl_cli cargado desde el texto (con un cambio opcional, el MUTANTE) bajo otro nombre: las pruebas de
+    comportamiento se corren contra el mutante y deben fallar."""
+    text = source_text()
+    if old is not None:
+        assert text.count(old) == count, old
+        text = text.replace(old, new)
+    module = types.ModuleType("sl_cli_variant")
+    module.__file__ = SCRIPT
+    exec(compile(text, SCRIPT, "exec"), module.__dict__)
+    return module
 
 
 def _dotted(node):
@@ -1311,7 +1334,8 @@ def write_config_problems(text):
 
 
 UI_CONFIG_MODULES = frozenset(n for n in dir(ui_config) if type(getattr(ui_config, n)) is type(os))
-OS_ALLOWED = ("lstat", "name", "path")
+OS_ALLOWED = ("lstat", "name", "path", "environ")
+OS_PATH_ALLOWED = ("join", "dirname", "abspath", "isabs", "normcase", "basename")
 
 
 def ui_config_problems(text):
@@ -1328,19 +1352,59 @@ def ui_config_problems(text):
     return problems
 
 
+def _is_env_loop_name(arg, parents):
+    """El argumento de os.environ.get es el nombre de un bucle `for name in ENV_EXTRA_NAMES` que lo contiene."""
+    if not isinstance(arg, ast.Name):
+        return False
+    node = parents.get(id(arg))
+    while node is not None:
+        if isinstance(node, ast.For) and isinstance(node.target, ast.Name) and node.target.id == arg.id and \
+                isinstance(node.iter, ast.Name) and node.iter.id == "ENV_EXTRA_NAMES":
+            return True
+        node = parents.get(id(node))
+    return False
+
+
 def os_problems(text):
-    """T7: LISTA BLANCA de lo que sl_cli usa de os: os.lstat, os.name y os.path.*. Todo lo demas (os.popen, os.spawn*,
+    """T7: LISTA BLANCA de lo que sl_cli usa de os: os.lstat, os.name, os.path.* y (T8, solo lectura de las dos variables
+    de los avisos del instalador) os.environ.get(...): nada de os.environ[...], copy, update, pop, setdefault ni
+    `os.environ` suelto. Todo lo demas (os.popen, os.spawn*,
     os.exec*, os.startfile, os.posix_spawn, os.write, os.truncate, os.link, os.symlink, os.rmdir, os.removedirs,
     os.renames, os.chmod...) esta prohibido; tambien `os` sin atributo (una copia o un getattr), `from os import` y
     `import os as x`. Cada problema es (clase, detalle, linea)."""
     problems = []
     tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
     attr_values = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os":
             attr_values.add(id(node.value))
             if node.attr not in OS_ALLOWED:
                 problems.append(("os-attr", node.attr, node.lineno))
+            elif node.attr == "environ":
+                get = parents.get(id(node))
+                call = parents.get(id(get))
+                if not (isinstance(get, ast.Attribute) and get.attr == "get" and isinstance(call, ast.Call) and
+                        call.func is get and len(call.args) == 1 and not call.keywords):
+                    problems.append(("os-environ", None, node.lineno))
+                elif not _is_env_loop_name(call.args[0], parents):
+                    problems.append(("os-environ-arg", None, node.lineno))
+            elif node.attr == "path":
+                # Cadena con raiz os.path: solo os.path.<funcion de OS_PATH_ALLOWED>(...), llamada y sin mas atributos
+                # (os.path.os es el modulo os entero: os.path.os.spawnv, os.path.os.remove, os.path.os.environ[...]).
+                sub = parents.get(id(node))
+                call = parents.get(id(sub))
+                if not (isinstance(sub, ast.Attribute) and sub.value is node and sub.attr in OS_PATH_ALLOWED and
+                        isinstance(call, ast.Call) and call.func is sub):
+                    problems.append(("os-path-chain", getattr(sub, "attr", None), node.lineno))
+            else:
+                # os.lstat(...) llamado y os.name suelto: sin cadena de atributos detras (os.name.x, os.lstat.x).
+                sub = parents.get(id(node))
+                if isinstance(sub, ast.Attribute) and sub.value is node:
+                    problems.append(("os-chain", sub.attr, node.lineno))
     for node in ast.walk(tree):
         if isinstance(node, ast.Name) and node.id == "os" and id(node) not in attr_values:
             problems.append(("os-bare", None, node.lineno))
@@ -1411,6 +1475,7 @@ class ModuleContract(unittest.TestCase):
         self.assertEqual(write_problems(text), [])
         self.assertEqual(os_problems(text), [])
         self.assertEqual(ui_config_problems(text), [])
+        self.assertEqual(process_problems(text), [])
         for forbidden in (r"\bos\.open\b", r"\bos\.replace\b", r"\bos\.remove\b", r"\bos\.unlink\b", r"\bos\.mkdir",
                           r"\bos\.makedirs\b", r"\bos\.rename\b", r"\bos\.system\b", r"\bsubprocess\b", r"\bshutil\b",
                           r"\btempfile\b", r"shell\s*=\s*True", r"-Force", r"-BackupDir", r"replace_invalid"):
@@ -1469,14 +1534,27 @@ class ModuleContract(unittest.TestCase):
                       "os.posix_spawn('x', [], {})", "os.write(1, b'x')", "os.truncate('x', 0)", "os.link('a', 'b')",
                       "os.symlink('a', 'b')", "os.rmdir('x')", "os.removedirs('x')", "os.renames('a', 'b')",
                       "os.chmod('x', 0)", "os.remove('x')", "os.replace('a', 'b')", "os.system('x')",
-                      "os.open('x', 1)", "os.environ", "_o = os", "getattr(os, 'remove')")
+                      "os.open('x', 1)", "os.environ", "_o = os", "getattr(os, 'remove')", "os.environ['X']",
+                      "os.environ.copy()", "os.environ.update({})", "os.environ.pop('X')",
+                      "os.environ.setdefault('X', 'y')", "os.environ.get", "os.environ.get('X', 'y')",
+                      "_e = os.environ.get", "os.getenv('X')", "os.putenv('X', 'y')",
+                      # N6: cadenas con raiz os.path (os.path.os es el modulo os), nombres de proceso y el argumento de get
+                      "os.path.os.spawnv(0, 'x', [])", "os.path.os.remove('x')", "os.path.os.environ['X']",
+                      "os.path.os", "_p = os.path", "os.path.walk('x')", "os.path.join.__globals__",
+                      "os.name.upper()", "os.lstat.__call__('x')", "os.environ.get('X')",
+                      "os.environ.get(ENV_EXTRA_NAMES[0])",
+                      "for n in ('A',):\n    os.environ.get(n)",
+                      "for name in OTHER_NAMES:\n    os.environ.get(name)",
+                      "for name in ENV_EXTRA_NAMES:\n    pass\nos.environ.get(name)")
         for extra in os_mutants:
             with self.subTest(os_mutant=extra):
                 self.assertNotEqual(os_problems(base + "\n" + extra + "\n"), [])
         for extra in ("from os import remove", "from os.path import join", "import os as _o", "import os.path"):
             with self.subTest(os_mutant=extra):
                 self.assertNotEqual(os_problems(base + "\n" + extra + "\n"), [])
-        for extra in ("os.lstat('x')", "os.name", "os.path.join('a', 'b')", "os.path.isabs('x')"):
+        for extra in ("os.lstat('x')", "os.name", "os.path.join('a', 'b')", "os.path.isabs('x')",
+                      "os.path.normcase('x')", "os.path.basename('x')",
+                      "for name in ENV_EXTRA_NAMES:\n    os.environ.get(name)"):
             with self.subTest(os_ok=extra):
                 self.assertEqual(os_problems(base + "\n" + extra + "\n"), [])
         ui_mutants = ("ui_config._open_temporary('x')", "ui_config._replace('a', 'b')", "ui_config.os.remove('x')",
@@ -1546,6 +1624,231 @@ class ModuleContract(unittest.TestCase):
         self.assertEqual(calls, [], "sl_cli no abre archivos por su cuenta")
 
 
+UI_JOBS_ALLOWED = ("run_job", "build_dryrun_argv", "DRYRUN_TIMEOUT", "MAX_STREAM_BYTES", "JobError", "JobArgError")
+UI_SERVER_ALLOWED = ("resolve_powershell", "job_env")
+RUN_FUNCTIONS = {"_run_ensayo": ("ui_jobs.build_dryrun_argv", "build_apply_argv"),
+                 "_run_install": ("build_apply_argv", "ui_jobs.build_dryrun_argv")}
+PROCESS_IMPORTS = ("subprocess", "multiprocessing", "ctypes", "pty", "asyncio", "shlex", "signal", "socket")
+PROCESS_ATTRS = ("Popen", "check_output", "check_call", "getoutput", "getstatusoutput", "popen", "startfile", "system",
+                 "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe", "execl", "execle",
+                 "execlp", "execlpe", "execv", "execve", "execvp", "execvpe", "posix_spawn", "posix_spawnp")
+
+
+def process_problems(text):
+    """T8: unico camino a un proceso hijo = ui_jobs.run_job, en dos funciones fijas (_run_ensayo con
+    ui_jobs.build_dryrun_argv y _run_install con build_apply_argv, definida en este modulo). Exige: ningun modulo de
+    procesos importado (subprocess y demas), de ui_jobs solo los nombres de UI_JOBS_ALLOWED y de ui_server solo los de
+    UI_SERVER_ALLOWED (por atributo; nada de `from ui_jobs import`, ni el modulo suelto), ninguna palabra clave `shell`,
+    ningun Popen/system/startfile, exactamente dos llamadas a ui_jobs.run_job, cada una dentro de su funcion, con tres
+    argumentos posicionales (el primero `argv`), solo las palabras clave env (_child_env(): job_env de la UI mas dos nombres) y cwd (REPO_ROOT), y
+    el constructor correcto en su funcion y el otro ausente; build_apply_argv definida una sola vez. Defensa en
+    profundidad (se esquiva con getattr, que cwd_problems prohibe); la garantia es la prueba de comportamiento con el
+    hook de audit. Cada problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    run_calls = []
+    defs = []
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", None)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            if node.value.id == "ui_jobs" and node.attr not in UI_JOBS_ALLOWED:
+                problems.append(("ui-jobs-attr", node.attr, line))
+            if node.value.id == "ui_server" and node.attr not in UI_SERVER_ALLOWED:
+                problems.append(("ui-server-attr", node.attr, line))
+        if isinstance(node, ast.Attribute) and node.attr in PROCESS_ATTRS:
+            problems.append(("process-attr", node.attr, line))
+        if isinstance(node, ast.Name) and node.id in PROCESS_ATTRS:
+            problems.append(("process-name", node.id, line))
+        if isinstance(node, ast.Name) and node.id in ("ui_jobs", "ui_server"):
+            parent = parents.get(id(node))
+            if not (isinstance(parent, ast.Attribute) and parent.value is node):
+                problems.append(("module-bare", node.id, line))
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                top = a.name.split(".")[0]
+                if top in PROCESS_IMPORTS:
+                    problems.append(("import", top, line))
+                if top in ("ui_jobs", "ui_server") and (a.asname or a.name != top):
+                    problems.append(("import-alias", a.name, line))
+        if isinstance(node, ast.ImportFrom):
+            top = (node.module or "").split(".")[0]
+            if top in PROCESS_IMPORTS or top in ("ui_jobs", "ui_server"):
+                problems.append(("import-from", top, line))
+        if isinstance(node, ast.keyword) and node.arg == "shell":
+            problems.append(("shell", None, node.value.lineno))
+        if isinstance(node, ast.FunctionDef) and node.name == "build_apply_argv":
+            defs.append(node)
+        if isinstance(node, ast.Call) and _dotted(node.func) == "ui_jobs.run_job":
+            run_calls.append(node)
+    if len(defs) != 1 or not isinstance(parents.get(id(defs[0])), ast.Module):
+        problems.append(("build-apply-def", len(defs), None))
+    if len(run_calls) != 2:
+        problems.append(("run-job-count", len(run_calls), run_calls[2].lineno if len(run_calls) > 2 else None))
+    seen = set()
+    for call in run_calls:
+        func = _enclosing_function(call, parents)
+        seen.add(func)
+        if func not in RUN_FUNCTIONS:
+            problems.append(("run-job-place", func, call.lineno))
+            continue
+        first = call.args[0] if call.args else None
+        if len(call.args) != 3 or any(isinstance(a, ast.Starred) for a in call.args) or \
+                not (isinstance(first, ast.Name) and first.id == "argv"):
+            problems.append(("run-job-args", func, call.lineno))
+        kws = {kw.arg: kw.value for kw in call.keywords}
+        if sorted(kws) != ["cwd", "env"]:
+            problems.append(("run-job-keywords", func, call.lineno))
+        else:
+            if not (isinstance(kws["cwd"], ast.Name) and kws["cwd"].id == "REPO_ROOT"):
+                problems.append(("run-job-cwd", func, call.lineno))
+            env = kws["env"]
+            if not (isinstance(env, ast.Call) and _dotted(env.func) == "_child_env" and not env.args
+                    and not env.keywords):
+                problems.append(("run-job-env", func, call.lineno))
+        fn_node = call
+        while id(fn_node) in parents and not isinstance(fn_node, ast.FunctionDef):
+            fn_node = parents[id(fn_node)]
+        want, other = RUN_FUNCTIONS[func]
+        called = [_dotted(n.func) for n in ast.walk(fn_node) if isinstance(n, ast.Call)]
+        if want not in called or other in called:
+            problems.append(("run-job-builder", func, call.lineno))
+    if run_calls and seen != set(RUN_FUNCTIONS):
+        problems.append(("run-job-functions", sorted(str(x) for x in seen), None))
+    return problems
+
+
+FLAG_WORDS = ("-Force", "-BackupDir")
+
+
+def flag_problems(text):
+    """Caso 36: ni -Force ni -BackupDir aparecen (ni en un comentario, ni en una constante): ninguna forma de pedirlos."""
+    return [w for w in FLAG_WORDS if w in text]
+
+
+def apply_name_problems(text):
+    """Caso 36: tools/ui_server.py y tools/ui_jobs.py no importan ni nombran build_apply_argv (la UI sigue sin camino a
+    la instalacion real)."""
+    return ["build_apply_argv"] if "build_apply_argv" in text else []
+
+
+def banned_call_problems(text):
+    """Caso 36: shell=True y os.system no aparecen en el texto."""
+    return [w for w in ("shell=True", "shell = True", "os.system") if w in text]
+
+
+def files_under(*parts):
+    base = os.path.join(ROOT, *parts)
+    if os.path.isfile(base):
+        return [base]
+    out = []
+    for folder, _dirs, files in os.walk(base):
+        out.extend(os.path.join(folder, f) for f in files)
+    return out
+
+
+class Case36StaticGuarantees(unittest.TestCase):
+    """Caso 36: sin camino a -Force ni -BackupDir, la UI sin build_apply_argv y sin shell. Con mutacion: cada
+    verificador se EJECUTA sobre el texto mutado."""
+
+    def texts(self, paths):
+        out = {}
+        for path in paths:
+            with open(path, "rb") as f:
+                out[path] = f.read().decode("utf-8", "replace")
+        return out
+
+    def test_no_flag_in_the_command_code_the_launcher_the_skills_or_the_templates(self):
+        paths = [SCRIPT]
+        paths += files_under("synclayer", "launcher.py") if os.path.exists(
+            os.path.join(ROOT, "synclayer", "launcher.py")) else []
+        for folder in (("skills",), ("tools", "commands_src")):
+            if os.path.isdir(os.path.join(ROOT, *folder)):
+                paths += files_under(*folder)
+        for path, text in self.texts(paths).items():
+            with self.subTest(path=os.path.relpath(path, ROOT)):
+                self.assertEqual(flag_problems(text), [])
+                self.assertEqual(banned_call_problems(text), [])
+
+    def test_the_ui_has_no_way_to_the_real_install(self):
+        for name in ("ui_server.py", "ui_jobs.py"):
+            with open(os.path.join(TOOLS, name), "rb") as f:
+                text = f.read().decode("utf-8", "replace")
+            with self.subTest(name=name):
+                self.assertEqual(apply_name_problems(text), [])
+        self.assertFalse(hasattr(uj, "build_apply_argv"))
+        self.assertFalse(hasattr(us, "build_apply_argv"))
+
+    def test_flag_and_name_verifiers_catch_mutants(self):
+        base = source_text()
+        for extra in ("\n_x = '-Force'\n", "\n# -BackupDir\n", "\n_x = ['-File', '-Force']\n"):
+            with self.subTest(extra=extra):
+                self.assertNotEqual(flag_problems(base + extra), [])
+        for extra in ("\nsubprocess.run([], shell=True)\n", "\nos.system('x')\n", "\n_x = dict(shell = True)\n"):
+            with self.subTest(extra=extra):
+                self.assertNotEqual(banned_call_problems(base + extra), [])
+        self.assertNotEqual(apply_name_problems("from sl_cli import build_apply_argv"), [])
+        self.assertNotEqual(apply_name_problems("x = build_apply_argv"), [])
+        self.assertEqual(flag_problems(base), [])
+        self.assertEqual(banned_call_problems(base), [])
+
+
+class ProcessVerifier(unittest.TestCase):
+    """El verificador de procesos acepta el modulo real y rechaza cada mutante (se ejecuta sobre el texto mutado)."""
+
+    def test_base_is_clean(self):
+        self.assertEqual(process_problems(source_text()), [])
+
+    def test_mutants_are_caught(self):
+        base = source_text()
+
+        def swap(old, new, count=1):
+            self.assertEqual(base.count(old), count, old)
+            return base.replace(old, new)
+        mutants = {
+            "popen-direct": base + "\nimport subprocess\nsubprocess.Popen([])\n",
+            "run-direct": base + "\nimport subprocess\nsubprocess.run([])\n",
+            "shell-true": base + "\n_x = dict(shell=True)\n",
+            "os-system": base + "\nos.system('x')\n",
+            "dryrun-removed-from-the-trial": swap("ui_jobs.build_dryrun_argv(powershell, INSTALL_SCRIPT, target)",
+                                                  "build_apply_argv(powershell, INSTALL_SCRIPT, target)"),
+            "dryrun-in-the-install": swap("argv = build_apply_argv(powershell, INSTALL_SCRIPT, target)",
+                                          "argv = ui_jobs.build_dryrun_argv(powershell, INSTALL_SCRIPT, target)"),
+            "cwd-to-run-job": swap("cwd=REPO_ROOT)", "cwd=args.cwd_ignored)", 2),
+            "cwd-other": swap("cwd=REPO_ROOT)", "cwd=target)", 2),
+            "env-inherited": swap("env=_child_env()", "env=None", 2),
+            "env-bare-job-env": swap("env=_child_env()", "env=ui_server.job_env()", 2),
+            "extra-run-job": base + "\nui_jobs.run_job([], 1, 1, env=_child_env(), cwd=REPO_ROOT)\n",
+            "extra-keyword": swap("cwd=REPO_ROOT)", "cwd=REPO_ROOT, max_bytes=1)", 2),
+            "from-import": base + "\nfrom ui_jobs import run_job\n",
+            "report-argv": base + "\n_x = ui_jobs.build_report_argv\n",
+            "server-private": base + "\n_x = ui_server._job_env\n",
+            "server-other": base + "\n_x = ui_server.make_server\n",
+            "bare-module": base + "\n_x = ui_jobs\n",
+            "import-alias": base + "\nimport ui_jobs as j\n",
+            "ctypes": base + "\nimport ctypes\n",
+            "startfile": base + "\nstartfile('x')\n",
+            "spawnv-through-os-path": base + "\nos.path.os.spawnv(0, 'x', [])\n",
+            "spawnl-name": base + "\nspawnl(0, 'x')\n",
+            "execve-attr": base + "\n_x.execve('x', [], {})\n",
+            "execv-attr": base + "\n_x.execv('x', [])\n",
+            "posix-spawn-attr": base + "\n_x.posix_spawn('x', [], {})\n",
+            "no-apply-def": swap("def build_apply_argv(", "def build_other_argv("),
+        }
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                problems = process_problems(body)
+                self.assertNotEqual(problems, [])
+                self.assertTrue(all(len(p) == 3 for p in problems))
+        self.assertNotEqual(cwd_problems(mutants["cwd-to-run-job"]), [])
+        self.assertNotEqual(os_problems(mutants["os-system"]), [])
+        self.assertNotEqual(write_config_problems(base + "\n_x = '-Force'\n"), [])
+        self.assertEqual(process_problems(base), [])
+
+
 AUDIT_MARK = "AUDIT:"
 AUDIT_WRAPPER = '''
 import json, os, runpy, sys
@@ -1565,6 +1868,9 @@ def hook(event, args):
         flags = args[2]
         if isinstance(flags, int) and flags & MASK:
             events.append([event, str(args[0])])
+    elif event == "subprocess.Popen":
+        events.append([event, None if args[0] is None else str(args[0]),
+                       args[1] if isinstance(args[1], str) else [str(a) for a in args[1]]])
     elif event in WATCH:
         events.append([event] + [str(a) for a in args[:2]])
 
@@ -1635,16 +1941,16 @@ class AuditedBehavior(WriteBase):
 
     def test_read_only_forms_and_no_op_forms_have_no_write_or_process_events(self):
         write(self.cfg, canon({"level": 2, "aliases": {ROLE: "mapa-x"}, "plans_dir": "notas/planes"}).decode("ascii"))
-        forms = (["status"], ["level"], ["alias"], ["alias", ROLE], ["plans"], ["dryrun"], ["apply"],
+        forms = (["level"], ["alias"], ["alias", ROLE], ["plans"],
                  ["level", "2", "--global"], ["alias", ROLE, "mapa-x"], ["plans", "notas/planes"],
-                 ["alias", OTHER_ROLE, "-"], ["level", "3"], ["level", "--inherit"])
+                 ["alias", OTHER_ROLE, "-"], ["level", "3"], ["level", "--inherit"], ["apply", "--confirm", TOKEN])
         for form in forms:
             with self.subTest(form=form):
                 code, _out, _err, events = self.audit(form)
                 self.assertIn(code, (0, 1))
                 self.assertEqual(events, [])
         self.reset()
-        for form in (["status"], ["level"], ["plans"], ["plans", "-"], ["level", "-", "--global"]):
+        for form in (["level"], ["plans"], ["plans", "-"], ["level", "-", "--global"]):
             with self.subTest(empty=form):
                 code, _out, _err, events = self.audit(form)
                 self.assertEqual(code, 0)
@@ -1661,6 +1967,49 @@ class AuditedBehavior(WriteBase):
         code, _out, _err, events = self.wrapped(script, [])
         self.assertEqual(code, 0)
         self.assertEqual([e[0] for e in events], ["open", "os.remove"])
+
+    def process_events(self, events, powershell):
+        """Cada evento es un Popen del ejecutable fijo de PowerShell y nada mas: lo unico que se tolera es la apertura de
+        os.devnull que hace el propio Popen por stdin (en Windows, la linea de comandos llega como una sola cadena)."""
+        devnull = os.path.normcase(os.devnull)
+        out = []
+        for event in events:
+            if event[0] == "open" and os.path.normcase(event[1]) == devnull:
+                continue
+            self.assertEqual(event[0], "subprocess.Popen", events)
+            line = event[2] if isinstance(event[2], str) else subprocess.list2cmdline(event[2])
+            self.assertTrue(os.path.normcase(line).startswith(os.path.normcase(powershell)), events)
+            for word in ("-Force", "-BackupDir"):
+                self.assertNotIn(word, line)
+            out.append(line)
+        return out
+
+    def test_process_events_only_in_status_dryrun_and_apply_and_only_the_fixed_executable(self):
+        if not POWERSHELL:
+            self.skipTest(NO_POWERSHELL)
+        powershell, _reason = us.resolve_powershell()
+        self.assertIsNotNone(powershell)
+        for form in (["status"], ["dryrun"], ["apply"], ["dryrun", "--global"], ["apply", "--global"]):
+            with self.subTest(form=form):
+                code, out, _err, events = self.audit(form)
+                self.assertIn(code, (0, 3), out)
+                argvs = self.process_events(events, powershell)
+                self.assertEqual(len(argvs), 1, events)
+                self.assertTrue(argvs[0].endswith(" -DryRun"), argvs[0])
+                self.assertEqual(self.listing(), [])
+        token = TOKEN_RE.search(self.audit(["apply"])[1]).group(1)
+        code, out, _err, events = self.audit(["apply", "--confirm", token])
+        self.assertEqual(code, 0, out)
+        argvs = self.process_events(events, powershell)
+        self.assertEqual(len(argvs), 1, events)   # el --confirm no corre el ensayo: solo la instalacion
+        self.assertNotIn("-DryRun", argvs[0])
+        self.assertIn(" -Target ", argvs[0])
+
+    def test_a_wrong_token_has_no_process_event(self):
+        code, _out, _err, events = self.audit(["apply", "--confirm", TOKEN])
+        self.assertEqual(code, 1)
+        self.assertEqual(events, [])
+
 
 
 class RunsFromAForeignCwd(Base):
@@ -1711,6 +2060,8 @@ class MainRobustness(Base):
         os.makedirs(os.path.join(repo, "tools"))
         shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
         shutil.copy(SCRIPT, os.path.join(repo, "tools"))
+        for name in ("ui_jobs.py", "ui_server.py"):
+            shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
         write(os.path.join(repo, "tools", "ui_config.py"), ui_config_text)
         return os.path.join(repo, "tools", "sl_cli.py")
 
@@ -1727,6 +2078,8 @@ class MainRobustness(Base):
             os.makedirs(os.path.join(repo, "tools"))
             shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
             write(os.path.join(repo, "tools", "ui_config.py"), real_ui_config)
+            for name in ("ui_jobs.py", "ui_server.py"):
+                shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
             write(os.path.join(repo, "tools", "sl_cli.py"), body)
             results[label] = run(["--target", self.target, "status"], cwd=self.other, home=self.home,
                                  script=os.path.join(repo, "tools", "sl_cli.py"))
@@ -1771,6 +2124,1101 @@ class Interrupt(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="sl-cli-test-")
         self.addCleanup(shutil.rmtree, tmp, True)
         self.assertEqual(sl_cli.main(["--target", tmp, "status"]), 130)
+
+
+FAKE_PS = os.path.join(ROOT, "fake-ps", "powershell.exe")   # ruta absoluta de forma valida; nunca se ejecuta
+INSTALL = os.path.join(ROOT, "install.ps1")
+TOKEN_RE = re.compile(r"apply --confirm ([0-9a-f]{12})")
+MSG_NO_POWERSHELL = "no hay Windows PowerShell en su ruta fija: no se puede ejecutar el instalador"
+MSG_TIMED_OUT = "el instalador no termino en el plazo y se detuvo"
+MSG_TRUNCATED = "la salida del instalador paso el tope y se detuvo"
+MSG_NO_CODE = "el instalador no devolvio un codigo de salida"
+MSG_JOB = "no se pudo lanzar el instalador"
+MSG_PLAN_CHANGED = "el plan cambio; repite apply para ver el plan nuevo"
+MSG_NO_FORCE = ("/sl-apply nunca fuerza la instalacion; solo el usuario, fuera del chat, puede resolverlo corriendo "
+                "install.ps1 a mano desde el clon")
+MSG_HALF_DONE = "la instalacion pudo quedar a medias; corre /sl-dryrun para ver el estado"
+
+
+def summary(n=0, i=0, a=0, m=0, h=0):
+    return "Resumen: NUEVO=%d IGUAL=%d ACTUALIZAR=%d MODIFICADO=%d HUERFANO=%d\n" % (n, i, a, m, h)
+
+
+def format_safe(text):
+    """Lo que imprime Format-Safe de install.ps1: cada unidad UTF-16 fuera de 0x20..0x7E como barra, u y 4 hex en
+    minuscula (la barra invertida misma no se escapa)."""
+    raw = text.encode("utf-16-le")
+    out = []
+    for i in range(0, len(raw), 2):
+        unit = raw[i] | (raw[i + 1] << 8)
+        out.append(chr(unit) if 0x20 <= unit <= 0x7E else BS + "u%04x" % unit)
+    return "".join(out)
+
+
+def path_variants(path):
+    """Todas las formas en que una ruta puede salir en la salida de un hijo: tal cual, con barras normales, con la
+    barra duplicada (solo en los separadores y en todo) y cada una pasada por Format-Safe; con hex en mayuscula."""
+    base = [path, path.replace(BS, "/"), path.replace(BS, BS * 2)]
+    forms = []
+    for form in base:
+        forms += [form, format_safe(form)]
+    forms.append(format_safe(path).replace(BS, BS * 2))
+    forms += [f.replace("u00e9", "u00E9") for f in forms]
+    out = []
+    for f in forms:
+        if f not in out:
+            out.append(f)
+    return out
+
+
+def done(stdout="", code=0, stderr="", timed_out=False, truncated=False):
+    return uj.JobResult(code, stdout, stderr, timed_out, truncated)
+
+
+class Runner(object):
+    """Ejecutor falso de run_job: guarda cada llamada y devuelve los resultados en orden (el ultimo se repite)."""
+
+    def __init__(self, *results):
+        self.results = list(results)
+        self.calls = []
+        self.busy = False
+        self.overlap = False
+
+    def __call__(self, argv, timeout, max_bytes, env=None, cwd=None):
+        if self.busy:
+            self.overlap = True
+        self.busy = True
+        try:
+            self.calls.append({"argv": list(argv), "timeout": timeout, "max_bytes": max_bytes, "env": env,
+                               "cwd": cwd})
+            result = self.results[min(len(self.calls), len(self.results)) - 1]
+            if isinstance(result, BaseException):
+                raise result
+            return result
+        finally:
+            self.busy = False
+
+
+class FakeBase(Base):
+    """Pruebas en el mismo proceso con ejecutor falso: sl_cli.main con ui_jobs.run_job y resolve_powershell parcheados."""
+
+    def go(self, args, *results, ps=FAKE_PS, patches=(), module=None):
+        import sl_cli
+        mod = sl_cli if module is None else module
+        runner = Runner(*results)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(uj, "run_job", runner))
+            ps_result = (ps, None) if ps else (None, "sin powershell")
+            stack.enter_context(mock.patch.object(us, "resolve_powershell", return_value=ps_result))
+            for patch in patches:
+                stack.enter_context(patch)
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = mod.main(["--target", self.target] + list(args))
+        return code, out.getvalue(), err.getvalue(), runner
+
+    @property
+    def real_target(self):
+        return ui_config.check_target(self.target, allow_user_dir=True)
+
+    def token(self, *results, args=("apply",), patches=()):
+        code, out, err, _runner = self.go(list(args), *(results or (done("plan\n" + summary(n=12)),)),
+                                          patches=patches)
+        self.assertEqual(code, 0, out + err)
+        return TOKEN_RE.search(out).group(1)
+
+
+class DryrunWithFakeRunner(FakeBase):
+    """Caso 32, ejecutor falso."""
+
+    def test_the_list_is_the_one_of_build_dryrun_argv(self):
+        code, out, err, runner = self.go(["dryrun"], done("x\n" + summary()))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(runner.calls), 1)
+        call = runner.calls[0]
+        self.assertEqual(call["argv"], uj.build_dryrun_argv(FAKE_PS, INSTALL, self.real_target))
+        self.assertEqual(call["argv"][-1], "-DryRun")
+        for word in ("-Force", "-BackupDir"):
+            self.assertNotIn(word, call["argv"])
+        self.assertEqual(call["timeout"], uj.DRYRUN_TIMEOUT)
+        self.assertEqual(call["max_bytes"], uj.MAX_STREAM_BYTES)
+        self.assertEqual(os.path.normcase(call["cwd"]), os.path.normcase(ROOT))
+
+    def test_the_child_environment_is_the_minimal_one(self):
+        import sl_cli
+        hostile = {"PYTHONPATH": "x", "PYTHONHOME": "h", "PSModulePath": "y", "BROWSER": "z"}
+        with mock.patch.dict(os.environ, hostile):
+            _code, _out, _err, runner = self.go(["dryrun"], done(summary()))
+            expected = sl_cli._child_env()
+        env = runner.calls[0]["env"]
+        self.assertEqual(env, expected)
+        for name in hostile:
+            self.assertNotIn(name, env)
+
+    def test_output_shape_and_escapes(self):
+        raw = "Destino\r\n\x1b[31mrojo\x1b[0m \u202e fin\nsuelto\rretorno\n" + summary(n=3)
+        code, out, err, _runner = self.go(["dryrun"], done(raw, stderr="aviso \x07\r\n"))
+        import sl_cli
+        self.assertEqual(code, 0)
+        # CRLF (lo que escribe PowerShell) pasa a LF; un retorno suelto se escapa
+        self.assertEqual(out, SCOPE + sl_cli.visible_escapes(raw.replace("\r\n", "\n")) + "Instalador: codigo 0\n")
+        self.assertEqual(err, sl_cli.visible_escapes("aviso \x07\n"))
+        for bad in ("\r", "\x1b", "\u202e", "\x07"):
+            self.assertNotIn(bad, out + err)
+        self.assertIn("<U+001B>", out)
+        self.assertIn("<U+202E>", out)
+        self.assertIn("suelto<U+000D>retorno", out)
+        self.assertNotIn("Destino<U+000D>", out)
+
+    def test_a_missing_final_newline_is_added(self):
+        _code, out, _err, _runner = self.go(["dryrun"], done("sin salto"))
+        self.assertEqual(out, SCOPE + "sin salto\nInstalador: codigo 0\n")
+
+    def test_with_and_without_global_the_result_is_the_same(self):
+        results = (done("x\n" + summary(n=2)),)
+        plain = self.go(["dryrun"], *results)
+        glob = self.go(["dryrun", "--global"], *results)
+        self.assertEqual(plain[:3], glob[:3])
+        self.assertEqual(plain[3].calls, glob[3].calls)
+
+    def test_a_nonzero_code_is_exit_3_with_the_real_code_and_no_invented_meaning(self):
+        for code in (1, 2, 3, 4, 7, 255):
+            with self.subTest(code=code):
+                got, out, err, _runner = self.go(["dryrun"], done("algo\n", code=code))
+                self.assertEqual(got, 3)
+                self.assertEqual(out, SCOPE + "algo\nInstalador: codigo %d\n" % code)
+                if code == 3:
+                    self.assertEqual(err, MSG_NO_FORCE + "\n")
+                else:
+                    self.assertEqual(err, "")
+
+    def test_timeout_and_truncation_are_checked_before_the_code(self):
+        for result, msg in ((done("parcial\n", code=0, timed_out=True), MSG_TIMED_OUT),
+                            (done("parcial\n", code=0, truncated=True), MSG_TRUNCATED),
+                            (done("parcial\n", code=None, timed_out=True), MSG_TIMED_OUT),
+                            (done("parcial\n", code=1, truncated=True), MSG_TRUNCATED)):
+            with self.subTest(msg=msg, code=result.code):
+                code, out, err, _runner = self.go(["dryrun"], result)
+                self.assertEqual(code, 1)
+                self.assertNotIn("Instalador: codigo", out)
+                self.assertEqual(err, msg + "\n")
+
+    def test_failures_to_launch_have_fixed_messages(self):
+        for exc in (uj.JobError("spawn"), uj.JobError("job"), uj.JobArgError("path")):
+            with self.subTest(exc=type(exc).__name__):
+                code, out, err, _runner = self.go(["dryrun"], exc)
+                self.assertEqual((code, out), (1, SCOPE))
+                self.assertEqual(err, MSG_JOB + "\n")
+
+    def test_a_result_without_an_integer_code_is_a_failure(self):
+        for code in (None, "0", True):
+            with self.subTest(code=code):
+                got, out, err, _runner = self.go(["dryrun"], done("x\n", code=code))
+                self.assertEqual(got, 1)
+                self.assertNotIn("Instalador: codigo", out)
+                self.assertEqual(err, MSG_NO_CODE + "\n")
+
+    def test_without_powershell_nothing_runs(self):
+        code, out, err, runner = self.go(["dryrun"], done(summary()), ps=None)
+        self.assertEqual((code, out, err, runner.calls), (1, SCOPE, MSG_NO_POWERSHELL + "\n", []))
+
+    def test_the_target_and_the_clone_never_appear_without_show_paths(self):
+        target = self.real_target
+        raw = ("Destino: %s\notra: %s\nforma: %s\nescapada: %s\nclon: %s\nmayusculas: %s\n"
+               % (target, target.replace(os.sep, "/"), target.upper(), target.replace(BS, BS * 2), ROOT,
+                  ROOT.upper().replace(os.sep, "/")))
+        code, out, err, _runner = self.go(["dryrun"], done(raw + summary(), stderr="err " + target + "\n"))
+        self.assertEqual(code, 0)
+        seen = (out + err).lower().replace(BS * 2, BS)
+        for needle in (target, ROOT, self.tmp):
+            self.assertNotIn(needle.lower(), seen)
+            self.assertNotIn(needle.lower().replace(os.sep, "/"), seen)
+        self.assertIn("<destino>", out)
+        self.assertIn("<clon>", out)
+        self.assertIn("err <destino>", err)
+
+    def test_show_paths_keeps_the_paths(self):
+        target = self.real_target
+        code, out, _err, _runner = self.go(["--show-paths", "dryrun"], done("Destino: %s\n" % target))
+        self.assertEqual(code, 0)
+        self.assertIn("Destino: " + target, out)
+        self.assertNotIn("<destino>", out)
+
+    def non_ascii_target(self, name):
+        self.target = os.path.join(self.tmp, name)
+        os.makedirs(self.target)
+        return self.real_target
+
+    def test_a_non_ascii_target_is_hidden_in_every_escaped_form(self):
+        """H6: Format-Safe escapa cada unidad UTF-16 fuera de 0x20..0x7E como barra-u-hex; esa forma tambien se oculta."""
+        target = self.non_ascii_target("destino-Jos" + chr(0xe9) + "-" + chr(0x1F600))
+        forms = path_variants(target)
+        self.assertIn(BS + "u00e9", format_safe(target))
+        raw = "".join("Destino: %s\n" % f for f in forms)
+        code, out, err, _runner = self.go(["dryrun"], done(raw + summary(), stderr="err " + forms[1] + "\n"))
+        self.assertEqual(code, 0, err)
+        seen = (out + err).lower()
+        for form in forms:
+            self.assertNotIn(form.lower(), seen)
+        self.assertNotIn("u00e9", seen)
+        self.assertNotIn("ud83d", seen)
+        self.assertEqual(out.count("Destino: <destino>"), len(forms))
+        self.assertIn("err <destino>", err)
+
+    def test_show_paths_keeps_the_escaped_form(self):
+        target = self.non_ascii_target("destino-Jos" + chr(0xe9))
+        code, out, _err, _runner = self.go(["--show-paths", "dryrun"], done("Destino: %s\n" % format_safe(target)))
+        self.assertEqual(code, 0)
+        self.assertIn(format_safe(target), out)
+
+    def test_dotted_capital_i_and_long_s_never_raise(self):
+        """La coincidencia sin distinguir mayusculas no indexa un diccionario por lower(): con U+0130 y U+017F no hay
+        KeyError ni falla el comando; la forma exacta y la forma en mayusculas se ocultan."""
+        target = self.non_ascii_target(chr(0x130) + "s-" + chr(0x17f) + "x")
+        raw = "a %s\nb %s\nc %s\nd %s\n" % (target, target.upper(), target.lower(), format_safe(target))
+        code, out, err, _runner = self.go(["dryrun"], done(raw + summary(), stderr=target))
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("error inesperado", err)
+        lines = out.splitlines()
+        self.assertEqual(lines[1], "a <destino>")
+        self.assertEqual(lines[2], "b <destino>")
+        self.assertEqual(lines[4], "d <destino>")
+
+    def test_the_hiding_never_raises_whatever_the_text(self):
+        import sl_cli
+        target = self.non_ascii_target(chr(0x130) + chr(0x17f) + chr(0x212a))
+        for text in ("", "x", target, target.upper(), chr(0x17f) * 5 + chr(0x130), "S" + "k" * 3, BS * 7, "u00e9"):
+            with self.subTest(text=text):
+                self.assertIsInstance(sl_cli._hide_paths(text, target), str)
+
+    def test_nothing_is_written_and_one_child_at_a_time(self):
+        write(os.path.join(self.target, CONFIG), '{"level": 2}\n')
+        before = tree_hash(self.target)
+        _code, _out, _err, runner = self.go(["dryrun"], done(summary()))
+        self.assertEqual(tree_hash(self.target), before)
+        self.assertFalse(runner.overlap)
+
+
+class PendingLine(FakeBase):
+    """La linea Pendiente de status sale del ensayo (3.7)."""
+
+    CASES = (
+        (done("x\n" + summary(), code=0), "no"),
+        (done(summary(i=12), code=0), "no"),
+        (done(summary(h=3), code=0), "no"),
+        (done(summary(n=1)), "si"),
+        (done(summary(a=1)), "si"),
+        (done(summary(m=1)), "si"),
+        (done(summary(m=1), code=3), "si"),
+        (done(summary(i=12), code=3), "si"),
+        (done("sin resumen\n", code=0), "no se pudo determinar"),
+        (done("sin resumen\n", code=1), "no se pudo determinar"),
+        (done("Resumen: NUEVO=x\n", code=0), "no se pudo determinar"),
+        (done(summary(n=1), code=0, timed_out=True), "no se pudo determinar"),
+        (done(summary(n=1), code=0, truncated=True), "no se pudo determinar"),
+        (done(summary(n=1), code=None), "no se pudo determinar"),
+        (uj.JobError("spawn"), "no se pudo determinar"),
+        (uj.JobArgError("path"), "no se pudo determinar"),
+    )
+
+    def pending(self, result, **kw):
+        code, out, err, runner = self.go(["status"], result, **kw)
+        self.assertEqual((code, err), (0, ""))
+        lines = [l for l in out.splitlines() if l.startswith("Pendiente de aplicar: ")]
+        self.assertEqual(len(lines), 1, out)
+        return lines[0][len("Pendiente de aplicar: "):], out, runner
+
+    def test_cases(self):
+        for result, want in self.CASES:
+            with self.subTest(result=str(result)[:60]):
+                got, out, runner = self.pending(result)
+                self.assertEqual(got, want)
+                self.assertEqual(len(runner.calls), 1)
+                self.assertEqual(runner.calls[0]["argv"][-1], "-DryRun")
+
+    def test_with_crlf_output(self):
+        got, _out, _runner = self.pending(done("x\r\n" + summary(n=2).replace("\n", "\r\n")))
+        self.assertEqual(got, "si")
+
+    def test_without_powershell_it_is_unknown_and_nothing_runs(self):
+        got, _out, runner = self.pending(done(summary(n=1)), ps=None)
+        self.assertEqual(got, "no se pudo determinar")
+        self.assertEqual(runner.calls, [])
+
+    def test_the_output_of_the_trial_is_not_shown_by_status(self):
+        _got, out, _runner = self.pending(done("LINEA-DEL-ENSAYO\n" + summary(n=1)))
+        self.assertNotIn("LINEA-DEL-ENSAYO", out)
+        self.assertNotIn("Instalador:", out)
+        self.assertEqual(out.splitlines()[-1], "Nivel por proyecto: Fase 9, no disponible")
+
+
+class ApplyPlanWithFakeRunner(FakeBase):
+    """Caso 33: apply sin --confirm."""
+
+    PLAN = "Destino\n" + summary(n=12)
+
+    def test_it_shows_the_trial_and_the_token_and_writes_nothing(self):
+        write(os.path.join(self.target, CONFIG), '{"level": 2}\n')
+        before = tree_hash(self.target)
+        code, out, err, runner = self.go(["apply"], done(self.PLAN))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(tree_hash(self.target), before)
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(runner.calls[0]["argv"], uj.build_dryrun_argv(FAKE_PS, INSTALL, self.real_target))
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "Alcance: global")
+        self.assertIn(self.PLAN.splitlines()[0], lines)
+        self.assertIn("Instalador: codigo 0", lines)
+        self.assertRegex(lines[-1], r"^Huella del plan: [0-9a-f]{12}\. Aplicarlo es decision del usuario: solo si el "
+                                    r"usuario lo pide expresamente en este turno, /sl-apply --confirm [0-9a-f]{12}\.$")
+        self.assertEqual(len(TOKEN_RE.findall(out)), 1)
+        token = TOKEN_RE.search(out).group(1)
+        self.assertEqual(lines[-1].count(token), 2)
+        for word in ("confirmacion", "confirmar", "aprobado", "autorizad"):
+            self.assertNotIn(word, lines[-1].lower())
+
+    def test_the_token_is_stable_and_global_does_not_change_it(self):
+        a = self.token(done(self.PLAN))
+        b = self.token(done(self.PLAN))
+        c = self.token(done(self.PLAN), args=("apply", "--global"))
+        self.assertEqual(a, b)
+        self.assertEqual(a, c)
+
+    def test_a_trial_with_a_nonzero_code_has_no_token(self):
+        for code in (1, 3, 4, 9):
+            with self.subTest(code=code):
+                got, out, err, runner = self.go(["apply"], done(self.PLAN, code=code))
+                self.assertEqual(got, 3)
+                self.assertIsNone(TOKEN_RE.search(out + err))
+                self.assertNotIn("--confirm", out + err)
+                self.assertIn("Instalador: codigo %d" % code, out)
+                self.assertEqual(len(runner.calls), 1)
+                self.assertEqual(MSG_NO_FORCE in err, code == 3)
+
+    def test_failures_of_the_trial_have_no_token(self):
+        for result, msg in ((done(self.PLAN, timed_out=True), MSG_TIMED_OUT), (done(self.PLAN, truncated=True),
+                                                                                MSG_TRUNCATED),
+                            (uj.JobError("job"), MSG_JOB)):
+            with self.subTest(msg=msg):
+                code, out, err, _runner = self.go(["apply"], result)
+                self.assertEqual(code, 1)
+                self.assertNotIn("--confirm", out + err)
+                self.assertIn(msg, err)
+
+    def test_without_powershell_there_is_no_token_and_nothing_runs(self):
+        code, out, err, runner = self.go(["apply"], done(self.PLAN), ps=None)
+        self.assertEqual((code, runner.calls), (1, []))
+        self.assertNotIn("--confirm", out + err)
+        self.assertIn(MSG_NO_POWERSHELL, err)
+
+    def test_the_trial_is_the_only_process_and_has_no_install_argv(self):
+        _code, _out, _err, runner = self.go(["apply"], done(self.PLAN))
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(runner.calls[0]["argv"][-1], "-DryRun")
+
+
+class ApplyConfirmWithFakeRunner(FakeBase):
+    """Casos 34 y el camino correcto de 35 con ejecutor falso. El --confirm NO corre el ensayo: recalcula la huella
+    (alcance, etag de la configuracion, estado, install-manifest.json e install.ps1) y, solo si coincide, lanza UN
+    proceso, la instalacion."""
+
+    PLAN = "Destino\n" + summary(n=12)
+
+    def install_copy(self, name, mutate):
+        """Copia de install.ps1 con un cambio (bytes); devuelve la ruta."""
+        with open(INSTALL, "rb") as f:
+            data = f.read()
+        path = os.path.join(self.tmp, name)
+        with open(path, "wb") as f:
+            f.write(mutate(data))
+        return path
+
+    def test_a_wrong_token_never_calls_the_runner(self):
+        for token in ("000000000000", "ffffffffffff", TOKEN):
+            with self.subTest(token=token):
+                code, out, err, runner = self.go(["apply", "--confirm", token], done(self.PLAN))
+                self.assertEqual(code, 1)
+                self.assertEqual(runner.calls, [])
+                self.assertIn(MSG_PLAN_CHANGED, err)
+                self.assertNotIn(token, out + err)
+
+    def test_changing_config_state_manifest_or_install_script_never_calls_the_runner(self):
+        import sl_cli
+        for label in ("config", "state", "manifest", "install-head", "install-tail", "install-mtime"):
+            with self.subTest(change=label):
+                self.setUp()
+                token = self.token(done(self.PLAN))
+                patches = []
+                if label == "config":
+                    write(os.path.join(self.target, CONFIG), '{"level": 2}\n')
+                elif label == "state":
+                    write_state(self.target, 4)
+                elif label == "manifest":
+                    alt = os.path.join(self.tmp, "alt-manifest.json")
+                    with open(os.path.join(ROOT, "install-manifest.json"), "rb") as f:
+                        write(alt, f.read().decode("utf-8") + " ")
+                    patches.append(mock.patch.object(sl_cli, "MANIFEST_FILE", alt))
+                else:
+                    mutate = {"install-head": lambda d: b"#\n" + d, "install-tail": lambda d: d + b"\n#\n",
+                              "install-mtime": lambda d: d}[label]
+                    alt = self.install_copy("alt-install.ps1", mutate)
+                    if label == "install-mtime":
+                        st = os.stat(INSTALL)
+                        os.utime(alt, ns=(st.st_atime_ns, st.st_mtime_ns + 7000000000))
+                    patches.append(mock.patch.object(sl_cli, "INSTALL_SCRIPT", alt))
+                code, out, err, runner = self.go(["apply", "--confirm", token], done(self.PLAN), patches=patches)
+                self.assertEqual(code, 1)
+                self.assertEqual(runner.calls, [])
+                self.assertIn(MSG_PLAN_CHANGED, err)
+
+    def test_a_change_only_in_the_install_script_changes_the_token(self):
+        """Mutantes: cambio dentro de los primeros 64 KiB (contenido), al final de un archivo mayor que el tope
+        (tamano) y solo de fecha (mtime_ns). El archivo mide mas que el tope de lectura: sin el sello no se ve."""
+        import sl_cli
+        self.assertGreater(os.path.getsize(INSTALL), ui_config.CONFIG_MAX_BYTES)
+        base = self.token(done(self.PLAN))
+        self.assertEqual(self.token(done(self.PLAN)), base)
+        mtime = os.stat(INSTALL).st_mtime_ns
+        for label, mutate, ns in (("head", lambda d: b"#\n" + d, None), ("tail", lambda d: d + b"\n#\n", None),
+                                  ("mtime", lambda d: d, mtime + 7000000000)):
+            with self.subTest(change=label):
+                alt = self.install_copy("alt-" + label + ".ps1", mutate)
+                if ns is not None:
+                    os.utime(alt, ns=(ns, ns))
+                patch = mock.patch.object(sl_cli, "INSTALL_SCRIPT", alt)
+                self.assertNotEqual(self.token(done(self.PLAN), patches=(patch,)), base)
+
+    def test_a_state_over_the_cap_is_tied_by_its_stamp(self):
+        write_state(self.target, 4)
+        path = os.path.join(self.target, "synclayer-manifest.json")
+        with open(path, "ab") as f:
+            f.write(b" " * 70000)
+        first = self.token(done(self.PLAN))
+        self.assertEqual(self.token(done(self.PLAN)), first)
+        st = os.stat(path)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 7000000000))
+        self.assertNotEqual(self.token(done(self.PLAN)), first)
+
+    def test_a_state_that_goes_from_absent_to_present_or_changes_changes_the_token(self):
+        t_absent = self.token(done(self.PLAN))
+        write_state(self.target, 4)
+        t_four = self.token(done(self.PLAN))
+        write_state(self.target, 3)
+        t_three = self.token(done(self.PLAN))
+        write(os.path.join(self.target, CONFIG), '{"level": 2}\n')
+        t_cfg = self.token(done(self.PLAN))
+        self.assertEqual(len({t_absent, t_four, t_three, t_cfg}), 4)
+
+    def test_the_trial_output_is_not_part_of_the_token_and_confirm_runs_no_trial(self):
+        """El plan que se ve es el de apply; la huella no depende de la salida del ensayo (sin mitad B)."""
+        first = "Respaldo: <destino>-backup-20261202-101010\n" + summary(a=2)
+        later = "Otra salida distinta\n" + summary(a=3)
+        token = self.token(done(first))
+        self.assertEqual(self.token(done(later)), token)
+        code, _out, _err, runner = self.go(["apply", "--confirm", token], done("ok\n"))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(runner.calls), 1)
+        self.assertNotIn("-DryRun", runner.calls[0]["argv"])
+
+    def test_a_matching_token_runs_only_the_install_with_the_fixed_list(self):
+        import sl_cli
+        token = self.token(done(self.PLAN))
+        before = tree_hash(self.target)
+        code, out, err, runner = self.go(["apply", "--confirm", token],
+                                         done("instalado\nreinicia las sesiones\n", stderr="aviso\n"))
+        self.assertEqual((code, err), (0, "aviso\n"))
+        self.assertEqual(tree_hash(self.target), before)
+        self.assertEqual(len(runner.calls), 1)
+        install = runner.calls[0]
+        self.assertEqual(install["argv"], sl_cli.build_apply_argv(FAKE_PS, INSTALL, self.real_target))
+        self.assertEqual(install["argv"], [FAKE_PS, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                           "-File", INSTALL, "-Target", self.real_target])
+        for word in ("-DryRun", "-Force", "-BackupDir"):
+            self.assertNotIn(word, install["argv"])
+        self.assertEqual(install["timeout"], 540)
+        self.assertEqual(install["max_bytes"], uj.MAX_STREAM_BYTES)
+        self.assertEqual(os.path.normcase(install["cwd"]), os.path.normcase(ROOT))
+        self.assertEqual(install["env"], sl_cli._child_env())
+        self.assertEqual(out, SCOPE + "instalado\nreinicia las sesiones\nInstalador: codigo 0\n")
+        self.assertFalse(runner.overlap)
+
+    def test_the_apply_timeout_leaves_room_under_the_tool_limit(self):
+        """H7: la herramienta Bash corta a los 600 s; la skill de T10 debe fijar timeout 600000."""
+        import sl_cli
+        self.assertEqual(sl_cli.APPLY_TIMEOUT, 540)
+        self.assertLess(sl_cli.APPLY_TIMEOUT, 600)
+        self.assertIn("600000", sl_cli.__doc__)
+
+    def test_the_fingerprint_is_recomputed_right_before_launching(self):
+        """H3: si cambia entre la comprobacion y el lanzamiento, no se lanza nada."""
+        import sl_cli
+        patch = mock.patch.object(sl_cli, "_fingerprint", side_effect=[TOKEN, "ffffffffffff"])
+        code, _out, err, runner = self.go(["apply", "--confirm", TOKEN], done("ok\n"), patches=(patch,))
+        self.assertEqual(code, 1)
+        self.assertEqual(runner.calls, [])
+        self.assertIn(MSG_PLAN_CHANGED, err)
+
+    def test_the_fingerprint_is_recomputed_after_the_trial_of_apply(self):
+        import sl_cli
+        patch = mock.patch.object(sl_cli, "_fingerprint", side_effect=["a" * 12, "b" * 12])
+        code, out, err, runner = self.go(["apply"], done(self.PLAN), patches=(patch,))
+        self.assertEqual(code, 1)
+        self.assertIsNone(TOKEN_RE.search(out + err))
+        self.assertIn(MSG_PLAN_CHANGED, err)
+
+    def test_the_install_exit_code_and_messages(self):
+        token = self.token(done(self.PLAN))
+        for code in (1, 3, 4, 8):
+            with self.subTest(code=code):
+                got, out, err, runner = self.go(["apply", "--confirm", token], done("salida\n", code=code))
+                self.assertEqual(got, 3)
+                self.assertIn("Instalador: codigo %d" % code, out)
+                self.assertEqual(len(runner.calls), 1)
+                self.assertEqual(MSG_NO_FORCE in err, code == 3)
+
+    def test_the_force_sentence_also_follows_a_flag_in_the_output(self):
+        """H9: el texto lo dirige al usuario y sale tambien si la salida nombra una de las dos opciones de forzar."""
+        import sl_cli
+        for flag in ("-Force", "-BackupDir"):
+            with self.subTest(flag=flag):
+                token = self.token(done(self.PLAN))
+                got, out, err, _r = self.go(["apply", "--confirm", token],
+                                            done("error: usa otro %s.\n" % flag, code=1))
+                self.assertEqual(got, 3)
+                self.assertIn(MSG_NO_FORCE, err)
+                got, _out, err, _r = self.go(["dryrun"], done("nota %s\n" % flag + summary(), code=0))
+                self.assertEqual((got, MSG_NO_FORCE in err), (0, False))
+        for word in ("-" + "Force", "-" + "BackupDir"):
+            self.assertNotIn(word, sl_cli.MSG_NO_FORCE)
+        self.assertIn("solo el usuario, fuera del chat", sl_cli.MSG_NO_FORCE)
+        self.assertIn("install.ps1 a mano desde el clon", sl_cli.MSG_NO_FORCE)
+
+    def test_install_failures_forward_the_partial_output_and_say_it_may_be_half_done(self):
+        """H5: plazo, tope, codigo ausente y fallo de lanzamiento: la salida parcial se reenvia filtrada y sale el
+        mensaje fijo propio."""
+        token = self.token(done(self.PLAN))
+        target = self.real_target
+        partial = "parcial " + target + "\n\x1b[31m"
+        for result, msg, half in ((done(partial, stderr="e " + target + "\n", timed_out=True), MSG_TIMED_OUT, True),
+                                  (done(partial, truncated=True), MSG_TRUNCATED, True),
+                                  (done(partial, code=None), MSG_NO_CODE, True), (uj.JobError("spawn"), MSG_JOB, False),
+                                  (uj.JobArgError("path"), MSG_JOB, False), (uj.JobError("job"), MSG_JOB, True)):
+            with self.subTest(msg=msg, kind=type(result).__name__):
+                got, out, err, _runner = self.go(["apply", "--confirm", token], result)
+                self.assertEqual(got, 1)
+                self.assertNotIn("Instalador: codigo", out)
+                self.assertIn(msg, err)
+                self.assertEqual(MSG_HALF_DONE in err, half)
+                self.assertNotIn(target.lower(), (out + err).lower())
+                self.assertNotIn("\x1b", out + err)
+                if isinstance(result, uj.JobResult):
+                    self.assertIn("parcial <destino>", out)
+        self.assertNotIn("-" + "Force", MSG_HALF_DONE)
+
+    def test_nothing_launched_means_no_half_done_message(self):
+        token = self.token(done(self.PLAN))
+        got, _out, err, runner = self.go(["apply", "--confirm", token], done("x\n"), ps=None)
+        self.assertEqual((got, runner.calls), (1, []))
+        self.assertNotIn(MSG_HALF_DONE, err)
+        got, _out, err, _runner = self.go(["apply", "--confirm", "000000000000"], done("x\n"))
+        self.assertEqual(got, 1)
+        self.assertNotIn(MSG_HALF_DONE, err)
+
+    def test_ctrl_c_during_the_install_says_it_may_be_half_done(self):
+        token = self.token(done(self.PLAN))
+        got, _out, err, _runner = self.go(["apply", "--confirm", token], KeyboardInterrupt())
+        self.assertEqual(got, 130)
+        self.assertIn(MSG_HALF_DONE, err)
+
+    def test_without_powershell_the_confirm_runs_nothing(self):
+        token = self.token(done(self.PLAN))
+        code, _out, err, runner = self.go(["apply", "--confirm", token], done("ok\n"), ps=None)
+        self.assertEqual((code, runner.calls), (1, []))
+        self.assertIn(MSG_NO_POWERSHELL, err)
+
+    def test_the_install_output_hides_the_paths_too(self):
+        token = self.token(done(self.PLAN))
+        target = self.real_target
+        code, out, err = self.go(["apply", "--confirm", token],
+                                 done("Escrito en %s\nclon %s\n" % (target, ROOT), stderr=target + "\n"))[:3]
+        self.assertEqual(code, 0)
+        seen = (out + err).lower()
+        self.assertNotIn(target.lower(), seen)
+        self.assertNotIn(ROOT.lower(), seen)
+
+    def test_build_apply_argv(self):
+        import inspect
+        import sl_cli
+        target = self.real_target
+        argv = sl_cli.build_apply_argv(FAKE_PS, INSTALL, target)
+        self.assertEqual(argv, uj.build_dryrun_argv(FAKE_PS, INSTALL, target)[:-1])
+        self.assertEqual(list(inspect.signature(sl_cli.build_apply_argv).parameters), ["powershell", "script", "target"])
+        for args in (("powershell.exe", INSTALL, target), (FAKE_PS, "install.ps1", target), (FAKE_PS, INSTALL, "dest"),
+                     (FAKE_PS, INSTALL, "-x"), (FAKE_PS, INSTALL, target + "\x00")):
+            with self.subTest(args=args):
+                with self.assertRaises(uj.JobArgError):
+                    sl_cli.build_apply_argv(*args)
+
+
+class ApplyHardening(FakeBase):
+    """Ronda final de T8: la huella ata el destino (N1); install.ps1 y el manifiesto del repositorio deben ser archivos
+    legibles (N2); MSG_HALF_DONE solo con el proceso lanzado (N5)."""
+
+    PLAN = "Destino\n" + summary(n=12)
+
+    def test_two_empty_targets_give_different_tokens(self):
+        first = self.token(done(self.PLAN))
+        self.target = self.other
+        second = self.token(done(self.PLAN))
+        self.assertNotEqual(first, second)
+        self.assertEqual(second, self.token(done(self.PLAN)))
+
+    def test_a_token_from_one_target_never_launches_against_another(self):
+        token = self.token(done(self.PLAN))
+        self.target = self.other
+        before = tree_hash(self.other)
+        code, out, err, runner = self.go(["apply", "--confirm", token], done("ok\n"))
+        self.assertEqual(code, 1)
+        self.assertEqual(runner.calls, [])
+        self.assertIn(MSG_PLAN_CHANGED, err)
+        self.assertEqual(tree_hash(self.other), before)
+
+    def test_the_target_enters_by_its_normalized_path_only(self):
+        """Mismo destino escrito con otra forma (barras normales, mayusculas en Windows) = misma huella."""
+        if os.name != "nt":
+            self.skipTest("normcase solo cambia la forma en Windows")
+        first = self.token(done(self.PLAN))
+        self.target = self.target.replace(os.sep, "/").upper()
+        self.assertEqual(self.token(done(self.PLAN)), first)
+
+    def unreadable(self, module, attr, kind, args):
+        """(codigo, stderr, llamadas) de un apply con install.ps1 o el manifiesto en forma `kind`."""
+        if kind == "dir":
+            path = os.path.join(self.tmp, "as-dir")
+            os.makedirs(path, exist_ok=True)
+        elif kind == "missing":
+            path = os.path.join(self.tmp, "no-such-file")
+        else:
+            path = os.path.join(self.tmp, "as-link")
+            try:
+                os.symlink(INSTALL, path)
+            except (OSError, NotImplementedError, AttributeError):
+                self.skipTest("no se puede crear un enlace simbolico sin privilegio")
+        patch = mock.patch.object(module, attr, path)
+        code, out, err, runner = self.go(args, done(self.PLAN), patches=(patch,), module=module)
+        return code, out, err, runner
+
+    def test_an_unreadable_install_script_or_manifest_aborts_apply_and_confirm(self):
+        import sl_cli
+        token = self.token(done(self.PLAN))
+        for attr in ("INSTALL_SCRIPT", "MANIFEST_FILE"):
+            for kind in ("dir", "missing", "link"):
+                for args in (["apply"], ["apply", "--confirm", token]):
+                    with self.subTest(attr=attr, kind=kind, confirm=len(args) == 3):
+                        code, out, err, runner = self.unreadable(sl_cli, attr, kind, args)
+                        self.assertEqual(code, 1)
+                        self.assertEqual(runner.calls, [])
+                        self.assertIn(sl_cli.MSG_FILES_UNREADABLE, err)
+                        self.assertIsNone(TOKEN_RE.search(out + err))
+                        self.assertNotIn("error inesperado", err)
+
+    def test_mutants_that_hash_the_state_instead_of_aborting_die(self):
+        """El verificador de comportamiento EJECUTADO contra el mutante: sin `required`, apply sigue y lanza."""
+        for attr, old in (("MANIFEST_FILE", "_file_digest(MANIFEST_FILE, True)"),
+                          ("INSTALL_SCRIPT", "_file_digest(INSTALL_SCRIPT, True)")):
+            with self.subTest(attr=attr):
+                mutant = load_variant(old, old.replace(", True", ""))
+                code, _out, _err, runner = self.unreadable(mutant, attr, "dir", ["apply"])
+                self.assertNotEqual(runner.calls, [], "el mutante no aborta: la prueba real lo detecta")
+
+    def test_an_absent_state_is_still_valid(self):
+        code, out, err, runner = self.go(["apply"], done(self.PLAN))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_half_done_only_when_the_process_was_launched(self):
+        token = self.token(done(self.PLAN))
+        cases = ((uj.JobError("spawn"), False, MSG_JOB), (uj.JobArgError("path"), False, MSG_JOB),
+                 (uj.JobError("argv"), False, MSG_JOB), (uj.JobError("env"), False, MSG_JOB),
+                 (uj.JobError("job"), True, MSG_JOB), (done("p\n", timed_out=True), True, MSG_TIMED_OUT),
+                 (done("p\n", truncated=True), True, MSG_TRUNCATED), (done("p\n", code=None), True, MSG_NO_CODE))
+        for result, half, msg in cases:
+            with self.subTest(result=str(result)[:50], half=half):
+                code, _out, err, runner = self.go(["apply", "--confirm", token], result)
+                self.assertEqual((code, len(runner.calls)), (1, 1))
+                self.assertEqual(MSG_HALF_DONE in err, half)
+                self.assertIn(msg, err)
+
+    def test_the_documented_gaps_stay_in_the_docstring(self):
+        import sl_cli
+        doc = " ".join((sl_cli.__doc__ + (sl_cli._fingerprint.__doc__ or "")).split())
+        for phrase in ("NO ata el destino instalado", "contenido de los archivos instalados", "exit 3",
+                       "Ctrl+C", "codigo de salida propio"):
+            self.assertIn(phrase, doc)
+
+
+class HidingHome(FakeBase):
+    """N7 / revision 1: HOME y USERPROFILE del entorno se ocultan como <home>; el separador de la regex es una o mas
+    barras de cualquier tipo (mezcladas, duplicadas, normales)."""
+
+    USER = "usuario-secreto-xyz"
+
+    def warning(self, home, ps_home):
+        target = self.real_target
+        return ("aviso: la variable de entorno HOME (%s) difiere de $HOME de PowerShell (%s). Los hooks: de los agentes "
+                "usan $HOME del shell que los lanza: un shell con HOME=%s correra %s/.claude/hooks/agent_guard.py y uno "
+                "con $HOME=%s correra %s/.claude/hooks/agent_guard.py. Esta instalacion escribio en %s.\n"
+                % (format_safe(home), format_safe(ps_home), format_safe(home), format_safe(home), format_safe(ps_home),
+                   format_safe(ps_home), format_safe(target)))
+
+    def env(self, home, ps_home):
+        return mock.patch.dict(os.environ, {"HOME": home, "USERPROFILE": ps_home})
+
+    def test_the_installer_warning_with_mixed_separators_and_another_home_leaks_nothing(self):
+        home = os.path.join(self.tmp, "Users", self.USER)
+        ps_home = os.path.join(self.tmp, "Users", "otro-" + self.USER)
+        raw = self.warning(home, ps_home)
+        mixed = (home + "/.claude/hooks/agent_guard.py", ps_home + "/.claude/hooks/agent_guard.py",
+                 home.replace(os.sep, "/") + "/.claude", home.replace(os.sep, BS * 2) + BS * 2 + ".claude",
+                 home.upper() + "/x", ps_home.replace(os.sep, "/").upper() + BS + "y")
+        if os.name != "nt":
+            mixed = mixed[:4]
+        raw += "".join("ruta: %s\n" % m for m in mixed)
+        with self.env(home, ps_home):
+            code, out, err, _runner = self.go(["dryrun"], done(summary(), stderr=raw))
+        self.assertEqual(code, 0, err)
+        seen = (out + err).lower()
+        for needle in (self.USER, self.tmp.lower(), self.tmp.lower().replace(os.sep, "/")):
+            self.assertNotIn(needle, seen)
+        self.assertNotIn(self.USER, seen)
+        self.assertIn("<home>", err)
+        self.assertIn("<destino>", err)
+        self.assertIn("<home>/.claude/hooks/agent_guard.py", err)
+
+    def test_the_hiding_is_safe_with_a_mixed_form_of_the_target_and_the_clone(self):
+        target = self.real_target
+        raw = "a %s\nb %s\nc %s\n" % (target.replace(os.sep, "/") + "/x", target + "/x", ROOT + "/tools")
+        code, out, err, _runner = self.go(["dryrun"], done(raw + summary()))
+        self.assertEqual(code, 0, err)
+        self.assertIn("a <destino>/x", out)
+        self.assertIn("b <destino>/x", out)
+        self.assertIn("c <clon>/tools", out)
+
+    def test_the_target_and_the_clone_win_over_home_when_they_are_inside_it(self):
+        target = self.real_target
+        raw = "t %s\nh %s\n" % (target + os.sep + "sub", self.tmp + os.sep + "otra")
+        with self.env(self.tmp, self.tmp):
+            code, out, err, _runner = self.go(["dryrun"], done(raw + summary()))
+        self.assertEqual(code, 0, err)
+        self.assertIn("t <destino>" + os.sep + "sub", out)
+        self.assertIn("h <home>" + os.sep + "otra", out)
+
+    def test_a_home_with_less_than_two_segments_hides_nothing(self):
+        with self.env(os.sep + "x", os.sep):
+            code, out, err, _runner = self.go(["dryrun"], done("ruta /x/y y \\x\\z\n" + summary()))
+        self.assertEqual(code, 0, err)
+        self.assertIn("ruta /x/y y \\x\\z", out)
+        self.assertNotIn("<home>", out)
+
+    def test_show_paths_keeps_the_home(self):
+        home = os.path.join(self.tmp, "Users", self.USER)
+        with self.env(home, home):
+            code, out, _err, _runner = self.go(["--show-paths", "dryrun"], done("h %s\n" % home + summary()))
+        self.assertIn(home, out)
+        self.assertNotIn("<home>", out)
+
+    def test_the_home_of_a_non_ascii_user_is_hidden_in_every_form(self):
+        home = os.path.join(self.tmp, "Users", "Jos" + chr(0xe9) + "-" + self.USER)
+        raw = "".join("h %s\n" % f for f in path_variants(home) + [format_safe(home) + "/.claude"])
+        with self.env(home, home):
+            code, out, err, _runner = self.go(["dryrun"], done(raw + summary()))
+        self.assertEqual(code, 0, err)
+        seen = out.lower()
+        self.assertNotIn(self.USER, seen)
+        self.assertNotIn("u00e9", seen)
+
+
+class HideFailureBranch(FakeBase):
+    """revision 2: si no se pueden ocultar las rutas, la salida no pasa (MSG_HIDE_FAILED)."""
+
+    def outcome(self, module):
+        target = self.real_target
+        patch = mock.patch.object(module, "_path_forms", side_effect=RuntimeError("fallo"))
+        code, out, err, _runner = self.go(["dryrun"], done("Destino: %s\n" % target + summary(), stderr="e " + target),
+                                          patches=(patch,), module=module)
+        return code, out + err, target
+
+    def test_a_failure_hides_the_whole_output(self):
+        import sl_cli
+        code, text, target = self.outcome(sl_cli)
+        self.assertEqual(code, 0)
+        self.assertIn(sl_cli.MSG_HIDE_FAILED, text)
+        self.assertNotIn(target.lower(), text.lower())
+        self.assertNotIn("Destino:", text)
+        self.assertNotIn("fallo", text)
+
+    def test_the_mutant_that_returns_the_text_dies(self):
+        mutant = load_variant("        return MSG_HIDE_FAILED\n", "        return text\n")
+        _code, text, target = self.outcome(mutant)
+        self.assertIn(target, text, "el mutante filtra la ruta: la prueba real lo detecta")
+
+    def test_the_mutant_that_swallows_nothing_dies(self):
+        mutant = load_variant("    except Exception:\n        return MSG_HIDE_FAILED\n",
+                              "    except KeyError:\n        return MSG_HIDE_FAILED\n")
+        code, text, _target = self.outcome(mutant)
+        self.assertNotEqual(code, 0, "el mutante deja escapar la excepcion: la prueba real lo detecta")
+
+
+class ChildEnvironment(FakeBase):
+    """H8: los avisos de entorno de install.ps1 dependen de dos variables que job_env (UI) no pasa; sl_cli las suma, solo
+    si existen, con el valor tal cual (el instalador nunca lo imprime)."""
+
+    NAMES = ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_EFFORT_LEVEL")
+
+    def test_the_names_reach_every_child_when_set(self):
+        values = {self.NAMES[0]: "valor-uno-xyz", self.NAMES[1]: "valor-dos-xyz"}
+        with mock.patch.dict(os.environ, values):
+            token = self.token(done(summary(n=1)))
+            runs = {"status": self.go(["status"], done(summary(n=1))), "dryrun": self.go(["dryrun"], done(summary())),
+                    "apply": self.go(["apply"], done(summary(n=1))),
+                    "confirm": self.go(["apply", "--confirm", token], done("ok\n"))}
+        for label, (_code, out, err, runner) in runs.items():
+            with self.subTest(command=label):
+                env = runner.calls[0]["env"]
+                for name, value in values.items():
+                    self.assertEqual(env[name], value)
+                self.assertNotIn("valor-uno-xyz", out + err)
+                self.assertNotIn("valor-dos-xyz", out + err)
+        self.assertNotIn(self.NAMES[0], us.job_env(), "la UI local no cambia")
+
+    def test_the_loop_names_are_exactly_the_two_of_the_installer_warnings(self):
+        import sl_cli
+        self.assertEqual(sl_cli.ENV_EXTRA_NAMES, self.NAMES)
+
+    def test_the_names_are_absent_when_unset_or_empty(self):
+        with mock.patch.dict(os.environ, {self.NAMES[0]: ""}):
+            os.environ.pop(self.NAMES[1], None)
+            _code, _out, _err, runner = self.go(["dryrun"], done(summary()))
+        env = runner.calls[0]["env"]
+        for name in self.NAMES:
+            self.assertNotIn(name, env)
+
+    def test_nothing_else_is_added(self):
+        hostile = {"PYTHONPATH": "x", "PSModulePath": "y", "BROWSER": "z", self.NAMES[0]: "1"}
+        with mock.patch.dict(os.environ, hostile):
+            _code, _out, _err, runner = self.go(["dryrun"], done(summary()))
+            expected = dict(us.job_env())
+            expected[self.NAMES[0]] = "1"
+        self.assertEqual(runner.calls[0]["env"], expected)
+        for name in ("PYTHONPATH", "PSModulePath", "BROWSER"):
+            self.assertNotIn(name, runner.calls[0]["env"])
+
+
+class RealDryrun(Base):
+    """Caso 32 con Windows PowerShell real contra un destino temporal."""
+
+    def setUp(self):
+        if not POWERSHELL:
+            self.skipTest(NO_POWERSHELL)
+        super().setUp()
+
+    def test_it_shows_the_plan_and_does_not_change_the_tree(self):
+        write(os.path.join(self.target, CONFIG), canon({"level": 3}).decode("ascii"))
+        before = tree_hash(self.target)
+        code, out, err = self.cli("dryrun")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(tree_hash(self.target), before)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "Alcance: global")
+        self.assertEqual(lines[-1], "Instalador: codigo 0")
+        self.assertIn("Nivel: 3 (synclayer-config.json)", lines)
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % len(_PATHS), lines)
+        self.assertEqual(self.cli("dryrun", "--global"), (code, out, err))
+        self.assertEqual(tree_hash(self.target), before)
+
+    def test_the_target_path_is_hidden_without_show_paths(self):
+        code, out, err = self.cli("dryrun")
+        self.assertEqual(code, 0)
+        self.assertIn("Destino: <destino>", out)
+        for needle in (self.target, ROOT, self.tmp):
+            self.assertNotIn(needle.lower(), (out + err).lower())
+        code, out, _err = self.cli("--show-paths", "dryrun")
+        self.assertIn("Destino: " + self.target, out)
+
+    def test_a_non_ascii_target_is_hidden_with_the_real_installer(self):
+        """H6, caso real: el destino con e acentuada sale de install.ps1 como barra-u00e9; ni esa forma, ni la ruta, ni
+        el nombre de usuario aparecen sin --show-paths."""
+        self.target = os.path.join(self.tmp, "destino-Jos" + chr(0xe9))
+        os.makedirs(self.target)
+        target = ui_config.check_target(self.target, allow_user_dir=True)
+        code, out, err = self.cli("--show-paths", "dryrun")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Destino: " + format_safe(target), out, "la prueba exige que PowerShell imprima la forma escapada")
+        code, out, err = self.cli("dryrun")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Destino: <destino>", out)
+        seen = (out + err).lower()
+        for form in path_variants(target) + path_variants(self.tmp):
+            self.assertNotIn(form.lower(), seen)
+        self.assertNotIn("u00e9", seen)
+        user = os.environ.get("USERNAME") or ""
+        if len(user) >= 4 and user.lower() in self.tmp.lower():
+            self.assertNotIn(user.lower(), seen)
+
+    def test_the_environment_warnings_reach_the_user(self):
+        """H8: con el nivel 1 a 4 y la variable definida, el aviso del instalador sale (y nunca el valor)."""
+        write(os.path.join(self.target, CONFIG), canon({"level": 3}).decode("ascii"))
+        for name in ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_EFFORT_LEVEL"):
+            with self.subTest(name=name):
+                for command in ("dryrun", "status"):
+                    code, out, err = self.cli(command, env_extra={name: "valor-secreto-xyz"})
+                    self.assertEqual(code, 0, out + err)
+                    self.assertNotIn("valor-secreto-xyz", out + err)
+                    if command == "dryrun":
+                        self.assertIn("aviso: %s esta definida" % name, err)
+        os.remove(os.path.join(self.target, CONFIG))
+        code, out, err = self.cli("dryrun", env_extra={"CLAUDE_CODE_EFFORT_LEVEL": "valor-secreto-xyz"})
+        self.assertNotIn("aviso:", err)
+
+    def test_status_derives_the_pending_line_from_the_real_trial(self):
+        code, out, _err = self.cli("status")
+        self.assertEqual(code, 0)
+        self.assertIn("Pendiente de aplicar: si", out.splitlines())
+
+
+class RealApply(Base):
+    """Casos 33 y 35 con PowerShell real contra un destino temporal (nunca el ~/.claude real)."""
+
+    def setUp(self):
+        if not POWERSHELL:
+            self.skipTest(NO_POWERSHELL)
+        super().setUp()
+
+    def plan(self):
+        code, out, err = self.cli("apply")
+        self.assertEqual(code, 0, out + err)
+        return TOKEN_RE.search(out).group(1), out
+
+    def test_case33_apply_without_confirm_writes_nothing_and_prints_the_token(self):
+        before = tree_hash(self.target)
+        token, out = self.plan()
+        self.assertEqual(tree_hash(self.target), before)
+        self.assertEqual(before, {})
+        self.assertRegex(token, r"^[0-9a-f]{12}$")
+        self.assertEqual(out.splitlines()[0], "Alcance: global")
+        self.assertIn("Instalador: codigo 0", out.splitlines())
+
+    def test_case35_confirm_installs_and_the_second_time_everything_is_igual(self):
+        token, _out = self.plan()
+        code, out, err = self.cli("apply", "--confirm", token)
+        self.assertEqual(code, 0, out + err)
+        lines = out.splitlines()
+        self.assertEqual((lines[0], lines[-1]), ("Alcance: global", "Instalador: codigo 0"))
+        for role in ROLES:
+            self.assertTrue(os.path.isfile(os.path.join(self.target, "agents", role + ".md")), role)
+        self.assertTrue(os.path.isfile(os.path.join(self.target, "synclayer-manifest.json")))
+        self.assertNotIn(self.target.lower(), (out + err).lower())
+        installed = tree_hash(self.target)
+        code, out, err = self.cli("status")
+        self.assertIn("Pendiente de aplicar: no", out.splitlines())
+        token2, out2 = self.plan()
+        self.assertIn("Resumen: NUEVO=0 IGUAL=%d ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % len(_PATHS),
+                      out2.splitlines())
+        self.assertEqual(tree_hash(self.target), installed)
+        code, out, err = self.cli("apply", "--confirm", token2)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(tree_hash(self.target), installed)
+
+    def test_a_stale_or_wrong_token_installs_nothing(self):
+        token, _out = self.plan()
+        for bad in ("000000000000", token[:6] + "000000", TOKEN):
+            with self.subTest(bad=bad):
+                if bad == token:
+                    continue
+                code, out, err = self.cli("apply", "--confirm", bad)
+                self.assertEqual(code, 1)
+                self.assertIn(MSG_PLAN_CHANGED, err)
+                self.assertEqual(tree_hash(self.target), {})
+        write(os.path.join(self.target, CONFIG), canon({"level": 3}).decode("ascii"))
+        before = tree_hash(self.target)
+        code, _out, err = self.cli("apply", "--confirm", token)
+        self.assertEqual(code, 1)
+        self.assertIn(MSG_PLAN_CHANGED, err)
+        self.assertEqual(tree_hash(self.target), before)
+
+    def test_a_hand_edited_file_is_never_overwritten(self):
+        token, _out = self.plan()
+        self.assertEqual(self.cli("apply", "--confirm", token)[0], 0)
+        victim = os.path.join(self.target, "agents", ROLE + ".md")
+        with open(victim, "ab") as f:
+            f.write(b"\nedicion a mano\n")
+        before = tree_hash(self.target)
+        code, out, err = self.cli("apply")
+        self.assertEqual(code, 3, out + err)
+        self.assertIn("Instalador: codigo 3", out.splitlines())
+        self.assertIn("MODIFICADO", out)
+        self.assertNotIn("--confirm", out + err)
+        self.assertIn(MSG_NO_FORCE, err)
+        code, out, err = self.cli("apply", "--confirm", "0123456789ab")
+        self.assertEqual(code, 1)
+        self.assertEqual(tree_hash(self.target), before)
+        self.assertIn("Pendiente de aplicar: si", self.cli("status")[1].splitlines())
+
+    def test_an_old_token_over_an_edited_destination_is_stopped_by_the_installer(self):
+        """revision 3: la huella no ata el destino instalado ni sus archivos: tras editar un agente y borrar otro la huella
+        sigue valiendo y se lanza; la proteccion es del instalador (exit 3, MODIFICADO, arbol intacto)."""
+        token0, _out = self.plan()
+        self.assertEqual(self.cli("apply", "--confirm", token0)[0], 0)
+        token, _out = self.plan()
+        with open(os.path.join(self.target, "agents", ROLE + ".md"), "ab") as f:
+            f.write(b"\nedicion a mano\n")
+        os.remove(os.path.join(self.target, "agents", OTHER_ROLE + ".md"))
+        before = tree_hash(self.target)
+        code, out, err = self.cli("apply", "--confirm", token)
+        self.assertNotIn(MSG_PLAN_CHANGED, err, "la huella sigue valiendo")
+        self.assertEqual(code, 3, out + err)
+        self.assertIn("Instalador: codigo 3", out.splitlines())
+        self.assertIn("MODIFICADO", out)
+        self.assertIn(MSG_NO_FORCE, err)
+        self.assertEqual(tree_hash(self.target), before)
+
+    def test_a_different_home_is_hidden_with_the_real_installer(self):
+        """N7: con HOME distinto de $HOME de PowerShell, el aviso de la instalacion real (solo sin -DryRun, en el Paso 10)
+        nombra las dos carpetas; sin --show-paths ni el usuario ni ninguna de las dos rutas aparecen (<home>)."""
+        user = "hogar-secreto-xyz"
+        home_var = os.path.join(self.tmp, "Users", user)
+        os.makedirs(home_var)
+        env_extra = {"HOME": home_var, "USERPROFILE": self.home}
+        args = ["--target", self.target]
+
+        def apply_with(*flags):
+            code, out, err = run(args + list(flags) + ["apply"], cwd=self.other, env_extra=env_extra)
+            self.assertEqual(code, 0, out + err)
+            token = TOKEN_RE.search(out).group(1)
+            return run(args + list(flags) + ["apply", "--confirm", token], cwd=self.other, env_extra=env_extra)
+        code, out, err = apply_with("--show-paths")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("aviso: la variable de entorno HOME", err, "la prueba exige que el instalador avise")
+        self.assertIn(home_var, err)
+        self.assertIn(self.home + "/.claude/hooks/agent_guard.py", err.replace(BS + "/", "/"))
+        code, out, err = apply_with()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("aviso: la variable de entorno HOME", err)
+        seen = (out + err).lower()
+        self.assertNotIn(user, seen)
+        self.assertNotIn(self.tmp.lower(), seen)
+        self.assertNotIn(self.home.lower(), seen)
+        self.assertNotIn(self.tmp.lower().replace(BS, "/"), seen.replace(BS, "/"))
+        self.assertIn("<home>", err)
+        real_user = os.environ.get("USERNAME") or ""
+        if len(real_user) >= 4 and real_user.lower() in self.tmp.lower():
+            self.assertNotIn(real_user.lower(), seen, "user leak")
+
+    def test_global_gives_the_same_token(self):
+        token, _out = self.plan()
+        code, out, _err = self.cli("apply", "--global")
+        self.assertEqual(code, 0)
+        self.assertEqual(TOKEN_RE.search(out).group(1), token)
 
 
 if __name__ == "__main__":

@@ -477,6 +477,11 @@ def _job_env(environ=None, os_name=None):
     return env
 
 
+# Alias publico (Fase 8, T8): tools/sl_cli.py lanza el ensayo y la instalacion con este mismo entorno minimo, sin
+# copiar la lista de nombres.
+job_env = _job_env
+
+
 def _dir_problem(path):
     """Motivo fijo (de DIR_PROBLEMS) por el que una carpeta de --claude-dir o --project-dir no sirve, o None. Orden: primero
     la forma (texto, sin controles, sin - inicial, absoluta, no UNC), sin tocar el disco; despues existe, no es enlace ni

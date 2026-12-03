@@ -1,4 +1,5 @@
-"""CLI de los comandos /sl-* de SyncLayer (Fase 8, T6 y T7: lectura, gramatica y escritura de la configuracion).
+"""CLI de los comandos /sl-* de SyncLayer (Fase 8, T6 a T8: lectura, gramatica, escritura de la configuracion, ensayo
+y aplicar).
 Solo biblioteca estandar, ASCII.
 
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] [--show-paths] status
@@ -11,9 +12,40 @@ Solo biblioteca estandar, ASCII.
 
 La UNICA escritura de este modulo es ui_config.write_config(target, data, etag) (T7), sin el parametro de
 reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el usuario, a mano o con la UI). No abre
-ningun archivo para escribir por su cuenta ni ejecuta procesos; el ensayo y el instalador son de T8 (dryrun y apply
-aceptan la gramatica y responden MSG_NOT_YET con exit 1). `status` y las formas sin argumento de level, alias y plans
-muestran el estado. `level N --global`, `level - --global`, `alias ROL ALIAS`, `alias ROL -`, `plans CARPETA` y
+ningun archivo para escribir por su cuenta. El UNICO camino a un proceso hijo es ui_jobs.run_job (T8), en dos funciones
+fijas: _run_ensayo (install.ps1 con -DryRun, ui_jobs.build_dryrun_argv) y _run_install (la instalacion real,
+build_apply_argv de este modulo: sin -DryRun y sin ningun otro parametro posible), con el entorno minimo de la UI local
+(ui_server.job_env), PowerShell por su ruta fija (ui_server.resolve_powershell) y cwd=REPO_ROOT. `status` y las formas
+sin argumento de level, alias y plans muestran el estado; `status` corre el ensayo para la linea `Pendiente de aplicar`.
+`dryrun` muestra el ensayo. `apply` va en dos llamadas: sin --confirm muestra el ensayo y, solo si salio 0, la huella
+del plan (12 hex); `apply --confirm HUELLA` NO corre el ensayo: recalcula la huella y, si difiere, sale con 1 sin
+lanzar nada; si coincide, la recalcula otra vez justo antes de lanzar y entonces lanza UN solo proceso, la instalacion.
+La huella es UNA sola (SHA-256 de entradas canonicas, 12 hex) sobre el alcance, el destino como ruta (normcase: dos
+destinos distintos dan huellas distintas aunque esten vacios), el etag de la configuracion, el hash del estado
+instalado, el de install-manifest.json y el de install.ps1. No es criptografica: ata lo que se aplica a lo que se vio.
+NO ata el destino instalado ni el contenido de los archivos instalados (un agente editado o borrado a mano no cambia la
+huella: la proteccion es del instalador, exit 3 MODIFICADO, arbol intacto). Si install.ps1 o install-manifest.json es un
+enlace, no es archivo, falta o no se lee, apply y apply --confirm salen con 1 (MSG_FILES_UNREADABLE) sin lanzar nada. Un archivo de mas de 64 KiB (ui_config.CONFIG_MAX_BYTES; install.ps1 pesa unos 140 KB) se lee solo hasta
+el tope: su contenido entra por el hash del prefijo y el resto por el sello (tamano, mtime_ns) que devuelve el lector;
+un cambio mas alla del tope que conserve tamano y fecha no se ve. Tocar la fecha de install.ps1 (un checkout) cambia la
+huella: se repite apply. Limites: queda una ventana entre la ultima comprobacion y el momento en que install.ps1 lee
+los archivos (no hay candado entre procesos: escribir un archivo en el destino romperia que el ensayo no cambia el
+arbol), y /sl-apply nunca confirma por su cuenta: quien puede encadenar apply y apply --confirm (el propio modelo)
+aplica el plan sin pausa; la barrera de la huella ata el plan, no la voluntad del usuario. APPLY_TIMEOUT (540 s) deja
+margen bajo el limite de 600 s de la herramienta Bash: la skill de T10 debe fijar timeout 600000 en esa llamada. Si la
+instalacion se corta (plazo, tope, JobError "job") se reenvia la salida parcial y sale MSG_HALF_DONE, solo si el
+proceso llego a lanzarse (un JobArgError o un JobError anterior al lanzamiento, como "spawn", no lo imprime). Con
+Ctrl+C sale MSG_HALF_DONE y 130, sin salida parcial: ui_jobs.run_job mata el arbol y relanza sin devolver nada
+(pendiente: un codigo de salida propio para "lanzado y cortado" no encaja en la tabla de codigos de abajo y no se
+invento). La salida de
+los hijos se reenvia sin las rutas del destino ni del clon (<destino>, <clon>), tal cual y en su forma escapada por
+Format-Safe de install.ps1 (barra-u-hex por unidad UTF-16), salvo con --show-paths, normalizando CRLF y escapando todo
+caracter de control o invisible. Tambien se ocultan HOME y USERPROFILE del entorno del hijo como <home> (el aviso de
+install.ps1 imprime el HOME de PowerShell, tambien con separadores mezclados): cada ruta es una regex de sus segmentos
+unidos por una o mas barras de cualquier tipo, en su forma tal cual y en la de Format-Safe; destino y clon tienen
+prioridad sobre <home>. Un valor de HOME de menos de dos segmentos no se oculta. Al hijo se le pasa el entorno minimo de la UI (ui_server.job_env) mas CLAUDE_CODE_SUBAGENT_MODEL_FORCE y
+CLAUDE_CODE_EFFORT_LEVEL si existen (para los avisos del instalador; nunca se imprime su valor).
+`level N --global`, `level - --global`, `alias ROL ALIAS`, `alias ROL -`, `plans CARPETA` y
 `plans -` cambian UNA clave de synclayer-config.json y dejan el archivo en su forma canonica (la de serialize_config);
 `-` quita la clave (quitar lo que no esta no escribe y sale con 0; quitar la ultima clave deja {}).
 
@@ -26,8 +58,9 @@ valido. `Sin cambios` tampoco mira el tipo de archivo (limite aceptado): con enl
 el mismo valor sale 0 sin escribir; el exit 1 uniforme de un destino que no se puede escribir (enlace, enlace duro,
 carpeta, archivo invalido) aplica solo cuando hay algo que escribir.
 
-Codigos: 0 correcto; 1 entorno o datos; 2 uso incorrecto o valor invalido; 130 Ctrl+C (el 3, del instalador, es de
-T8). Un mensaje solo repite valores ya validados de alfabeto cerrado ([a-z0-9_/-], maximo 64 caracteres: nivel, alias,
+Codigos: 0 correcto; 1 entorno o datos (tambien el plan cambio, sin PowerShell, plazo o tope del instalador); 2 uso
+incorrecto o valor invalido; 3 el instalador salio con un codigo distinto de 0 (el real va en `Instalador: codigo N`);
+130 Ctrl+C. Un mensaje solo repite valores ya validados de alfabeto cerrado ([a-z0-9_/-], maximo 64 caracteres: nivel, alias,
 carpeta de planes), nunca un valor sin validar ni una ruta; sin --show-paths no se imprime ninguna ruta propia.
 
 Con `-I` Python no pone la carpeta del script en sys.path: se AGREGA al final la de este archivo (de __file__, nunca
@@ -36,6 +69,7 @@ el cwd) antes de importar ui_config. Al final y no al principio: la biblioteca e
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -74,6 +108,8 @@ if _HERE not in sys.path:
 # la ruta del clon).
 try:
     import ui_config  # noqa: E402
+    import ui_jobs  # noqa: E402
+    import ui_server  # noqa: E402
 
     _ALIAS_RE = re.compile(ui_config.ALIAS_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
     _PLANS_RE = re.compile(ui_config.PLANS_DIR_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
@@ -86,12 +122,25 @@ except (Exception, SystemExit):
 # Texto unico del rechazo del nivel por proyecto (la Fase 9 lo retira). Las otras dos formas salen de aqui.
 MSG_PROJECT_PHASE9 = "nivel por proyecto: Fase 9, no disponible"
 MSG_PROJECT_HINT = ". Para la global: level N --global"
-MSG_NOT_YET = "no disponible todavia en esta version"
 MSG_WRITE_INVALID = "configuracion no valida: %s; no se escribio nada. Arreglala a mano o con la UI local"
 MSG_REPEAT = "; repite el comando"
 MSG_VALUE_PROBLEM = "valor invalido: %s: %s"
-MSG_PENDING_APPLY = "Pendiente de aplicar: usa /sl-dryrun y /sl-apply"
+MSG_PENDING_APPLY = "Pendiente de aplicar: el usuario puede revisarlo con /sl-dryrun y aplicarlo con /sl-apply"
 SCOPE_LINE = "Alcance: global"
+MSG_NO_POWERSHELL = "no hay Windows PowerShell en su ruta fija: no se puede ejecutar el instalador"
+MSG_TIMED_OUT = "el instalador no termino en el plazo y se detuvo"
+MSG_TRUNCATED = "la salida del instalador paso el tope y se detuvo"
+MSG_NO_CODE = "el instalador no devolvio un codigo de salida"
+MSG_JOB = "no se pudo lanzar el instalador"
+MSG_PLAN_TOKEN = ("Huella del plan: %s. Aplicarlo es decision del usuario: solo si el usuario lo pide expresamente en "
+                  "este turno, /sl-apply --confirm %s.")
+MSG_PLAN_CHANGED = "el plan cambio; repite apply para ver el plan nuevo"
+MSG_NO_FORCE = ("/sl-apply nunca fuerza la instalacion; solo el usuario, fuera del chat, puede resolverlo corriendo "
+                "install.ps1 a mano desde el clon")
+MSG_HALF_DONE = "la instalacion pudo quedar a medias; corre /sl-dryrun para ver el estado"
+MSG_FILES_UNREADABLE = ("no se pudo leer install.ps1 o install-manifest.json del repositorio (enlace, no es archivo o "
+                        "ilegible): no se aplica nada")
+MSG_HIDE_FAILED = "<salida omitida: no se pudieron ocultar las rutas>"
 MSG_USAGE = "uso incorrecto; vea las opciones con -h"
 MSG_UNKNOWN_ARGS = "argumentos no reconocidos"
 MSG_TEXT = "texto invalido: no puede estar vacio, empezar por - ni llevar caracteres de control"
@@ -108,11 +157,19 @@ MSG_INVALID_CONFIG = "configuracion no valida: %s"
 MSG_PENDING_UNKNOWN = "no se pudo determinar"
 SAFE_ERRORS = (MSG_TEXT, MSG_LEVEL, MSG_TOKEN, MSG_ROLE, MSG_ALIAS, MSG_PLANS, MSG_TARGET)
 
+REPO_ROOT = os.path.dirname(_HERE)
+INSTALL_SCRIPT = os.path.join(REPO_ROOT, "install.ps1")
+MANIFEST_FILE = os.path.join(REPO_ROOT, "install-manifest.json")
+APPLY_TIMEOUT = 540
+ENV_EXTRA_NAMES = ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_EFFORT_LEVEL")
 STATE_NAME = "synclayer-manifest.json"
 STATE_MAX_BYTES = 65536
 CONFIG_ABSENT = "no hay synclayer-config.json"
 STATUS_LAST = MSG_PROJECT_PHASE9[0].upper() + MSG_PROJECT_PHASE9[1:]
 
+_SUMMARY_RE = re.compile(r"Resumen: NUEVO=([0-9]+) IGUAL=([0-9]+) ACTUALIZAR=([0-9]+) MODIFICADO=([0-9]+) "
+                         r"HUERFANO=([0-9]+)\Z")
+_FLAG_RE = re.compile(r"-(?:Force|BackupDir)")
 _LEVEL_RE = re.compile(r"[1-5]\Z")
 _TOKEN_RE = re.compile(r"[0-9a-f]{12}\Z")
 _ROLE_RE = re.compile(r"[a-z0-9_-]{1,64}\Z")
@@ -412,8 +469,7 @@ def cmd_status(args, target):
     _say("Agentes instalados: %d de %d" % (len(installed), len(roles)))
     for role, dest in installed:
         _say("  %s: %s" % (role, dest))
-    # El ensayo (-DryRun) es de T8: hasta entonces no hay forma autoritativa de saberlo.
-    _say("Pendiente de aplicar: %s" % MSG_PENDING_UNKNOWN)
+    _say("Pendiente de aplicar: %s" % _pending(target))
     _say("Glosario: nivel de SyncLayer (1 a 5, synclayer-config.json) / effort: del frontmatter de cada")
     _say("  agente (lo escribe el instalador segun el nivel) / effortLevel de la sesion (/effort, settings.json)")
     _say(STATUS_LAST)
@@ -560,17 +616,303 @@ def cmd_plans(args, target):
     return _commit(target, read, data, "Cambiado: plans_dir = %s" % args.folder, "plans_dir ya era %s" % args.folder)
 
 
-def _not_yet():
-    _say(MSG_NOT_YET, sys.stderr)
-    return 1
+def build_apply_argv(powershell, script, target):
+    """Lista de la instalacion REAL de install.ps1: la del ensayo sin su -DryRun final y sin ningun otro parametro. No
+    hay forma de agregar uno: la lista sale de ui_jobs.build_dryrun_argv (mismas validaciones de ruta) menos su ultimo
+    elemento fijo. Esta funcion vive aqui y no en tools/ui_jobs.py: la UI local sigue sin camino a la instalacion."""
+    argv = ui_jobs.build_dryrun_argv(powershell, script, target)
+    if argv[-1] != "-DryRun":
+        raise ui_jobs.JobArgError("path")
+    return argv[:-1]
 
 
-def cmd_not_yet(args, target):
-    return _not_yet()
+def _child_env():
+    """Entorno de los hijos: el minimo de la UI local (ui_server.job_env, que no se toca) mas, solo si existen y no estan
+    vacios, los dos nombres que leen los avisos de install.ps1 (valor tal cual, sin NUL; el instalador nunca lo imprime)."""
+    env = ui_server.job_env()
+    for name in ENV_EXTRA_NAMES:
+        value = os.environ.get(name)
+        if type(value) is str and value != "" and chr(0) not in value:
+            env[name] = value
+    return env
+
+
+def _run_ensayo(powershell, target):
+    argv = ui_jobs.build_dryrun_argv(powershell, INSTALL_SCRIPT, target)
+    return ui_jobs.run_job(argv, ui_jobs.DRYRUN_TIMEOUT, ui_jobs.MAX_STREAM_BYTES, env=_child_env(),
+                           cwd=REPO_ROOT)
+
+
+def _run_install(powershell, target):
+    argv = build_apply_argv(powershell, INSTALL_SCRIPT, target)
+    return ui_jobs.run_job(argv, APPLY_TIMEOUT, ui_jobs.MAX_STREAM_BYTES, env=_child_env(),
+                           cwd=REPO_ROOT)
+
+
+def _try_run(run, target):
+    """((codigo, salida, errores), None, None) o (None, mensaje fijo, parcial). `parcial` es (salida, errores) si el hijo
+    llego a devolver un resultado utilizable (plazo, tope o codigo ausente), si no None. Antes del codigo se miran el
+    plazo y el tope; un resultado de forma inesperada es un fallo, nunca un codigo inventado."""
+    powershell, _reason = ui_server.resolve_powershell()
+    if powershell is None:
+        return None, MSG_NO_POWERSHELL, None
+    try:
+        result = run(powershell, target)
+    except (ui_jobs.JobError, ui_jobs.JobArgError):
+        return None, MSG_JOB, None
+    try:
+        code, out, err, timed_out, truncated = result
+    except (TypeError, ValueError):
+        return None, MSG_JOB, None
+    if type(out) is not str or type(err) is not str or type(timed_out) is not bool or type(truncated) is not bool:
+        return None, MSG_JOB, None
+    if timed_out:
+        return None, MSG_TIMED_OUT, (out, err)
+    if truncated:
+        return None, MSG_TRUNCATED, (out, err)
+    if type(code) is not int:
+        return None, MSG_NO_CODE, (out, err)
+    return (code, out, err), None, None
+
+
+def _launch(run, target):
+    """Como _try_run, pero imprime el mensaje fijo por stderr; None = fallo (el llamador sale con 1)."""
+    ran, message, _partial = _try_run(run, target)
+    if ran is None:
+        _say(message, sys.stderr)
+    return ran
+
+
+def _pending(target):
+    """si | no | no se pudo determinar, del ensayo: `Resumen:` con NUEVO + ACTUALIZAR + MODIFICADO > 0 o un codigo
+    distinto de 0 es `si`. Sin PowerShell, sin ensayo valido o sin linea `Resumen:` no se inventa nada. Limite: una
+    reescritura solo del estado no se ve."""
+    ran, _message, _partial = _try_run(_run_ensayo, target)
+    if ran is None:
+        return MSG_PENDING_UNKNOWN
+    code, out, _err = ran
+    for line in out.splitlines():
+        m = _SUMMARY_RE.match(line)
+        if m:
+            new, _same, update, modified, _orphan = (int(g) for g in m.groups())
+            return "si" if code != 0 or new + update + modified > 0 else "no"
+    return MSG_PENDING_UNKNOWN
+
+
+def _format_safe(text):
+    """Lo que imprime Format-Safe de install.ps1: cada unidad UTF-16 fuera de 0x20..0x7E como barra-u y 4 hex en
+    minuscula (la barra invertida misma no se escapa)."""
+    raw = text.encode("utf-16-le", "surrogatepass")
+    out = []
+    for i in range(0, len(raw), 2):
+        unit = raw[i] | (raw[i + 1] << 8)
+        out.append(chr(unit) if 0x20 <= unit <= 0x7E else chr(92) + "u%04x" % unit)
+    return "".join(out)
+
+
+_SEP = r"(?:\\\\|\\|/)+"
+_SPLIT_RE = re.compile(r"[\\/]+")
+HOME_NAMES = ("HOME", "USERPROFILE")
+
+
+def _home_paths():
+    """HOME y USERPROFILE del entorno del hijo (ui_server.job_env copia los dos del proceso): el aviso de install.ps1
+    imprime el HOME de PowerShell y el de la variable, que pueden ser otra carpeta que el destino. Solo valores con al
+    menos dos segmentos (una raiz suelta ocultaria media salida)."""
+    env = ui_server.job_env()
+    out = []
+    for name in HOME_NAMES:
+        value = env.get(name)
+        if type(value) is str and len([t for t in _SPLIT_RE.split(value) if t]) >= 2 and value not in out:
+            out.append(value)
+    return out
+
+
+def _path_forms(target):
+    """[(regex, etiqueta)] del destino, del clon y de HOME/USERPROFILE (<home>), de la mas larga a la mas corta; cada
+    ruta en su forma tal cual y en la de Format-Safe. Cada regex parte la ruta en sus segmentos y los une con un
+    separador de una o mas barras de cualquier tipo (_SEP): cubre barras normales, invertidas, duplicadas (JSON) y
+    mezcladas sin enumerar variantes; la forma escapada de un caracter no ASCII lleva barra, y esa barra tambien casa
+    con una o mas. La comparacion sin distinguir mayusculas la hace la expresion regular, nunca un diccionario
+    indexado por lower(). Prioridad: destino y clon primero (mas largos que HOME cuando estan dentro)."""
+    forms = {}
+    paths = [(REPO_ROOT, "<clon>"), (target, "<destino>")] + [(h, "<home>") for h in _home_paths()]
+    for path, label in paths:
+        for variant in (path, _format_safe(path)):
+            if not variant:
+                continue
+            regex = _SEP.join(re.escape(token) for token in _SPLIT_RE.split(variant))
+            if regex not in forms or len(forms[regex][0]) < len(variant):
+                forms[regex] = (variant, label)
+    ordered = sorted(forms.items(), key=lambda item: len(item[1][0]), reverse=True)
+    return [(regex, label) for regex, (_variant, label) in ordered]
+
+
+def _hide_paths(text, target):
+    """Reemplaza las rutas propias por <destino>, <clon> y <home>. Un grupo con nombre por forma (se resuelve por
+    m.lastgroup); sin distinguir mayusculas solo en Windows (re.IGNORECASE, sin KeyError posible). Nunca lanza: si algo
+    falla, no deja pasar la salida sin ocultar (MSG_HIDE_FAILED)."""
+    try:
+        forms = _path_forms(target)
+        flags = re.IGNORECASE if os.name == "nt" else 0
+        pattern = re.compile("|".join("(?P<f%d>%s)" % (i, regex) for i, (regex, _l) in enumerate(forms)), flags)
+        labels = [label for _regex, label in forms]
+        return pattern.sub(lambda m: labels[int(m.lastgroup[1:])], text)
+    except Exception:
+        return MSG_HIDE_FAILED
+
+
+def _forward(text, stream, target, show_paths):
+    """Reenvia la salida de un hijo: sin las rutas propias (salvo --show-paths), con CRLF normalizado a LF y con todo
+    caracter de control o invisible escapado como <U+XXXX> (el retorno suelto tambien)."""
+    if not show_paths:
+        text = _hide_paths(text, target)
+    text = visible_escapes(text.replace(chr(13) + chr(10), chr(10)))
+    if text:
+        _say(text[:-1] if text.endswith(chr(10)) else text, stream)
+
+
+def _report(ran, target, show_paths):
+    """Reenvia stdout y stderr del hijo, la linea `Instalador: codigo N` y, con el codigo 3 o con un codigo distinto de 0
+    cuya salida nombra una opcion de forzar, la frase fija dirigida al usuario. Devuelve el codigo de salida de sl_cli:
+    0 si el instalador salio con 0, 3 si no."""
+    code, out, err = ran
+    _forward(out, sys.stdout, target, show_paths)
+    _forward(err, sys.stderr, target, show_paths)
+    _say("Instalador: codigo %d" % code)
+    if code == 3 or (code != 0 and _FLAG_RE.search(out + chr(10) + err)):
+        _say(MSG_NO_FORCE, sys.stderr)
+    return 0 if code == 0 else 3
+
+
+def _digest(*parts):
+    data = json.dumps(list(parts), ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(data).hexdigest()
+
+
+class _PlanUnreadable(Exception):
+    """install.ps1 o install-manifest.json del repositorio no se pueden leer como archivo (nunca sale de este modulo)."""
+
+
+def _file_digest(path, required=False):
+    """SHA-256 del contenido leido (a lo mas CONFIG_MAX_BYTES + 1 bytes) o el estado del lector (ausente, link,
+    not_file, unreadable). Con required (install.ps1 y el manifiesto del repositorio) cualquier estado distinto de un
+    archivo leido lanza _PlanUnreadable: no se hashea una cadena constante. Si el archivo pasa del tope, el hash solo
+    cubre el prefijo: se le suma el sello (tamano, mtime_ns) que devuelve el lector para que un cambio del resto del
+    archivo se vea."""
+    status, raw, stamp = ui_config.read_bounded_file(path)
+    if status is not None:
+        if required:
+            raise _PlanUnreadable()
+        return status
+    digest = hashlib.sha256(raw).hexdigest()
+    if len(raw) > ui_config.CONFIG_MAX_BYTES:
+        digest += "|%d|%d" % stamp
+    return digest
+
+
+def _fingerprint(target):
+    """La huella del plan (12 hex): alcance, el destino como ruta (normcase: dos destinos distintos dan huellas
+    distintas aunque esten vacios), etag de la configuracion, hash del estado instalado, del manifiesto del repositorio y
+    de install.ps1. Se relee todo en cada llamada. NO ata el destino instalado mas alla del estado ni el contenido de los
+    archivos instalados (un agente editado o borrado a mano no cambia la huella: lo detiene el instalador con exit 3
+    MODIFICADO). install.ps1 y el manifiesto del repositorio deben ser archivos legibles (_PlanUnreadable si no)."""
+    try:
+        etag = ui_config.read_config(target).etag
+    except ui_config.ConfigError:
+        etag = "error"
+    return _digest("plan", SCOPE_LINE, os.path.normcase(target), etag, _file_digest(os.path.join(target, STATE_NAME)),
+                   _file_digest(MANIFEST_FILE, True), _file_digest(INSTALL_SCRIPT, True))[:12]
+
+
+class _PlanChanged(Exception):
+    """La huella cambio entre la comprobacion y el lanzamiento (nunca sale de este modulo)."""
+
+
+def cmd_dryrun(args, target):
+    _say(SCOPE_LINE)
+    ran = _launch(_run_ensayo, target)
+    if ran is None:
+        return 1
+    return _report(ran, target, args.show_paths)
+
+
+def _apply_plan(target, show_paths):
+    """apply sin --confirm: el ensayo y, solo si salio 0 y la huella no cambio durante el, la huella."""
+    before = _fingerprint(target)
+    ran = _launch(_run_ensayo, target)
+    if ran is None:
+        return 1
+    if ran[0] != 0:
+        return _report(ran, target, show_paths)
+    if _fingerprint(target) != before:
+        _say(MSG_PLAN_CHANGED, sys.stderr)
+        return 1
+    status = _report(ran, target, show_paths)
+    _say(MSG_PLAN_TOKEN % (before, before))
+    return status
+
+
+def _apply_confirm(expected, target, show_paths):
+    """apply --confirm: sin ensayo. La huella se recalcula y, si coincide, otra vez justo antes de lanzar el unico
+    proceso (la instalacion). Un fallo del hijo reenvia la salida parcial y dice que pudo quedar a medias."""
+    if _fingerprint(target) != expected:
+        _say(MSG_PLAN_CHANGED, sys.stderr)
+        return 1
+    attempted = []
+    launched = []
+
+    def guarded(powershell, tgt):
+        if _fingerprint(tgt) != expected:
+            raise _PlanChanged()
+        attempted.append(True)
+        try:
+            result = _run_install(powershell, tgt)
+        except ui_jobs.JobError as exc:
+            # Solo "job" ocurre con el proceso ya lanzado (run_job lo mata); el resto es anterior al lanzamiento.
+            if exc.reason == "job":
+                launched.append(True)
+            raise
+        launched.append(True)
+        return result
+    try:
+        ran, message, partial = _try_run(guarded, target)
+    except _PlanChanged:
+        _say(MSG_PLAN_CHANGED, sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        # run_job mata el arbol y relanza: no hay salida parcial que reenviar. Con Ctrl+C no se sabe si el proceso llego a
+        # lanzarse; basta que se haya intentado.
+        if attempted:
+            _say(MSG_HALF_DONE, sys.stderr)
+        raise
+    if ran is None:
+        if partial is not None:
+            _forward(partial[0], sys.stdout, target, show_paths)
+            _forward(partial[1], sys.stderr, target, show_paths)
+        _say(message, sys.stderr)
+        if launched:
+            _say(MSG_HALF_DONE, sys.stderr)
+        return 1
+    return _report(ran, target, show_paths)
+
+
+def cmd_apply(args, target):
+    _say(SCOPE_LINE)
+    loaded = _load(target)
+    if loaded is None:
+        return 1
+    try:
+        if args.confirm is None:
+            return _apply_plan(target, args.show_paths)
+        return _apply_confirm(args.confirm, target, args.show_paths)
+    except _PlanUnreadable:
+        _say(MSG_FILES_UNREADABLE, sys.stderr)
+        return 1
 
 
 COMMANDS = {"status": cmd_status, "level": cmd_level, "alias": cmd_alias, "plans": cmd_plans,
-            "dryrun": cmd_not_yet, "apply": cmd_not_yet}
+            "dryrun": cmd_dryrun, "apply": cmd_apply}
 
 
 def main(argv=None):
