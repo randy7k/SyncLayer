@@ -8,7 +8,8 @@ Uso (la raiz es la carpeta que contiene tools/, salvo que se pase --root):
 Origen unico: tools/commands_src/<comando>.md (una plantilla por comando) y tools/commands_src/_common.md (el
 fragmento comun). Cada plantilla se genera dos veces, para los prefijos sl y synclayer: los gemelos difieren solo en
 el nombre. Marcadores: {{NAME}} (nombre completo, p. ej. sl-status) y {{COMMON}} (el fragmento comun); no hay mas, y
-cualquier {{ sobrante en la salida es un error. Salida ASCII, LF y un salto final.
+cualquier {{ sobrante en la salida es un error. Salida ASCII, LF y un salto final. Los comandos de STANDALONE_COMMANDS
+(handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador.
 `--check` compara con CRLF normalizado a LF (con core.autocrlf un checkout deja los archivos en CRLF; mismo criterio
 que el hash canonico de tools/build_manifest.py). Las fuentes no admiten bytes de control salvo LF (ni CR suelta).
 Antes de escribir se rechazan, con lstat, enlaces y puntos de reanalisis en skills/, en la carpeta de cada comando y en
@@ -27,8 +28,11 @@ import stat
 import sys
 
 PREFIXES = ("sl", "synclayer")
-# Comandos con lanzador (T10). T10b suma handoff aqui: su plantilla no lleva la linea de invocacion del lanzador.
-COMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
+# Comandos con lanzador (T10) y comandos sin el (T10b: handoff). La plantilla de un comando sin lanzador no lleva el
+# fragmento comun (que habla de lo que imprime el comando) ni la linea de invocacion, ni nombra el lanzador.
+LAUNCHER_COMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
+STANDALONE_COMMANDS = ("handoff",)
+COMMANDS = LAUNCHER_COMMANDS + STANDALONE_COMMANDS
 SRC_DIR = ("tools", "commands_src")
 COMMON_NAME = "_common.md"
 OUT_DIR = "skills"
@@ -57,7 +61,14 @@ def _read_source(path):
 
 def render(template, name, command, common):
     """Texto de la skill `name` a partir de la plantilla de `command` y del fragmento comun."""
-    if "{{COMMON}}" not in template or "{{NAME}}" not in template:
+    if command not in COMMANDS:
+        raise BuildError("comando desconocido: " + command[:40])
+    if command in STANDALONE_COMMANDS:
+        if "{{COMMON}}" in template or "{{NAME}}" not in template:
+            raise BuildError("la plantilla de " + command + " debe llevar {{NAME}} y no {{COMMON}}")
+        if "launcher.py" in template or "sl_cli" in template:
+            raise BuildError("la plantilla de " + command + " no puede nombrar el lanzador ni sl_cli")
+    elif "{{COMMON}}" not in template or "{{NAME}}" not in template:
         raise BuildError("la plantilla de " + command + " debe llevar {{NAME}} y {{COMMON}}")
     if "{{" in common:
         raise BuildError(COMMON_NAME + " no puede llevar marcadores")
@@ -80,7 +91,7 @@ def render(template, name, command, common):
 
 
 def expected(root):
-    """{ruta relativa con /: texto} de las doce skills."""
+    """{ruta relativa con /: texto} de las catorce skills."""
     src = os.path.join(root, *SRC_DIR)
     common = _read_source(os.path.join(src, COMMON_NAME))
     out = {}

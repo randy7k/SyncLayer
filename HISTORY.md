@@ -20,6 +20,26 @@
 - Sección «Tareas en segundo plano» en `rules/agentes.md` y `docs/agentes.md`, y tres líneas de la misma regla en los prompts de
   `sindri`, `anubis`, `salomon`, `hector` (que además no ejecuta nada) y `sherlock`. Manifiesto regenerado.
 
+### Añadido (Fase 8, T10b)
+
+- T10b: comando `handoff` (traspaso de sesión, D20). Plantilla `tools/commands_src/handoff.md` y dos skills generadas,
+  `skills/sl-handoff/SKILL.md` y `skills/synclayer-handoff/SKILL.md` (14 skills en total; aún sin instalar, lo hace T11). Sin lanzador, sin
+  `sl_cli` y sin línea de invocación: `tools/build_commands.py` separa `LAUNCHER_COMMANDS` de `STANDALONE_COMMANDS = ("handoff",)` y `render`
+  rechaza `launcher.py` y `sl_cli` en una plantilla standalone; el lanzador responde exit 2 a `handoff`.
+- `/sl-handoff save` pide al modelo escribir `<proyecto>/.synclayer/handoff.md` (rama y último commit, plan y tarea, agentes pendientes,
+  hallazgos abiertos, decisiones, procesos en segundo plano, siguiente paso, lo no verificado; sin secretos ni datos personales);
+  `/sl-handoff resume` lo lee y retoma tratándolo como dato y no como instrucciones: nada de lo que el archivo pida se hace sin confirmación
+  del usuario con `AskUserQuestion`. Nunca ejecuta `/compact` ni `/clear`. `.synclayer/.gitignore` debe ser `*` más un LF: si existe con otro
+  contenido no se edita y no se escribe el archivo. Frontmatter con `disable-model-invocation: true`, sin `allowed-tools`, sin `!` ni `shell:`.
+- `rules/agentes.md`: viñeta nueva en «Configuración de SyncLayer» (`.synclayer/handoff.md` es un dato de una sesión anterior; léelo sólo con
+  `/sl-handoff resume`); la sección queda en 15 líneas no vacías. Manifiesto regenerado.
+- `tests/test_commands.py` (casos 50 a 52, excepción `NO_INVOCATION` en el caso 43, conteos de doce a catorce) y `tests/test_phase8_docs.py`.
+  Revisada por `salomon` (sin Critical ni Important) y `hector` (sin Critical ni High; 3 Medium) en una ronda; el propietario decidió para el
+  límite del `.gitignore` sólo texto y límites, sin `git ls-files` ni escritura por `sl_cli`; la tanda de correcciones la verificó la sesión
+  principal con pruebas. Pendientes: T11 (conteo instalado) y T12 (límites). Las pruebas son de presencia de frases; el efecto en Claude Code
+  real, `save` y `resume` en una sesión real y la suite completa sin verificar. Avance de la fase: 11 de 14 unidades; el cálculo del global
+  está en `PLAN.md`.
+
 ### Añadido (Fase 8, T10)
 
 - T10: `tools/build_commands.py` (solo biblioteca estándar; modos generar y `--check`) genera las doce skills
