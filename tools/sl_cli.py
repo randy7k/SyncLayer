@@ -5,6 +5,8 @@ Solo biblioteca estandar, ASCII.
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] [--show-paths] status
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] level                 muestra
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] level (N | -) --global
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] level N                 (nivel del proyecto actual)
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] level --inherit [--confirm TOKEN]
     python -I -B tools/sl_cli.py --target DIR alias [ROL [ALIAS | -]]
     python -I -B tools/sl_cli.py --target DIR plans [CARPETA | -]
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] dryrun [--global]
@@ -12,7 +14,8 @@ Solo biblioteca estandar, ASCII.
 
 La UNICA escritura de este modulo es ui_config.write_config(target, data, etag) (T7), sin el parametro de
 reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el usuario, a mano o con la UI). No abre
-ningun archivo para escribir por su cuenta. El UNICO camino a un proceso hijo es ui_jobs.run_job (T8), en dos funciones
+ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
+llama _inherit_run (level --inherit): nunca borra carpetas. El UNICO camino a un proceso hijo es ui_jobs.run_job (T8), en dos funciones
 fijas: _run_ensayo (install.ps1 con -DryRun, ui_jobs.build_dryrun_argv) y _run_install (la instalacion real,
 build_apply_argv de este modulo: sin -DryRun y sin ningun otro parametro posible), con el entorno minimo de la UI local
 (ui_server.job_env), PowerShell por su ruta fija (ui_server.resolve_powershell) y cwd=REPO_ROOT. `status` y las formas
@@ -50,16 +53,31 @@ CLAUDE_CODE_EFFORT_LEVEL si existen (para los avisos del instalador; nunca se im
 `-` quita la clave (quitar lo que no esta no escribe y sale con 0; quitar la ultima clave deja {}).
 
 Nivel por proyecto (Fase 9, T2): `level N` SIN --global escribe <proyecto>/.claude/synclayer-config.json (solo la clave
-level) y NUNCA toca la configuracion global; `level -` sin --global se rechaza (queda para --inherit, T3). El proyecto actual
+level) y NUNCA toca la configuracion global; `level -` sin --global se rechaza (es de --inherit). El proyecto actual
 sale SOLO de --cwd (que pone el lanzador; sl_cli no llama a git ni lee el cwd del proceso): sube desde --cwd hasta la primera
 carpeta con .git (carpeta o archivo; solo se mira que exista) y, si no hay, usa --cwd; la raiz pasa por una validacion
 estricta (_resolve_project: sin enlaces ni reanalisis en ninguna carpeta de la cadena ni en .claude o .claude/agents, ni raiz
 de unidad, ni UNC, ni la carpeta personal ni lo que la contiene, ni -Target ni lo que lo contiene o esta dentro de el). La
 configuracion del proyecto solo admite level (aliases y plans_dir ahi son invalidos, como -LevelOnly de install.ps1). Es
 entrada no confiable: lectura acotada (ui_config.read_config), nunca se reemplaza un archivo invalido. `status` y `level`
-sin argumento muestran el nivel efectivo y su origen (proyecto o global) y los dos configurados. `level --inherit`, y
-`dryrun` y `apply` de proyecto, siguen reservados (T3): `level --inherit` da exit 1 con MSG_PROJECT_PHASE9; `dryrun` y `apply`
-siguen siendo de la global.
+sin argumento muestran el nivel efectivo y su origen (proyecto o global) y los dos configurados.
+
+Ensayo y aplicar del proyecto (Fase 9, T3): `dryrun` y `apply` sin --global usan el PROYECTO si el proyecto actual tiene
+.claude/synclayer-config.json (cualquier contenido: si no es valido, exit 1 sin lanzar nada) y la global si no; con --global
+siempre la global. La primera linea es `Alcance: proyecto <ruta>` o `Alcance: global`. El proyecto ejecuta install.ps1 con
+-Project <raiz validada por _resolve_project> (nunca un argumento libre) y su huella (_project_fingerprint) suma la ruta, el etag de
+la configuracion del proyecto, el hash del estado del proyecto y el etag de la configuracion global; se recalcula dentro de
+`guarded` antes de lanzar, igual que la global. `status` suma las lineas del proyecto que salen del ensayo (copias K de N,
+`Pendiente de aplicar (proyecto)`) y la del agente con guarda (nivel global).
+
+`level --inherit` vuelve a heredar la global y es la UNICA operacion que borra, en dos pasos con huella (_inherit_fingerprint):
+sin --confirm lista lo que borraria y la huella; con --confirm HUELLA recalcula y borra. Lee el estado del proyecto con un lector
+ESTRICTO (_strict_state: claves cerradas, solo los roles de las copias, un nombre por rol, hashes de 64 hex) y una copia solo se
+borra si es un archivo regular con un solo enlace, sin enlaces ni reanalisis en sus carpetas y con hash canonico IGUAL al
+`written` del estado (_inspect_owned, _delete_owned); las rutas salen de unir la raiz validada con nombres de forma cerrada. Si
+alguna copia queda (editada, no regular o con un fallo), se conservan el estado y la configuracion y el codigo es 1. Con estado ausente
+o no valido no se borra nada (con estado Y configuracion ausentes no hay nada que quitar: exit 0). Nunca borra carpetas, no sigue
+enlaces y no llama a git.
 
 Fijar el valor que el archivo valido ya tiene no escribe (`Sin cambios: ...`, exit 0); no canonicaliza un archivo ya
 valido. `Sin cambios` tampoco mira el tipo de archivo (limite aceptado): con enlace duro, quitar lo que no esta o fijar
@@ -129,14 +147,44 @@ except (Exception, SystemExit):
     _say(MSG_LOAD, sys.stderr)
     sys.exit(1)
 
-# Texto unico del rechazo de `level --inherit` (T3 lo retira junto con el resto de la gramatica reservada).
-MSG_PROJECT_PHASE9 = "volver a heredar la global todavia no esta disponible"
 MSG_PROJECT_HINT = ". Para la global, el usuario escribe /sl-level N --global"
-MSG_PROJECT_DASH = ("level - no aplica al proyecto: volver a heredar la global es /sl-level --inherit, que aun no esta "
-                    "disponible")
+MSG_PROJECT_DASH = "level - no aplica al proyecto: volver a heredar la global es /sl-level --inherit"
 MSG_PROJECT_MKDIR = "no se pudo crear la carpeta .claude del proyecto"
-MSG_PROJECT_PENDING = ("Pendiente de aplicar (proyecto): la configuracion queda escrita, pero /sl-dryrun y /sl-apply todavia "
-                       "no la aplican; hasta entonces el proyecto sigue con los agentes globales")
+MSG_PROJECT_PENDING = ("Pendiente de aplicar (proyecto): la configuracion queda escrita; el usuario puede revisarla con "
+                       "/sl-dryrun y aplicarla con /sl-apply; hasta entonces el proyecto sigue con los agentes globales")
+MSG_PROJECT_CONFIG_INVALID = ("configuracion del proyecto no valida: %s; no se lanzo nada. El usuario arregla el archivo del "
+                              "proyecto a mano")
+MSG_INHERIT_TOKEN = ("Huella del borrado: %s. Borrarlo es decision del usuario: hace falta su respuesta afirmativa a la "
+                     "pregunta de confirmacion de /sl-level --inherit.")
+MSG_INHERIT_NOTHING = "Nada que quitar: el proyecto no tiene nivel propio ni copias de SyncLayer; hereda la global"
+MSG_INHERIT_NOTHING_ORPHANS = ("Nada que quitar: el proyecto no tiene nivel propio ni estado de SyncLayer; hay archivos en "
+                               ".claude/agents con nombres de agentes de SyncLayer, que SyncLayer no toca")
+MSG_INHERIT_ORPHANS = ("no se borro nada: hay archivos en .claude/agents con nombres de agentes de SyncLayer (o que no se "
+                       "pudieron verificar) y el estado del proyecto no existe, asi que SyncLayer no sabe si son suyos. El usuario revisa a mano .claude/agents y "
+                       ".claude/synclayer-config.json del proyecto")
+MSG_INHERIT_NO_STATE_CONFIG = ("no se borro nada: el proyecto no tiene estado de SyncLayer y su "
+                               ".claude/synclayer-config.json no es una configuracion valida de solo level. El usuario la "
+                               "revisa a mano")
+MSG_INHERIT_BAD_COPY = ("no se borro nada: una copia de .claude/agents es un enlace, una carpeta, tiene mas de un enlace duro "
+                        "o no se pudo leer. El usuario la revisa a mano y vuelve a escribir /sl-level --inherit")
+MSG_INHERIT_CONFIG_ONLY = ("El proyecto no tiene estado ni copias de SyncLayer: solo se quita su nivel propio "
+                           "(.claude/synclayer-config.json)")
+MSG_INHERIT_STATE = ("no se borro nada: el estado del proyecto (.claude/synclayer-manifest.json) no existe o no es el que "
+                     "escribe SyncLayer. El usuario revisa a mano .claude/agents y .claude/synclayer-config.json del proyecto")
+MSG_INHERIT_NO_OPS = "no hay nada que SyncLayer pueda borrar: todo lo que queda es del usuario o no se puede verificar"
+MSG_INHERIT_KEPT = ("Se conservan el estado y la configuracion del proyecto: queda algo que SyncLayer no borra. El usuario "
+                    "revisa esas copias a mano y vuelve a escribir /sl-level --inherit")
+MSG_INHERIT_CONFIG_KEPT = ("Se deja .claude/synclayer-config.json: no es una configuracion valida de solo level. El usuario "
+                           "la revisa a mano")
+MSG_INHERIT_FAILED = "no se pudo borrar un archivo; el usuario repite /sl-level --inherit"
+MSG_INHERIT_CHANGED = ("el borrado cambio desde que se mostro: no se borro nada. Para ver el plan nuevo, el usuario vuelve a "
+                       "escribir /sl-level --inherit")
+MSG_OLD_ALIAS = " (alias anterior)"
+MSG_PROJECT_REJECTED = ("la carpeta de trabajo tiene .claude/synclayer-config.json pero no se usa como proyecto (%s): se "
+                        "trabaja con la global")
+MSG_INHERIT_FOREIGN_LEFT = ("quedan agentes del proyecto con nombres de SyncLayer que reemplazan al global o que no se pudieron "
+                            "verificar; el usuario los revisa a mano en .claude/agents")
+MSG_INHERIT_DONE = "El proyecto vuelve a heredar la global; el usuario reinicia las sesiones abiertas en este proyecto"
 # Motivos fijos (sin ruta ni eco) por los que no hay proyecto actual.
 PROJECT_MESSAGES = {
     "no_dir": "no se indico el directorio de trabajo: no hay proyecto aqui",
@@ -167,7 +215,8 @@ MSG_NO_STATE = "Configuracion del proyecto sin estado del proyecto: puede venir 
 MSG_WRITE_INVALID = "configuracion no valida: %s; no se escribio nada. El usuario arregla el archivo a mano o con la UI local"
 MSG_REPEAT = "; el usuario vuelve a escribir el comando"
 MSG_VALUE_PROBLEM = "valor invalido: %s: %s"
-MSG_PENDING_APPLY = "Pendiente de aplicar: el usuario puede revisarlo con /sl-dryrun y aplicarlo con /sl-apply"
+MSG_PENDING_APPLY = ("Pendiente de aplicar (global): el usuario puede revisarlo con /sl-dryrun --global y aplicarlo con "
+                     "/sl-apply --global")
 SCOPE_LINE = "Alcance: global"
 MSG_NO_POWERSHELL = "no hay Windows PowerShell en su ruta fija: no se puede ejecutar el instalador"
 MSG_TIMED_OUT = "el instalador no termino en el plazo y se detuvo"
@@ -223,6 +272,13 @@ _TOKEN_RE = re.compile(r"[0-9a-f]{12}\Z")
 _ROLE_RE = re.compile(r"[a-z0-9_-]{1,64}\Z")
 _DRIVE_RE = re.compile(r"[A-Za-z]:[\\/]")
 _DEST_RE = re.compile(r"agents/[a-z0-9_-]{1,64}\.md\Z")
+# Unicas rutas (relativas a <proyecto>/.claude) que el borrado de --inherit puede nombrar.
+_DELETE_REL_RE = re.compile(r"(?:agents/[a-z0-9_-]{1,64}\.md|synclayer-config\.json|synclayer-manifest\.json)\Z")
+_HEX64_RE = re.compile(r"[0-9a-f]{64}\Z")
+_LEVEL_AGENTS_RE = re.compile(r"^\$LevelAgents = @\(([^)]*)\)", re.M)
+_QUOTED_NAME_RE = re.compile(r"'([a-z0-9_-]{1,64})'")
+STATE_KEYS = ("algorithm", "eol", "files", "schema")
+ENTRY_KEYS = {2: ("level", "path", "sha256", "written"), 3: ("dest", "level", "path", "sha256", "written")}
 _ROLE_PATH_RE = re.compile(r"agents/([a-z0-9_-]{1,64})\.md\Z")
 
 
@@ -346,7 +402,7 @@ def build_parser():
     p = sub.add_parser("level", allow_abbrev=False, parents=[common], help="muestra o fija el nivel")
     p.add_argument("value", nargs="?", default=None, type=_level_arg)
     p.add_argument("--global", dest="is_global", action="store_true")
-    # --inherit y --confirm se aceptan (y main los rechaza aqui) pero no salen en el uso: el modelo lee stderr.
+    # --inherit y --confirm se aceptan pero no salen en el uso: el modelo lee stderr.
     p.add_argument("--inherit", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     p = sub.add_parser("alias", allow_abbrev=False, parents=[common], help="muestra o fija el alias de un rol")
@@ -596,13 +652,20 @@ def _project_copies(root, state):
     return sum(1 for dest in state[1].values() if _is_file(os.path.join(claude, *dest.split("/"))))
 
 
+def _copy_roles(roles, guarded):
+    """Los roles que el modo proyecto copia: los que no llevan guarda INTERSECADOS con los de $LevelAgents de install.ps1 (como
+    _guard_line); si $LevelAgents no se encuentra, solo se descartan los que llevan guarda."""
+    leveled = _level_agents()
+    return [r for r in roles if r not in guarded and (leveled is None or r in leveled)]
+
+
 def _project_state_ok(state, roles, read, global_state, guarded):
     """Un estado de PROYECTO solo vale si lista, con esquema 2 o 3 y sin repetir rutas, SOLO agents/<rol>.md de los roles de
     las copias (los de `roles` que no estan en `guarded`: D21) y cada `dest` es agents/<rol>.md o el alias vigente de ese
     rol (el configurado o el instalado de la global). Un rol con guarda nunca vale; cualquier otra ruta, un esquema 1 o un
     alias que no es el vigente lo invalida. El estado es entrada no confiable (un repositorio puede traerlo preparado)."""
     levels, dests, paths, schema = state
-    copy_roles = set(roles) - set(guarded)
+    copy_roles = set(_copy_roles(roles, guarded))
     if schema not in (2, 3) or not paths or len(set(paths)) != len(paths):
         return False
     aliases = read.data.get("aliases") or {} if read.status != "invalido" else {}
@@ -839,6 +902,35 @@ def _project_notes(root, roles, read, global_state, pread, installed, guarded):
     return bool(foreign) or unverified, extra
 
 
+def _level_agents():
+    """Los roles de $LevelAgents de install.ps1 (los agentes cuyo frontmatter depende del nivel), leidos del prefijo de
+    install.ps1 con el lector acotado, o None si no se encuentran (entonces se usan todos los roles con guarda)."""
+    status, raw, _stamp = ui_config.read_bounded_file(INSTALL_SCRIPT)
+    if status is not None:
+        return None
+    match = _LEVEL_AGENTS_RE.search(raw.decode("utf-8", "replace"))
+    if match is None:
+        return None
+    return _QUOTED_NAME_RE.findall(match.group(1)) or None
+
+
+def _guard_line(roles, read, guarded, state):
+    """`Agente con guarda (<nombre>): nivel global N (no se copia al proyecto)`: los roles con guarda cuyo nivel depende del
+    nivel (el modo proyecto no los copia: los hooks: de una copia de proyecto no se ejecutan, V4 e), con su alias vigente si lo
+    hay, y el nivel global INSTALADO. None si no hay ninguno."""
+    leveled = _level_agents()
+    names = [r for r in roles if r in guarded and (leveled is None or r in leveled)]
+    if not names:
+        return None
+    installed = state[1] if state is not None else {}
+
+    def shown_name(role):
+        dest = installed.get(role)
+        return dest[len("agents/"):-len(".md")] if dest else role
+    shown = ", ".join(visible_escapes(shown_name(r)) for r in names)
+    return "Agente con guarda (%s): nivel global %s (no se copia al proyecto)" % (shown, _installed_level(state))
+
+
 def _aliases_text(read, roles):
     aliases = read.data.get("aliases") or {}
     pairs = ["%s -> %s" % (role, aliases[role]) for role in roles if role in aliases]
@@ -883,6 +975,15 @@ def cmd_status(args, target):
     guarded = _guarded_roles(roles) if root is not None else set()
     proj_installed = _project_installed(root, roles, read, state, guarded) if root is not None else None
     uncertain, extra = _project_notes(root, roles, read, state, pread, proj_installed, guarded)
+    pending_project = "no aplica"
+    copies = MSG_PENDING_UNKNOWN
+    if root is not None:
+        if pread.status == "valido":
+            pending_project, copies = _project_status(root, target)
+        elif pread.status == "invalido":
+            pending_project = MSG_PENDING_UNKNOWN
+        elif proj_installed[1] == "ausente":
+            copies = "0 de %d al dia (el proyecto no tiene nivel propio)" % len(_copy_roles(roles, guarded))
     if args.show_paths:
         _say("Destino: %s" % visible_escapes(target))
     _say(_project_line(root, reason))
@@ -892,6 +993,10 @@ def cmd_status(args, target):
     _say(_project_level_line(root, pread))
     _say("Nivel de SyncLayer del proyecto instalado: %s" %
          (proj_installed[0] if root is not None else "desconocido (proyecto no determinado)"))
+    _say("Copias del proyecto: %s" % copies)
+    guard_line = _guard_line(roles, read, guarded, state) if root is not None else None
+    if guard_line is not None:
+        _say(guard_line)
     for line in extra:
         _say(line)
     _say(_aliases_line(read, roles))
@@ -906,7 +1011,8 @@ def cmd_status(args, target):
     _say("Agentes instalados: %d de %d" % (len(installed), len(roles)))
     for role, dest in installed:
         _say("  %s: %s" % (role, dest))
-    _say("Pendiente de aplicar: %s" % _pending(target))
+    _say("Pendiente de aplicar (global): %s" % _pending(target))
+    _say("Pendiente de aplicar (proyecto): %s" % pending_project)
     _say("Glosario: nivel de SyncLayer (1 a 5, synclayer-config.json) / effort: del frontmatter de cada")
     _say("  agente (lo escribe el instalador segun el nivel) / effortLevel de la sesion (/effort, settings.json)")
     return 0
@@ -1011,6 +1117,318 @@ def _level_project(args, target):
     return code
 
 
+# --- volver a heredar (Fase 9, T3): el UNICO codigo del modulo que borra archivos ---
+
+def _strict_state(claude, roles, paths, copy_roles):
+    """('ausente', None) sin archivo; ('invalido', None) ante cualquier rareza; ('valido', [(rol, nombre, written)]) si no.
+    Lector ESTRICTO del estado de un proyecto (entrada no confiable: un repositorio puede traerlo preparado): tope de
+    STATE_MAX_BYTES, JSON sin claves repetidas ni constantes, claves cerradas (STATE_KEYS y ENTRY_KEYS segun el esquema 2 o 3),
+    algorithm sha256 y eol lf, EXACTAMENTE los roles de `copy_roles` (uno por rol), hashes de 64 hex en minuscula, nivel de 1
+    a 5 y, con esquema 3, un `dest` agents/<nombre>.md cuyo nombre es el rol o un alias valido (ui_config.validate_config,
+    sin repetirse entre las entradas); no se exige que sea el alias vigente (un alias cambiado despues de aplicar sigue
+    siendo borrable: la proteccion es el hash igual a `written` y una ruta de la lista cerrada bajo la raiz validada). El
+    nombre solo se usa para armar una ruta de la lista cerrada, nunca tal cual."""
+    status, raw, _stamp = ui_config.read_bounded_file(os.path.join(claude, STATE_NAME))
+    if status == "ausente":
+        return "ausente", None
+    if status is not None or len(raw) > STATE_MAX_BYTES:
+        return "invalido", None
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_dup_free, parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        return "invalido", None
+    if type(data) is not dict or sorted(data) != sorted(STATE_KEYS):
+        return "invalido", None
+    schema = data["schema"]
+    if type(schema) is not int or schema not in ENTRY_KEYS or data["algorithm"] != "sha256" or data["eol"] != "lf":
+        return "invalido", None
+    files = data["files"]
+    if type(files) is not list or not files or len(files) != len(copy_roles):
+        return "invalido", None
+    seen_roles = set()
+    seen_names = set()
+    out = []
+    for entry in files:
+        if type(entry) is not dict or sorted(entry) != sorted(ENTRY_KEYS[schema]):
+            return "invalido", None
+        path = entry["path"]
+        match = _ROLE_PATH_RE.match(path) if type(path) is str else None
+        if match is None or match.group(1) not in copy_roles or match.group(1) in seen_roles:
+            return "invalido", None
+        role = match.group(1)
+        level = entry["level"]
+        if type(level) is not int or not 1 <= level <= 5:
+            return "invalido", None
+        for key in ("sha256", "written"):
+            if type(entry[key]) is not str or not _HEX64_RE.match(entry[key]):
+                return "invalido", None
+        dest = entry["dest"] if schema == 3 else path
+        if type(dest) is not str or not _DEST_RE.match(dest):
+            return "invalido", None
+        name = dest[len("agents/"):-len(".md")]
+        if name != role and ui_config.validate_config({"aliases": {role: name}}, roles, paths):
+            return "invalido", None
+        if name.lower() in seen_names:
+            return "invalido", None
+        seen_roles.add(role)
+        seen_names.add(name.lower())
+        out.append((role, name, entry["written"]))
+    return "valido", out
+
+
+def _inspect_owned(claude, rel):
+    """(clase, hash): clase `missing` (no existe), `ok` (archivo regular con UN solo enlace, sin enlaces ni reanalisis en
+    sus carpetas, de a lo mas CONFIG_MAX_BYTES) o `bad` (cualquier otra cosa o ruta fuera de la lista cerrada); hash es el
+    SHA-256 canonico (CRLF a LF) del contenido cuando es `ok`. `rel` es relativa a <proyecto>/.claude y solo puede ser
+    agents/<nombre>.md, synclayer-config.json o synclayer-manifest.json. No escribe nada ni sigue enlaces."""
+    if _DELETE_REL_RE.match(rel) is None:
+        return "bad", None
+    folders = [claude]
+    if rel.startswith("agents/"):
+        folders.append(os.path.join(claude, "agents"))
+    for folder in folders:
+        st = _lstat(folder)
+        if st is None:
+            return "missing", None
+        if _reparse(st) or not stat.S_ISDIR(st.st_mode):
+            return "bad", None
+    path = os.path.join(claude, *rel.split("/"))
+    st = _lstat(path)
+    if st is None:
+        return "missing", None
+    if _reparse(st) or not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        return "bad", None
+    status, raw, _stamp = ui_config.read_bounded_file(path)
+    if status == "ausente":
+        return "missing", None
+    if status is not None or len(raw) > ui_config.CONFIG_MAX_BYTES:
+        return "bad", None
+    return "ok", hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _delete_owned(claude, rel, expected):
+    """El UNICO borrado del modulo: quita <claude>/<rel> solo si _inspect_owned lo da por `ok` y su hash canonico es IGUAL a
+    `expected`. Devuelve `deleted`, `missing`, `kept` (otra cosa: editado, no regular, con enlaces) o `failed` (el sistema no
+    dejo). Una sola llamada a os.unlink, sobre una ruta armada con la raiz y un nombre de la lista cerrada; nunca borra
+    carpetas. Limite aceptado: queda una ventana entre la comprobacion y el borrado."""
+    kind, digest = _inspect_owned(claude, rel)
+    if kind == "missing":
+        return "missing"
+    if kind != "ok" or digest != expected:
+        return "kept"
+    path = os.path.join(claude, *rel.split("/"))
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return "missing"
+    except OSError:
+        return "failed"
+    return "deleted"
+
+
+def _vigent_names(target, roles):
+    """{rol: conjunto de nombres de archivo vigentes}: el rol, el alias configurado en la global (si su configuracion es valida)
+    y el alias instalado segun el estado de la global. Solo lectura."""
+    try:
+        read = ui_config.read_config(target)
+    except ui_config.ConfigError:
+        read = None
+    aliases = (read.data.get("aliases") or {}) if read is not None and read.status != "invalido" else {}
+    state = read_state(target)
+    names = {}
+    for role in roles:
+        found = {role}
+        if role in aliases:
+            found.add(aliases[role])
+        if state is not None and role in state[1]:
+            found.add(state[1][role][len("agents/"):-len(".md")])
+        names[role] = found
+    return names
+
+
+def _global_context(target):
+    """(ConfigRead, estado) de la global para _foreign_agents; una configuracion ilegible cuenta como ausente. Solo lectura."""
+    try:
+        read = ui_config.read_config(target)
+    except ui_config.ConfigError:
+        read = ui_config.ConfigRead("ausente", {}, None, ui_config.ETAG_ABSENT, ())
+    return read, read_state(target)
+
+
+def _inherit_absent(root, claude, pread, copy_roles, vigent, foreign_left):
+    """El estado del proyecto NO existe: solo se puede quitar la configuracion del proyecto (valida, de solo level) si en
+    .claude/agents no hay ningun archivo con un nombre derivable de las copias (rol o alias vigente). Con archivos asi,
+    SyncLayer no sabe si son suyos: no se borra nada."""
+    orphans = False
+    for role in copy_roles:
+        for name in vigent.get(role, (role,)):
+            if _lstat(os.path.join(claude, "agents", name + ".md")) is not None:
+                orphans = True
+    if pread.status == "ausente":
+        return {"kind": "nothing", "orphans": orphans}
+    if orphans or foreign_left():
+        return {"kind": "state", "msg": MSG_INHERIT_ORPHANS}
+    kind, digest = ("bad", None)
+    if pread.status == "valido":
+        kind, digest = _inspect_owned(claude, ui_config.CONFIG_NAME)
+    if kind != "ok":
+        return {"kind": "state", "msg": MSG_INHERIT_NO_STATE_CONFIG}
+    return {"kind": "config", "lines": ["Se borraria: %s/%s" % (PROJECT_DIR, ui_config.CONFIG_NAME), MSG_INHERIT_CONFIG_ONLY],
+            "copies": [], "tail": [(ui_config.CONFIG_NAME, digest)], "partial": False, "kept": False,
+            "fp": [os.path.normcase(root), pread.etag, "sin-estado-ni-copias", digest]}
+
+
+def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
+    """Lo que `level --inherit` haria, sin tocar nada. dict con `kind`: `nothing` (ni estado ni configuracion en el
+    proyecto), `state` (hay algo, pero el estado falta o no es el que escribe SyncLayer: no se borra nada) o `plan`. En `plan`:
+    `lines` (lo que se muestra), `copies` y `tail` (listas (ruta, hash esperado) a borrar: primero las copias; el estado y la
+    configuracion solo si no queda nada), `partial` (queda algo que SyncLayer no borra), `kept` (queda una copia) y `fp` (las
+    partes de la huella)."""
+    claude = os.path.join(root, PROJECT_DIR)
+    copy_roles = _copy_roles(roles, guarded)
+    pread = _project_config(root)
+    status, entries = _strict_state(claude, roles, paths, copy_roles)
+    if status == "ausente":
+        return _inherit_absent(root, claude, pread, copy_roles, vigent, foreign_left)
+    if status != "valido":
+        return {"kind": "state"}
+    state_kind, state_digest = _inspect_owned(claude, STATE_NAME)
+    if state_kind != "ok":
+        return {"kind": "state"}
+    lines = []
+    copies = []
+    kept = 0
+    seen = []
+    for role, name, written in sorted(entries, key=lambda e: e[1]):
+        rel = "agents/%s.md" % name
+        old = MSG_OLD_ALIAS if name != role and name not in vigent.get(role, ()) else ""
+        kind, digest = _inspect_owned(claude, rel)
+        seen.append([rel, kind, digest])
+        if kind == "bad":
+            # un enlace, una carpeta, mas de un enlace duro o algo ilegible: no se borra NADA (ni copias, ni estado, ni config)
+            return {"kind": "state", "msg": MSG_INHERIT_BAD_COPY}
+        if kind == "missing":
+            lines.append("Ya no existe: %s/%s%s" % (PROJECT_DIR, rel, old))
+        elif kind == "ok" and digest == written:
+            copies.append((rel, digest))
+            lines.append("Se borraria: %s/%s%s" % (PROJECT_DIR, rel, old))
+        else:
+            kept += 1
+            lines.append("Se deja (no es lo que escribio SyncLayer): %s/%s%s" % (PROJECT_DIR, rel, old))
+    config = "none"
+    config_digest = None
+    if pread.status == "valido":
+        kind, config_digest = _inspect_owned(claude, ui_config.CONFIG_NAME)
+        config = "delete" if kind == "ok" else "kept"
+    elif pread.status == "invalido":
+        config = "kept"
+    tail = []
+    if not kept:
+        tail.append((STATE_NAME, state_digest))
+        lines.append("Se borraria: %s/%s" % (PROJECT_DIR, STATE_NAME))
+        if config == "delete":
+            tail.append((ui_config.CONFIG_NAME, config_digest))
+            lines.append("Se borraria: %s/%s" % (PROJECT_DIR, ui_config.CONFIG_NAME))
+    else:
+        lines.append("Se conservan: %s/%s y la configuracion del proyecto" % (PROJECT_DIR, STATE_NAME))
+    if config == "kept" and not kept:
+        lines.append(MSG_INHERIT_CONFIG_KEPT)
+    return {"kind": "plan", "lines": lines, "copies": copies, "tail": tail, "partial": bool(kept) or config == "kept",
+            "kept": bool(kept), "fp": [os.path.normcase(root), pread.etag, state_digest, seen, config, config_digest]}
+
+
+def _inherit_fingerprint(plan):
+    return _digest("inherit", *plan["fp"])[:12]
+
+
+def _inherit_run(root, plan, foreign_left):
+    """Ejecuta el plan: las copias y, solo si no queda ninguna, el estado y la configuracion. Cada borrado pasa por
+    _delete_owned (que vuelve a comprobar el hash). Devuelve 0 si se quito todo lo previsto y no queda nada, si no 1."""
+    claude = os.path.join(root, PROJECT_DIR)
+    failed = False
+    for rel, expected in plan["copies"]:
+        outcome = _delete_owned(claude, rel, expected)
+        if outcome == "deleted":
+            _say("Borrado: %s/%s" % (PROJECT_DIR, rel))
+        elif outcome == "missing":
+            _say("Ya no existia: %s/%s" % (PROJECT_DIR, rel))
+        else:
+            failed = True
+            _say("Se deja: %s/%s" % (PROJECT_DIR, rel), sys.stderr)
+    if failed or plan["kept"]:
+        _say(MSG_INHERIT_FAILED if failed else MSG_INHERIT_KEPT, sys.stderr)
+        return 1
+    for rel, expected in plan["tail"]:
+        outcome = _delete_owned(claude, rel, expected)
+        if outcome == "deleted":
+            _say("Borrado: %s/%s" % (PROJECT_DIR, rel))
+        elif outcome == "missing":
+            _say("Ya no existia: %s/%s" % (PROJECT_DIR, rel))
+        else:
+            _say("Se deja: %s/%s" % (PROJECT_DIR, rel), sys.stderr)
+            _say(MSG_INHERIT_FAILED if outcome == "failed" else MSG_INHERIT_KEPT, sys.stderr)
+            return 1
+    if plan["partial"]:
+        _say(MSG_INHERIT_CONFIG_KEPT, sys.stderr)
+        return 1
+    if foreign_left():
+        _say(MSG_INHERIT_FOREIGN_LEFT, sys.stderr)
+        return 1
+    _say(MSG_INHERIT_DONE)
+    return 0
+
+
+def _level_inherit(args, target):
+    """`level --inherit [--confirm HUELLA]`: vuelve a heredar la global quitando el nivel propio del proyecto y las copias que
+    SyncLayer escribio. Sin --confirm: `Alcance:`, la lista y la huella, sin tocar nada. Con --confirm: recalcula el plan y,
+    si la huella no es la vigente, no borra nada; si coincide la recalcula otra vez y borra. Nunca llama a git ni borra
+    carpetas."""
+    root, reason = _resolve_project(args.cwd, target)
+    if root is None:
+        _say(PROJECT_MESSAGES[reason], sys.stderr)
+        return 1
+    _say("Alcance: proyecto %s" % visible_escapes(root))
+    try:
+        roles, paths = ui_config.read_manifest()
+    except (OSError, ValueError):
+        _say(MSG_MANIFEST, sys.stderr)
+        return 1
+    guarded = _guarded_roles(roles)
+    vigent = _vigent_names(target, roles)
+    gread, gstate = _global_context(target)
+
+    def foreign_left():
+        # Agentes de .claude/agents que reemplazarian al global (name: o nombre de archivo de un rol o alias) o sin verificar,
+        # sin eximir ninguna copia: se llama con el estado ausente o con las copias ya borradas.
+        foreign, unverified = _foreign_agents(root, roles, gread, gstate, frozenset(), guarded)
+        return bool(foreign) or unverified
+    plan = _inherit_plan(root, roles, paths, guarded, vigent, foreign_left)
+    if plan["kind"] == "nothing":
+        _say(MSG_INHERIT_NOTHING_ORPHANS if plan["orphans"] else MSG_INHERIT_NOTHING)
+        return 0
+    if plan["kind"] not in ("plan", "config"):
+        _say(plan.get("msg", MSG_INHERIT_STATE), sys.stderr)
+        return 1
+    for line in plan["lines"]:
+        _say(visible_escapes(line))
+    if not plan["copies"] and not plan["tail"]:
+        _say(MSG_INHERIT_NO_OPS, sys.stderr)
+        return 1
+    token = _inherit_fingerprint(plan)
+    if args.confirm is None:
+        _say(MSG_INHERIT_TOKEN % token)
+        return 0
+    if token != args.confirm:
+        _say(MSG_INHERIT_CHANGED, sys.stderr)
+        return 1
+    # Justo antes de borrar: se vuelve a leer todo y la huella debe seguir siendo la que el usuario vio.
+    again = _inherit_plan(root, roles, paths, guarded, vigent, foreign_left)
+    if again["kind"] not in ("plan", "config") or _inherit_fingerprint(again) != token:
+        _say(MSG_INHERIT_CHANGED, sys.stderr)
+        return 1
+    return _inherit_run(root, again, foreign_left)
+
+
 def _level_show(args, target):
     """`level` sin argumento: proyecto, nivel efectivo con su origen y los dos configurados. Exit 1 si alguna de las dos
     configuraciones no es valida."""
@@ -1035,6 +1453,8 @@ def _level_show(args, target):
 
 
 def cmd_level(args, target):
+    if args.inherit:
+        return _level_inherit(args, target)
     if args.value is not None and not args.is_global:
         return _level_project(args, target)
     if args.value is None:
@@ -1141,16 +1561,36 @@ def _child_env():
     return env
 
 
-def _run_ensayo(powershell, target):
+def _project_arg(project):
+    """La raiz del proyecto para `-Project`: la que dejo _resolve_project (ruta absoluta con unidad, sin controles, sin ..);
+    se comprueba otra vez el texto y que no empiece por '-' (un elemento de la lista, nunca por un shell)."""
+    if not _cwd_text_ok(project) or project.startswith("-"):
+        raise ui_jobs.JobArgError("path")
+    return project
+
+
+def _run_ensayo(powershell, target, project=None):
     argv = ui_jobs.build_dryrun_argv(powershell, INSTALL_SCRIPT, target)
+    if project is not None:
+        # -DryRun sigue siendo el ultimo elemento.
+        argv = argv[:-1] + ["-Project", _project_arg(project)] + argv[-1:]
     return ui_jobs.run_job(argv, ui_jobs.DRYRUN_TIMEOUT, ui_jobs.MAX_STREAM_BYTES, env=_child_env(),
                            cwd=REPO_ROOT)
 
 
-def _run_install(powershell, target):
+def _run_install(powershell, target, project=None):
     argv = build_apply_argv(powershell, INSTALL_SCRIPT, target)
+    if project is not None:
+        argv = argv + ["-Project", _project_arg(project)]
     return ui_jobs.run_job(argv, APPLY_TIMEOUT, ui_jobs.MAX_STREAM_BYTES, env=_child_env(),
                            cwd=REPO_ROOT)
+
+
+def _with_project(run, root):
+    """El ejecutor `run(powershell, target)` de _try_run con la raiz del proyecto ya fijada (-Project <raiz>)."""
+    def bound(powershell, tgt):
+        return run(powershell, tgt, root)
+    return bound
 
 
 def _try_run(run, target):
@@ -1187,20 +1627,57 @@ def _launch(run, target):
     return ran
 
 
-def _pending(target):
-    """si | no | no se pudo determinar, del ensayo: `Resumen:` con NUEVO + ACTUALIZAR + MODIFICADO > 0 o un codigo
-    distinto de 0 es `si`. Sin PowerShell, sin ensayo valido o sin linea `Resumen:` no se inventa nada. Limite: una
-    reescritura solo del estado no se ve."""
-    ran, _message, _partial = _try_run(_run_ensayo, target)
-    if ran is None:
-        return MSG_PENDING_UNKNOWN
-    code, out, _err = ran
+def _summary_of(out):
+    """(NUEVO, IGUAL, ACTUALIZAR, MODIFICADO, HUERFANO) de la linea `Resumen:` de la salida de un ensayo, o None."""
     for line in out.splitlines():
         m = _SUMMARY_RE.match(line)
         if m:
-            new, _same, update, modified, _orphan = (int(g) for g in m.groups())
-            return "si" if code != 0 or new + update + modified > 0 else "no"
-    return MSG_PENDING_UNKNOWN
+            return tuple(int(g) for g in m.groups())
+    return None
+
+
+def _pending_of(ran):
+    """si | no | no se pudo determinar de un resultado de _try_run: `Resumen:` con NUEVO + ACTUALIZAR + MODIFICADO > 0 o un
+    codigo distinto de 0 es `si`. Sin ensayo valido o sin linea `Resumen:` no se inventa nada."""
+    if ran is None:
+        return MSG_PENDING_UNKNOWN
+    code, out, _err = ran
+    counts = _summary_of(out)
+    if counts is None:
+        return MSG_PENDING_UNKNOWN
+    new, _same, update, modified, _orphan = counts
+    return "si" if code != 0 or new + update + modified > 0 else "no"
+
+
+def _pending(target):
+    """si | no | no se pudo determinar, del ensayo global (ver _pending_of). Sin PowerShell, sin ensayo valido o sin linea
+    `Resumen:` no se inventa nada. Limite: una reescritura solo del estado no se ve."""
+    ran, _message, _partial = _try_run(_run_ensayo, target)
+    return _pending_of(ran)
+
+
+def _project_copies_text(counts):
+    """La linea `Copias del proyecto` a partir del Resumen del ensayo del proyecto: modificadas a mano (MODIFICADO),
+    con un nombre que ya no es el global (HUERFANO), atrasadas (ACTUALIZAR) o `K de N al dia`."""
+    if counts is None:
+        return MSG_PENDING_UNKNOWN
+    new, same, update, modified, orphan = counts
+    if modified > 0:
+        return "modificadas a mano"
+    if orphan > 0:
+        return "con un nombre que ya no es el global"
+    if update > 0:
+        return "atrasadas"
+    return "%d de %d al dia" % (same, new + same + update + modified)
+
+
+def _project_status(root, target):
+    """(pendiente, copias) del ensayo del proyecto: lo que salen de install.ps1 -Project <raiz> -DryRun, o `no se pudo
+    determinar` en las dos si no hay ensayo valido."""
+    ran, _message, _partial = _try_run(_with_project(_run_ensayo, root), target)
+    if ran is None:
+        return MSG_PENDING_UNKNOWN, MSG_PENDING_UNKNOWN
+    return _pending_of(ran), _project_copies_text(_summary_of(ran[1]))
 
 
 def _format_safe(text):
@@ -1329,27 +1806,94 @@ def _fingerprint(target):
                    _file_digest(MANIFEST_FILE, True), _file_digest(INSTALL_SCRIPT, True))[:12]
 
 
+def _project_fingerprint(root, target):
+    """La huella del plan de un PROYECTO (12 hex): el alcance, la raiz del proyecto (normcase), el etag de su configuracion, el
+    hash de su estado, el etag de la configuracion global (de ahi salen los alias y la carpeta de planes que usa el modo
+    proyecto) y el hash del manifiesto del repositorio y de install.ps1. Como la global, NO ata el contenido de las copias del
+    proyecto: un agente editado a mano lo detiene el instalador (exit 3 MODIFICADO)."""
+    claude = os.path.join(root, PROJECT_DIR)
+    etag = _project_config(root).etag
+    try:
+        global_etag = ui_config.read_config(target).etag
+    except ui_config.ConfigError:
+        global_etag = "error"
+    return _digest("plan-project", os.path.normcase(root), os.path.normcase(target), etag, _file_digest(os.path.join(claude, STATE_NAME)), global_etag,
+                   _file_digest(MANIFEST_FILE, True), _file_digest(INSTALL_SCRIPT, True))[:12]
+
+
+def _warn_rejected_project(cwd, reason):
+    """Si la carpeta de trabajo trae .claude/synclayer-config.json y _resolve_project rechazo la raiz, el comando cae a la
+    global: avisa por stderr con el motivo fijo (sin ruta ni eco). No cambia el codigo de salida. Solo mira que el archivo
+    exista (lstat), sin seguir enlaces."""
+    if cwd is None or not _cwd_text_ok(cwd):
+        return
+    # la misma candidata que _resolve_project: la primera carpeta con .git hacia arriba (tope de 64 niveles) o la propia cwd
+    start = os.path.abspath(cwd)
+    candidate = start
+    cur = start
+    for _level in range(64):
+        if _lstat(os.path.join(cur, GIT_MARKER)) is not None:
+            candidate = cur
+            break
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    if _lstat(os.path.join(candidate, PROJECT_DIR, ui_config.CONFIG_NAME)) is not None:
+        _say(MSG_PROJECT_REJECTED % PROJECT_MESSAGES[reason], sys.stderr)
+
+
+def _run_scope(args, target):
+    """(clase, raiz, motivo): `project` si el proyecto actual tiene .claude/synclayer-config.json (la raiz sale SOLO de
+    _resolve_project(--cwd)), `invalid` si lo tiene pero no es una configuracion de proyecto valida (motivo fijo: no se lanza
+    nada) y `global` con --global, sin proyecto resoluble o sin configuracion propia. Nunca cae a la global ante una
+    configuracion de proyecto invalida."""
+    if args.is_global:
+        return "global", None, None
+    root, reason = _resolve_project(args.cwd, target)
+    if root is None:
+        _warn_rejected_project(args.cwd, reason)
+        return "global", None, None
+    pread = _project_config(root)
+    if pread.status == "ausente":
+        return "global", None, None
+    if pread.status == "invalido":
+        if pread.reason == "manifest":
+            return "invalid", root, MSG_MANIFEST
+        return "invalid", root, MSG_PROJECT_CONFIG_INVALID % _project_reason_text(pread.reason)
+    return "project", root, None
+
+
+def _scope_line(kind, root):
+    return "Alcance: proyecto %s" % visible_escapes(root) if kind != "global" else SCOPE_LINE
+
+
 class _PlanChanged(Exception):
     """La huella cambio entre la comprobacion y el lanzamiento (nunca sale de este modulo)."""
 
 
 def cmd_dryrun(args, target):
-    _say(SCOPE_LINE)
-    ran = _launch(_run_ensayo, target)
+    kind, root, message = _run_scope(args, target)
+    _say(_scope_line(kind, root))
+    if kind == "invalid":
+        _say(message, sys.stderr)
+        return 1
+    ran = _launch(_run_ensayo if kind == "global" else _with_project(_run_ensayo, root), target)
     if ran is None:
         return 1
     return _report(ran, target, args.show_paths)
 
 
-def _apply_plan(target, show_paths):
-    """apply sin --confirm: el ensayo y, solo si salio 0 y la huella no cambio durante el, la huella."""
-    before = _fingerprint(target)
-    ran = _launch(_run_ensayo, target)
+def _apply_plan(target, show_paths, fingerprint, ensayo):
+    """apply sin --confirm: el ensayo y, solo si salio 0 y la huella no cambio durante el, la huella. `fingerprint()` es la
+    del alcance (global o proyecto) y `ensayo(powershell, target)` su ejecutor."""
+    before = fingerprint()
+    ran = _launch(ensayo, target)
     if ran is None:
         return 1
     if ran[0] != 0:
         return _report(ran, target, show_paths)
-    if _fingerprint(target) != before:
+    if fingerprint() != before:
         _say(MSG_PLAN_CHANGED, sys.stderr)
         return 1
     status = _report(ran, target, show_paths)
@@ -1357,21 +1901,21 @@ def _apply_plan(target, show_paths):
     return status
 
 
-def _apply_confirm(expected, target, show_paths):
+def _apply_confirm(expected, target, show_paths, fingerprint, install):
     """apply --confirm: sin ensayo. La huella se recalcula y, si coincide, otra vez justo antes de lanzar el unico
     proceso (la instalacion). Un fallo del hijo reenvia la salida parcial y dice que pudo quedar a medias."""
-    if _fingerprint(target) != expected:
+    if fingerprint() != expected:
         _say(MSG_PLAN_CHANGED, sys.stderr)
         return 1
     attempted = []
     launched = []
 
     def guarded(powershell, tgt):
-        if _fingerprint(tgt) != expected:
+        if fingerprint() != expected:
             raise _PlanChanged()
         attempted.append(True)
         try:
-            result = _run_install(powershell, tgt)
+            result = install(powershell, tgt)
         except ui_jobs.JobError as exc:
             # Solo "job" ocurre con el proceso ya lanzado (run_job lo mata); el resto es anterior al lanzamiento.
             if exc.reason == "job":
@@ -1402,14 +1946,26 @@ def _apply_confirm(expected, target, show_paths):
 
 
 def cmd_apply(args, target):
-    _say(SCOPE_LINE)
+    kind, root, message = _run_scope(args, target)
+    _say(_scope_line(kind, root))
+    if kind == "invalid":
+        _say(message, sys.stderr)
+        return 1
     loaded = _load(target)
     if loaded is None:
         return 1
+    if kind == "global":
+        def fingerprint():
+            return _fingerprint(target)
+        ensayo, install = _run_ensayo, _run_install
+    else:
+        def fingerprint():
+            return _project_fingerprint(root, target)
+        ensayo, install = _with_project(_run_ensayo, root), _with_project(_run_install, root)
     try:
         if args.confirm is None:
-            return _apply_plan(target, args.show_paths)
-        return _apply_confirm(args.confirm, target, args.show_paths)
+            return _apply_plan(target, args.show_paths, fingerprint, ensayo)
+        return _apply_confirm(args.confirm, target, args.show_paths, fingerprint, install)
     except _PlanUnreadable:
         _say(MSG_FILES_UNREADABLE, sys.stderr)
         return 1
@@ -1424,13 +1980,10 @@ def main(argv=None):
         parser = build_parser()
         args = parser.parse_args(argv)
         if args.command == "level":
-            # Gramatica reservada de --inherit (T3): se rechaza antes de leer o escribir nada.
-            if args.inherit:
-                if args.value is not None or args.is_global:
-                    parser.error(MSG_USAGE)
-                _say(MSG_PROJECT_PHASE9, sys.stderr)
-                return 1
-            if args.confirm is not None:
+            # --inherit va sola (sin nivel ni --global) y --confirm solo vale con --inherit: uso incorrecto antes de leer nada.
+            if args.inherit and (args.value is not None or args.is_global):
+                parser.error(MSG_USAGE)
+            if args.confirm is not None and not args.inherit:
                 parser.error(MSG_USAGE)
         try:
             target = ui_config.check_target(args.target, allow_user_dir=True)

@@ -1082,8 +1082,9 @@ class Case41EndToEnd(Base):
 
     def test_invalid_use_reaches_the_command_only_when_the_launcher_allows_it(self):
         code, out, err = self.run_it("level", "--inherit")
-        self.assertEqual(code, 1)
-        self.assertIn("volver a heredar la global todavia no esta disponible", err)
+        self.assertEqual(code, 0)   # el proyecto sale del cwd del lanzador y no tiene nada de SyncLayer
+        self.assertIn("Nada que quitar", out)
+        self.assertNotIn("todavia no esta disponible", err)
         self.assertFalse(os.path.exists(os.path.join(self.claude, "synclayer-config.json")))
         code, out, err = self.run_it("level", "9", "--global")
         self.assertEqual((code, out), (2, ""))

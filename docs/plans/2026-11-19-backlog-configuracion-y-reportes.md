@@ -288,6 +288,32 @@ asignada ni estimación. Los números siguen la lista de `hector`. **T3 y T4 los
 - **T4 debe:** regenerar las skills (`python -B tools/build_commands.py`, y el manifiesto) y corregir el README donde dice que `level N` sin `--global` se rechaza y que `status`
   termina con «Fase 9, no disponible» (secciones «Comandos» y «Límites de los comandos»).
 
+## Pendientes de T3 de la Fase 9 (2026-12-04)
+
+Hallazgos abiertos de la revisión de `salomon` y `hector` sobre `tools/sl_cli.py` (ensayo y aplicar del proyecto, `status`, `level --inherit` con borrado). Ninguno es Critical ni High. Sin
+tarea asignada ni estimación, salvo lo que se asigna a T4. T3 no se integra sin T4.
+
+- **TOCTOU entre comprobar y `os.unlink`.** `_delete_owned` revisa (`_inspect_owned`) y borra con una ventana entre las dos cosas: un archivo cambiado por un enlace o por otro contenido en ese
+  intervalo se borraría. Arreglo: abrir un handle con `FILE_FLAG_OPEN_REPARSE_POINT` y borrar con `FileDispositionInfo`, o comparar `st_ino` y `st_dev` entre la comprobación y el borrado.
+- **Ctrl+C durante `level --inherit --confirm`.** Sale 130 sin mensaje: `MSG_INTERRUPTED` del lanzador cubre sólo `apply ... --confirm`. Quedan borrados parciales sin aviso.
+- **El repositorio decide el alcance por defecto.** Una configuración de proyecto traída por el repositorio hace que `dryrun` y `apply` pasen a proyecto sin que el usuario lo pida. Las skills
+  `dryrun` y `apply` no aceptan `--global` aunque el aviso de `status` lo recomienda.
+- **T4 debe:**
+  - Añadir `--inherit` y `--global` a las skills (`level`, `dryrun`, `apply`) con el flujo de dos pasos de `--inherit` y su lista blanca H1: `AskUserQuestion` que muestre el alcance, la ruta y la
+    lista «Se borraria», con la opción de no borrar primero y sin ninguna marcada como recomendada.
+  - Retirar de las plantillas «The per-project level does not exist yet» y «must write --global»; regenerar las skills y el manifiesto.
+  - Fijar `timeout: 300000` en `status` (lanza dos ensayos de hasta 120 s cada uno).
+  - Decir en el README que `--confirm` también autoriza un borrado, y documentar la regla `permissions.ask` sobre `*--confirm*` (sin verificar).
+  - Documentar como límites en «Límites de los comandos»:
+    - una copia enlazada, carpeta o con más de un enlace duro bloquea toda la herencia;
+    - las copias con un alias anterior se borran y se marcan `(alias anterior)`;
+    - un archivo propio con nombre de copia (rol o alias vigente) impide borrar sólo la configuración;
+    - un `.git` en la carpeta personal rechaza los proyectos bajo `~`;
+    - `odd_name` falla con TEMP en forma corta (`~1`);
+    - un estado de proyecto inválido da «desconocido»;
+    - una raíz no resoluble que tiene configuración cae a la global (con aviso);
+    - no integrar T3 sin T4: el lanzador instalado permite `level --inherit --confirm` sin la pregunta.
+
 ## Orden sugerido
 
 1. Terminar el instalador (la configuración se apoya en él).

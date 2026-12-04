@@ -44,11 +44,10 @@ CONFIG = "synclayer-config.json"
 POWERSHELL = shutil.which("powershell")
 NO_POWERSHELL = "no hay powershell.exe en el PATH: la prueba real de install.ps1 se omite"
 SCOPE = "Alcance: global\n"
-PENDING = "Pendiente de aplicar: el usuario puede revisarlo con /sl-dryrun y aplicarlo con /sl-apply\n"
+PENDING = ("Pendiente de aplicar (global): el usuario puede revisarlo con /sl-dryrun --global y aplicarlo con "
+           "/sl-apply --global\n")
 ROLE = nm.ROLES[0]
 OTHER_ROLE = nm.ROLES[1]
-MSG_PHASE9 = "volver a heredar la global todavia no esta disponible"
-MSG_PHASE9_HINT = MSG_PHASE9 + ". Para la global, el usuario escribe /sl-level N --global"
 TOKEN = "0123456789ab"
 BS = chr(92)
 MSG_TARGET = "destino invalido: use una ruta absoluta con unidad (no UNC)"
@@ -126,9 +125,9 @@ class StatusFiveTargets(Base):
 
     LABELS = ("Proyecto:", "Nivel de SyncLayer efectivo aqui:", "Nivel de SyncLayer global configurado:",
               "Nivel de SyncLayer global instalado:", "Nivel de SyncLayer del proyecto configurado:",
-              "Nivel de SyncLayer del proyecto instalado:", "Alias configurados:",
+              "Nivel de SyncLayer del proyecto instalado:", "Copias del proyecto:", "Alias configurados:",
               "Alias instalados:", "Carpeta de planes configurada:", "Agentes instalados:",
-              "Pendiente de aplicar:", "Glosario:")
+              "Pendiente de aplicar (global):", "Pendiente de aplicar (proyecto):", "Glosario:")
 
     def lines(self, out):
         return out.splitlines()
@@ -142,13 +141,15 @@ class StatusFiveTargets(Base):
         # T2: la linea final de la Fase 9 desaparece; la ultima es la segunda del glosario
         self.assertTrue(lines[-1].startswith("  agente (lo escribe el instalador"), lines[-1])
         self.assertFalse(any("Fase 9" in l for l in lines))
-        found = [l for l in lines if l.startswith("Pendiente de aplicar: ")]
+        found = [l for l in lines if l.startswith("Pendiente de aplicar (global): ")]
         self.assertEqual(len(found), 1)
         if POWERSHELL and pending is not None:
-            self.assertEqual(found[0], "Pendiente de aplicar: " + pending)
+            self.assertEqual(found[0], "Pendiente de aplicar (global): " + pending)
         else:
-            self.assertIn(found[0], ("Pendiente de aplicar: si", "Pendiente de aplicar: no",
-                                     "Pendiente de aplicar: no se pudo determinar"))
+            self.assertIn(found[0], ("Pendiente de aplicar (global): si", "Pendiente de aplicar (global): no",
+                                     "Pendiente de aplicar (global): no se pudo determinar"))
+        # sin --cwd no hay proyecto: la linea del proyecto no aplica
+        self.assertIn("Pendiente de aplicar (proyecto): no aplica", lines)
 
     def test_empty_target(self):
         code, out, err = self.cli("status")
@@ -520,74 +521,26 @@ class Grammar(Base):
         self.assertEqual(code, 0, err)
 
 
-def phase9_problems(script, target, other):
-    """Problemas del rechazo reservado de `level --inherit` (T3 lo retira): lista vacia = correcto. T2 retiro de aqui
-    `level N` y `level -` sin --global: ahora son del proyecto (tests/test_sl_project.py, P9)."""
-    problems = []
-    config = os.path.join(target, "synclayer-config.json")
-    write(config, '{"level": 2}\n')
-    write(os.path.join(other, "synclayer-config.json"), '{"level": 1}\n')
-    forms = ((["level", "--inherit"], MSG_PHASE9), (["level", "--inherit", "--confirm", TOKEN], MSG_PHASE9))
-    for form, message in forms:
-        before = (tree_hash(target), tree_hash(other))
-        code, out, err = run(["--target", target, "--cwd", other] + form, cwd=other, script=script)
-        if (code, out, err) != (1, "", message + "\n"):
-            problems.append(("result", form))
-        if (tree_hash(target), tree_hash(other)) != before:
-            problems.append(("tree", form))
-    with open(config, "rb") as f:
-        if f.read() != b'{"level": 2}\n':
-            problems.append(("config", None))
-    if sorted(os.listdir(target)) != [CONFIG]:
-        problems.append(("listing", None))
-    return problems
+class ReservedGrammarIsRetired(Base):
+    """P9 (Fase 9, T3): `level --inherit` ya no es la gramatica reservada de la Fase 9. La constante del rechazo deja de
+    existir (con sus citas en el codigo) y la forma sin proyecto resoluble da el motivo fijo del proyecto, sin tocar nada."""
 
-
-class ProjectLevelReserved(Base):
-    """Caso 48, parte que no escribe (desde T2 de la Fase 9, solo `level --inherit`)."""
-
-    def test_rejects_project_forms_without_touching_anything(self):
-        self.assertEqual(phase9_problems(SCRIPT, self.target, self.other), [])
-
-    def test_the_write_is_never_reached(self):
+    def test_the_reserved_message_constant_no_longer_exists(self):
         import sl_cli
+        self.assertFalse(hasattr(sl_cli, "MSG_PROJECT_PHASE9"))
+        text = source_text()
+        self.assertNotIn("MSG_PROJECT_PHASE9", text)
+        self.assertNotIn("todavia no esta disponible", text)
+
+    def test_inherit_without_a_project_answers_with_the_project_reason_and_touches_nothing(self):
+        write(os.path.join(self.target, CONFIG), '{"level": 2}' + chr(10))
+        before = tree_hash(self.target), tree_hash(self.other)
         for form in (["level", "--inherit"], ["level", "--inherit", "--confirm", TOKEN]):
             with self.subTest(form=form):
-                with mock.patch.object(ui_config, "write_config", side_effect=AssertionError("write")) as w, \
-                        mock.patch.object(ui_config, "read_config", side_effect=AssertionError("read")) as r, \
-                        contextlib.redirect_stderr(io.StringIO()) as err:
-                    code = sl_cli.main(["--target", self.target, "--cwd", self.other] + form)
-                self.assertEqual(code, 1)
-                self.assertTrue(err.getvalue().startswith(MSG_PHASE9))
-                w.assert_not_called()
-                r.assert_not_called()
-
-    def test_message_is_a_single_constant(self):
-        text = source_text()
-        self.assertEqual(text.count("todavia no esta disponible"), 1)
-        self.assertEqual(len(re.findall(r"^MSG_PROJECT_PHASE9 = ", text, re.M)), 1)
-
-    def mutant_problems(self, replacements, name):
-        repo = os.path.join(self.tmp, "mut-" + name)
-        os.makedirs(os.path.join(repo, "tools"))
-        shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
-        for name in ("ui_config.py", "ui_jobs.py", "ui_server.py"):
-            shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
-        text = source_text()
-        for old, new in replacements:
-            self.assertEqual(text.count(old), 1, old)
-            text = text.replace(old, new)
-        mutant = os.path.join(repo, "tools", "sl_cli.py")
-        write(mutant, text)
-        t = os.path.join(repo, "mt")
-        o = os.path.join(repo, "mo")
-        os.makedirs(t)
-        os.makedirs(o)
-        return phase9_problems(mutant, t, o)
-
-    def test_mutation_removing_the_rejection_fails(self):
-        problems = self.mutant_problems([("if args.inherit:", "if False:")], "inherit")
-        self.assertNotEqual(problems, [])
+                code, out, err = run(["--target", self.target] + form, cwd=self.other, home=self.home)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("no se indico el directorio de trabajo", err)
+                self.assertEqual((tree_hash(self.target), tree_hash(self.other)), before)
 
 
 def canon(data):
@@ -1039,7 +992,7 @@ class CwdIsReserved(Base):
         trap = self.make_trap()
         before = tree_hash(trap)
         target_before = tree_hash(self.target)
-        forms = (["alias"], ["plans"], ["dryrun"], ["apply"], ["level", "--inherit"], ["level", "3", "--global"])
+        forms = (["alias"], ["plans"], ["dryrun"], ["apply"], ["level", "3", "--global"])
 
         def same(result):
             # el ensayo muestra la carpeta de respaldo por defecto, que lleva la hora: se compara sin ella
@@ -1081,6 +1034,7 @@ class CwdIsReserved(Base):
             "cwd-to-other-call": "\n_x = _other_function(args.cwd, target)\n",
             "cwd-second-position": "\n_x = _resolve_project(target, args.cwd)\n",
             "cwd-keyword": "\n_x = _resolve_project(target, cwd=args.cwd)\n",
+            "cwd-second-position-in-the-warning": "\n_warn_rejected_project(target, args.cwd)\n",
             "cwd-bare-alias": "\n_c = args.cwd\n",
             "args-to-other-function": "\n_x = _other_function(args, target)\n",
             "cwd-to-stat": "\n_x = os.lstat(args.cwd)\n",
@@ -1234,7 +1188,7 @@ def cwd_problems(text):
             if node.attr == "cwd":
                 call = parents.get(id(node))
                 allowed = (isinstance(node.value, ast.Name) and node.value.id == "args" and isinstance(call, ast.Call)
-                           and _dotted(call.func) == "_resolve_project" and not call.keywords and
+                           and _dotted(call.func) in ("_resolve_project", "_warn_rejected_project") and not call.keywords and
                            bool(call.args) and call.args[0] is node)
                 if allowed:
                     resolve_calls += 1
@@ -1256,7 +1210,7 @@ def cwd_problems(text):
                 if isinstance(parent, ast.Call) and isinstance(parent.func, ast.Subscript) and \
                         _dotted(parent.func.value) == "COMMANDS" and node in parent.args:
                     ok = True
-                if isinstance(parent, ast.Call) and _dotted(parent.func) in ("_level_project", "_level_show") and \
+                if isinstance(parent, ast.Call) and _dotted(parent.func) in ("_level_project", "_level_show", "_level_inherit", "_run_scope") and \
                         node in parent.args and not parent.keywords:
                     ok = True
                 if not ok:
@@ -1313,7 +1267,7 @@ def write_problems(text):
         dotted = _dotted(func)
         if dotted == "os.open":
             problems.append(("os.open", None, node.lineno))
-        if isinstance(func, ast.Attribute) and func.attr in WRITE_ATTRS and dotted != "os.mkdir":
+        if isinstance(func, ast.Attribute) and func.attr in WRITE_ATTRS and dotted not in ("os.mkdir", "os.unlink"):
             problems.append(("write-attr", func.attr, node.lineno))
         is_open = (isinstance(func, ast.Name) and func.id == "open") or \
                   (isinstance(func, ast.Attribute) and func.attr == "open" and dotted != "os.open")
@@ -1349,6 +1303,34 @@ def mkdir_problems(text):
         if len(call.args) != 1 or call.keywords or not (isinstance(call.args[0], ast.Name) and
                                                          call.args[0].id == "path"):
             problems.append(("mkdir-args", None, call.lineno))
+    return problems
+
+
+def unlink_problems(text):
+    """Fase 9, T3 (P15): UNICA llamada a os.unlink del modulo, dentro de `_delete_owned`, con un argumento posicional (`path`) y
+    sin palabras clave; `_delete_owned` solo la llama `_inherit_run` y `_inherit_run` solo `_level_inherit`. Ni os.remove, os.rmdir,
+    os.removedirs ni shutil (os_problems y el texto lo vigilan). Cada problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _dotted(n.func) == "os.unlink"]
+    if len(calls) != 1:
+        problems.append(("unlink-count", len(calls), calls[1].lineno if len(calls) > 1 else None))
+    for call in calls:
+        if _enclosing_function(call, parents) != "_delete_owned":
+            problems.append(("unlink-where", None, call.lineno))
+        if len(call.args) != 1 or call.keywords or not (isinstance(call.args[0], ast.Name) and
+                                                         call.args[0].id == "path"):
+            problems.append(("unlink-args", None, call.lineno))
+    for name, allowed in (("_delete_owned", ("_inherit_run",)), ("_inherit_run", ("_level_inherit",))):
+        for node in ast.walk(tree):
+            mentioned = (isinstance(node, ast.Name) and node.id == name) or \
+                        (isinstance(node, ast.Attribute) and node.attr == name)
+            if mentioned and _enclosing_function(node, parents) not in allowed + (name,):
+                problems.append(("unlink-caller", name, node.lineno))
     return problems
 
 
@@ -1428,7 +1410,7 @@ def write_config_problems(text):
 
 
 UI_CONFIG_MODULES = frozenset(n for n in dir(ui_config) if type(getattr(ui_config, n)) is type(os))
-OS_ALLOWED = ("lstat", "name", "path", "environ", "mkdir", "scandir")
+OS_ALLOWED = ("lstat", "name", "path", "environ", "mkdir", "scandir", "unlink")
 OS_PATH_ALLOWED = ("join", "dirname", "abspath", "isabs", "normcase", "basename", "samefile", "expanduser")
 
 
@@ -1572,8 +1554,10 @@ class ModuleContract(unittest.TestCase):
         self.assertEqual(process_problems(text), [])
         self.assertEqual(mkdir_problems(text), [])
         self.assertEqual(scandir_problems(text), [])
-        for forbidden in (r"\bos\.open\b", r"\bos\.replace\b", r"\bos\.remove\b", r"\bos\.unlink\b",
-                          r"\bos\.makedirs\b", r"\bos\.rename\b", r"\bos\.system\b", r"\bsubprocess\b", r"\bshutil\b",
+        self.assertEqual(unlink_problems(text), [])
+        self.assertEqual(len(re.findall(r"\bos\.unlink\(", text)), 1)
+        for forbidden in (r"\bos\.open\b", r"\bos\.replace\b", r"\bos\.remove\b", r"\bos\.rmdir\b",
+                          r"\bos\.removedirs\b", r"\brmtree\b", r"\bos\.makedirs\b", r"\bos\.rename\b", r"\bos\.system\b", r"\bsubprocess\b", r"\bshutil\b",
                           r"\btempfile\b", r"shell\s*=\s*True", r"-Force", r"-BackupDir", r"replace_invalid"):
             self.assertIsNone(re.search(forbidden, text), forbidden)
 
@@ -1690,6 +1674,29 @@ class ModuleContract(unittest.TestCase):
         self.assertNotEqual(cwd_problems(mutants["elsewhere"]), [])
         self.assertNotEqual(write_problems(base + "\nopen(_p, 'w')\n"), [])
 
+    def test_unlink_verifier_catches_mutants(self):
+        base = source_text()
+        self.assertEqual(unlink_problems(base), [])
+        self.assertEqual(write_problems(base), [])
+        self.assertEqual(os_problems(base), [])
+        mutants = {
+            "second-call": base + "\nos.unlink(_p)\n",
+            "second-call-in-other-function": base + "\ndef _other(path):\n    os.unlink(path)\n",
+            "other-argument": base.replace("os.unlink(path)", "os.unlink(_p)"),
+            "keyword": base.replace("os.unlink(path)", "os.unlink(path=path)"),
+            "none": base.replace("os.unlink(path)", "pass"),
+            "moved": base.replace("def _delete_owned(", "def _delete_other(").replace(
+                "_delete_owned(claude, rel, expected)", "_delete_other(claude, rel, expected)"),
+            "new-caller-of-the-delete": base + "\ndef _sneaky(claude):\n    return _delete_owned(claude, 'x', 'y')\n",
+            "new-caller-of-the-run": base + "\ndef _sneaky(root, plan):\n    return _inherit_run(root, plan)\n",
+        }
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(unlink_problems(body), [])
+        for extra in ("os.remove('x')", "os.rmdir('x')", "os.removedirs('x')"):
+            with self.subTest(extra=extra):
+                self.assertNotEqual(os_problems(base + "\n" + extra + "\n"), [])
+
     def test_mkdir_verifier_catches_mutants(self):
         base = source_text()
         self.assertEqual(mkdir_problems(base), [])
@@ -1723,7 +1730,8 @@ class ModuleContract(unittest.TestCase):
         self.assertEqual([n.value for n in git_consts], [".git"])
         uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "GIT_MARKER"
                 and isinstance(n.ctx, ast.Load)]
-        self.assertEqual(len(uses), 1)
+        # dos usos: _resolve_project y el aviso de _warn_rejected_project (la misma candidata, solo lstat)
+        self.assertEqual(len(uses), 2)
         self.assertNotIn("getcwd", text)
 
     def test_write_verifier_catches_mutants(self):
@@ -2599,9 +2607,9 @@ class PendingLine(FakeBase):
     def pending(self, result, **kw):
         code, out, err, runner = self.go(["status"], result, **kw)
         self.assertEqual((code, err), (0, ""))
-        lines = [l for l in out.splitlines() if l.startswith("Pendiente de aplicar: ")]
+        lines = [l for l in out.splitlines() if l.startswith("Pendiente de aplicar (global): ")]
         self.assertEqual(len(lines), 1, out)
-        return lines[0][len("Pendiente de aplicar: "):], out, runner
+        return lines[0][len("Pendiente de aplicar (global): "):], out, runner
 
     def test_cases(self):
         for result, want in self.CASES:
@@ -3003,7 +3011,7 @@ class ApplyHardening(FakeBase):
         for attr, old in (("MANIFEST_FILE", "_file_digest(MANIFEST_FILE, True)"),
                           ("INSTALL_SCRIPT", "_file_digest(INSTALL_SCRIPT, True)")):
             with self.subTest(attr=attr):
-                mutant = load_variant(old, old.replace(", True", ""))
+                mutant = load_variant(old, old.replace(", True", ""), 2)   # la global y la de proyecto
                 code, _out, _err, runner = self.unreadable(mutant, attr, "dir", ["apply"])
                 self.assertNotEqual(runner.calls, [], "el mutante no aborta: la prueba real lo detecta")
 
@@ -3259,7 +3267,7 @@ class RealDryrun(Base):
     def test_status_derives_the_pending_line_from_the_real_trial(self):
         code, out, _err = self.cli("status")
         self.assertEqual(code, 0)
-        self.assertIn("Pendiente de aplicar: si", out.splitlines())
+        self.assertIn("Pendiente de aplicar (global): si", out.splitlines())
 
 
 class RealApply(Base):
@@ -3296,7 +3304,7 @@ class RealApply(Base):
         self.assertNotIn(self.target.lower(), (out + err).lower())
         installed = tree_hash(self.target)
         code, out, err = self.cli("status")
-        self.assertIn("Pendiente de aplicar: no", out.splitlines())
+        self.assertIn("Pendiente de aplicar (global): no", out.splitlines())
         token2, out2 = self.plan()
         self.assertIn("Resumen: NUEVO=0 IGUAL=%d ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % len(_PATHS),
                       out2.splitlines())
@@ -3338,7 +3346,7 @@ class RealApply(Base):
         code, out, err = self.cli("apply", "--confirm", "0123456789ab")
         self.assertEqual(code, 1)
         self.assertEqual(tree_hash(self.target), before)
-        self.assertIn("Pendiente de aplicar: si", self.cli("status")[1].splitlines())
+        self.assertIn("Pendiente de aplicar (global): si", self.cli("status")[1].splitlines())
 
     def test_an_old_token_over_an_edited_destination_is_stopped_by_the_installer(self):
         """revision 3: la huella no ata el destino instalado ni sus archivos: tras editar un agente y borrar otro la huella

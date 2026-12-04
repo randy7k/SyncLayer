@@ -2,6 +2,23 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 9, T3)
+
+- `tools/sl_cli.py`: `dryrun` y `apply` toman por defecto el alcance del proyecto cuando éste tiene `.claude/synclayer-config.json` (con `--global` fuerzan la global) y lanzan
+  `install.ps1 -Project <raíz validada>` (`-DryRun` sigue siendo el último elemento; sin `-Force` ni `-BackupDir`). Una configuración de proyecto inválida o `{}` da exit 1 sin lanzar nada y
+  no cae a la global; una raíz no resoluble con configuración cae a la global con un aviso fijo por stderr. La huella de proyecto es un dominio propio (`plan-project`), distinto de la
+  global y de la del borrado (`inherit`), y se recalcula dentro de `guarded` justo antes de instalar.
+- `status`: línea `Copias del proyecto: K de N al dia` (del ensayo del proyecto), línea del agente con guarda y `Pendiente de aplicar` con sufijos `(global)` y `(proyecto)`; tras escribir la
+  global, el aviso dice `Pendiente de aplicar (global)`.
+- `level --inherit [--confirm HUELLA]`: vuelve a heredar la global en dos pasos (vista previa con huella, luego borrado con `--confirm`). El único borrado del módulo es `_delete_owned`
+  (único `os.unlink`), sobre una lista cerrada de rutas bajo `<proyecto>/.claude` (copias `agents/<nombre>.md`, estado y configuración del proyecto), sólo con hash igual a lo escrito, sin
+  borrar carpetas ni seguir enlaces. Una copia enlazada, carpeta o con más de un enlace duro bloquea todo el borrado; una copia editada se conserva con el estado y la configuración (exit 1).
+  Sin estado, con configuración de sólo `level` y sin copias ni agentes ajenos, borra sólo la configuración. `MSG_PROJECT_PHASE9` se retiró.
+- `tests/test_sl_project.py` ampliado (clases de alcance, `status`, `--inherit`, enlaces, auditoría, mutantes y un extremo a extremo con PowerShell 5.1 real); verificadores AST
+  `unlink_problems` e `install_delete_problems`. Revisión de `salomon` (2 Important cerrados, más el de alias vigente) y `hector` (sin Critical ni High; M1 cerrado). Pendientes en el
+  backlog. Avance: 3 de 5 unidades de la Fase 9 (aritmética en `PLAN.md`). T3 no se integra sin T4: el lanzador instalado ya permite `level --inherit --confirm` sin la pregunta de las
+  skills. Efecto en Claude Code real NO verificado (G1).
+
 ### Añadido (Fase 9, T2)
 
 - `tools/sl_cli.py`: proyecto actual y nivel por proyecto. `level N` sin `--global` escribe `<proyecto>/.claude/synclayer-config.json` (sólo `level`) con una única `write_config`

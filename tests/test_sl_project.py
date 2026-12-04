@@ -1,6 +1,9 @@
 """Pruebas del alcance de proyecto de tools/sl_cli.py, Fase 9 T2 (proyecto actual, nivel del proyecto y status con origen;
 solo biblioteca estandar).
 
+Fase 9, T3 (al final del archivo): dryrun y apply con alcance (P11), status con el ensayo del proyecto (P10 completo),
+level --inherit (P12, P13), de punta a punta con PowerShell real (P14) y el unico codigo que borra (P15).
+
 Casos del plan docs/plans/2026-12-01-fase9-nivel-por-proyecto.md, seccion 3.11: P8 (resolucion del proyecto), P9 (`level N`
 escribe en el proyecto y nunca en la global; `level N --global` hace lo contrario) y la parte de P10 que no necesita el
 ensayo (`status` y `level` con nivel efectivo y origen). Lo que depende del ensayo (copias K de 5, atrasadas, alias viejos,
@@ -10,6 +13,8 @@ de names). Normaliza CRLF a LF al leer fuentes (core.autocrlf).
 """
 
 import contextlib
+import hashlib
+import inspect
 import io
 import json
 import os
@@ -613,7 +618,8 @@ class LevelAndStatusWithOrigin(Base):
     def status(self, cwd="default"):
         """`status` en este proceso con el ensayo (PowerShell) sustituido: lo que se prueba aqui son las lineas de nivel."""
         import sl_cli
-        with mock.patch.object(sl_cli, "_pending", return_value="no se pudo determinar"):
+        unknown = "no se pudo determinar"
+        with mock.patch.object(sl_cli, "_pending", return_value=unknown),                 mock.patch.object(sl_cli, "_project_status", return_value=(unknown, unknown)):
             code, out, err = self.main_in_process(sl_cli, ["status"], cwd=cwd)
         self.assertEqual((code, err), (0, ""), out)
         return out
@@ -1104,6 +1110,1461 @@ class LevelAndStatusWithOrigin(Base):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# T3 (Fase 9): dryrun y apply con alcance, status con el ensayo del proyecto, level --inherit
+# ---------------------------------------------------------------------------------------------------------------
+
+STATE_NAME = "synclayer-manifest.json"
+SHA0 = "0" * 64
+
+
+def sha_lf(data):
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def copy_text(name):
+    return ("---\nname: %s\nmodel: sonnet\n---\ncuerpo de %s\n" % (name, name)).encode("ascii")
+
+
+# Un agente propio del usuario: frontmatter entendible y un `name:` que no es de SyncLayer (no bloquea el borrado).
+OWN_AGENT = "---\nname: mine\ndescription: del usuario\n---\ncuerpo\n"
+
+
+class Dispatch(object):
+    """Ejecutor falso de run_job que distingue el ensayo global del de proyecto por el `-Project` de la lista."""
+
+    def __init__(self, global_result, project_result=None):
+        self.results = {"global": global_result, "project": project_result if project_result is not None else global_result}
+        self.calls = []
+
+    def __call__(self, argv, timeout, max_bytes, env=None, cwd=None):
+        kind = "project" if "-Project" in argv else "global"
+        self.calls.append({"kind": kind, "argv": list(argv), "timeout": timeout, "cwd": cwd})
+        result = self.results[kind]
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    def kinds(self):
+        return [c["kind"] for c in self.calls]
+
+
+class ScopeBase(Base):
+    """Proceso actual con el ejecutor falso y HOME temporal: lo que se prueba son las listas, la huella y las lineas."""
+
+    def go(self, args, runner, cwd="default", patches=()):
+        import sl_cli
+        full = ["--target", self.target]
+        value = self.sub if cwd == "default" else cwd
+        if value is not None:
+            full += ["--cwd", value]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home}))
+            stack.enter_context(mock.patch.object(tc.uj, "run_job", runner))
+            stack.enter_context(mock.patch.object(tc.us, "resolve_powershell", return_value=(tc.FAKE_PS, None)))
+            for patch in patches:
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stdout(out))
+            stack.enter_context(contextlib.redirect_stderr(err))
+            code = sl_cli.main(full + list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    @property
+    def real_target(self):
+        return ui_config.check_target(self.target, allow_user_dir=True)
+
+    def project_config(self, level=5):
+        tc.write(os.path.join(self.claude, CONFIG), canon({"level": level}).decode("ascii"))
+
+    def dry_global(self):
+        return tc.uj.build_dryrun_argv(tc.FAKE_PS, tc.INSTALL, self.real_target)
+
+    def dry_project(self):
+        argv = self.dry_global()
+        return argv[:-1] + ["-Project", self.proj] + argv[-1:]
+
+    def apply_project(self):
+        return tc.uj.build_dryrun_argv(tc.FAKE_PS, tc.INSTALL, self.real_target)[:-1] + ["-Project", self.proj]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# P11: dryrun y apply, alcance y huella
+# ---------------------------------------------------------------------------------------------------------------
+
+class DryrunAndApplyScope(ScopeBase):
+    def test_the_default_scope_is_the_project_when_it_has_its_own_configuration(self):
+        self.project_config()
+        runner = Dispatch(tc.done("x\n" + tc.summary(i=5)))
+        code, out, err = self.go(["dryrun"], runner)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines()[0], "Alcance: proyecto " + self.proj)
+        self.assertEqual(runner.kinds(), ["project"])
+        argv = runner.calls[0]["argv"]
+        self.assertEqual(argv, self.dry_project())
+        self.assertEqual(argv[-1], "-DryRun")
+        self.assertEqual(argv[-3:-1], ["-Project", self.proj])
+        for word in ("-Force", "-BackupDir"):
+            self.assertNotIn(word, argv)
+        self.assertEqual(os.path.normcase(runner.calls[0]["cwd"]), os.path.normcase(ROOT))
+        self.assertEqual(runner.calls[0]["timeout"], tc.uj.DRYRUN_TIMEOUT)
+
+    def test_without_its_own_configuration_the_scope_is_global(self):
+        runner = Dispatch(tc.done(tc.summary()))
+        code, out, err = self.go(["dryrun"], runner)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines()[0], "Alcance: global")
+        self.assertEqual(runner.calls[0]["argv"], self.dry_global())
+        self.assertNotIn("-Project", runner.calls[0]["argv"])
+
+    def test_global_flag_forces_the_global_even_with_a_project_configuration(self):
+        self.project_config()
+        for cmd in (["dryrun", "--global"], ["apply", "--global"]):
+            with self.subTest(cmd=cmd):
+                runner = Dispatch(tc.done(tc.summary(n=1)))
+                code, out, err = self.go(cmd, runner)
+                self.assertEqual((code, err), (0, ""), out)
+                self.assertEqual(out.splitlines()[0], "Alcance: global")
+                self.assertEqual(runner.kinds(), ["global"])
+                self.assertEqual(runner.calls[0]["argv"], self.dry_global())
+
+    def test_without_a_resolvable_project_the_scope_is_global(self):
+        for cwd in (None, self.home, self.target):
+            with self.subTest(cwd=cwd):
+                runner = Dispatch(tc.done(tc.summary()))
+                code, out, _err = self.go(["dryrun"], runner, cwd=cwd)
+                self.assertEqual(code, 0)
+                self.assertEqual(out.splitlines()[0], "Alcance: global")
+                self.assertEqual(runner.kinds(), ["global"])
+
+    def test_the_project_never_comes_from_an_argument(self):
+        import sl_cli
+        self.project_config()
+        runner = Dispatch(tc.done(tc.summary()))
+        other = os.path.join(self.tmp, "other-project")
+        os.makedirs(os.path.join(other, ".git"))
+        tc.write(os.path.join(other, ".claude", CONFIG), canon({"level": 2}).decode("ascii"))
+        for extra in (["--project", other], ["--root", other], ["-Project", other], ["--target", other]):
+            with self.subTest(extra=extra):
+                code, _out, _err = self.go(["dryrun"] + extra, runner)
+                self.assertEqual(code, 2)
+        self.assertEqual(runner.calls, [])
+        code, _out, _err = self.go(["dryrun"], runner)
+        self.assertEqual(code, 0)
+        self.assertEqual(runner.calls[0]["argv"][runner.calls[0]["argv"].index("-Project") + 1], self.proj)
+        self.assertIn("-Project", inspect.getsource(sl_cli._run_ensayo))
+
+    def test_an_invalid_project_configuration_launches_nothing_and_never_falls_back_to_the_global(self):
+        bad = {"empty-object": "{}\n", "aliases": canon({"level": 2, "aliases": {nm.ROLES[0]: "mapa-x"}}).decode("ascii"),
+               "plans": canon({"level": 2, "plans_dir": "notas/planes"}).decode("ascii"),
+               "bad-json": "{" + SECRET + "\n", "level-out-of-range": '{"level": 9}\n', "empty-file": ""}
+        for name, text in bad.items():
+            tc.write(os.path.join(self.claude, CONFIG), text)
+            for cmd in (["dryrun"], ["apply"], ["apply", "--confirm", tc.TOKEN]):
+                with self.subTest(config=name, cmd=cmd):
+                    runner = Dispatch(tc.done(tc.summary()))
+                    code, out, err = self.go(cmd, runner)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(runner.calls, [])
+                    self.assertEqual(out.splitlines(), ["Alcance: proyecto " + self.proj])
+                    self.assertIn("no se lanzo nada", err)
+                    self.assertNotIn(SECRET, out + err)
+                    self.assertNotIn(self.tmp, err)
+
+    def test_apply_plan_and_confirm_use_the_project_lists(self):
+        self.project_config()
+        runner = Dispatch(tc.done(tc.summary(n=5)))
+        code, out, err = self.go(["apply"], runner)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(out.splitlines()[0], "Alcance: proyecto " + self.proj)
+        token = tc.TOKEN_RE.search(out).group(1)
+        self.assertEqual(runner.calls[0]["argv"], self.dry_project())
+        code, out, err = self.go(["apply", "--confirm", token], runner)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(len(runner.calls), 2)   # el --confirm no corre el ensayo: solo la instalacion
+        install = runner.calls[1]["argv"]
+        self.assertEqual(install, self.apply_project())
+        self.assertEqual(install[-2:], ["-Project", self.proj])
+        self.assertNotIn("-DryRun", install)
+        for word in ("-Force", "-BackupDir"):
+            self.assertNotIn(word, install)
+        import sl_cli
+        self.assertEqual(runner.calls[1]["timeout"], sl_cli.APPLY_TIMEOUT)
+        self.assertIn("Instalador: codigo 0", out)
+
+    def test_a_global_token_does_not_confirm_a_project_apply_and_the_other_way_round(self):
+        runner = Dispatch(tc.done(tc.summary(n=1)))
+        code, out, _err = self.go(["apply"], runner)
+        self.assertEqual(code, 0)
+        global_token = tc.TOKEN_RE.search(out).group(1)
+        self.project_config()
+        runner = Dispatch(tc.done(tc.summary(n=1)))
+        code, out, _err = self.go(["apply"], runner)
+        project_token = tc.TOKEN_RE.search(out).group(1)
+        self.assertNotEqual(global_token, project_token)
+        for cmd, token in ((["apply"], global_token), (["apply", "--global"], project_token)):
+            with self.subTest(cmd=cmd):
+                runner = Dispatch(tc.done(tc.summary(n=1)))
+                code, _out, err = self.go(cmd + ["--confirm", token], runner)
+                self.assertEqual(code, 1)
+                self.assertEqual(runner.calls, [])
+                self.assertIn("el plan cambio", err)
+
+    def test_the_fingerprint_changes_with_the_path_the_configuration_and_the_state(self):
+        import sl_cli
+        self.project_config(5)
+        base = sl_cli._project_fingerprint(self.proj, self.target)
+        self.assertRegex(base, r"^[0-9a-f]{12}$")
+        self.assertEqual(sl_cli._project_fingerprint(self.proj, self.target), base)
+        self.project_config(4)
+        by_config = sl_cli._project_fingerprint(self.proj, self.target)
+        self.assertNotEqual(by_config, base)
+        self.project_config(5)
+        self.assertEqual(sl_cli._project_fingerprint(self.proj, self.target), base)
+        self.write_project_state(5)
+        by_state = sl_cli._project_fingerprint(self.proj, self.target)
+        self.assertNotEqual(by_state, base)
+        tc.write(os.path.join(self.target, CONFIG), canon({"level": 2}).decode("ascii"))
+        by_global = sl_cli._project_fingerprint(self.proj, self.target)
+        self.assertNotIn(by_global, (base, by_config, by_state))
+        other = os.path.join(self.tmp, "other-project")
+        tc.write(os.path.join(other, ".claude", CONFIG), canon({"level": 5}).decode("ascii"))
+        tc.write(os.path.join(other, ".claude", STATE_NAME), read_lf(os.path.join(self.claude, STATE_NAME)))
+        self.assertNotEqual(sl_cli._project_fingerprint(other, self.target), by_global)
+        self.assertNotEqual(sl_cli._project_fingerprint(other, self.target),
+                            sl_cli._project_fingerprint(self.proj, self.target))
+        # el alcance global y el de proyecto nunca comparten huella
+        self.assertNotEqual(sl_cli._fingerprint(self.target), by_global)
+        # otro destino global con lo mismo dentro: otra huella (el destino entra como ruta)
+        twin_target = os.path.join(self.tmp, "dest2")
+        shutil.copytree(self.target, twin_target)
+        self.assertNotEqual(sl_cli._project_fingerprint(self.proj, twin_target), by_global)
+
+    def test_the_project_fingerprint_is_recomputed_right_before_launching(self):
+        self.project_config()
+        runner = Dispatch(tc.done(tc.summary(n=1)))
+        patch = mock.patch("sl_cli._project_fingerprint", side_effect=[tc.TOKEN, "ffffffffffff"])
+        code, _out, err = self.go(["apply", "--confirm", tc.TOKEN], runner, patches=(patch,))
+        self.assertEqual(code, 1)
+        self.assertEqual(runner.calls, [])
+        self.assertIn("el plan cambio", err)
+
+    def test_a_project_installer_failure_is_exit_3_with_the_scope_line_first(self):
+        self.project_config()
+        runner = Dispatch(tc.done("Resumen: x\n", code=3, stderr="error\n"))
+        code, out, _err = self.go(["dryrun"], runner)
+        self.assertEqual(code, 3)
+        self.assertEqual(out.splitlines()[0], "Alcance: proyecto " + self.proj)
+        self.assertIn("Instalador: codigo 3", out)
+
+    def test_the_project_path_is_validated_again_before_the_list_is_built(self):
+        import sl_cli
+        for bad in ("-x", "", "relative", "C:" + chr(92) + ".." + chr(92) + "x", "a" + chr(1)):
+            with self.subTest(bad=bad):
+                with self.assertRaises(tc.uj.JobArgError):
+                    sl_cli._project_arg(bad)
+        self.assertEqual(sl_cli._project_arg(self.proj), self.proj)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# P10 completo: status con el ensayo del proyecto
+# ---------------------------------------------------------------------------------------------------------------
+
+class StatusWithTheProjectTrial(ScopeBase):
+    def status(self, project, glob=None, cwd="default"):
+        runner = Dispatch(glob if glob is not None else tc.done(tc.summary(i=12)), project)
+        code, out, err = self.go(["status"], runner, cwd=cwd)
+        self.assertEqual((code, err), (0, ""), out)
+        return out, runner
+
+    def global_installed(self, level):
+        tc.write_state(self.target, level)
+        tc.write_agents(self.target)
+
+    def guard_line(self, level):
+        return "Agente con guarda (%s): nivel global %s (no se copia al proyecto)" % (nm.QA, level)
+
+    def test_project_without_its_own_level(self):
+        self.global_installed(3)
+        out, runner = self.status(tc.done("no se usa"))
+        self.assertEqual(runner.kinds(), ["global"])   # sin configuracion propia no hay ensayo de proyecto
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "0 de 5 al dia (el proyecto no tiene nivel propio)")
+        self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no aplica")
+        self.assertEqual(line_of(out, "Pendiente de aplicar (global): "), "no")
+        self.assertIn(self.guard_line(3), out.splitlines())
+
+    def test_own_level_written_and_not_applied(self):
+        self.global_installed(4)
+        self.project_config(2)
+        out, runner = self.status(tc.done(tc.summary(n=5), code=0))
+        self.assertEqual(sorted(runner.kinds()), ["global", "project"])
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "0 de 5 al dia")
+        self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "si")
+        self.assertEqual(line_of(out, EFFECTIVE), "4 (origen: global)")
+        self.assertIn(self.guard_line(4), out.splitlines())
+
+    def test_applied_and_up_to_date(self):
+        self.global_installed(4)
+        self.project_config(5)
+        self.write_project_state(5)
+        out, _runner = self.status(tc.done(tc.summary(i=5)))
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "5 de 5 al dia")
+        self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no")
+        self.assertEqual(line_of(out, EFFECTIVE), "5 " + PROJECT_ORIGIN)
+
+    def test_a_later_global_change_leaves_the_project_and_moves_only_the_guarded_agent_line(self):
+        self.project_config(5)
+        self.write_project_state(5)
+        self.global_installed(4)
+        out, _r = self.status(tc.done(tc.summary(i=5)))
+        self.assertEqual(line_of(out, EFFECTIVE), "5 " + PROJECT_ORIGIN)
+        self.assertIn(self.guard_line(4), out.splitlines())
+        self.global_installed(1)
+        out, _r = self.status(tc.done(tc.summary(i=5)))
+        self.assertEqual(line_of(out, EFFECTIVE), "5 " + PROJECT_ORIGIN)
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "5 de 5 al dia")
+        self.assertIn(self.guard_line(1), out.splitlines())
+
+    def test_source_changed_later_means_behind(self):
+        self.global_installed(4)
+        self.project_config(5)
+        self.write_project_state(5)
+        out, _r = self.status(tc.done(tc.summary(a=2, i=3)))
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "atrasadas")
+        self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "si")
+
+    def test_global_aliases_changed_later_means_an_old_name(self):
+        self.global_installed(4)
+        self.project_config(5)
+        self.write_project_state(5)
+        out, _r = self.status(tc.done(tc.summary(n=2, i=3, h=2)))
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "con un nombre que ya no es el global")
+        self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "si")
+
+    def test_an_edited_copy_means_modified_by_hand(self):
+        self.global_installed(4)
+        self.project_config(5)
+        self.write_project_state(5)
+        out, _r = self.status(tc.done(tc.summary(m=1, i=4), code=3))
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "modificadas a mano")
+        self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "si")
+
+    def test_no_trial_means_unknown_in_both_lines(self):
+        self.global_installed(4)
+        self.project_config(5)
+        for result in (tc.uj.JobError("spawn"), tc.done("sin resumen\n"), tc.done(tc.summary(n=1), timed_out=True),
+                       tc.done(tc.summary(n=1), code=None)):
+            with self.subTest(result=str(result)[:40]):
+                out, _r = self.status(result)
+                self.assertEqual(line_of(out, "Copias del proyecto: "), "no se pudo determinar")
+                self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no se pudo determinar")
+
+    def test_an_invalid_project_configuration_runs_no_project_trial(self):
+        self.global_installed(4)
+        tc.write(os.path.join(self.claude, CONFIG), "{}\n")
+        out, runner = self.status(tc.done(tc.summary(i=5)))
+        self.assertEqual(runner.kinds(), ["global"])
+        self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no se pudo determinar")
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "no se pudo determinar")
+
+    def test_no_project_means_not_applicable_and_no_guard_line(self):
+        self.global_installed(4)
+        out, runner = self.status(tc.done(tc.summary(i=5)), cwd=None)
+        self.assertEqual(runner.kinds(), ["global"])
+        self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no aplica")
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "no se pudo determinar")
+        self.assertNotIn("Agente con guarda", out)
+
+    def test_the_project_trial_list_is_the_project_one_and_status_prints_the_project_path_only(self):
+        self.global_installed(4)
+        self.project_config(5)
+        out, runner = self.status(tc.done(tc.summary(i=5)))
+        project_calls = [c for c in runner.calls if c["kind"] == "project"]
+        self.assertEqual(len(project_calls), 1)
+        self.assertEqual(project_calls[0]["argv"], self.dry_project())
+        for other in (self.target, self.home, self.work, ROOT):
+            self.assertNotIn(other.lower(), out.lower())
+
+    def test_the_guard_line_shows_the_installed_alias_not_the_configured_one(self):
+        alias = "guardian-x"
+        tc.write_state(self.target, 3, {"agents/%s.md" % nm.QA: "agents/%s.md" % alias})
+        tc.write(os.path.join(self.target, CONFIG), canon({"aliases": {nm.QA: "otro-y"}}).decode("ascii"))
+        out, _r = self.status(tc.done(tc.summary(i=12)))
+        self.assertIn("Agente con guarda (%s): nivel global 3 (no se copia al proyecto)" % alias, out.splitlines())
+        # configurado pero sin instalar: sale el rol
+        shutil.rmtree(self.target)
+        os.makedirs(self.target)
+        tc.write(os.path.join(self.target, CONFIG), canon({"aliases": {nm.QA: alias}}).decode("ascii"))
+        out, _r = self.status(tc.done(tc.summary(i=12)))
+        self.assertIn("Agente con guarda (%s): nivel global desconocido (sin estado valido) (no se copia al proyecto)" %
+                      nm.QA, out.splitlines())
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# P12, P13: level --inherit
+# ---------------------------------------------------------------------------------------------------------------
+
+class InheritBase(ScopeBase):
+    def make_applied(self, level=5, dests=None, config=True, state=True, copies=True, schema_extra=None):
+        """Un proyecto con nivel propio aplicado: configuracion, estado con hashes REALES de las copias y las cinco copias."""
+        dests = dests or {}
+        entries = []
+        self.copy_paths = {}
+        if dests:
+            # el estado solo vale con alias VIGENTES: los configurados en la global (o instalados en ella)
+            tc.write(os.path.join(self.target, CONFIG), canon({"aliases": dict(dests)}).decode("ascii"))
+        for role in COPY_ROLES:
+            name = dests.get(role, role)
+            data = copy_text(name)
+            rel = os.path.join(self.claude, "agents", name + ".md")
+            if copies:
+                tc.write(rel, data.decode("ascii"))
+            self.copy_paths[role] = rel
+            entry = {"path": "agents/%s.md" % role, "sha256": sha_lf(data), "written": sha_lf(data), "level": level}
+            if dests:
+                entry["level"] = level
+                entry["dest"] = "agents/%s.md" % name
+            entries.append(entry)
+        if config:
+            tc.write(os.path.join(self.claude, CONFIG), canon({"level": level}).decode("ascii"))
+        self.state = {"schema": 3 if dests else 2, "algorithm": "sha256", "eol": "lf", "files": entries}
+        if schema_extra:
+            self.state.update(schema_extra)
+        if state:
+            self.write_state_obj(self.state)
+
+    def write_state_obj(self, obj):
+        tc.write(os.path.join(self.claude, STATE_NAME), json.dumps(obj, indent=2) + "\n")
+
+    def inherit(self, *extra, cwd="default", patches=()):
+        return self.go(["level", "--inherit"] + list(extra), Dispatch(tc.done("no se usa")), cwd=cwd, patches=patches)
+
+    def token_of(self, out):
+        return re.search(r"Huella del borrado: ([0-9a-f]{12})\.", out).group(1)
+
+    def preview_token(self):
+        code, out, err = self.inherit()
+        self.assertEqual((code, err), (0, ""), out)
+        return self.token_of(out)
+
+    def listing(self):
+        return {os.path.relpath(os.path.join(b, f), self.claude) for b, _d, fs in os.walk(self.claude) for f in fs}
+
+
+class InheritPreviewAndConfirm(InheritBase):
+    def test_the_preview_lists_and_never_touches_anything(self):
+        self.make_applied()
+        tc.write(os.path.join(self.claude, "agents", "mine.md"), OWN_AGENT)
+        tc.write(os.path.join(self.claude, "settings.json"), "{}\n")
+        before = (tc.tree_hash(self.proj), tc.tree_hash(self.target), tc.tree_hash(self.home))
+        code, out, err = self.inherit()
+        self.assertEqual((code, err), (0, ""))
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "Alcance: proyecto " + self.proj)
+        for role in COPY_ROLES:
+            self.assertIn("Se borraria: .claude/agents/%s.md" % role, lines)
+        self.assertIn("Se borraria: .claude/" + STATE_NAME, lines)
+        self.assertIn("Se borraria: .claude/" + CONFIG, lines)
+        self.assertNotIn("mine", out)
+        self.assertNotIn("settings", out)
+        self.assertRegex(out, r"Huella del borrado: [0-9a-f]{12}\.")
+        self.assertNotIn("--confirm", out)
+        self.assertEqual((tc.tree_hash(self.proj), tc.tree_hash(self.target), tc.tree_hash(self.home)), before)
+
+    def test_the_right_token_deletes_the_copies_the_state_and_the_configuration_and_nothing_else(self):
+        self.make_applied()
+        tc.write(os.path.join(self.claude, "agents", "mine.md"), OWN_AGENT)
+        tc.write(os.path.join(self.claude, "settings.json"), "{}\n")
+        keep = {k: v for k, v in tc.tree_hash(self.proj).items()}
+        token = self.preview_token()
+        code, out, err = self.inherit("--confirm", token)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(out.splitlines()[0], "Alcance: proyecto " + self.proj)
+        for role in COPY_ROLES:
+            self.assertIn("Borrado: .claude/agents/%s.md" % role, out)
+        self.assertEqual(self.listing(), {os.path.join("agents", "mine.md"), "settings.json"})
+        self.assertIn("El proyecto vuelve a heredar la global", out)
+        self.assertTrue(os.path.isdir(os.path.join(self.claude, "agents")))   # ninguna carpeta se borra
+        self.assertTrue(os.path.isdir(self.claude))
+        self.assertTrue(os.path.isdir(os.path.join(self.proj, ".git")))
+        after = tc.tree_hash(self.proj)
+        for rel in (os.path.join(".claude", "agents", "mine.md"), os.path.join(".claude", "settings.json")):
+            self.assertEqual(after[rel], keep[rel])
+
+    def test_a_wrong_or_stale_token_deletes_nothing(self):
+        self.make_applied()
+        before = tc.tree_hash(self.proj)
+        code, _out, err = self.inherit("--confirm", "0123456789ab")
+        self.assertEqual(code, 1)
+        self.assertIn("el borrado cambio", err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+        token = self.preview_token()
+        tc.write(self.copy_paths[COPY_ROLES[0]], "cambiada despues de la vista previa\n")
+        before = tc.tree_hash(self.proj)
+        code, _out, err = self.inherit("--confirm", token)
+        self.assertEqual(code, 1)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+        self.assertIn("el borrado cambio", err)
+
+    def test_the_token_changes_with_the_project_the_state_the_config_and_every_copy(self):
+        self.make_applied()
+        base = self.preview_token()
+        self.assertEqual(self.preview_token(), base)
+        tc.write(os.path.join(self.claude, CONFIG), canon({"level": 3}).decode("ascii"))
+        self.assertNotEqual(self.preview_token(), base)
+        tc.write(os.path.join(self.claude, CONFIG), canon({"level": 5}).decode("ascii"))
+        self.assertEqual(self.preview_token(), base)
+        self.write_state_obj(dict(self.state, files=[dict(e, level=4) for e in self.state["files"]]))
+        self.assertNotEqual(self.preview_token(), base)
+
+    def test_the_token_is_checked_again_right_before_deleting(self):
+        import sl_cli
+        self.make_applied()
+        token = self.preview_token()
+        before = tc.tree_hash(self.proj)
+        real = sl_cli._inherit_plan
+        calls = []
+
+        def drifting(*args):
+            plan = real(*args)
+            calls.append(plan["kind"])
+            if len(calls) == 2:
+                plan = dict(plan, fp=plan["fp"] + ["changed"])
+            return plan
+        code, _out, err = self.inherit("--confirm", token, patches=(mock.patch("sl_cli._inherit_plan", drifting),))
+        self.assertEqual(code, 1)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+        self.assertIn("el borrado cambio", err)
+
+    def test_an_edited_copy_is_kept_with_the_state_and_the_configuration_and_the_code_is_1(self):
+        self.make_applied()
+        edited = self.copy_paths[COPY_ROLES[1]]
+        tc.write(edited, "editada a mano\n")
+        edited_hash = tc.tree_hash(self.proj)[os.path.relpath(edited, self.proj)]
+        code, out, err = self.inherit()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Se deja (no es lo que escribio SyncLayer): .claude/agents/%s.md" % COPY_ROLES[1], out)
+        self.assertNotIn("Se borraria: .claude/" + STATE_NAME, out)
+        token = self.token_of(out)
+        code, out, err = self.inherit("--confirm", token)
+        self.assertEqual(code, 1)
+        self.assertIn("Se conservan el estado y la configuracion del proyecto", err)
+        self.assertEqual(self.listing(), {os.path.join("agents", COPY_ROLES[1] + ".md"), STATE_NAME, CONFIG})
+        self.assertEqual(tc.tree_hash(self.proj)[os.path.relpath(edited, self.proj)], edited_hash)
+        # tras arreglarlo a mano (borrar la copia editada) repetir termina el trabajo
+        os.unlink(edited)
+        token = self.preview_token()
+        code, out, _err = self.inherit("--confirm", token)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.listing(), set())
+
+    def test_a_copy_that_is_already_gone_is_not_an_error(self):
+        self.make_applied()
+        os.unlink(self.copy_paths[COPY_ROLES[0]])
+        token = self.preview_token()
+        code, out, err = self.inherit("--confirm", token)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.listing(), set())
+
+    def test_crlf_in_a_copy_still_counts_as_the_same_content(self):
+        self.make_applied()
+        path = self.copy_paths[COPY_ROLES[0]]
+        with open(path, "wb") as f:
+            f.write(copy_text(COPY_ROLES[0]).replace(b"\n", b"\r\n"))
+        token = self.preview_token()
+        code, _out, _err = self.inherit("--confirm", token)
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(path))
+
+    def test_aliases_in_schema_3_delete_the_copies_at_their_alias_names(self):
+        dests = {COPY_ROLES[0]: "mapa-x", COPY_ROLES[1]: "obrero-y"}
+        self.make_applied(dests=dests)
+        self.assertTrue(os.path.isfile(os.path.join(self.claude, "agents", "mapa-x.md")))
+        token = self.preview_token()
+        code, out, err = self.inherit("--confirm", token)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Borrado: .claude/agents/mapa-x.md", out)
+        self.assertEqual(self.listing(), set())
+
+    def test_a_valid_state_with_an_invalid_configuration_deletes_the_copies_and_the_state_but_keeps_the_config(self):
+        self.make_applied()
+        tc.write(os.path.join(self.claude, CONFIG),
+                 canon({"level": 5, "aliases": {nm.ROLES[0]: "mapa-x"}}).decode("ascii"))
+        token = self.preview_token()
+        code, out, err = self.inherit("--confirm", token)
+        self.assertEqual(code, 1)
+        self.assertIn("no es una configuracion valida de solo level", err)
+        self.assertEqual(self.listing(), {CONFIG})
+
+    def test_repeating_it_when_nothing_is_left_does_nothing_and_exits_0(self):
+        self.make_applied()
+        code, out, _err = self.inherit("--confirm", self.preview_token())
+        self.assertEqual(code, 0)
+        before = tc.tree_hash(self.proj)
+        for extra in ([], ["--confirm", "0123456789ab"]):
+            with self.subTest(extra=extra):
+                code, out, err = self.inherit(*extra)
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("Nada que quitar", out)
+                self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_without_a_state_and_with_own_files_named_like_the_copies_nothing_is_deleted(self):
+        import sl_cli
+        self.make_applied(state=False)   # la configuracion y archivos agents/<rol>.md, sin estado: no se sabe de quien son
+        before = tc.tree_hash(self.proj)
+        for extra in ([], ["--confirm", "0123456789ab"]):
+            with self.subTest(extra=extra):
+                code, out, err = self.inherit(*extra)
+                self.assertEqual(code, 1)
+                self.assertIn(sl_cli.MSG_INHERIT_ORPHANS, err)
+                self.assertNotIn(sl_cli.MSG_INHERIT_STATE, err)
+                self.assertNotIn("Huella", out)
+                self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_an_own_file_named_like_a_vigent_alias_blocks_the_config_only_delete_too(self):
+        import sl_cli
+        tc.write(os.path.join(self.target, CONFIG), canon({"aliases": {COPY_ROLES[0]: "mapa-x"}}).decode("ascii"))
+        self.make_applied(state=False, copies=False)
+        tc.write(os.path.join(self.target, CONFIG), canon({"aliases": {COPY_ROLES[0]: "mapa-x"}}).decode("ascii"))
+        tc.write(os.path.join(self.claude, "agents", "mapa-x.md"), "mio\n")
+        before = tc.tree_hash(self.proj)
+        code, _out, err = self.inherit()
+        self.assertEqual(code, 1)
+        self.assertIn(sl_cli.MSG_INHERIT_ORPHANS, err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+        # y el alias instalado segun el estado de la global (aunque el configurado ya sea otro)
+        os.unlink(os.path.join(self.claude, "agents", "mapa-x.md"))
+        tc.write(os.path.join(self.target, CONFIG), canon({}).decode("ascii"))
+        tc.write_state(self.target, 3, {"agents/%s.md" % COPY_ROLES[0]: "agents/viejo-z.md"})
+        tc.write(os.path.join(self.claude, "agents", "viejo-z.md"), "mio\n")
+        before = tc.tree_hash(self.proj)
+        code, _out, err = self.inherit()
+        self.assertEqual(code, 1)
+        self.assertIn(sl_cli.MSG_INHERIT_ORPHANS, err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+
+class InheritConfigOnly(InheritBase):
+    """Estado AUSENTE, configuracion de proyecto valida (solo level) y ninguna copia propia: se puede quitar SOLO la
+    configuracion, con huella y confirmacion."""
+
+    def unapplied(self, level=3):
+        self.make_applied(level=level, state=False, copies=False)
+
+    def test_preview_lists_only_the_configuration_and_confirm_deletes_only_it(self):
+        import sl_cli
+        self.unapplied()
+        tc.write(os.path.join(self.claude, "agents", "mine.md"), OWN_AGENT)
+        tc.write(os.path.join(self.claude, "settings.json"), "{}\n")
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit()
+        self.assertEqual((code, err), (0, ""))
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "Alcance: proyecto " + self.proj)
+        self.assertIn("Se borraria: .claude/" + CONFIG, lines)
+        self.assertIn(sl_cli.MSG_INHERIT_CONFIG_ONLY, lines)
+        self.assertEqual([l for l in lines if l.startswith("Se borraria")], ["Se borraria: .claude/" + CONFIG])
+        self.assertEqual(tc.tree_hash(self.proj), before)
+        token = self.token_of(out)
+        code, out, err = self.inherit("--confirm", token)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Borrado: .claude/" + CONFIG, out)
+        self.assertEqual(self.listing(), {os.path.join("agents", "mine.md"), "settings.json"})
+        self.assertTrue(os.path.isdir(os.path.join(self.claude, "agents")))
+
+    def test_a_wrong_token_or_a_change_since_the_preview_deletes_nothing(self):
+        self.unapplied()
+        before = tc.tree_hash(self.proj)
+        code, _out, err = self.inherit("--confirm", "0123456789ab")
+        self.assertEqual(code, 1)
+        self.assertIn("el borrado cambio", err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+        token = self.preview_token()
+        tc.write(os.path.join(self.claude, CONFIG), canon({"level": 2}).decode("ascii"))
+        before = tc.tree_hash(self.proj)
+        self.assertEqual(self.inherit("--confirm", token)[0], 1)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+        # un archivo con nombre de copia que aparece despues de la vista previa
+        token = self.preview_token()
+        tc.write(os.path.join(self.claude, "agents", COPY_ROLES[0] + ".md"), "mio\n")
+        before = tc.tree_hash(self.proj)
+        self.assertEqual(self.inherit("--confirm", token)[0], 1)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+        os.unlink(os.path.join(self.claude, "agents", COPY_ROLES[0] + ".md"))
+        # un estado que aparece despues de la vista previa
+        token = self.preview_token()
+        tc.write(os.path.join(self.claude, STATE_NAME), "{}")
+        before = tc.tree_hash(self.proj)
+        self.assertEqual(self.inherit("--confirm", token)[0], 1)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_the_token_is_recomputed_right_before_deleting(self):
+        self.unapplied()
+        token = self.preview_token()
+        before = tc.tree_hash(self.proj)
+        import sl_cli
+        real = sl_cli._inherit_plan
+        calls = []
+
+        def drifting(*args):
+            plan = real(*args)
+            calls.append(plan["kind"])
+            return dict(plan, fp=plan["fp"] + ["x"]) if len(calls) == 2 else plan
+        code, _out, err = self.inherit("--confirm", token, patches=(mock.patch("sl_cli._inherit_plan", drifting),))
+        self.assertEqual((code, calls), (1, ["config", "config"]))
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_an_invalid_or_richer_configuration_or_an_invalid_state_is_not_deleted(self):
+        import sl_cli
+        bad = {"empty-object": "{}\n", "more-keys": canon({"level": 2, "plans_dir": "notas/planes"}).decode("ascii"),
+               "bad-json": "{" + SECRET, "level-9": '{"level": 9}\n'}
+        for name, text in bad.items():
+            with self.subTest(config=name):
+                shutil.rmtree(self.claude, True)
+                tc.write(os.path.join(self.claude, CONFIG), text)
+                before = tc.tree_hash(self.proj)
+                for extra in ([], ["--confirm", "0123456789ab"]):
+                    code, out, err = self.inherit(*extra)
+                    self.assertEqual(code, 1)
+                    self.assertIn(sl_cli.MSG_INHERIT_NO_STATE_CONFIG, err)
+                    self.assertNotIn(SECRET, out + err)
+                    self.assertNotIn("Huella", out)
+                    self.assertEqual(tc.tree_hash(self.proj), before)
+        # un estado ilegible o invalido (no ausente) sigue siendo el rechazo de siempre
+        shutil.rmtree(self.claude, True)
+        self.make_applied(state=False, copies=False)
+        tc.write(os.path.join(self.claude, STATE_NAME), "{" + SECRET)
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit()
+        self.assertEqual(code, 1)
+        self.assertIn(sl_cli.MSG_INHERIT_STATE, err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_the_nothing_messages_do_not_claim_there_are_no_copies_when_there_are(self):
+        import sl_cli
+        shutil.rmtree(self.claude, True)
+        code, out, _err = self.inherit()
+        self.assertEqual((code, out.splitlines()[-1]), (0, sl_cli.MSG_INHERIT_NOTHING))
+        self.assertIn("ni copias", sl_cli.MSG_INHERIT_NOTHING)
+        tc.write(os.path.join(self.claude, "agents", COPY_ROLES[0] + ".md"), "mio\n")
+        before = tc.tree_hash(self.proj)
+        code, out, _err = self.inherit()
+        self.assertEqual((code, out.splitlines()[-1]), (0, sl_cli.MSG_INHERIT_NOTHING_ORPHANS))
+        self.assertNotIn("ni copias", sl_cli.MSG_INHERIT_NOTHING_ORPHANS)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_repeating_after_the_config_only_delete_does_nothing(self):
+        self.unapplied()
+        self.assertEqual(self.inherit("--confirm", self.preview_token())[0], 0)
+        code, out, _err = self.inherit()
+        self.assertEqual(code, 0)
+        self.assertIn("Nada que quitar", out)
+
+    def test_status_after_inheriting_shows_the_global_origin(self):
+        tc.write_state(self.target, 2)
+        tc.write_agents(self.target)
+        self.make_applied()
+        code, _out, _err = self.inherit("--confirm", self.preview_token())
+        self.assertEqual(code, 0)
+        out, _r = StatusWithTheProjectTrial.status(self, tc.done(tc.summary(i=12)))
+        self.assertEqual(line_of(out, EFFECTIVE), "2 (origen: global)")
+        self.assertEqual(line_of(out, PROJECT_CONFIGURED), "no tiene (hereda la global)")
+        self.assertEqual(line_of(out, PROJECT_INSTALLED), "sin copias")
+        self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no aplica")
+
+    def test_no_project_means_exit_1_with_the_reason_and_nothing_touched(self):
+        before = self.snapshot()
+        for cwd in (None, self.home, self.target, os.path.join(self.tmp, "nope")):
+            with self.subTest(cwd=cwd):
+                code, out, err = self.inherit(cwd=cwd)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("no hay proyecto aqui", err)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_it_never_asks_for_a_path_and_never_forces_the_global(self):
+        for args in (["level", "--inherit", "--global"], ["level", "3", "--inherit"], ["level", "--confirm", tc.TOKEN]):
+            with self.subTest(args=args):
+                code, _out, _err = self.go(args, Dispatch(tc.done("x")))
+                self.assertEqual(code, 2)
+
+
+class InheritForeignAgents(InheritBase):
+    """Agentes del proyecto con nombres de SyncLayer (por `name:` o por archivo) o sin verificar: sin estado no se ofrece
+    ningun borrado; con estado se borra lo de SyncLayer pero no se dice que el proyecto hereda la global."""
+
+    def foreign_variants(self):
+        def named(name):
+            return "---\nname: %s\n---\ncuerpo\n" % name
+        return {
+            "guarded-name-in-another-file": ("x.md", named(nm.QA)),
+            "role-name-in-another-file": ("x.md", named(nm.PLANNER)),
+            "uppercase-name": ("Y.md", named(nm.PLANNER.upper())),
+            "no-frontmatter": ("z.md", "sin frontmatter\n"),
+            "subfolder": (os.path.join("sub", "inner.md"), OWN_AGENT),
+        }
+
+    def put(self, rel, text):
+        tc.write(os.path.join(self.claude, "agents", rel), text)
+
+    def test_without_state_no_deletion_is_offered_next_to_a_foreign_agent(self):
+        for label, (rel, text) in self.foreign_variants().items():
+            with self.subTest(case=label):
+                shutil.rmtree(self.claude, True)
+                self.make_applied(state=False, copies=False)
+                self.put(rel, text)
+                before = tc.tree_hash(self.proj)
+                for extra in ([], ["--confirm", "0123456789ab"]):
+                    code, out, err = self.inherit(*extra)
+                    self.assertEqual(code, 1, (label, out, err))
+                    self.assertIn("no se borro nada", err)
+                    self.assertNotIn("Se borraria", out)
+                    self.assertNotIn("Huella", out)
+                self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_without_state_an_own_agent_with_a_valid_frontmatter_does_not_block(self):
+        self.make_applied(state=False, copies=False)
+        self.put("mine.md", OWN_AGENT)
+        code, out, err = self.inherit()
+        self.assertEqual((code, err), (0, ""), out)
+        code, out, err = self.inherit("--confirm", self.token_of(out))
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.listing(), {os.path.join("agents", "mine.md")})
+
+    def test_with_state_the_leftovers_are_reported_and_the_exit_is_1(self):
+        import sl_cli
+        for label, (rel, text) in self.foreign_variants().items():
+            with self.subTest(case=label):
+                shutil.rmtree(self.claude, True)
+                self.make_applied()
+                self.put(rel, text)
+                token = self.preview_token()
+                code, out, err = self.inherit("--confirm", token)
+                self.assertEqual(code, 1, (label, out, err))
+                self.assertIn(sl_cli.MSG_INHERIT_FOREIGN_LEFT, err)
+                self.assertNotIn(sl_cli.MSG_INHERIT_DONE, out + err)
+                for role in COPY_ROLES:
+                    self.assertIn("Borrado: .claude/agents/%s.md" % role, out)
+                self.assertEqual(self.listing(), {os.path.join("agents", rel)})
+
+    def test_the_happy_path_still_says_done(self):
+        import sl_cli
+        self.make_applied()
+        self.put("mine.md", OWN_AGENT)
+        code, out, err = self.inherit("--confirm", self.preview_token())
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn(sl_cli.MSG_INHERIT_DONE, out)
+
+    def test_a_guarded_role_file_left_behind_is_reported(self):
+        """El archivo con el nombre de un rol con guarda (el que el modo proyecto nunca copia) tambien cuenta."""
+        import sl_cli
+        self.make_applied()
+        self.put(nm.QA + ".md", copy_text(nm.QA).decode("ascii"))
+        code, out, err = self.inherit("--confirm", self.preview_token())
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_FOREIGN_LEFT, err)
+        self.assertEqual(self.listing(), {os.path.join("agents", nm.QA + ".md")})
+
+
+class CopyRoles(unittest.TestCase):
+    def test_the_copy_roles_are_the_unguarded_ones_that_depend_on_the_level(self):
+        import sl_cli
+        guarded = sl_cli._guarded_roles(ROLES)
+        self.assertEqual(sorted(sl_cli._copy_roles(ROLES, guarded)), sorted(COPY_ROLES))
+        with mock.patch.object(sl_cli, "_level_agents", return_value=[COPY_ROLES[0]]):
+            self.assertEqual(sl_cli._copy_roles(ROLES, guarded), [COPY_ROLES[0]])
+        with mock.patch.object(sl_cli, "_level_agents", return_value=None):
+            self.assertEqual(sorted(sl_cli._copy_roles(ROLES, guarded)), sorted(COPY_ROLES))
+
+
+class RejectedProjectWarning(ScopeBase):
+    """Una carpeta con .claude/synclayer-config.json que _resolve_project rechaza cae a la global: lo dice por stderr con un
+    motivo fijo, sin la ruta, y el exit no cambia."""
+
+    def reject(self):
+        self.project_config()
+        tc.write(os.path.join(self.claude, "hooks", "agent_guard.py"), "x\n")   # marca de instalacion global
+
+    def test_a_rejected_root_with_a_config_warns_and_keeps_the_exit(self):
+        import sl_cli
+        self.reject()
+        for command in (["dryrun"], ["apply"]):
+            with self.subTest(command=command):
+                runner = Dispatch(tc.done(tc.summary()))
+                code, out, err = self.go(command, runner)
+                self.assertEqual(out.splitlines()[0], "Alcance: global")
+                self.assertEqual(runner.kinds(), ["global"])
+                self.assertIn(sl_cli.MSG_PROJECT_REJECTED % sl_cli.PROJECT_MESSAGES["global_marks"], err.splitlines())
+                self.assertNotIn(self.proj, err)
+                self.assertNotIn(self.tmp, err)
+                self.assertEqual(code, 0, (out, err))
+
+    def test_no_warning_without_a_config_or_with_a_usable_project_or_with_global(self):
+        import sl_cli
+        tc.write(os.path.join(self.claude, "hooks", "agent_guard.py"), "x\n")
+        code, _out, err = self.go(["dryrun"], Dispatch(tc.done(tc.summary())))
+        self.assertEqual((code, err), (0, ""))
+        shutil.rmtree(self.claude, True)
+        self.project_config()
+        code, _out, err = self.go(["dryrun"], Dispatch(tc.done(tc.summary())))
+        self.assertNotIn(sl_cli.MSG_PROJECT_REJECTED.split("(")[0], err)
+        self.reject()
+        code, _out, err = self.go(["dryrun", "--global"], Dispatch(tc.done(tc.summary())))
+        self.assertEqual((code, err), (0, ""))
+
+
+class InheritHostileState(InheritBase):
+    """El estado del proyecto es entrada no confiable: cualquier rareza deja el arbol intacto, con y sin huella."""
+
+    def assert_nothing_is_deleted(self, label):
+        before = tc.tree_hash(self.proj)
+        outside = tc.tree_hash(self.work)
+        for extra in ([], ["--confirm", "0123456789ab"]):
+            code, out, err = self.inherit(*extra)
+            self.assertEqual(code, 1, (label, out, err))
+            self.assertIn("no se borro nada", err, label)
+            self.assertNotIn("Huella", out, label)
+            self.assertNotIn("Se borraria", out, label)
+            self.assertEqual(tc.tree_hash(self.proj), before, label)
+            self.assertEqual(tc.tree_hash(self.work), outside, label)
+
+    def mutated(self, label, change):
+        """Reconstruye un proyecto aplicado y le aplica `change(estado)`; el arbol debe quedar intacto."""
+        shutil.rmtree(self.claude, True)
+        self.make_applied()
+        state = json.loads(json.dumps(self.state))
+        change(state)
+        self.write_state_obj(state)
+        self.assert_nothing_is_deleted(label)
+
+    def test_malformed_and_closed_key_violations(self):
+        def top_extra(s): s["extra"] = 1
+
+        def entry_extra(s): s["files"][0]["extra"] = 1
+
+        def entry_missing(s): del s["files"][0]["written"]
+
+        def schema_1(s): s["schema"] = 1
+
+        def schema_bool(s): s["schema"] = True
+
+        def algorithm(s): s["algorithm"] = "md5"
+
+        def eol(s): s["eol"] = "crlf"
+
+        def fewer(s): s["files"] = s["files"][:-1]
+
+        def more(s): s["files"] = s["files"] + [dict(s["files"][0])]
+
+        def duplicate(s): s["files"][1] = dict(s["files"][0])
+
+        def empty(s): s["files"] = []
+
+        def not_list(s): s["files"] = {"a": 1}
+
+        def bad_hash(s): s["files"][0]["written"] = "G" * 64
+
+        def short_hash(s): s["files"][0]["sha256"] = "ab"
+
+        def upper_hash(s): s["files"][0]["written"] = "A" * 64
+
+        def level_9(s): s["files"][0]["level"] = 9
+
+        def level_bool(s): s["files"][0]["level"] = True
+
+        def path_outside(s): s["files"][0]["path"] = "agents/%s.md" % nm.QA
+
+        def path_traversal(s): s["files"][0]["path"] = "agents/../../x.md"
+
+        def path_other_folder(s): s["files"][0]["path"] = "hooks/agent_guard.py"
+
+        def path_not_text(s): s["files"][0]["path"] = 7
+
+        cases = {fn.__name__: fn for fn in (top_extra, entry_extra, entry_missing, schema_1, schema_bool, algorithm, eol, fewer,
+                                           more, duplicate, empty, not_list, bad_hash, short_hash, upper_hash, level_9,
+                                           level_bool, path_outside, path_traversal, path_other_folder, path_not_text)}
+        for label, change in cases.items():
+            with self.subTest(case=label):
+                self.mutated(label, change)
+
+    def test_dest_that_leaves_agents_or_is_not_a_valid_alias(self):
+        for label, dest in (("dotdot", "agents/../x.md"), ("nested", "agents/a/b.md"), ("upper", "agents/Mapa.md"),
+                            ("backslash", "agents" + chr(92) + "x.md"), ("absolute", "/etc/x.md"), ("empty", "agents/.md"),
+                            ("no-ext", "agents/mapa"), ("other-folder", "skills/mapa.md"),
+                            ("reserved", "agents/explore.md"), ("yaml", "agents/true.md"), ("device", "agents/con.md"),
+                            ("guard-role", "agents/%s.md" % nm.QA), ("other-role", "agents/%s.md" % COPY_ROLES[1]),
+                            ("contains-role", "agents/mi-%s.md" % COPY_ROLES[1]), ("type-marker", "agents/a__type.md"),
+                            ("long", "agents/" + "a" * 70 + ".md"), ("stream", "agents/x:y.md")):
+            with self.subTest(dest=label):
+                shutil.rmtree(self.claude, True)
+                self.make_applied(dests={COPY_ROLES[0]: "mapa-x"})
+                state = json.loads(json.dumps(self.state))
+                state["files"][0]["dest"] = dest
+                self.write_state_obj(state)
+                self.assert_nothing_is_deleted(label)
+
+    def test_two_entries_with_the_same_alias_are_refused(self):
+        for label, second in (("same", "mapa-x"), ):
+            with self.subTest(case=label):
+                shutil.rmtree(self.claude, True)
+                self.make_applied(dests={COPY_ROLES[0]: "mapa-x", COPY_ROLES[1]: "obrero-y"})
+                state = json.loads(json.dumps(self.state))
+                for entry in state["files"]:
+                    if entry["path"] == "agents/%s.md" % COPY_ROLES[1]:
+                        entry["dest"] = "agents/%s.md" % second
+                self.write_state_obj(state)
+                self.assert_nothing_is_deleted(label)
+
+    def test_an_alias_that_is_no_longer_the_vigent_one_is_deleted_and_marked(self):
+        """Un alias valido que ya no es el configurado ni el instalado se acepta: la proteccion es el hash igual a lo escrito y
+        la ruta de la lista cerrada. El listado marca esa entrada como alias anterior y el proyecto queda sin archivos."""
+        for label, config in (("changed", {"aliases": {COPY_ROLES[0]: "mapa-z"}}), ("removed", {})):
+            with self.subTest(case=label):
+                shutil.rmtree(self.claude, True)
+                self.make_applied(dests={COPY_ROLES[0]: "mapa-x"})
+                tc.write(os.path.join(self.target, CONFIG), canon(config).decode("ascii"))
+                code, out, err = self.inherit()
+                self.assertEqual((code, err), (0, ""), out)
+                self.assertIn("Se borraria: .claude/agents/mapa-x.md (alias anterior)", out.splitlines())
+                for role in COPY_ROLES[1:]:
+                    self.assertIn("Se borraria: .claude/agents/%s.md" % role, out.splitlines())
+                code, out, err = self.inherit("--confirm", self.token_of(out))
+                self.assertEqual((code, err), (0, ""), out)
+                self.assertEqual(self.listing(), set())
+        # con el alias vigente no hay marca
+        shutil.rmtree(self.claude, True)
+        self.make_applied(dests={COPY_ROLES[0]: "mapa-x"})
+        code, out, err = self.inherit()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Se borraria: .claude/agents/mapa-x.md", out.splitlines())
+        self.assertNotIn("alias anterior", out)
+
+    def test_an_invalid_alias_in_the_state_is_still_refused_even_if_an_old_alias_is_accepted(self):
+        self.make_applied(dests={COPY_ROLES[0]: "mapa-x"})
+        state = json.loads(json.dumps(self.state))
+        state["files"][0]["dest"] = "agents/Bad_Name!.md"
+        self.write_state_obj(state)
+        self.assert_nothing_is_deleted("bad-alias")
+
+    def test_state_that_is_not_json_or_not_a_regular_file_or_too_big(self):
+        for label, body in (("garbage", "{" + SECRET), ("array", "[]"), ("empty", ""), ("nan", '{"schema": NaN}'),
+                            ("duplicate-key", '{"schema": 2, "schema": 2}'), ("null", "null"),
+                            ("big", " " * 70000), ("not-utf8", None)):
+            with self.subTest(case=label):
+                shutil.rmtree(self.claude, True)
+                self.make_applied()
+                path = os.path.join(self.claude, STATE_NAME)
+                with open(path, "wb") as f:
+                    f.write(b"\xff\xfe\x00" if body is None else body.encode("ascii"))
+                self.assert_nothing_is_deleted(label)
+        shutil.rmtree(self.claude, True)
+        self.make_applied()
+        os.unlink(os.path.join(self.claude, STATE_NAME))
+        os.mkdir(os.path.join(self.claude, STATE_NAME))
+        self.assert_nothing_is_deleted("state-is-a-folder")
+
+    def test_a_state_naming_roles_with_the_hash_of_a_foreign_file_cannot_reach_beyond_the_copy_names(self):
+        """Un estado preparado por un repositorio solo puede nombrar archivos de la forma agents/<nombre valido>.md bajo
+        .claude: una ruta fuera de esa lista cerrada no existe como destino de borrado."""
+        import sl_cli
+        for rel in ("../outside.md", "agents/../../outside.md", "agents/a/b.md", "agents/Upper.md", "hooks/x.md",
+                    "synclayer-source.json", "agents/.md", "agents/" + "a" * 65 + ".md", "agents/x.md ",
+                    "agents/x.md/", "CLAUDE.md", "settings.json", ""):
+            with self.subTest(rel=rel):
+                self.assertEqual(sl_cli._inspect_owned(self.claude, rel), ("bad", None))
+                self.assertEqual(sl_cli._delete_owned(self.claude, rel, SHA0), "kept")
+
+
+class InheritLinks(InheritBase):
+    def refuses_everything(self, label):
+        import sl_cli
+        before = tc.tree_hash(self.proj)
+        for extra in ([], ["--confirm", "0123456789ab"]):
+            code, out, err = self.inherit(*extra)
+            self.assertEqual(code, 1, (label, out, err))
+            self.assertIn(sl_cli.MSG_INHERIT_BAD_COPY, err, label)
+            self.assertNotIn("Huella", out, label)
+            self.assertNotIn("Se borraria", out, label)
+            self.assertEqual(tc.tree_hash(self.proj), before, label)
+
+    def test_a_copy_with_two_hard_links_deletes_nothing_at_all(self):
+        self.make_applied()
+        path = self.copy_paths[COPY_ROLES[0]]
+        twin = os.path.join(self.tmp, "twin.md")
+        try:
+            os.link(path, twin)
+        except (OSError, NotImplementedError, AttributeError) as exc:
+            self.skipTest("no se pudo crear el enlace duro: %s" % exc)
+        self.refuses_everything("hard-link")
+        self.assertTrue(os.path.isfile(twin))
+        self.assertEqual(len(self.listing()), 7)
+
+    def test_a_copy_that_became_a_folder_deletes_nothing_and_never_removes_it(self):
+        self.make_applied()
+        path = self.copy_paths[COPY_ROLES[0]]
+        os.unlink(path)
+        os.mkdir(path)
+        tc.write(os.path.join(path, "inside.txt"), "x" + chr(10))
+        self.refuses_everything("folder")
+        self.assertTrue(os.path.isfile(os.path.join(path, "inside.txt")))
+
+    def test_the_agents_folder_as_a_junction_rejects_the_project_and_deletes_nothing_outside(self):
+        self.make_applied()
+        real = os.path.join(self.tmp, "real-agents")
+        shutil.move(os.path.join(self.claude, "agents"), real)
+        self.make_link_dir(os.path.join(self.claude, "agents"), real)
+        outside = tc.tree_hash(real)
+        for extra in ([], ["--confirm", "0123456789ab"]):
+            code, out, err = self.inherit(*extra)
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("enlace", err)
+            self.assertEqual(tc.tree_hash(real), outside)
+
+    def test_a_copy_that_is_a_symlink_is_kept(self):
+        self.make_applied()
+        path = self.copy_paths[COPY_ROLES[0]]
+        real = os.path.join(self.tmp, "real.md")
+        shutil.move(path, real)
+        try:
+            os.symlink(real, path)
+        except (OSError, NotImplementedError, AttributeError) as exc:
+            self.skipTest("no se pudo crear el enlace simbolico: %s" % exc)
+        self.refuses_everything("symlink")
+        self.assertTrue(os.path.isfile(real))
+
+
+class InheritAudited(InheritBase):
+    """Con el hook de eventos del interprete: el unico borrado son los os.remove de las rutas de la lista cerrada, dentro de
+    <proyecto>/.claude; la vista previa no produce ningun evento; nunca hay rmdir, escritura ni proceso."""
+
+    def audit(self, args):
+        wrapper = os.path.join(self.tmp, "audit_wrapper.py")
+        tc.write(wrapper, tc.AUDIT_WRAPPER)
+        env = dict(os.environ)
+        env["HOME"] = self.home
+        env["USERPROFILE"] = self.home
+        import subprocess
+        full = ["--target", self.target, "--cwd", self.sub] + list(args)
+        proc = subprocess.run([sys.executable, "-I", "-B", wrapper, SCRIPT] + full, cwd=self.work, env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        lines = proc.stderr.decode("utf-8").splitlines()
+        marks = [l for l in lines if l.startswith(tc.AUDIT_MARK)]
+        self.assertEqual(len(marks), 1, lines)
+        return proc.returncode, proc.stdout.decode("utf-8"), json.loads(marks[0][len(tc.AUDIT_MARK):])
+
+    def norm(self, path):
+        return os.path.normcase(os.path.abspath(path))
+
+    def test_the_preview_has_no_events_and_the_confirmation_only_removes_the_listed_files(self):
+        self.make_applied()
+        tc.write(os.path.join(self.claude, "agents", "mine.md"), OWN_AGENT)
+        code, out, events = self.audit(["level", "--inherit"])
+        self.assertEqual((code, events), (0, []))
+        token = self.token_of(out)
+        code, out, events = self.audit(["level", "--inherit", "--confirm", token])
+        self.assertEqual(code, 0, out)
+        expected = {self.norm(p) for p in self.copy_paths.values()}
+        expected |= {self.norm(os.path.join(self.claude, STATE_NAME)), self.norm(os.path.join(self.claude, CONFIG))}
+        self.assertEqual([e[0] for e in events], ["os.remove"] * len(expected), events)
+        self.assertEqual({self.norm(e[1]) for e in events}, expected)
+        self.assertTrue(os.path.exists(os.path.join(self.claude, "agents", "mine.md")))
+
+    def test_refusals_and_a_wrong_token_have_no_events(self):
+        self.make_applied(state=False)   # sin estado y con archivos que parecen copias
+        for form in (["level", "--inherit"], ["level", "--inherit", "--confirm", "0123456789ab"]):
+            code, _out, events = self.audit(form)
+            self.assertEqual((code, events), (1, []))
+        shutil.rmtree(self.claude, True)
+        self.make_applied()
+        code, _out, events = self.audit(["level", "--inherit", "--confirm", "0123456789ab"])
+        self.assertEqual((code, events), (1, []))
+
+    def test_the_config_only_delete_is_one_remove_of_the_configuration(self):
+        self.make_applied(state=False, copies=False)
+        code, out, events = self.audit(["level", "--inherit"])
+        self.assertEqual((code, events), (0, []))
+        code, out, events = self.audit(["level", "--inherit", "--confirm", self.token_of(out)])
+        self.assertEqual(code, 0, out)
+        self.assertEqual([e[0] for e in events], ["os.remove"], events)
+        self.assertEqual(self.norm(events[0][1]), self.norm(os.path.join(self.claude, CONFIG)))
+
+    def test_no_process_and_no_write_events_at_all(self):
+        self.make_applied()
+        _code, out, _events = self.audit(["level", "--inherit"])
+        token = self.token_of(out)
+        _code, _out, events = self.audit(["level", "--inherit", "--confirm", token])
+        for event in events:
+            self.assertEqual(event[0], "os.remove", event)
+
+
+class InheritMutation(InheritBase):
+    """Control de mutacion del borrado: las pruebas de comportamiento fallan contra cada mutante."""
+
+    def problems(self, module):
+        """Lista vacia = el modulo cumple lo esencial del borrado (sobre un proyecto aplicado recien armado)."""
+        problems = []
+        shutil.rmtree(self.claude, True)
+        self.make_applied()
+        tc.write(os.path.join(self.claude, "agents", "mine.md"), OWN_AGENT)
+        edited = self.copy_paths[COPY_ROLES[0]]
+        tc.write(edited, "editada\n")
+        keep = tc.tree_hash(self.claude)
+        if module._delete_owned(self.claude, "agents/%s.md" % COPY_ROLES[0], "0" * 64) != "kept" or not os.path.exists(edited):
+            problems.append("delete-without-the-hash")
+        if module._delete_owned(self.claude, "agents/%s.md" % COPY_ROLES[2], "0" * 64) != "kept":
+            problems.append("delete-with-another-hash")
+        code, out, _err = self.main_in_process(module, ["level", "--inherit"])
+        if tc.tree_hash(self.claude) != keep:
+            problems.append("preview-deleted")
+        token = re.search(r"Huella del borrado: ([0-9a-f]{12})\.", out)
+        token = token.group(1) if token else "0" * 12
+        code, _out, _err = self.main_in_process(module, ["level", "--inherit", "--confirm", "0" * 12])
+        if tc.tree_hash(self.claude) != keep:
+            problems.append("wrong-token-deleted")
+        code, _out, _err = self.main_in_process(module, ["level", "--inherit", "--confirm", token])
+        left = {os.path.relpath(os.path.join(b, f), self.claude) for b, _d, fs in os.walk(self.claude) for f in fs}
+        want = {os.path.join("agents", COPY_ROLES[0] + ".md"), os.path.join("agents", "mine.md"), STATE_NAME, CONFIG}
+        if code != 1:
+            problems.append("edited-copy-not-exit-1")
+        if left != want:
+            problems.append("wrong-set-left")
+        if not os.path.isdir(os.path.join(self.claude, "agents")):
+            problems.append("folder-deleted")
+        if tc.tree_hash(self.claude).get(os.path.join("agents", COPY_ROLES[0] + ".md")) != keep[
+                os.path.join("agents", COPY_ROLES[0] + ".md")]:
+            problems.append("edited-copy-changed")
+        return problems + self.link_problems(module) + self.config_only_problems(module) + \
+            self.foreign_problems(module) + self.copy_roles_problems(module)
+
+    def foreign_problems(self, module):
+        problems = []
+        shutil.rmtree(self.claude, True)
+        self.make_applied(state=False, copies=False)
+        tc.write(os.path.join(self.claude, "agents", "x.md"), "---\nname: %s\n---\nb\n" % COPY_ROLES[0])
+        keep = tc.tree_hash(self.claude)
+        if self.attempt(module) != keep:
+            problems.append("config-deleted-next-to-a-foreign-agent")
+        shutil.rmtree(self.claude, True)
+        self.make_applied()
+        tc.write(os.path.join(self.claude, "agents", nm.QA + ".md"), copy_text(nm.QA).decode("ascii"))
+        code, out, _err = self.main_in_process(module, ["level", "--inherit"])
+        token = re.search(r"Huella del borrado: ([0-9a-f]{12})\.", out)
+        code, out, _err = self.main_in_process(module, ["level", "--inherit", "--confirm", token.group(1) if token else "0" * 12])
+        if code != 1 or "heredar la global" in out:
+            problems.append("done-with-a-foreign-agent-left")
+        return problems
+
+    def copy_roles_problems(self, module):
+        with mock.patch.object(module, "_level_agents", return_value=[COPY_ROLES[0]]):
+            return [] if module._copy_roles(ROLES, module._guarded_roles(ROLES)) == [COPY_ROLES[0]] else ["copy-roles"]
+
+    def attempt(self, module, extra_before=None):
+        """Vista previa y confirmacion (con la huella real si la hay); devuelve el arbol del proyecto."""
+        code, out, _err = self.main_in_process(module, ["level", "--inherit"])
+        token = re.search(r"Huella del borrado: ([0-9a-f]{12})\.", out)
+        self.main_in_process(module, ["level", "--inherit", "--confirm", token.group(1) if token else "0" * 12])
+        return tc.tree_hash(self.claude)
+
+    def link_problems(self, module):
+        """Una copia con dos enlaces duros: no se borra NADA (ni las otras copias, ni el estado, ni la configuracion)."""
+        shutil.rmtree(self.claude, True)
+        self.make_applied()
+        twin = os.path.join(self.tmp, "twin-%s.md" % os.urandom(4).hex())
+        try:
+            os.link(self.copy_paths[COPY_ROLES[1]], twin)
+        except (OSError, NotImplementedError, AttributeError):
+            return []
+        keep = tc.tree_hash(self.claude)
+        return [] if self.attempt(module) == keep else ["bad-copy-did-not-stop-everything"]
+
+    def config_only_problems(self, module):
+        """Sin estado: solo la configuracion, y nunca con un archivo con nombre de copia (rol o alias vigente)."""
+        problems = []
+        shutil.rmtree(self.claude, True)
+        self.make_applied(state=False, copies=False)
+        tc.write(os.path.join(self.claude, "agents", "mine.md"), OWN_AGENT)
+        keep = tc.tree_hash(self.claude)
+        left = self.attempt(module)
+        keep.pop(CONFIG)
+        if left != keep:
+            problems.append("config-only-wrong-result")
+        shutil.rmtree(self.claude, True)
+        self.make_applied(state=False, copies=True)
+        keep = tc.tree_hash(self.claude)
+        if self.attempt(module) != keep:
+            problems.append("config-deleted-next-to-own-files")
+        shutil.rmtree(self.claude, True)
+        self.make_applied(state=False, copies=False)
+        tc.write(os.path.join(self.claude, CONFIG), "{}\n")
+        keep = tc.tree_hash(self.claude)
+        if self.attempt(module) != keep:
+            problems.append("invalid-config-deleted")
+        return problems
+
+    def test_the_real_module_has_no_problems(self):
+        import sl_cli
+        self.assertEqual(self.problems(sl_cli), [])
+
+    def test_mutants_are_detected(self):
+        mutants = {
+            "no-hash-check": ("digest != expected", "False", 1),
+            "hash-never-compared-in-the-plan": ('elif kind == "ok" and digest == written:', 'elif kind == "ok":', 1),
+            "token-ignored": ("if token != args.confirm:", "if False:", 1),
+            "preview-runs-the-delete": ("    token = _inherit_fingerprint(plan)\n    if args.confirm is None:",
+                                        "    token = _inherit_fingerprint(plan)\n    _inherit_run(root, plan, foreign_left)\n"
+                                        "    if args.confirm is None:", 1),
+            "delete-ignores-links": ("or st.st_nlink != 1", "", 1),
+            "bad-copy-is-only-kept": ('        if kind == "bad":\n            # un enlace', '        if False:\n            # un enlace', 1),
+            "config-only-ignores-foreign-agents": ("    if orphans or foreign_left():\n        return", "    if orphans:\n        return", 1),
+            "done-ignores-leftovers": ("    if foreign_left():\n        _say(MSG_INHERIT_FOREIGN_LEFT", "    if False:\n        _say(MSG_INHERIT_FOREIGN_LEFT", 1),
+            "copy-roles-ignore-level-agents": ("r not in guarded and (leveled is None or r in leveled)]\n\n\ndef _project_state_ok", "r not in guarded]\n\n\ndef _project_state_ok", 1),
+            "config-only-takes-any-config": ('    if pread.status == "valido":' + chr(10) + '        kind, digest = _inspect_owned(',
+                                             '    if True:' + chr(10) + '        kind, digest = _inspect_owned(', 1),
+        }
+        for name, (old, new, count) in mutants.items():
+            with self.subTest(mutant=name):
+                module = tc.load_variant(old, new, count)
+                self.assertNotEqual(self.problems(module), [], name)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# P14: de punta a punta con PowerShell real, solo en carpetas temporales
+# ---------------------------------------------------------------------------------------------------------------
+
+@unittest.skipUnless(tc.POWERSHELL, tc.NO_POWERSHELL)
+class EndToEndWithRealPowerShell(Base):
+    def run_cli(self, *args):
+        return self.cli(*args)
+
+    def agent_model(self, folder, name):
+        text = read_lf(os.path.join(folder, "agents", name + ".md"))
+        return re.search(r"^model: (\S+)$", text, re.M).group(1)
+
+    def token(self, out):
+        return tc.TOKEN_RE.search(out).group(1)
+
+    def test_global_3_project_5_apply_confirm_status_global_1_inherit(self):
+        # (1) la global en 3 y su instalacion
+        self.assertEqual(self.cli("level", "3", "--global")[0], 0)
+        code, out, err = self.cli("apply", "--global")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.cli("apply", "--global", "--confirm", self.token(out))
+        self.assertEqual(code, 0, out + err)
+        global_hashes = tc.tree_hash(self.target)
+        # (2) nivel 5 del proyecto, ensayo (la huella) y aplicar
+        code, out, err = self.cli("level", "5")
+        self.assertEqual((code, err), (0, ""), out)
+        code, out, err = self.cli("apply")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(out.splitlines()[0], "Alcance: proyecto " + self.proj)
+        self.assertIn("NUEVO=5", out)
+        code, out, err = self.cli("apply", "--confirm", self.token(out))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(tc.tree_hash(self.target), global_hashes)   # la global no se toca
+        copies = sorted(f for f in os.listdir(os.path.join(self.claude, "agents")))
+        self.assertEqual(copies, sorted(r + ".md" for r in COPY_ROLES))
+        self.assertNotIn(nm.QA + ".md", copies)   # el agente con guarda sigue siendo el global
+        self.assertTrue(os.path.isfile(os.path.join(self.claude, STATE_NAME)))
+        # (3) status: cinco copias al dia; el agente con guarda sigue en el nivel global (3)
+        code, out, err = self.cli("status")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("5 de 5 al dia", out)
+        self.assertEqual(line_of(out, EFFECTIVE), "5 " + PROJECT_ORIGIN)
+        self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no")
+        self.assertIn("Agente con guarda (%s): nivel global 3 (no se copia al proyecto)" % nm.QA, out.splitlines())
+        # (4) la global a 1 y aplicada: el proyecto sigue en 5 y la linea de la guarda sigue a la global
+        self.assertEqual(self.cli("level", "1", "--global")[0], 0)
+        code, out, err = self.cli("apply", "--global")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.cli("apply", "--global", "--confirm", self.token(out))
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.cli("status")
+        self.assertEqual(line_of(out, EFFECTIVE), "5 " + PROJECT_ORIGIN)
+        self.assertIn("Agente con guarda (%s): nivel global 1 (no se copia al proyecto)" % nm.QA, out.splitlines())
+        # reaplicar el proyecto no cambia nada (el nivel de la global se ignora en el modo proyecto)
+        code, out, err = self.cli("dryrun")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("IGUAL=5", out)
+        # (5) volver a heredar
+        code, out, err = self.cli("level", "--inherit")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(out.splitlines()[0], "Alcance: proyecto " + self.proj)
+        code, out, err = self.cli("level", "--inherit", "--confirm", re.search(r"Huella del borrado: ([0-9a-f]{12})\.",
+                                                                              out).group(1))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(sorted(os.listdir(self.claude)), ["agents"])
+        self.assertEqual(os.listdir(os.path.join(self.claude, "agents")), [])
+        code, out, err = self.cli("status")
+        self.assertEqual(line_of(out, EFFECTIVE), "1 (origen: global)")
+        self.assertEqual(line_of(out, PROJECT_CONFIGURED), "no tiene (hereda la global)")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# P15: el unico codigo que borra
+# ---------------------------------------------------------------------------------------------------------------
+
+_PS_COMMENT = re.compile(r"^\s*#")
+_PS_ALIAS = re.compile(r"(?i)(?:^|[;|{(])\s*(?:del|erase|rm|ri|rd|rmdir)\s+\S")
+
+
+def install_delete_problems(text):
+    """Borrados en install.ps1 (sin las lineas de comentario): Remove-Item, rmdir y los alias del, erase, rm, ri y rd como
+    orden, [IO.File]::Delete y [IO.Directory]::Delete (con o sin System.) y cualquier metodo .Delete(...); el unico permitido es
+    `[System.IO.File]::Delete($tmp)` (su propio temporal). Cada problema es (clase, linea)."""
+    problems = []
+    allowed = 0
+    for number, line in enumerate(text.split("\n"), 1):
+        if _PS_COMMENT.match(line):
+            continue
+        if re.search(r"(?i)\bRemove-Item\b", line) or _PS_ALIAS.search(line):
+            problems.append(("orden", number))
+        for m in re.finditer(r"(?i)(?:\.|::)Delete\(([^)]*)\)", line):
+            if m.group(0) == "::Delete($tmp)" and "[System.IO.File]::Delete($tmp)" in line:
+                allowed += 1
+            else:
+                problems.append(("metodo", number))
+    if allowed > 1:
+        problems.append(("mas-de-un-permitido", allowed))
+    return problems
+
+
+class OnlyTheInheritCodeDeletes(unittest.TestCase):
+    def test_sl_cli_deletes_only_in_the_inherit_function(self):
+        text = source_lf()
+        self.assertEqual(tc.unlink_problems(text), [])
+        self.assertEqual(len(re.findall(r"\bos\.unlink\(", text)), 1)
+        for forbidden in (r"\bos\.remove\b", r"\bos\.rmdir\b", r"\bos\.removedirs\b", r"\bshutil\b", r"\brmtree\b",
+                          r"\bos\.renames?\b", r"\.unlink\(\)", r"\.rmdir\(\)"):
+            self.assertIsNone(re.search(forbidden, text), forbidden)
+
+    def test_install_ps1_still_does_not_delete_anything_but_its_own_temporary(self):
+        text = read_lf(os.path.join(ROOT, "install.ps1"))
+        self.assertEqual(install_delete_problems(text), [])
+        self.assertEqual(re.findall(r"\[System\.IO\.File\]::Delete\(([^)]*)\)", text), ["$tmp"])
+
+    def test_the_install_delete_verifier_catches_every_form(self):
+        base = read_lf(os.path.join(ROOT, "install.ps1"))
+        for label, extra in (("Remove-Item", "\nRemove-Item -LiteralPath $x\n"), ("rmdir", "\nrmdir $x\n"),
+                             ("del", "\ndel $x\n"), ("rm", "\nif ($a) { rm $x }\n"), ("ri", "\n$a; ri $x\n"),
+                             ("erase", "\nerase $x\n"), ("rd", "\nrd $x\n"),
+                             ("IO.File short", "\n[IO.File]::Delete($x)\n"),
+                             ("System.IO.File second", "\n[System.IO.File]::Delete($x)\n"),
+                             ("Directory", "\n[System.IO.Directory]::Delete($x)\n"),
+                             ("method", "\n$info.Delete()\n"), ("method with args", "\n$dir.Delete($true)\n"),
+                             ("Remove-Item in a pipe", "\nGet-ChildItem | Remove-Item\n")):
+            with self.subTest(form=label):
+                self.assertNotEqual(install_delete_problems(base + extra), [])
+        for ok in ("\n# Remove-Item y del son palabras de un comentario\n", "\n$model = 'delta'\n"):
+            self.assertEqual(install_delete_problems(base + ok), [])
+
+    def test_the_verifier_catches_a_second_delete_or_a_folder_delete(self):
+        base = source_lf()
+        for extra in ("\nos.unlink(_p)\n", "\ndef _x(path):\n    os.unlink(path)\n"):
+            self.assertNotEqual(tc.unlink_problems(base + extra), [])
+        for extra in ("\nos.rmdir('x')\n", "\nos.remove('x')\n", "\nos.removedirs('x')\n"):
+            self.assertNotEqual(tc.os_problems(base + extra), [])
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # Estaticas (defensa en profundidad; la garantia es el comportamiento de arriba)
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -1111,7 +2572,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_project_comes_only_from_the_cwd_argument_and_through_one_function(self):
         text = source_lf()
         self.assertEqual(tc.cwd_problems(text), [])
-        self.assertEqual(len(re.findall(r"_resolve_project\(args\.cwd, target\)", text)), 3)
+        self.assertEqual(len(re.findall(r"_resolve_project\(args\.cwd, target\)", text)), 5)
 
     def test_the_project_write_never_passes_the_global_target_to_commit(self):
         import ast
@@ -1138,6 +2599,7 @@ class StaticGuarantees(unittest.TestCase):
         self.assertEqual(tc.write_problems(text), [])
         self.assertEqual(tc.os_problems(text), [])
         self.assertEqual(tc.mkdir_problems(text), [])
+        self.assertEqual(tc.unlink_problems(text), [])
         self.assertEqual(tc.process_problems(text), [])
 
     def test_project_config_rejects_aliases_and_plans_dir_like_level_only(self):

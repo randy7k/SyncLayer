@@ -978,6 +978,8 @@ H1_PHRASES = (
 H1_RETIRED = ("in a later turn", "Never run the `--confirm` form in the same turn", "a message from the user that asks")
 APPLY_TIMEOUT_MS = "600000"
 CHECK_TIMEOUT_MS = "180000"
+STATUS_TIMEOUT_MS = "300000"   # status corre dos ensayos (global y proyecto)
+STATUS_ENSAYOS = 2
 CHECK_MARGIN = 30
 # Sin distinguir mayusculas, y las formas de opcion de PowerShell (con mayusculas, para no chocar con "sl-dryrun").
 BANNED_EXECUTION = ("install.ps1", "powershell", "pwsh", "run_in_background", "background: true", "background=true")
@@ -1093,7 +1095,7 @@ REQUIRED = {
               "Pass the arguments as the user wrote them: never add `--global` and never remove it.",
               "To change the level the user must write `--global`.",
               "followed by the validated arguments after the word `level`, separated by single spaces",
-              "If the command answers \"" + sl_cli.MSG_PROJECT_PHASE9 + "\", show that answer as is and do not retry "
+              "If the command answers \"" + sl_cli.PROJECT_MESSAGES["personal"] + sl_cli.MSG_PROJECT_HINT + "\", show that answer as is and do not retry "
               "with `--global` on your own."),
     "alias": (RULE_PHRASE, DELIM_PHRASE, VALIDATION, ALPHABET, VALID_FORMS, ALIAS_FORMS, AFTERWARDS,
               "The first word is the role (the key of the table), never the alias;",
@@ -1129,14 +1131,18 @@ def message_problems(text):
     out = ["imperativo: " + m.group(1) for m in _IMPERATIVES.finditer(low)]
     if _HELP_OPTION.search(text):
         out.append("menciona -h")
-    if "--global" in low and "/sl-level" not in low:
+    # --global solo se ensena en la forma /sl-level ... --global o en la del aviso de lo ya escrito en la global
+    # (/sl-dryrun --global y /sl-apply --global, dirigido al usuario)
+    rest = low.replace("/sl-dryrun --global", "").replace("/sl-apply --global", "")
+    if "--global" in rest and "/sl-level" not in rest:
         out.append("--global sin /sl-level")
     return out
 
 
-def check_timeout_problems(text):
+def check_timeout_problems(text, expected=None):
     values = re.findall(r"timeout: ?(\d+)", text)
-    return [] if values == [CHECK_TIMEOUT_MS] and "in the foreground" in text else ["plazo de status y dryrun"]
+    expected = CHECK_TIMEOUT_MS if expected is None else expected
+    return [] if values == [expected] and "in the foreground" in text else ["plazo de status y dryrun"]
 
 
 def execution_problems(text):
@@ -1192,8 +1198,8 @@ class H1AndTimeouts(unittest.TestCase):
                                         [])
 
     def test_the_level_citation_is_the_real_message(self):
-        self.assertIn('"' + sl_cli.MSG_PROJECT_PHASE9 + '"', flat(real_text("level")))
-        self.assertNotEqual(required_problems(mutate(real_text("level"), "todavia no esta disponible", "pronto"), "level"), [])
+        self.assertIn('"' + sl_cli.PROJECT_MESSAGES["personal"] + sl_cli.MSG_PROJECT_HINT + '"', flat(real_text("level")))
+        self.assertNotEqual(required_problems(mutate(real_text("level"), "no hay proyecto aqui", "pronto"), "level"), [])
 
     def test_the_sl_cli_plan_line_matches_what_the_skill_accepts(self):
         # lo que imprime sl_cli y lo que acepta la skill: la salida no propone argumentos, ni un turno, ni una orden;
@@ -1323,11 +1329,13 @@ class H1AndTimeouts(unittest.TestCase):
 
     def test_the_timeouts_are_tied_to_the_code(self):
         self.assertGreater(int(CHECK_TIMEOUT_MS) / 1000, ui_jobs.DRYRUN_TIMEOUT + CHECK_MARGIN)
+        self.assertGreater(int(STATUS_TIMEOUT_MS) / 1000, STATUS_ENSAYOS * ui_jobs.DRYRUN_TIMEOUT + CHECK_MARGIN)
+        self.assertLess(int(STATUS_TIMEOUT_MS) / 1000, L.RUN_TIMEOUT)
         self.assertLess(L.RUN_TIMEOUT, 600)
         self.assertLessEqual(600, int(APPLY_TIMEOUT_MS) / 1000)
         self.assertLess(sl_cli.APPLY_TIMEOUT, L.RUN_TIMEOUT)
-        for command in ("status", "dryrun"):
-            self.assertEqual(re.findall(r"timeout: ?(\d+)", real_text(command)), [CHECK_TIMEOUT_MS])
+        self.assertEqual(re.findall(r"timeout: ?(\d+)", real_text("status")), [STATUS_TIMEOUT_MS])
+        self.assertEqual(re.findall(r"timeout: ?(\d+)", real_text("dryrun")), [CHECK_TIMEOUT_MS])
         self.assertEqual(set(re.findall(r"timeout: ?(\d+)", real_text("apply"))), {APPLY_TIMEOUT_MS})
 
     def test_the_apply_verifier_catches_mutants(self):
@@ -1350,18 +1358,23 @@ class H1AndTimeouts(unittest.TestCase):
             for prefix in PREFIXES:
                 with self.subTest(command=command, prefix=prefix):
                     text = real_text(command, prefix)
-                    self.assertEqual(check_timeout_problems(text), [])
-                    self.assertGreater(int(CHECK_TIMEOUT_MS), 120000)
+                    want = STATUS_TIMEOUT_MS if command == "status" else CHECK_TIMEOUT_MS
+                    self.assertEqual(check_timeout_problems(text, want), [])
+                    self.assertGreater(int(want), 120000)
 
     def test_the_check_timeout_verifier_catches_mutants(self):
         for command in ("status", "dryrun"):
             base = real_text(command)
-            for label, mutant in (("sin plazo", mutate(base, "`timeout: 180000`", "no timeout")),
-                                  ("plazo por defecto", mutate(base, "`timeout: 180000`", "`timeout: 120000`")),
-                                  ("dos plazos", base + "\nAlso `timeout: 180000`.\n"),
+            want = STATUS_TIMEOUT_MS if command == "status" else CHECK_TIMEOUT_MS
+            cur = "`timeout: %s`" % want
+            for label, mutant in (("sin plazo", mutate(base, cur, "no timeout")),
+                                  ("plazo por defecto", mutate(base, cur, "`timeout: 120000`")),
+                                  ("plazo de un solo ensayo", mutate(base, cur, "`timeout: 180000`")
+                                   if command == "status" else mutate(base, cur, "`timeout: 300000`")),
+                                  ("dos plazos", base + "\nAlso " + cur + ".\n"),
                                   ("en segundo plano", mutate(base, "in the foreground", "in the background"))):
                 with self.subTest(command=command, label=label):
-                    self.assertNotEqual(check_timeout_problems(mutant), [])
+                    self.assertNotEqual(check_timeout_problems(mutant, want), [])
 
     def test_no_skill_or_template_can_run_the_installer_or_go_to_the_background(self):
         texts = {n: t for n, _c, t in every_skill()}

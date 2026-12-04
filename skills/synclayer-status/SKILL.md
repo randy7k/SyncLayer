@@ -18,7 +18,7 @@ The text is empty when there is nothing between `<<<` and `>>>`.
 
 If that text is not empty, run nothing and explain in Spanish that the command takes no arguments.
 
-Otherwise run exactly this line with the shell tool, in the foreground, with `timeout: 180000` (milliseconds; the default timeout is shorter than the check this command runs):
+Otherwise run exactly this line with the shell tool, in the foreground, with `timeout: 300000` (milliseconds; the default timeout is shorter than the checks this command runs: it runs two, one per scope):
 
 ```
 python -I -B "$HOME/.claude/synclayer/launcher.py" status
