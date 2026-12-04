@@ -269,6 +269,25 @@ asignada ni estimación. **T4 los pasa a «Límites» del README** (los que sean
   perfil se reutilizaría. Un proyecto bajo OneDrive con Files On-Demand puede caer en «punto de reanalisis» (POSIBLE). En ReFS el índice es de 64 bits y los
   falsos positivos de identidad sólo van hacia el rechazo. Un `~<dígito>` legítimo (`proj~1`) se rechaza.
 
+## Pendientes de T2 de la Fase 9 (2026-12-04)
+
+Hallazgos abiertos de la revisión de `salomon` y `hector` sobre `tools/sl_cli.py` (proyecto actual y `level N` de proyecto). Ninguno es Critical, Important ni Medium. Sin tarea
+asignada ni estimación. Los números siguen la lista de `hector`. **T3 y T4 los pasan a «Límites» del README** (los que sean límites del usuario) o los corrigen.
+
+- **L3 (`hector`).** La identidad de la carpeta personal (HOME, USERPROFILE) y de `-Target` se compara con `os.path.samefile`, que sigue enlaces; una variante por `realpath` o
+  `GetFinalPathNameByHandleW` sería más firme. Lo mismo vale para `install.ps1` (L1 de T1).
+- **L5 (`hector`).** TOCTOU entre `_resolve_project` y `write_config`: la raíz puede cambiar (por ejemplo, por una junction) entre validar y escribir. `write_config` revisa el
+  destino, pero no la cadena de carpetas superiores del proyecto.
+- **L6 (`hector`).** Unidades de red y `subst`: no están verificadas; con SMB `samefile` puede dar índice de archivo 0 y comparar mal. Falla hacia el rechazo o hacia la aceptación según el caso.
+- **`.git` en la carpeta personal (`salomon`).** Un `.git` en `~` hace que un proyecto bajo `~` sin git propio suba hasta `~` y se rechace (`personal`). Documentarlo en «Límites de los comandos».
+- **`odd_name` con TEMP en forma corta (`salomon`).** Un componente `~<dígito>` (por ejemplo `RRIVER~1` en TEMP) se rechaza aunque el proyecto sea legítimo.
+- **Estado de proyecto inválido (`salomon`).** Da el nivel efectivo «desconocido»: desviación consciente de la sección 3.4 del plan. Decidir si se deja o se vuelve a la redacción del plan.
+- **`{}` en la configuración del proyecto.** Es inválido (`falta level`), igual que en `install.ps1 -Project`. T3 debe fijar qué hacen `dryrun` y `apply` de proyecto con `{}` (exit 1 sin lanzar).
+- **T3 debe:** retirar `MSG_PROJECT_PHASE9` con una prueba que falle primero; sumar la línea «Agente con guarda» del instalador al ensayo de proyecto; y poner el sufijo «(global)» en
+  `Pendiente de aplicar` cuando se hable de la global.
+- **T4 debe:** regenerar las skills (`python -B tools/build_commands.py`, y el manifiesto) y corregir el README donde dice que `level N` sin `--global` se rechaza y que `status`
+  termina con «Fase 9, no disponible» (secciones «Comandos» y «Límites de los comandos»).
+
 ## Orden sugerido
 
 1. Terminar el instalador (la configuración se apoya en él).

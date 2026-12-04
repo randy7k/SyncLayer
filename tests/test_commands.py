@@ -1193,7 +1193,7 @@ class H1AndTimeouts(unittest.TestCase):
 
     def test_the_level_citation_is_the_real_message(self):
         self.assertIn('"' + sl_cli.MSG_PROJECT_PHASE9 + '"', flat(real_text("level")))
-        self.assertNotEqual(required_problems(mutate(real_text("level"), "Fase 9, no disponible", "Fase 9"), "level"), [])
+        self.assertNotEqual(required_problems(mutate(real_text("level"), "todavia no esta disponible", "pronto"), "level"), [])
 
     def test_the_sl_cli_plan_line_matches_what_the_skill_accepts(self):
         # lo que imprime sl_cli y lo que acepta la skill: la salida no propone argumentos, ni un turno, ni una orden;

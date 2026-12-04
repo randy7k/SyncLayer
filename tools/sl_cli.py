@@ -49,9 +49,17 @@ CLAUDE_CODE_EFFORT_LEVEL si existen (para los avisos del instalador; nunca se im
 `plans -` cambian UNA clave de synclayer-config.json y dejan el archivo en su forma canonica (la de serialize_config);
 `-` quita la clave (quitar lo que no esta no escribe y sale con 0; quitar la ultima clave deja {}).
 
-Gramatica reservada para la Fase 9: `level N` o `level -` sin --global y `level --inherit` se rechazan (exit 1,
-MSG_PROJECT_PHASE9) antes de leer nada; nunca caen a la global. `--cwd` se acepta y se valida solo como texto: su valor
-no se usa en ningun sitio (ni se abre, ni se lista, ni se escribe, ni va a una lista de argumentos).
+Nivel por proyecto (Fase 9, T2): `level N` SIN --global escribe <proyecto>/.claude/synclayer-config.json (solo la clave
+level) y NUNCA toca la configuracion global; `level -` sin --global se rechaza (queda para --inherit, T3). El proyecto actual
+sale SOLO de --cwd (que pone el lanzador; sl_cli no llama a git ni lee el cwd del proceso): sube desde --cwd hasta la primera
+carpeta con .git (carpeta o archivo; solo se mira que exista) y, si no hay, usa --cwd; la raiz pasa por una validacion
+estricta (_resolve_project: sin enlaces ni reanalisis en ninguna carpeta de la cadena ni en .claude o .claude/agents, ni raiz
+de unidad, ni UNC, ni la carpeta personal ni lo que la contiene, ni -Target ni lo que lo contiene o esta dentro de el). La
+configuracion del proyecto solo admite level (aliases y plans_dir ahi son invalidos, como -LevelOnly de install.ps1). Es
+entrada no confiable: lectura acotada (ui_config.read_config), nunca se reemplaza un archivo invalido. `status` y `level`
+sin argumento muestran el nivel efectivo y su origen (proyecto o global) y los dos configurados. `level --inherit`, y
+`dryrun` y `apply` de proyecto, siguen reservados (T3): `level --inherit` da exit 1 con MSG_PROJECT_PHASE9; `dryrun` y `apply`
+siguen siendo de la global.
 
 Fijar el valor que el archivo valido ya tiene no escribe (`Sin cambios: ...`, exit 0); no canonicaliza un archivo ya
 valido. `Sin cambios` tampoco mira el tipo de archivo (limite aceptado): con enlace duro, quitar lo que no esta o fijar
@@ -121,9 +129,41 @@ except (Exception, SystemExit):
     _say(MSG_LOAD, sys.stderr)
     sys.exit(1)
 
-# Texto unico del rechazo del nivel por proyecto (la Fase 9 lo retira). Las otras dos formas salen de aqui.
-MSG_PROJECT_PHASE9 = "nivel por proyecto: Fase 9, no disponible"
+# Texto unico del rechazo de `level --inherit` (T3 lo retira junto con el resto de la gramatica reservada).
+MSG_PROJECT_PHASE9 = "volver a heredar la global todavia no esta disponible"
 MSG_PROJECT_HINT = ". Para la global, el usuario escribe /sl-level N --global"
+MSG_PROJECT_DASH = ("level - no aplica al proyecto: volver a heredar la global es /sl-level --inherit, que aun no esta "
+                    "disponible")
+MSG_PROJECT_MKDIR = "no se pudo crear la carpeta .claude del proyecto"
+MSG_PROJECT_PENDING = ("Pendiente de aplicar (proyecto): la configuracion queda escrita, pero /sl-dryrun y /sl-apply todavia "
+                       "no la aplican; hasta entonces el proyecto sigue con los agentes globales")
+# Motivos fijos (sin ruta ni eco) por los que no hay proyecto actual.
+PROJECT_MESSAGES = {
+    "no_dir": "no se indico el directorio de trabajo: no hay proyecto aqui",
+    "bad_dir": "el directorio de trabajo no es una ruta absoluta valida: no hay proyecto aqui",
+    "missing": "el directorio de trabajo no existe o una de sus carpetas no es una carpeta: no hay proyecto aqui",
+    "link": "el proyecto, una carpeta superior, .claude o .claude/agents es un enlace, junction o archivo",
+    "root": "el proyecto seria la raiz de una unidad: no hay proyecto aqui",
+    "odd_name": "un componente de la ruta del proyecto termina en punto o espacio o tiene forma de nombre corto",
+    "personal": "no hay proyecto aqui: es la carpeta personal o la contiene",
+    "target": "no hay proyecto aqui: esta dentro de la carpeta de destino de SyncLayer o la contiene",
+    "global_marks": "la carpeta .claude del proyecto parece una instalacion global, no la de un proyecto",
+}
+# Motivos fijos de una configuracion de proyecto que no es valida para el proyecto (ademas de los de ui_config).
+PROJECT_CONFIG_REASONS = {
+    "project_keys": "aliases y plans_dir solo se configuran en la global",
+    "no_level": "falta level",
+    "manifest": "no se pudo leer el manifiesto del repositorio",
+}
+MSG_PROJECT_WRITE_INVALID = ("configuracion del proyecto no valida: %s; no se escribio nada. El usuario arregla el archivo "
+                             "del proyecto a mano")
+MSG_PROJECT_VERSION = ("Aviso: la configuracion del proyecto (.claude/synclayer-config.json) puede versionarse con el "
+                       "repositorio y entonces cambia el nivel de quienes lo usen; el usuario decide si la versiona "
+                       "(SyncLayer no toca el control de versiones)")
+MSG_FOREIGN = "Agente del proyecto que no es de SyncLayer y reemplaza al global: "
+MSG_FOREIGN_UNVERIFIED = ("Agentes del proyecto sin verificar: no se pudo leer todo lo que hay en .claude/agents (tope de 256 "
+                          "entradas, archivo ilegible o frontmatter no entendible)")
+MSG_NO_STATE = "Configuracion del proyecto sin estado del proyecto: puede venir del repositorio"
 MSG_WRITE_INVALID = "configuracion no valida: %s; no se escribio nada. El usuario arregla el archivo a mano o con la UI local"
 MSG_REPEAT = "; el usuario vuelve a escribir el comando"
 MSG_VALUE_PROBLEM = "valor invalido: %s: %s"
@@ -168,7 +208,12 @@ ENV_EXTRA_NAMES = ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_EFFORT_LEVEL
 STATE_NAME = "synclayer-manifest.json"
 STATE_MAX_BYTES = 65536
 CONFIG_ABSENT = "no hay synclayer-config.json"
-STATUS_LAST = MSG_PROJECT_PHASE9[0].upper() + MSG_PROJECT_PHASE9[1:]
+GIT_MARKER = ".git"
+PROJECT_DIR = ".claude"
+PROJECT_STATE_UNKNOWN = "desconocido (estado del proyecto no valido)"
+_REPARSE_POINT = 0x400   # FILE_ATTRIBUTE_REPARSE_POINT: enlaces simbolicos y junctions de Windows
+_SHORT_NAME_RE = re.compile(r"~[0-9]")
+_PATH_SPLIT_RE = re.compile(r"[\\/]+")
 
 _SUMMARY_RE = re.compile(r"Resumen: NUEVO=([0-9]+) IGUAL=([0-9]+) ACTUALIZAR=([0-9]+) MODIFICADO=([0-9]+) "
                          r"HUERFANO=([0-9]+)\Z")
@@ -289,8 +334,8 @@ def build_parser():
     parser = _Parser(prog="sl_cli.py", allow_abbrev=False,
                      description="Comandos /sl-* de SyncLayer: leer y mostrar la configuracion.")
     parser.add_argument("--target", required=True, type=_target_arg, help="carpeta de destino (la de ~/.claude)")
-    parser.add_argument("--cwd", dest="cwd_ignored", default=None, type=_cwd_arg,
-                        help="directorio de trabajo del lanzador (reservado: no se usa)")
+    parser.add_argument("--cwd", dest="cwd", default=None, type=_cwd_arg,
+                        help="directorio de trabajo del lanzador (de ahi sale el proyecto actual)")
     parser.add_argument("--show-paths", action="store_true", help="permite rutas en la salida")
     # Tambien tras el subcomando; SUPPRESS evita que el subparser pise el valor del raiz con False.
     common = argparse.ArgumentParser(add_help=False)
@@ -332,8 +377,9 @@ def _no_constant(_name):
     raise ValueError("constante no permitida")
 
 
-def read_state(target):
-    """(niveles, destinos) del estado instalado o None ante cualquier rareza. niveles es el conjunto de niveles de las
+def _read_state_file(target):
+    """('ausente', None) sin archivo; ('invalido', None) ante cualquier rareza; ('valido', (niveles, destinos)) si no.
+    (niveles, destinos) del estado instalado o None ante cualquier rareza. niveles es el conjunto de niveles de las
     entradas (None dentro si alguna no lo trae); destinos es {rol: ruta de destino} de las entradas agents/<rol>.md.
     Solo lectura, con tope; nunca lanza por el contenido. Es INFORMATIVA: no reimplementa Read-State de install.ps1
     (su tope es 64 KiB frente a 1 MiB del instalador y tolera combinaciones de claves y de esquema que el instalador
@@ -341,38 +387,49 @@ def read_state(target):
     descarta el estado, coherente con la validacion de alias."""
     # El lector endurecido de ui_config (sin seguir enlaces, identidad, tope sobre lo leido): no uno propio mas debil.
     status, raw, _stamp = ui_config.read_bounded_file(os.path.join(target, STATE_NAME))
+    if status == "ausente":
+        return "ausente", None
     if status is not None or len(raw) > STATE_MAX_BYTES:
-        return None
+        return "invalido", None
     try:
         data = json.loads(raw.decode("utf-8"), object_pairs_hook=_dup_free, parse_constant=_no_constant)
     except (ValueError, RecursionError):
-        return None
+        return "invalido", None
     if type(data) is not dict or data.get("schema") not in (1, 2, 3) or type(data.get("schema")) is not int:
-        return None
+        return "invalido", None
     files = data.get("files")
     if type(files) is not list or not files:
-        return None
+        return "invalido", None
     levels = set()
     dests = {}
+    paths = []
     for entry in files:
         if type(entry) is not dict or type(entry.get("path")) is not str:
-            return None
+            return "invalido", None
+        paths.append(entry["path"])
         # Esquema 1: sin nivel por entrada; install.ps1 (Read-State) lo migra al nivel 5.
         level = 5 if data["schema"] == 1 else entry.get("level")
         if level is not None and (type(level) is not int or not 1 <= level <= 5):
-            return None
+            return "invalido", None
         levels.add(level)
         dest = entry.get("dest", entry["path"]) if data["schema"] == 3 else entry["path"]
         if type(dest) is not str:
-            return None
+            return "invalido", None
         m = _ROLE_PATH_RE.match(entry["path"])
         if m:
             if not _DEST_RE.match(dest):
-                return None
+                return "invalido", None
             if m.group(1) in ui_config.DEVICE_NAMES or dest[len("agents/"):-len(".md")] in ui_config.DEVICE_NAMES:
-                return None
+                return "invalido", None
             dests[m.group(1)] = dest
-    return levels, dests
+    return "valido", (levels, dests, paths, data["schema"])
+
+
+def read_state(target):
+    """(niveles, destinos) del estado instalado o None ante cualquier rareza (ausente o no valido); ver
+    _read_state_file."""
+    state = _read_state_file(target)[1]
+    return None if state is None else (state[0], state[1])
 
 
 def _installed_level(state):
@@ -405,17 +462,381 @@ def _is_file(path):
     return stat.S_ISREG(st.st_mode)
 
 
+# --- proyecto actual (Fase 9, T2) ---
+
+def _reparse(st):
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    try:
+        attributes = st.st_file_attributes   # solo existe en Windows
+    except AttributeError:
+        return False
+    return bool(attributes & _REPARSE_POINT)
+
+
+def _lstat(path):
+    try:
+        return os.lstat(path)
+    except OSError:
+        return None
+
+
+def _same_folder(a, b):
+    """Identidad: a y b son la misma carpeta (sigue enlaces; un fallo es falso)."""
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
+        return False
+
+
+def _within(path, folder):
+    """`path` es `folder` o esta dentro de el, por identidad (cada carpeta superior de `path` frente a `folder`)."""
+    cur = path
+    while True:
+        if _same_folder(cur, folder):
+            return True
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
+
+
+def _cwd_text_ok(value):
+    """Solo texto: ruta absoluta con unidad (sin UNC, sin los prefijos de dispositivo, sin ':' tras la unidad en
+    Windows) o absoluta de POSIX, sin controles y sin componente '..'."""
+    if type(value) is not str or not value or _has_control(value) or ".." in _PATH_SPLIT_RE.split(value):
+        return False
+    if os.name == "nt":
+        return bool(_DRIVE_RE.match(value)) and ":" not in value[2:]
+    return value.startswith("/") and not value.startswith("//")
+
+
+def _resolve_project(cwd, target):
+    """(raiz, None) o (None, codigo de PROJECT_MESSAGES). El UNICO origen del proyecto es `cwd` (lo pone el lanzador): sube
+    por texto hasta la primera carpeta que contiene .git (carpeta o archivo, solo se mira que exista; no se llama a git ni se
+    lee el cwd del proceso) y, si no hay, usa `cwd`. Cada carpeta de la cadena hasta la raiz de la unidad debe existir, ser
+    una carpeta y no un enlace o punto de reanalisis. La raiz elegida no puede ser la de una unidad, tener un componente que
+    termine en punto o espacio o con forma de nombre corto (Windows), ser la carpeta personal ni contenerla, ser `target` ni
+    contenerlo ni estar dentro de el; su .claude y .claude/agents, si existen, deben ser carpetas sin reanalisis, y su .claude
+    no puede traer marcas de una instalacion global. No crea ni escribe nada."""
+    if cwd is None:
+        return None, "no_dir"
+    if not _cwd_text_ok(cwd):
+        return None, "bad_dir"
+    chain = []
+    cur = os.path.abspath(cwd)
+    while True:
+        st = _lstat(cur)
+        if st is None:
+            return None, "missing"
+        if _reparse(st):
+            return None, "link"
+        if not stat.S_ISDIR(st.st_mode):
+            return None, "missing"
+        chain.append(cur)
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    root = chain[0]
+    for folder in chain:
+        if _lstat(os.path.join(folder, GIT_MARKER)) is not None:
+            root = folder
+            break
+    if os.path.dirname(root) == root:
+        return None, "root"
+    if os.name == "nt":
+        for part in _PATH_SPLIT_RE.split(root):
+            if part and (part.endswith(".") or part.endswith(" ") or _SHORT_NAME_RE.search(part)):
+                return None, "odd_name"
+    claude = os.path.join(root, PROJECT_DIR)
+    for folder in (claude, os.path.join(claude, "agents")):
+        st = _lstat(folder)
+        if st is not None and (_reparse(st) or not stat.S_ISDIR(st.st_mode)):
+            return None, "link"
+    homes = [os.path.expanduser("~")] + _home_paths()
+    for home in homes:
+        if _within(home, root):
+            return None, "personal"
+    if _within(root, target) or _within(target, root):
+        return None, "target"
+    for mark in ("synclayer-source.json", "hooks/agent_guard.py", "rules/agentes.md"):
+        if _lstat(os.path.join(claude, *mark.split("/"))) is not None:
+            return None, "global_marks"
+    return root, None
+
+
+def _project_config(root):
+    """ConfigRead de <raiz>/.claude/synclayer-config.json con las reglas del PROYECTO: solo level (aliases o plans_dir son
+    invalidos: motivo project_keys; `{}` tambien: no_level). Sin .claude, `ausente`. Entrada no confiable: la lectura es la
+    acotada y estricta de ui_config.read_config; no sigue enlaces (la raiz ya paso por _resolve_project)."""
+    claude = os.path.join(root, PROJECT_DIR)
+    if _lstat(claude) is None:
+        return ui_config.ConfigRead("ausente", {}, None, ui_config.ETAG_ABSENT, ())
+    try:
+        read = ui_config.read_config(claude)
+    except ui_config.ConfigError:
+        return ui_config.ConfigRead("invalido", None, "manifest", ui_config.ETAG_UNREADABLE, ())
+    if read.status != "valido":
+        return read
+    if "aliases" in read.data or "plans_dir" in read.data:
+        return ui_config.ConfigRead("invalido", None, "project_keys", read.etag, ())
+    if "level" not in read.data:
+        return ui_config.ConfigRead("invalido", None, "no_level", read.etag, ())
+    return read
+
+
+def _project_reason_text(reason):
+    return PROJECT_CONFIG_REASONS.get(reason, reason)
+
+
+def _project_copies(root, state):
+    """Cuantas copias de agentes del estado del proyecto existen como archivos regulares (sin seguir enlaces)."""
+    claude = os.path.join(root, PROJECT_DIR)
+    return sum(1 for dest in state[1].values() if _is_file(os.path.join(claude, *dest.split("/"))))
+
+
+def _project_state_ok(state, roles, read, global_state, guarded):
+    """Un estado de PROYECTO solo vale si lista, con esquema 2 o 3 y sin repetir rutas, SOLO agents/<rol>.md de los roles de
+    las copias (los de `roles` que no estan en `guarded`: D21) y cada `dest` es agents/<rol>.md o el alias vigente de ese
+    rol (el configurado o el instalado de la global). Un rol con guarda nunca vale; cualquier otra ruta, un esquema 1 o un
+    alias que no es el vigente lo invalida. El estado es entrada no confiable (un repositorio puede traerlo preparado)."""
+    levels, dests, paths, schema = state
+    copy_roles = set(roles) - set(guarded)
+    if schema not in (2, 3) or not paths or len(set(paths)) != len(paths):
+        return False
+    aliases = read.data.get("aliases") or {} if read.status != "invalido" else {}
+    for path in paths:
+        m = _ROLE_PATH_RE.match(path)
+        if not m or m.group(1) not in copy_roles:
+            return False
+        role = m.group(1)
+        allowed = {role}
+        if role in aliases:
+            allowed.add(aliases[role])
+        if global_state is not None and role in global_state[1]:
+            allowed.add(global_state[1][role][len("agents/"):-len(".md")])
+        if dests.get(role, "")[len("agents/"):-len(".md")] not in allowed:
+            return False
+    return True
+
+
+def _project_installed(root, roles, read, global_state, guarded):
+    """(texto, estado, nombres): `sin copias` (sin estado o sin ninguna copia), el nivel (o `mezclado`) o
+    PROJECT_STATE_UNKNOWN. `estado` es 'ausente', 'invalido' o 'copias' (hay estado valido con al menos una copia).
+    `nombres` es el conjunto de nombres de archivo (rol o alias) que figuran en un estado de proyecto VALIDO (vacio si no
+    hay estado valido)."""
+    status, state = _read_state_file(os.path.join(root, PROJECT_DIR))
+    if status == "ausente":
+        return "sin copias", "ausente", frozenset()
+    if status == "invalido" or not _project_state_ok(state, roles, read, global_state, guarded):
+        return PROJECT_STATE_UNKNOWN, "invalido", frozenset()
+    names = frozenset(dest[len("agents/"):-len(".md")] for dest in state[1].values())
+    if _project_copies(root, state) == 0:
+        return "sin copias", "ausente", names
+    return _installed_level((state[0], state[1])), "copias", names
+
+
+def _guarded_roles(roles):
+    """Roles cuyo origen (agents/<rol>.md del clon) lleva `hooks:` en el frontmatter: el criterio conservador de
+    install.ps1 (cualquier linea del frontmatter con `hook`). Un origen ilegible o sin frontmatter cuenta como con guarda."""
+    guarded = set()
+    for role in roles:
+        status, raw, _stamp = ui_config.read_bounded_file(os.path.join(REPO_ROOT, "agents", role + ".md"))
+        if status is not None:
+            guarded.add(role)
+            continue
+        lines = raw.decode("utf-8", "replace").replace(chr(13), "").split(chr(10))
+        if not lines or lines[0].strip() != "---":
+            guarded.add(role)
+            continue
+        for line in lines[1:]:
+            if line.strip() == "---":
+                break
+            if "hook" in line.lower():
+                guarded.add(role)
+                break
+    return guarded
+
+
+AGENT_SCAN_LIMIT = 256
+
+
+def _agent_files(folder):
+    """([(nombre, ruta)] de los archivos regulares *.md de `folder` sin seguir enlaces, desbordado, error). Mira como mucho
+    AGENT_SCAN_LIMIT entradas (desbordado si hay mas); una carpeta ausente no es error, cualquier otro fallo si, y tambien
+    toda entrada que no sea un archivo regular (subcarpeta, enlace, junction): no se sigue y deja el resultado sin
+    verificar. Los archivos regulares que no son *.md se ignoran. Solo nombra: no abre nada. Unico uso de os.scandir."""
+    found = []
+    return_error = False
+    try:
+        with os.scandir(folder) as entries:
+            count = 0
+            for entry in entries:
+                count += 1
+                if count > AGENT_SCAN_LIMIT:
+                    return found, True, False
+                if not entry.is_file(follow_symlinks=False):
+                    return_error = True   # subcarpeta, enlace, junction u otra cosa: no se sigue ni se entiende
+                elif entry.name.lower().endswith(".md"):
+                    found.append((entry.name, entry.path))
+    except FileNotFoundError:
+        return [], False, False
+    except OSError:
+        return found, False, True
+    return found, False, return_error
+
+
+_NAME_VALUE_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_QUOTES = chr(34) + chr(39)
+
+
+def _frontmatter_name(raw):
+    """El `name:` del frontmatter de un agente o None (sin verificar). Solo se acepta UNA forma: el frontmatter (UTF-8,
+    empieza por `---` y se cierra con `---`) tiene exactamente UNA linea cuya clave, sin espacios iniciales ni comillas y
+    sin distinguir mayusculas, sea `name`; esa linea empieza exactamente por `name:` (minusculas, columna 0) y su valor,
+    tras quitar un par simetrico de comillas, cumple [A-Za-z0-9_-]{1,64}. Cualquier otra forma (clave repetida o con otra
+    capitalizacion, comentario, escape, escalar de bloque, ancla, alias, etiqueta, coleccion, valor vacio) es None: el
+    analisis de YAML de Claude Code puede entender lo que este no."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError:
+        return None
+    lines = text.replace(chr(13), "").split(chr(10))
+    if lines and lines[0].startswith(chr(0xFEFF)):
+        lines[0] = lines[0][1:]
+    if not lines or lines[0].strip() != "---":
+        return None
+    named = []
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if ":" in line:
+            key = line.split(":", 1)[0]
+            if key.strip().strip(_QUOTES).strip().lower() == "name":
+                named.append(line)
+    else:
+        return None   # el frontmatter no se cierra
+    if len(named) != 1 or not named[0].startswith("name:"):
+        return None
+    value = named[0][len("name:"):].strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in _QUOTES:
+        value = value[1:-1]
+    return value if _NAME_VALUE_RE.fullmatch(value) else None
+
+
+def _foreign_agents(root, roles, read, global_state, project_names, guarded):
+    """([(nombre, con_guarda)], sin_verificar). Un agente del proyecto reemplaza al global con su nombre y sus `hooks:` no
+    corren (V4 e). Claude Code lo identifica por el `name:` del frontmatter, asi que se recorre <proyecto>/.claude/agents
+    (_agent_files: sin seguir enlaces, solo archivos regulares *.md, tope de 256 entradas, cada uno con el lector acotado de
+    64 KiB) y se compara el `name:` (sin distinguir mayusculas) y el nombre del archivo con el conjunto CERRADO de nombres
+    (roles del manifiesto, alias configurados e instalados). Solo sale el nombre del conjunto que caso, nunca el del archivo
+    ni lo leido. Una copia que figura en un estado de proyecto valido y cuyo `name:` es el de su archivo no cuenta. Tope
+    superado, carpeta o archivo ilegible o frontmatter no entendible => sin_verificar. Con guarda si CUALQUIER rol que
+    pueda llamarse asi la lleva; con guarda primero."""
+    owner = {}
+    for role in roles:
+        owner.setdefault(role, set()).add(role)
+    aliases = read.data.get("aliases") or {} if read.status != "invalido" else {}
+    for role, alias in aliases.items():
+        owner.setdefault(alias, set()).add(role)
+    if global_state is not None:
+        for role, dest in global_state[1].items():
+            owner.setdefault(dest[len("agents/"):-len(".md")], set()).add(role)
+    # Un nombre que algun rol con guarda pueda llevar nunca se exime, aunque figure en un estado de proyecto valido.
+    project_names = frozenset(n for n in project_names if not any(r in guarded for r in owner.get(n, ())))
+    files, overflow, error = _agent_files(os.path.join(root, PROJECT_DIR, "agents"))
+    unverified = overflow or error
+    matched = set()
+    for fname, fpath in files:
+        stem = fname[:-len(".md")]
+        status, raw, _stamp = ui_config.read_bounded_file(fpath)
+        name = None
+        if status is None and len(raw) <= ui_config.CONFIG_MAX_BYTES:
+            name = _frontmatter_name(raw)
+        if name is None:
+            unverified = True
+            if stem in project_names:
+                continue
+        if name is not None and stem in project_names and name.lower() == stem.lower():
+            continue
+        if stem.lower() in owner:
+            matched.add(stem.lower())
+        if name is not None and name.lower() in owner:
+            matched.add(name.lower())
+    for name in owner:
+        if name not in project_names and _lstat(os.path.join(root, PROJECT_DIR, "agents", name + ".md")) is not None:
+            matched.add(name)
+    found = [(name, any(r in guarded for r in owner[name])) for name in matched]
+    return sorted(found, key=lambda item: (not item[1], item[0])), unverified
+
+
+def _foreign_line(foreign):
+    return MSG_FOREIGN + ", ".join(name + (" (con guarda)" if guard else "") for name, guard in foreign)
+
+
 # --- lineas de salida ---
 
 def _level_line(read):
     if read.status == "invalido":
-        return "Nivel de SyncLayer configurado: " + MSG_INVALID_CONFIG % read.reason
+        return "Nivel de SyncLayer global configurado: " + MSG_INVALID_CONFIG % read.reason
     if "level" in read.data:
-        return "Nivel de SyncLayer configurado: %d (synclayer-config.json)" % read.data["level"]
+        return "Nivel de SyncLayer global configurado: %d (synclayer-config.json)" % read.data["level"]
     if read.status == "ausente":
-        return "Nivel de SyncLayer configurado: %d (por defecto; %s)" % (ui_config.DEFAULT_LEVEL, CONFIG_ABSENT)
-    return "Nivel de SyncLayer configurado: %d (por defecto; level no esta en synclayer-config.json)" % \
+        return "Nivel de SyncLayer global configurado: %d (por defecto; %s)" % (ui_config.DEFAULT_LEVEL, CONFIG_ABSENT)
+    return "Nivel de SyncLayer global configurado: %d (por defecto; level no esta en synclayer-config.json)" % \
         ui_config.DEFAULT_LEVEL
+
+
+def _project_level_line(root, pread):
+    if root is None:
+        return "Nivel de SyncLayer del proyecto configurado: desconocido (proyecto no determinado)"
+    if pread.status == "invalido":
+        return "Nivel de SyncLayer del proyecto configurado: " + MSG_INVALID_CONFIG % _project_reason_text(pread.reason)
+    if pread.status == "ausente":
+        return "Nivel de SyncLayer del proyecto configurado: no tiene (hereda la global)"
+    return "Nivel de SyncLayer del proyecto configurado: %d (synclayer-config.json del proyecto)" % pread.data["level"]
+
+
+def _project_line(root, reason):
+    if root is None:
+        return "Proyecto: no determinado (%s)" % PROJECT_MESSAGES[reason]
+    return "Proyecto: %s" % visible_escapes(root)
+
+
+def _effective_line(root, global_state, installed, uncertain):
+    """El nivel INSTALADO que rige aqui: el del proyecto si hay estado valido del proyecto con copias; si no, el global
+    instalado. Lo configurado y no aplicado nunca cuenta. Proyecto sin determinar o con estado no valido: desconocido.
+    `installed` es el resultado de _project_installed (se calcula una sola vez). El origen `proyecto` dice `sin verificar`
+    (no se compara con lo escrito); el origen `global` tambien si `uncertain` (hay agentes del proyecto que no son de
+    SyncLayer o no se pudo leer todo)."""
+    if root is None:
+        return "Nivel de SyncLayer efectivo aqui: desconocido (proyecto no determinado)"
+    text, kind = installed[0], installed[1]
+    if kind == "invalido":
+        return "Nivel de SyncLayer efectivo aqui: " + text
+    if kind == "copias":
+        return "Nivel de SyncLayer efectivo aqui: %s (origen: proyecto, sin verificar: no se compara con lo escrito)" % text
+    if uncertain:
+        return ("Nivel de SyncLayer efectivo aqui: %s (origen: global, sin verificar: hay agentes del proyecto que no son "
+                "de SyncLayer o no se pudieron leer)" % _installed_level(global_state))
+    return "Nivel de SyncLayer efectivo aqui: %s (origen: global)" % _installed_level(global_state)
+
+
+def _project_notes(root, roles, read, global_state, pread, installed, guarded):
+    """Devuelve (incierto, lineas_extra): si hay agentes del proyecto que no son de SyncLayer o sin verificar, y las lineas
+    fijas que los nombran y avisan de una configuracion de proyecto sin estado."""
+    if root is None:
+        return False, []
+    foreign, unverified = _foreign_agents(root, roles, read, global_state, installed[2], guarded)
+    extra = []
+    if foreign:
+        extra.append(_foreign_line(foreign))
+    if unverified:
+        extra.append(MSG_FOREIGN_UNVERIFIED)
+    if pread is not None and pread.status == "valido" and installed[1] == "ausente":
+        extra.append(MSG_NO_STATE)
+    return bool(foreign) or unverified, extra
 
 
 def _aliases_text(read, roles):
@@ -457,10 +878,22 @@ def cmd_status(args, target):
         return 1
     roles, read = loaded
     state = read_state(target)
+    root, reason = _resolve_project(args.cwd, target)
+    pread = _project_config(root) if root is not None else None
+    guarded = _guarded_roles(roles) if root is not None else set()
+    proj_installed = _project_installed(root, roles, read, state, guarded) if root is not None else None
+    uncertain, extra = _project_notes(root, roles, read, state, pread, proj_installed, guarded)
     if args.show_paths:
         _say("Destino: %s" % visible_escapes(target))
+    _say(_project_line(root, reason))
+    _say(_effective_line(root, state, proj_installed, uncertain))
     _say(_level_line(read))
-    _say("Nivel de SyncLayer instalado: %s" % _installed_level(state))
+    _say("Nivel de SyncLayer global instalado: %s" % _installed_level(state))
+    _say(_project_level_line(root, pread))
+    _say("Nivel de SyncLayer del proyecto instalado: %s" %
+         (proj_installed[0] if root is not None else "desconocido (proyecto no determinado)"))
+    for line in extra:
+        _say(line)
     _say(_aliases_line(read, roles))
     _say("Alias instalados: %s" % _installed_aliases(state))
     _say(_plans_line(read))
@@ -476,7 +909,6 @@ def cmd_status(args, target):
     _say("Pendiente de aplicar: %s" % _pending(target))
     _say("Glosario: nivel de SyncLayer (1 a 5, synclayer-config.json) / effort: del frontmatter de cada")
     _say("  agente (lo escribe el instalador segun el nivel) / effortLevel de la sesion (/effort, settings.json)")
-    _say(STATUS_LAST)
     return 0
 
 
@@ -485,12 +917,14 @@ def _show_result(read, line):
     return 1 if read.status == "invalido" else 0
 
 
-def _commit(target, read, data, line, same=None):
+def _commit(target, read, data, line, same=None, scope=SCOPE_LINE, pending=MSG_PENDING_APPLY):
     """La unica escritura: valida `data` (lista cerrada de motivos, sin el valor) y llama a write_config con el etag
     leido y sin el parametro de reemplazo (queda falso): un archivo invalido ya se rechazo antes. Exit 2 si `data` no
     valida, 1 ante un conflicto o cualquier ConfigError (mensajes fijos de ui_config), 0 si se grabo. Si `same` no es
     None y el archivo leido es valido y su dato ya es igual a `data`, no se escribe: `Sin cambios: <same>`, exit 0, sin
-    Alcance ni Pendiente (no canonicaliza un archivo ya valido: sus bytes quedan como estaban)."""
+    Alcance ni Pendiente (no canonicaliza un archivo ya valido: sus bytes quedan como estaban). `scope` es la linea de
+    Alcance que sigue a una escritura correcta (None si el llamador ya la imprimio antes de escribir) y `pending` el aviso
+    final."""
     try:
         roles, paths = ui_config.read_manifest()
     except (OSError, ValueError):
@@ -512,9 +946,10 @@ def _commit(target, read, data, line, same=None):
     except ui_config.ConfigError as exc:
         _say(str(exc), sys.stderr)
         return 1
-    _say(SCOPE_LINE)
+    if scope is not None:
+        _say(scope)
     _say(visible_escapes(line))
-    _say(MSG_PENDING_APPLY)
+    _say(pending)
     return 0
 
 
@@ -530,19 +965,84 @@ def _copy(read):
     return data
 
 
+def _make_project_dir(path):
+    """Crea la carpeta .claude del proyecto (UNA carpeta, sin padres; una ya existente no es error: write_config la revisa).
+    Unico uso de os.mkdir en este modulo."""
+    try:
+        os.mkdir(path)
+    except FileExistsError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _level_project(args, target):
+    """`level N` sin --global: escribe <proyecto>/.claude/synclayer-config.json con SOLO level. Nunca toca la global
+    (_commit recibe la carpeta .claude del proyecto, no `target`), nunca reemplaza un archivo invalido y imprime
+    `Alcance: proyecto <ruta>` ANTES de escribir. `level -` se rechaza (es de --inherit)."""
+    if args.value == "-":
+        _say(MSG_PROJECT_DASH, sys.stderr)
+        return 1
+    root, reason = _resolve_project(args.cwd, target)
+    if root is None:
+        _say(PROJECT_MESSAGES[reason] + MSG_PROJECT_HINT, sys.stderr)
+        return 1
+    _say("Alcance: proyecto %s" % visible_escapes(root))
+    pread = _project_config(root)
+    if pread.status == "invalido":
+        if pread.reason == "manifest":
+            _say(MSG_MANIFEST, sys.stderr)
+        else:
+            _say(MSG_PROJECT_WRITE_INVALID % _project_reason_text(pread.reason), sys.stderr)
+        return 1
+    data = {"level": int(args.value)}
+    if pread.status == "valido" and data == pread.data:
+        _say("Sin cambios: level ya era %d en el proyecto" % data["level"])
+        return 0
+    claude = os.path.join(root, PROJECT_DIR)
+    if pread.status == "ausente" and _lstat(claude) is None and not _make_project_dir(claude):
+        _say(MSG_PROJECT_MKDIR, sys.stderr)
+        return 1
+    code = _commit(claude, pread, data, "Cambiado: level = %d (proyecto)" % data["level"], scope=None,
+                   pending=MSG_PROJECT_PENDING)
+    if code == 0:
+        _say(MSG_PROJECT_VERSION)
+    return code
+
+
+def _level_show(args, target):
+    """`level` sin argumento: proyecto, nivel efectivo con su origen y los dos configurados. Exit 1 si alguna de las dos
+    configuraciones no es valida."""
+    loaded = _load(target)
+    if loaded is None:
+        return 1
+    roles, read = loaded
+    state = read_state(target)
+    root, reason = _resolve_project(args.cwd, target)
+    pread = _project_config(root) if root is not None else None
+    guarded = _guarded_roles(roles) if root is not None else set()
+    proj_installed = _project_installed(root, roles, read, state, guarded) if root is not None else None
+    uncertain, extra = _project_notes(root, roles, read, state, pread, proj_installed, guarded)
+    _say(_project_line(root, reason))
+    _say(_effective_line(root, state, proj_installed, uncertain))
+    _say(_level_line(read))
+    _say(_project_level_line(root, pread))
+    for line in extra:
+        _say(line)
+    invalid = read.status == "invalido" or (pread is not None and pread.status == "invalido")
+    return 1 if invalid else 0
+
+
 def cmd_level(args, target):
-    # Defensa en profundidad: main() ya rechaza `level N` y `level -` sin --global (Fase 9, primera defensa); si alguien
-    # llama a cmd_level directo, se rechaza igual antes de leer o escribir nada.
-    if args.value is not None:
-        if not args.is_global:
-            _say(MSG_PROJECT_PHASE9 + MSG_PROJECT_HINT, sys.stderr)
-            return 1
+    if args.value is not None and not args.is_global:
+        return _level_project(args, target)
+    if args.value is None:
+        return _level_show(args, target)
     loaded = _load(target)
     if loaded is None:
         return 1
     read = loaded[1]
-    if args.value is None:
-        return _show_result(read, _level_line(read))
     if read.status == "invalido":
         return _refuse_invalid(read)
     data = _copy(read)
@@ -924,7 +1424,7 @@ def main(argv=None):
         parser = build_parser()
         args = parser.parse_args(argv)
         if args.command == "level":
-            # Gramatica reservada: se rechaza antes de leer o escribir nada y nunca cae a la global.
+            # Gramatica reservada de --inherit (T3): se rechaza antes de leer o escribir nada.
             if args.inherit:
                 if args.value is not None or args.is_global:
                     parser.error(MSG_USAGE)
@@ -932,9 +1432,6 @@ def main(argv=None):
                 return 1
             if args.confirm is not None:
                 parser.error(MSG_USAGE)
-            if args.value is not None and not args.is_global:
-                _say(MSG_PROJECT_PHASE9 + MSG_PROJECT_HINT, sys.stderr)
-                return 1
         try:
             target = ui_config.check_target(args.target, allow_user_dir=True)
         except ui_config.TargetError as exc:

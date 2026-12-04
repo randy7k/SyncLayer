@@ -2,6 +2,19 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 9, T2)
+
+- `tools/sl_cli.py`: proyecto actual y nivel por proyecto. `level N` sin `--global` escribe `<proyecto>/.claude/synclayer-config.json` (sólo `level`) con una única `write_config`
+  y nunca toca la configuración global; `level -` sin `--global` se rechaza (queda para `--inherit`). El proyecto sale sólo de `--cwd` (lo pone el lanzador): sube hasta la
+  primera carpeta con `.git` o usa `--cwd`, y la raíz pasa una validación estricta (sin enlaces ni reanálisis en la cadena ni en `.claude` o `.claude/agents`, ni raíz de unidad,
+  ni carpeta personal o que la contenga, ni `-Target` por identidad, ni marcas de instalación global). Una configuración de proyecto con `aliases`, `plans_dir` o `{}` es inválida.
+- `status` y `level` sin argumento muestran el proyecto, el nivel efectivo con su origen (proyecto o global; «sin verificar»), los niveles global y de proyecto configurados e
+  instalados, los agentes del proyecto que no son de SyncLayer y el aviso de una configuración de proyecto sin estado. Toda escritura imprime `Alcance:`.
+- `MSG_PROJECT_PHASE9` ahora cubre sólo `--inherit`. `tests/test_sl_project.py` nuevo, `mkdir_problems` y `cwd_problems` ampliado en `tests/test_sl_cli.py`. Revisión de `salomon`
+  (una ronda, aprobado con observaciones, sin Critical ni Important) y `hector` (dos Medium corregidos; Low en el backlog).
+  Advertencia: el lanzador instalado ejecuta el `sl_cli.py` del árbol de trabajo del clon, así que en esta rama `/sl-level N` sin `--global` ya escribe en el proyecto aunque la
+  skill instalada diga otra cosa hasta T4. Avance: 2 de 5 unidades de la Fase 9 (aritmética en `PLAN.md`). Efecto en Claude Code real NO verificado (G1).
+
 ### Añadido (Fase 9, T1)
 
 - `install.ps1 -Project <carpeta>`: modo proyecto (nivel por proyecto, D21). Copia a `<proyecto>\.claude` los agentes de los seis modificables por nivel

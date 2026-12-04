@@ -47,7 +47,7 @@ SCOPE = "Alcance: global\n"
 PENDING = "Pendiente de aplicar: el usuario puede revisarlo con /sl-dryrun y aplicarlo con /sl-apply\n"
 ROLE = nm.ROLES[0]
 OTHER_ROLE = nm.ROLES[1]
-MSG_PHASE9 = "nivel por proyecto: Fase 9, no disponible"
+MSG_PHASE9 = "volver a heredar la global todavia no esta disponible"
 MSG_PHASE9_HINT = MSG_PHASE9 + ". Para la global, el usuario escribe /sl-level N --global"
 TOKEN = "0123456789ab"
 BS = chr(92)
@@ -124,7 +124,9 @@ class Base(unittest.TestCase):
 class StatusFiveTargets(Base):
     """Caso 23."""
 
-    LABELS = ("Nivel de SyncLayer configurado:", "Nivel de SyncLayer instalado:", "Alias configurados:",
+    LABELS = ("Proyecto:", "Nivel de SyncLayer efectivo aqui:", "Nivel de SyncLayer global configurado:",
+              "Nivel de SyncLayer global instalado:", "Nivel de SyncLayer del proyecto configurado:",
+              "Nivel de SyncLayer del proyecto instalado:", "Alias configurados:",
               "Alias instalados:", "Carpeta de planes configurada:", "Agentes instalados:",
               "Pendiente de aplicar:", "Glosario:")
 
@@ -137,7 +139,9 @@ class StatusFiveTargets(Base):
         lines = self.lines(out)
         idx = [next(i for i, l in enumerate(lines) if l.startswith(lab)) for lab in self.LABELS]
         self.assertEqual(idx, sorted(idx))
-        self.assertEqual(lines[-1], "Nivel por proyecto: Fase 9, no disponible")
+        # T2: la linea final de la Fase 9 desaparece; la ultima es la segunda del glosario
+        self.assertTrue(lines[-1].startswith("  agente (lo escribe el instalador"), lines[-1])
+        self.assertFalse(any("Fase 9" in l for l in lines))
         found = [l for l in lines if l.startswith("Pendiente de aplicar: ")]
         self.assertEqual(len(found), 1)
         if POWERSHELL and pending is not None:
@@ -150,8 +154,8 @@ class StatusFiveTargets(Base):
         code, out, err = self.cli("status")
         self.assertEqual((code, err), (0, ""))
         self.check_labels(out, "si")   # nada instalado: todo es NUEVO
-        self.assertIn("Nivel de SyncLayer configurado: 5 (por defecto; no hay synclayer-config.json)", out)
-        self.assertIn("Nivel de SyncLayer instalado: desconocido (sin estado valido)", out)
+        self.assertIn("Nivel de SyncLayer global configurado: 5 (por defecto; no hay synclayer-config.json)", out)
+        self.assertIn("Nivel de SyncLayer global instalado: desconocido (sin estado valido)", out)
         self.assertIn("Alias configurados: ninguno", out)
         self.assertIn("Alias instalados: desconocido", out)
         self.assertIn("Carpeta de planes configurada: por defecto", out)
@@ -164,8 +168,8 @@ class StatusFiveTargets(Base):
         code, out, err = self.cli("status")
         self.assertEqual((code, err), (0, ""))
         self.check_labels(out, "si")   # nivel 3 configurado frente a un estado y archivos sinteticos
-        self.assertIn("Nivel de SyncLayer configurado: 3 (synclayer-config.json)", out)
-        self.assertIn("Nivel de SyncLayer instalado: 5", out.splitlines())
+        self.assertIn("Nivel de SyncLayer global configurado: 3 (synclayer-config.json)", out)
+        self.assertIn("Nivel de SyncLayer global instalado: 5", out.splitlines())
         self.assertIn("Alias instalados: ninguno", out)
         self.assertIn("Agentes instalados: %d de %d" % (len(ROLES), len(ROLES)), out)
         for role in ROLES:
@@ -184,7 +188,7 @@ class StatusFiveTargets(Base):
         self.assertIn("Alias instalados: %s -> zeta-x" % ROLE, out)
         self.assertIn("Carpeta de planes configurada: notas/planes", out)
         self.assertIn("  %s: agents/zeta-x.md" % ROLE, out)
-        self.assertIn("Nivel de SyncLayer instalado: 4", out.splitlines())
+        self.assertIn("Nivel de SyncLayer global instalado: 4", out.splitlines())
 
     def test_mixed_levels(self):
         write_state(self.target, 4)
@@ -195,7 +199,7 @@ class StatusFiveTargets(Base):
         write(path, json.dumps(data))
         code, out, _err = self.cli("status")
         self.assertEqual(code, 0)
-        self.assertIn("Nivel de SyncLayer instalado: mezclado", out.splitlines())
+        self.assertIn("Nivel de SyncLayer global instalado: mezclado", out.splitlines())
 
     def test_schema_1_state_means_level_5(self):
         entries = [{"path": p, "sha256": "0" * 64} for p in _PATHS]
@@ -204,7 +208,7 @@ class StatusFiveTargets(Base):
         write_agents(self.target)
         code, out, err = self.cli("status")
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("Nivel de SyncLayer instalado: 5", out.splitlines())
+        self.assertIn("Nivel de SyncLayer global instalado: 5", out.splitlines())
         self.assertIn("Alias instalados: ninguno", out)
 
     def test_oversized_state_is_unknown(self):
@@ -214,7 +218,7 @@ class StatusFiveTargets(Base):
             f.write(b" " * 70000)
         code, out, err = self.cli("status")
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("Nivel de SyncLayer instalado: desconocido (sin estado valido)", out)
+        self.assertIn("Nivel de SyncLayer global instalado: desconocido (sin estado valido)", out)
 
     def test_unreadable_state(self):
         for content in ("not json {", "[]", '{"schema": 99, "files": []}', '{"schema": 2}', ""):
@@ -223,7 +227,7 @@ class StatusFiveTargets(Base):
                 code, out, err = self.cli("status")
                 self.assertEqual((code, err), (0, ""))
                 self.check_labels(out, "si")   # un estado ilegible cuenta como ausente: todo es NUEVO o MODIFICADO
-                self.assertIn("Nivel de SyncLayer instalado: desconocido (sin estado valido)", out)
+                self.assertIn("Nivel de SyncLayer global instalado: desconocido (sin estado valido)", out)
                 self.assertIn("Alias instalados: desconocido", out)
 
     def test_state_with_hostile_dest_is_unknown(self):
@@ -247,7 +251,7 @@ class StatusFiveTargets(Base):
                               json.dumps({"schema": 2, "algorithm": "sha256", "eol": "lf", "files": entries}))
                     code, out, err = self.cli("status")
                     self.assertEqual((code, err), (0, ""))
-                    self.assertIn("Nivel de SyncLayer instalado: desconocido (sin estado valido)", out)
+                    self.assertIn("Nivel de SyncLayer global instalado: desconocido (sin estado valido)", out)
                     self.assertIn("Alias instalados: desconocido", out)
 
     def test_invalid_config_is_reported_without_echo(self):
@@ -293,7 +297,8 @@ class NoWrites(Base):
         before = tree_hash(self.target)
         code, out, err = self.cli("level")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(out, "Nivel de SyncLayer configurado: 2 (synclayer-config.json)\n")
+        self.assertIn("Nivel de SyncLayer global configurado: 2 (synclayer-config.json)\n", out)
+        self.assertTrue(out.startswith("Proyecto: no determinado ("), out)   # sin --cwd no hay proyecto
         code, out, err = self.cli("alias")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out, "Alias configurados: %s -> zeta-x\n" % ROLE)
@@ -308,8 +313,9 @@ class NoWrites(Base):
         self.assertEqual(tree_hash(self.target), before)
 
     def test_bare_forms_on_empty_target(self):
-        self.assertEqual(self.cli("level")[:2],
-                         (0, "Nivel de SyncLayer configurado: 5 (por defecto; no hay synclayer-config.json)\n"))
+        code, out, err = self.cli("level")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Nivel de SyncLayer global configurado: 5 (por defecto; no hay synclayer-config.json)\n", out)
         self.assertEqual(self.cli("alias")[:2], (0, "Alias configurados: ninguno\n"))
         self.assertEqual(self.cli("plans")[:2], (0, "Carpeta de planes configurada: por defecto\n"))
         self.assertEqual(tree_hash(self.target), {})
@@ -515,13 +521,13 @@ class Grammar(Base):
 
 
 def phase9_problems(script, target, other):
-    """Problemas del rechazo del nivel por proyecto: lista vacia = correcto (casos 48, parte sin escritura)."""
+    """Problemas del rechazo reservado de `level --inherit` (T3 lo retira): lista vacia = correcto. T2 retiro de aqui
+    `level N` y `level -` sin --global: ahora son del proyecto (tests/test_sl_project.py, P9)."""
     problems = []
     config = os.path.join(target, "synclayer-config.json")
     write(config, '{"level": 2}\n')
     write(os.path.join(other, "synclayer-config.json"), '{"level": 1}\n')
-    forms = ((["level", "3"], MSG_PHASE9_HINT), (["level", "-"], MSG_PHASE9_HINT),
-             (["level", "--inherit"], MSG_PHASE9), (["level", "--inherit", "--confirm", TOKEN], MSG_PHASE9))
+    forms = ((["level", "--inherit"], MSG_PHASE9), (["level", "--inherit", "--confirm", TOKEN], MSG_PHASE9))
     for form, message in forms:
         before = (tree_hash(target), tree_hash(other))
         code, out, err = run(["--target", target, "--cwd", other] + form, cwd=other, script=script)
@@ -538,15 +544,14 @@ def phase9_problems(script, target, other):
 
 
 class ProjectLevelReserved(Base):
-    """Caso 48, parte que no escribe."""
+    """Caso 48, parte que no escribe (desde T2 de la Fase 9, solo `level --inherit`)."""
 
     def test_rejects_project_forms_without_touching_anything(self):
         self.assertEqual(phase9_problems(SCRIPT, self.target, self.other), [])
 
     def test_the_write_is_never_reached(self):
         import sl_cli
-        for form in (["level", "3"], ["level", "-"], ["level", "--inherit"],
-                     ["level", "--inherit", "--confirm", TOKEN]):
+        for form in (["level", "--inherit"], ["level", "--inherit", "--confirm", TOKEN]):
             with self.subTest(form=form):
                 with mock.patch.object(ui_config, "write_config", side_effect=AssertionError("write")) as w, \
                         mock.patch.object(ui_config, "read_config", side_effect=AssertionError("read")) as r, \
@@ -557,28 +562,9 @@ class ProjectLevelReserved(Base):
                 w.assert_not_called()
                 r.assert_not_called()
 
-    def test_cmd_level_rejects_by_itself_without_global(self):
-        """Defensa en profundidad (T7): cmd_level rechaza solo, sin pasar por main, antes de leer o escribir."""
-        import sl_cli
-        for value in ("3", "-"):
-            with self.subTest(value=value):
-                args = sl_cli.build_parser().parse_args(["--target", self.target, "level", value])
-                self.assertFalse(args.is_global)
-                with mock.patch.object(ui_config, "write_config", side_effect=AssertionError("write")) as w, \
-                        mock.patch.object(ui_config, "read_config", side_effect=AssertionError("read")) as r, \
-                        contextlib.redirect_stderr(io.StringIO()) as err, \
-                        contextlib.redirect_stdout(io.StringIO()) as out:
-                    code = sl_cli.cmd_level(args, self.target)
-                self.assertEqual(code, 1)
-                self.assertEqual(err.getvalue(), MSG_PHASE9_HINT + "\n")
-                self.assertEqual(out.getvalue(), "")
-                w.assert_not_called()
-                r.assert_not_called()
-                self.assertEqual(os.listdir(self.target), [])
-
     def test_message_is_a_single_constant(self):
         text = source_text()
-        self.assertEqual(text.count("Fase 9, no disponible"), 1)
+        self.assertEqual(text.count("todavia no esta disponible"), 1)
         self.assertEqual(len(re.findall(r"^MSG_PROJECT_PHASE9 = ", text, re.M)), 1)
 
     def mutant_problems(self, replacements, name):
@@ -600,15 +586,6 @@ class ProjectLevelReserved(Base):
         return phase9_problems(mutant, t, o)
 
     def test_mutation_removing_the_rejection_fails(self):
-        main_old = "if args.value is not None and not args.is_global:"
-        level_old = "if not args.is_global:"
-        # Quitar solo uno de los dos rechazos queda cubierto por el otro (defensa en profundidad); la prueba directa
-        # de cmd_level cubre el de cmd_level. Quitar los dos alcanza la escritura.
-        self.assertEqual(self.mutant_problems([(main_old, "if False:")], "main-only"), [])
-        self.assertEqual(self.mutant_problems([(level_old, "if False:")], "level-only"), [])
-        problems = self.mutant_problems([(main_old, "if False:"), (level_old, "if False:")], "both")
-        self.assertIn(("config", None), problems)
-        self.assertNotEqual(problems, [])
         problems = self.mutant_problems([("if args.inherit:", "if False:")], "inherit")
         self.assertNotEqual(problems, [])
 
@@ -1045,7 +1022,7 @@ class WriteConflict(WriteBase):
 
 
 class CwdIsReserved(Base):
-    """Caso 49, parte que no escribe."""
+    """Caso 49, parte que no escribe. Desde T2 de la Fase 9 --cwd SOLO sirve para resolver el proyecto actual."""
 
     def make_trap(self):
         trap = os.path.join(self.tmp, "trap dir 'q' " + chr(0xE9) + chr(0xF1))
@@ -1055,14 +1032,14 @@ class CwdIsReserved(Base):
         return trap
 
     def test_output_is_identical_with_and_without_cwd(self):
+        # Solo las formas que NO son del proyecto: status y level muestran el proyecto, y level N sin --global lo escribe.
         # forma canonica: `level 3 --global` (T7) reescribe el archivo y con otra forma el arbol cambiaria
         write(os.path.join(self.target, "synclayer-config.json"), canon({"level": 3}).decode("ascii"))
         write_state(self.target, 5)
         trap = self.make_trap()
         before = tree_hash(trap)
         target_before = tree_hash(self.target)
-        forms = (["status"], ["level"], ["alias"], ["plans"], ["dryrun"], ["apply"], ["level", "3"],
-                 ["level", "--inherit"], ["level", "3", "--global"])
+        forms = (["alias"], ["plans"], ["dryrun"], ["apply"], ["level", "--inherit"], ["level", "3", "--global"])
 
         def same(result):
             # el ensayo muestra la carpeta de respaldo por defecto, que lleva la hora: se compara sin ella
@@ -1078,10 +1055,11 @@ class CwdIsReserved(Base):
         self.assertEqual(tree_hash(trap), before)
         self.assertEqual(tree_hash(self.target), target_before)
 
-    def test_cwd_value_that_does_not_exist_is_accepted_and_ignored(self):
+    def test_cwd_value_that_does_not_exist_is_accepted_and_reported_as_undetermined(self):
         code, out, _err = self.cli("--cwd", os.path.join(self.tmp, "nonexistent"), "level")
         self.assertEqual(code, 0)
-        self.assertIn("Nivel de SyncLayer configurado", out)
+        self.assertIn("Nivel de SyncLayer global configurado", out)
+        self.assertTrue(out.startswith("Proyecto: no determinado ("), out)
 
     def test_static_cwd_never_reaches_a_call(self):
         self.assertEqual(cwd_problems(source_text()), [])
@@ -1089,17 +1067,25 @@ class CwdIsReserved(Base):
     def test_cwd_verifier_catches_evasions(self):
         base = source_text()
         mutants = {
-            "getattr": "\n_x = getattr(args, 'cwd_' + 'ignored')\n",
-            "getattr-alias": "\n_x = getattr(ns, 'cw' + 'd_ignored')\n",
-            "listdir": "\n_x = os.listdir(args.cwd_ignored)\n",
+            "getattr": "\n_x = getattr(args, 'cwd_' + 'x')\n",
+            "getattr-alias": "\n_x = getattr(ns, 'cw' + 'd')\n",
+            "listdir": "\n_x = os.listdir(args.cwd)\n",
             "vars": "\n_x = vars(args)\n",
             "dict": "\n_x = args.__dict__\n",
             "argv": "\n_x = sys.argv\n",
             "alias-args": "\n_x = args\n",
             "getcwd": "\n_x = os.getcwd()\n",
             "cwd-kw": "\nrun_job([], cwd=_other)\n",
-            "cwd-kw-args": "\nrun_job([], cwd=args.cwd_ignored)\n",
+            "cwd-kw-args": "\nrun_job([], cwd=args.cwd)\n",
             "const": "\n_x = 'cwd_ignored'\n",
+            "cwd-to-other-call": "\n_x = _other_function(args.cwd, target)\n",
+            "cwd-second-position": "\n_x = _resolve_project(target, args.cwd)\n",
+            "cwd-keyword": "\n_x = _resolve_project(target, cwd=args.cwd)\n",
+            "cwd-bare-alias": "\n_c = args.cwd\n",
+            "args-to-other-function": "\n_x = _other_function(args, target)\n",
+            "cwd-to-stat": "\n_x = os.lstat(args.cwd)\n",
+            "cwd-attr-other-object": "\n_x = other.cwd\n",
+            "read-config-claude-elsewhere": "\ndef _other_function():\n    return ui_config.read_config(claude)\n",
             "scandir": "\n_x = os.scandir('.')\n",
             "glob": "\n_x = glob.glob('*')\n",
             "args-get-kwargs": "\n_x = args._get_kwargs()\n",
@@ -1117,10 +1103,10 @@ class CwdIsReserved(Base):
             "read-config-bare": "\n_x = read_config(os.curdir)\n",
             "abspath-dot": "\n_x = os.path.abspath('.')\n",
             "getcwdb": "\n_x = os.getcwdb()\n",
-            "write-config-cwd": "\nui_config.write_config(args.cwd_ignored, {}, 'x')\n",
+            "write-config-cwd": "\nui_config.write_config(args.cwd, {}, 'x')\n",
             "write-config-args": "\nui_config.write_config(target, args, 'x')\n",
             "write-config-vars": "\nui_config.write_config(target, vars(args), 'x')\n",
-            "read-config-cwd": "\nui_config.read_config(args.cwd_ignored)\n",
+            "read-config-cwd": "\nui_config.read_config(args.cwd)\n",
         }
         for name, extra in mutants.items():
             with self.subTest(mutant=name):
@@ -1216,10 +1202,11 @@ def _enclosing_function(node, parents):
 
 
 def cwd_problems(text):
-    """--cwd no llega a ningun sitio: el valor solo existe como dest, 'args' solo se lee por atributo publico (o se pasa
-    a COMMANDS[...]), ningun atributo de args que empiece por '_', ninguna forma de lectura indirecta (getattr fuera
-    de _say, vars, argv y orig_argv por cualquier via, listados, el cwd del proceso, read_config con otro argumento
-    que 'target') ni 'cwd=' distinto de REPO_ROOT. Ajuste de T7: la escritura (ui_config.write_config) no cambia nada
+    """--cwd llega a UN solo sitio (T2 de la Fase 9): `_resolve_project(args.cwd, target)`, con `args.cwd` como PRIMER
+    argumento posicional y sin palabras clave. El valor solo existe como dest `cwd`, 'args' solo se lee por atributo
+    publico (o se pasa a COMMANDS[...]), ningun atributo de args que empiece por '_', ninguna forma de lectura indirecta
+    (getattr fuera de _say, vars, argv y orig_argv por cualquier via, listados, el cwd del proceso, read_config con otro
+    argumento que 'target' o, solo dentro de _project_config, 'claude') ni 'cwd=' distinto de REPO_ROOT. Ajuste de T7: la escritura (ui_config.write_config) no cambia nada
     aqui, porque este verificador ya cubre lo que importa a --cwd: ningun atributo ni constante con 'cwd' fuera del
     destino unico y 'args' solo por atributo publico, de modo que el valor no puede llegar a write_config ni a ninguna
     llamada de os u open (hay mutantes con write_config). T8 (subprocess, ui_jobs) ajusta lo que le toque. Cada
@@ -1233,17 +1220,27 @@ def cwd_problems(text):
     problems = []
     dest_count = 0
     dest_line = None
+    resolve_calls = 0
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
             if "cwd" in node.value.lower():
-                if node.value == "cwd_ignored":
+                if node.value == "cwd":
                     dest_count += 1
                     dest_line = line
                 elif node.value != "--cwd":
                     problems.append(("const", node.value, line))
         elif isinstance(node, ast.Attribute):
-            if "cwd" in node.attr.lower() or node.attr in ("__dict__", "argv", "orig_argv", "curdir"):
+            if node.attr == "cwd":
+                call = parents.get(id(node))
+                allowed = (isinstance(node.value, ast.Name) and node.value.id == "args" and isinstance(call, ast.Call)
+                           and _dotted(call.func) == "_resolve_project" and not call.keywords and
+                           bool(call.args) and call.args[0] is node)
+                if allowed:
+                    resolve_calls += 1
+                else:
+                    problems.append(("attr", node.attr, line))
+            elif "cwd" in node.attr.lower() or node.attr in ("__dict__", "argv", "orig_argv", "curdir"):
                 problems.append(("attr", node.attr, line))
             elif isinstance(node.value, ast.Name) and node.value.id == "args" and node.attr.startswith("_"):
                 problems.append(("args-private", node.attr, line))
@@ -1259,16 +1256,26 @@ def cwd_problems(text):
                 if isinstance(parent, ast.Call) and isinstance(parent.func, ast.Subscript) and \
                         _dotted(parent.func.value) == "COMMANDS" and node in parent.args:
                     ok = True
+                if isinstance(parent, ast.Call) and _dotted(parent.func) in ("_level_project", "_level_show") and \
+                        node in parent.args and not parent.keywords:
+                    ok = True
                 if not ok:
                     problems.append(("bare-args", None, line))
         elif isinstance(node, ast.Call):
             dotted = _dotted(node.func)
-            if dotted in ("os.listdir", "os.scandir", "os.walk", "os.chdir", "os.getcwd", "os.getcwdb"):
+            if dotted == "os.scandir":
+                first = node.args[0] if node.args else None
+                if not (_enclosing_function(node, parents) == "_agent_files" and len(node.args) == 1 and
+                        not node.keywords and isinstance(first, ast.Name) and first.id == "folder"):
+                    problems.append(("call", dotted, line))
+            elif dotted in ("os.listdir", "os.walk", "os.chdir", "os.getcwd", "os.getcwdb"):
                 problems.append(("call", dotted, line))
             if dotted in ("ui_config.read_config", "read_config"):
                 first = node.args[0] if node.args else None
-                if not (len(node.args) == 1 and not node.keywords and isinstance(first, ast.Name) and
-                        first.id == "target"):
+                ok_name = isinstance(first, ast.Name) and (
+                    first.id == "target" or (first.id == "claude" and
+                                             _enclosing_function(node, parents) == "_project_config"))
+                if not (len(node.args) == 1 and not node.keywords and ok_name):
                     problems.append(("read-config-arg", None, line))
             if dotted in ("os.path.abspath", "os.path.realpath", "os.path.normpath") and node.args and \
                     isinstance(node.args[0], ast.Constant) and node.args[0].value in ("", ".", ".."):
@@ -1283,6 +1290,8 @@ def cwd_problems(text):
                     problems.append(("cwd-kw", None, line))
     if dest_count != 1:
         problems.append(("dest-count", dest_count, dest_line))
+    if resolve_calls < 1:
+        problems.append(("no-resolve-project", resolve_calls, None))
     return problems
 
 
@@ -1304,7 +1313,7 @@ def write_problems(text):
         dotted = _dotted(func)
         if dotted == "os.open":
             problems.append(("os.open", None, node.lineno))
-        if isinstance(func, ast.Attribute) and func.attr in WRITE_ATTRS:
+        if isinstance(func, ast.Attribute) and func.attr in WRITE_ATTRS and dotted != "os.mkdir":
             problems.append(("write-attr", func.attr, node.lineno))
         is_open = (isinstance(func, ast.Name) and func.id == "open") or \
                   (isinstance(func, ast.Attribute) and func.attr == "open" and dotted != "os.open")
@@ -1318,6 +1327,50 @@ def write_problems(text):
                     mode = kw.value
             if mode is not None and not (isinstance(mode, ast.Constant) and mode.value in ("r", "rb")):
                 problems.append(("open-mode", None, node.lineno))
+    return problems
+
+
+def mkdir_problems(text):
+    """T2 de la Fase 9: UNICA llamada a os.mkdir del modulo, dentro de `_make_project_dir`, con un solo argumento
+    posicional (`path`) y sin palabras clave (sin `mode`, `dir_fd`): crea una carpeta, no varias (nada de makedirs, que
+    os_problems prohibe). Cada problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _dotted(n.func) == "os.mkdir"]
+    if len(calls) != 1:
+        problems.append(("mkdir-count", len(calls), calls[1].lineno if len(calls) > 1 else None))
+    for call in calls:
+        if _enclosing_function(call, parents) != "_make_project_dir":
+            problems.append(("mkdir-where", None, call.lineno))
+        if len(call.args) != 1 or call.keywords or not (isinstance(call.args[0], ast.Name) and
+                                                         call.args[0].id == "path"):
+            problems.append(("mkdir-args", None, call.lineno))
+    return problems
+
+
+def scandir_problems(text):
+    """Fase 9, T2 (M-B): UNICA llamada a os.scandir, dentro de `_agent_files`, con un argumento posicional (`folder`) y sin
+    palabras clave. Solo lista nombres: el modulo no abre nada para escribir (write_problems lo sigue vigilando).
+    Cada problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _dotted(n.func) == "os.scandir"]
+    if len(calls) != 1:
+        problems.append(("scandir-count", len(calls), calls[1].lineno if len(calls) > 1 else None))
+    for call in calls:
+        if _enclosing_function(call, parents) != "_agent_files":
+            problems.append(("scandir-where", None, call.lineno))
+        if len(call.args) != 1 or call.keywords or not (isinstance(call.args[0], ast.Name) and
+                                                         call.args[0].id == "folder"):
+            problems.append(("scandir-args", None, call.lineno))
     return problems
 
 
@@ -1375,8 +1428,8 @@ def write_config_problems(text):
 
 
 UI_CONFIG_MODULES = frozenset(n for n in dir(ui_config) if type(getattr(ui_config, n)) is type(os))
-OS_ALLOWED = ("lstat", "name", "path", "environ")
-OS_PATH_ALLOWED = ("join", "dirname", "abspath", "isabs", "normcase", "basename")
+OS_ALLOWED = ("lstat", "name", "path", "environ", "mkdir", "scandir")
+OS_PATH_ALLOWED = ("join", "dirname", "abspath", "isabs", "normcase", "basename", "samefile", "expanduser")
 
 
 def ui_config_problems(text):
@@ -1517,7 +1570,9 @@ class ModuleContract(unittest.TestCase):
         self.assertEqual(os_problems(text), [])
         self.assertEqual(ui_config_problems(text), [])
         self.assertEqual(process_problems(text), [])
-        for forbidden in (r"\bos\.open\b", r"\bos\.replace\b", r"\bos\.remove\b", r"\bos\.unlink\b", r"\bos\.mkdir",
+        self.assertEqual(mkdir_problems(text), [])
+        self.assertEqual(scandir_problems(text), [])
+        for forbidden in (r"\bos\.open\b", r"\bos\.replace\b", r"\bos\.remove\b", r"\bos\.unlink\b",
                           r"\bos\.makedirs\b", r"\bos\.rename\b", r"\bos\.system\b", r"\bsubprocess\b", r"\bshutil\b",
                           r"\btempfile\b", r"shell\s*=\s*True", r"-Force", r"-BackupDir", r"replace_invalid"):
             self.assertIsNone(re.search(forbidden, text), forbidden)
@@ -1615,6 +1670,61 @@ class ModuleContract(unittest.TestCase):
         for extra in ("\nopen(_p, 'w')\n", "\nopen(_p, 'wb')\n", "\nos.open(_p, 1)\n", "\nPath(_p).write_text('x')\n"):
             with self.subTest(extra=extra):
                 self.assertNotEqual(write_problems(base + extra), [])
+
+    def test_scandir_verifier_catches_mutants(self):
+        base = source_text()
+        self.assertEqual(scandir_problems(base), [])
+        self.assertEqual(cwd_problems(base), [])
+        mutants = {
+            "second-call": base + "\nos.scandir(folder)\n",
+            "elsewhere": base + "\ndef _other(folder):\n    return os.scandir(folder)\n",
+            "other-argument": base.replace("os.scandir(folder)", "os.scandir(_p)"),
+            "keyword": base.replace("os.scandir(folder)", "os.scandir(path=folder)"),
+            "none": base.replace("os.scandir(folder)", "iter(())"),
+            "dot": base + "\nos.scandir('.')\n",
+        }
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(scandir_problems(body), [])
+        self.assertNotEqual(cwd_problems(mutants["dot"]), [])
+        self.assertNotEqual(cwd_problems(mutants["elsewhere"]), [])
+        self.assertNotEqual(write_problems(base + "\nopen(_p, 'w')\n"), [])
+
+    def test_mkdir_verifier_catches_mutants(self):
+        base = source_text()
+        self.assertEqual(mkdir_problems(base), [])
+        self.assertEqual(write_problems(base), [])
+        mutants = {
+            "second-call": "\nos.mkdir(_p)\n",
+            "second-call-in-function": "\ndef _other():\n    os.mkdir(path)\n",
+            "mode": base.replace("os.mkdir(path)", "os.mkdir(path, 0o777)"),
+            "keyword": base.replace("os.mkdir(path)", "os.mkdir(path, mode=0o777)"),
+            "other-name": base.replace("os.mkdir(path)", "os.mkdir(_p)"),
+            "moved": base.replace("def _make_project_dir(", "def _make_other_dir(")
+                         .replace("not _make_project_dir(claude)", "not _make_other_dir(claude)"),
+            "none": base.replace("os.mkdir(path)", "pass"),
+        }
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                text = body if len(body) > len(base) // 2 else base + body
+                self.assertNotEqual(mkdir_problems(text), [])
+        self.assertNotEqual(os_problems(base + "\nos.makedirs('x')\n"), [])
+
+    def test_the_project_never_comes_from_git_or_from_the_process(self):
+        text = source_text()
+        # sin llamar a git: ningun proceso salvo las dos funciones del instalador, y la constante .git solo se usa para
+        # mirar si existe (os.lstat de os.path.join(<carpeta>, GIT_MARKER))
+        self.assertEqual(process_problems(text), [])
+        tree = ast.parse(text)
+        git_consts = [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                      and "git" in n.value.lower() and n.value != "--cwd"]
+        docs = _docstring_ids(tree)
+        git_consts = [n for n in git_consts if id(n) not in docs]
+        self.assertEqual([n.value for n in git_consts], [".git"])
+        uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "GIT_MARKER"
+                and isinstance(n.ctx, ast.Load)]
+        self.assertEqual(len(uses), 1)
+        self.assertNotIn("getcwd", text)
 
     def test_write_verifier_catches_mutants(self):
         base = source_text()
@@ -2064,14 +2174,14 @@ class RunsFromAForeignCwd(Base):
         write(os.path.join(trap, "json.py"), "raise SystemExit(78)\n")
         code, out, err = run(["--target", self.target, "status"], cwd=trap, home=self.home)
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("Nivel de SyncLayer configurado: 5", out)
+        self.assertIn("Nivel de SyncLayer global configurado: 5", out)
         self.assertFalse(os.path.exists(marker))
 
     def test_relative_script_path_from_the_repo_root(self):
         code, out, _err = run(["--target", self.target, "level"], cwd=ROOT, home=self.home,
                               script=os.path.join("tools", "sl_cli.py"))
         self.assertEqual(code, 0)
-        self.assertIn("Nivel de SyncLayer configurado: 5", out)
+        self.assertIn("Nivel de SyncLayer global configurado: 5", out)
 
 
 class MainRobustness(Base):
@@ -2514,7 +2624,7 @@ class PendingLine(FakeBase):
         _got, out, _runner = self.pending(done("LINEA-DEL-ENSAYO\n" + summary(n=1)))
         self.assertNotIn("LINEA-DEL-ENSAYO", out)
         self.assertNotIn("Instalador:", out)
-        self.assertEqual(out.splitlines()[-1], "Nivel por proyecto: Fase 9, no disponible")
+        self.assertTrue(out.splitlines()[-1].startswith("  agente (lo escribe el instalador"), out)
 
 
 class ApplyPlanWithFakeRunner(FakeBase):

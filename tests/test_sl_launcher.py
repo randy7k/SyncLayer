@@ -1035,13 +1035,20 @@ class Case49Cwd(Base):
         write(os.path.join(trap, ".synclayer", "synclayer-config.json"), '{"level": 1}\n')
         write(os.path.join(trap, "synclayer-config.json"), '{"level": 1}\n')
         before = tree_hash(trap)
-        for form in (["level"], ["alias"], ["plans"]):
+        # `level` ya no entra: muestra el proyecto resuelto desde el cwd (T2 de la Fase 9)
+        for form in (["alias"], ["plans"]):
             with self.subTest(form=form):
                 plain = self.launch(form, cwd=self.work)
                 trapped = self.launch(form, cwd=trap)
                 self.assertEqual(plain[0], 0, plain)
                 self.assertEqual(plain, trapped)
         self.assertEqual(tree_hash(trap), before)
+
+
+def without_project_line(text):
+    """La salida sin la linea `Proyecto:`: la ruta del proyecto (el directorio de trabajo) es la unica que se imprime sin
+    --show-paths (Fase 9, T2); el resto no debe traer ninguna ruta del temporal."""
+    return chr(10).join(l for l in text.split(chr(10)) if not l.startswith("Proyecto: "))
 
 
 class Case41EndToEnd(Base):
@@ -1064,7 +1071,7 @@ class Case41EndToEnd(Base):
         code, out, err = self.run_it("level")
         self.assertEqual((code, err), (0, ""), out)
         self.assertIn("5", out)
-        self.assertNotIn(self.tmp.lower(), out.lower())
+        self.assertNotIn(self.tmp.lower(), without_project_line(out).lower())
         code, out, err = self.run_it("level", "3", "--global")
         self.assertEqual((code, err), (0, ""), out)
         self.assertEqual(read(os.path.join(self.claude, "synclayer-config.json")),
@@ -1074,9 +1081,9 @@ class Case41EndToEnd(Base):
         self.assertFalse(os.path.exists(self.record))
 
     def test_invalid_use_reaches_the_command_only_when_the_launcher_allows_it(self):
-        code, out, err = self.run_it("level", "3")
+        code, out, err = self.run_it("level", "--inherit")
         self.assertEqual(code, 1)
-        self.assertIn("nivel por proyecto: Fase 9, no disponible", err)
+        self.assertIn("volver a heredar la global todavia no esta disponible", err)
         self.assertFalse(os.path.exists(os.path.join(self.claude, "synclayer-config.json")))
         code, out, err = self.run_it("level", "9", "--global")
         self.assertEqual((code, out), (2, ""))
@@ -1086,9 +1093,10 @@ class Case41EndToEnd(Base):
     def test_status_dryrun_apply_and_confirm(self):
         code, out, err = self.run_it("status")
         self.assertEqual(code, 0, out + err)
-        self.assertIn("Nivel de SyncLayer configurado: 5", out)
-        self.assertIn("Nivel por proyecto: Fase 9, no disponible", out)
-        self.assertNotIn(self.tmp.lower(), (out + err).lower())
+        self.assertIn("Nivel de SyncLayer global configurado: 5", out)
+        self.assertTrue(out.startswith("Proyecto: "), out)
+        self.assertNotIn("Fase 9", out)
+        self.assertNotIn(self.tmp.lower(), without_project_line(out + err).lower())
         self.assertEqual(sorted(os.listdir(self.claude)), ["synclayer", "synclayer-source.json"])
         code, out, err = self.run_it("level", "3", "--global")
         self.assertEqual(code, 0, out + err)
@@ -1252,8 +1260,8 @@ class Case41InstalledEndToEnd(unittest.TestCase):
         self.assertTrue(os.path.isfile(self.installed))
         code, out, err = self.run_it("status")
         self.assertEqual(code, 0, out + err)
-        self.assertIn("Nivel de SyncLayer configurado: 5", out)
-        self.assertNotIn(self.tmp.lower(), (out + err).lower())
+        self.assertIn("Nivel de SyncLayer global configurado: 5", out)
+        self.assertNotIn(self.tmp.lower(), without_project_line(out + err).lower())
         code, out, err = self.run_it("level", "3", "--global")
         self.assertEqual(code, 0, out + err)
         self.assertEqual(read(os.path.join(self.claude, "synclayer-config.json")), ui_config.serialize_config({"level": 3}))
