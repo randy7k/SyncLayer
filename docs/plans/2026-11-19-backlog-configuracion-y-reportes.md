@@ -170,11 +170,10 @@ escanear el resto aparecieron cuatro líneas de fases anteriores.
 (U+202E) y `tests/test_usage_report.py` líneas 7106 y 7109 (U+202E). Después, extender `NoHiddenChars` a todo
 `tests/` y `hooks/`.
 
-## Planeada (2026-12-01): Fase 9
+## En curso (2026-12-04): Fase 9
 
-Ya tiene plan escrito y sigue sin implementar. Crea su rama después de cerrar e integrar la Fase 8 (comandos `/sl-*`, ya sumada al avance de
-`PLAN.md` y del `README.md`; plan: `docs/plans/2026-12-01-fase8-comandos-sl.md`). Todavía no está en el plan general aprobado para implementación, así que no suma al porcentaje: al aprobarla el
-porcentaje global baja, y es lo esperado.
+Su plan está enmendado (D21: cinco copias, sin `anubis`) y la fase empezó el 2026-12-04 en la rama `feat/nivel-por-proyecto`, desde `main` con la Fase 8 integrada
+(comandos `/sl-*`; plan: `docs/plans/2026-12-01-fase8-comandos-sl.md`). Ya suma al avance de `PLAN.md` y del `README.md` (0 de 5; el global baja al sumar una fase, y es lo esperado: la cifra está en `PLAN.md`).
 
 - **Fase 9: nivel por proyecto** (5 unidades). Plan: `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`.
 

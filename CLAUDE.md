@@ -1011,8 +1011,12 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     parcialmente ejercitadas por él, pero sin una lista de verificación formal: no las documentes como verificadas.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
     `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, hechas T1 a T12 (13 de 14) y el cierre (14 de 14; fase cerrada en la rama), ya sumada al
-    avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`):
-    planeada, sin implementar y sin sumar al avance; su rama sale tras cerrar e integrar la Fase 8 (ver `docs/plans/2026-11-19-backlog-configuracion-y-reportes.md`).
+    avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). La Fase 8 se integró en `main` el 2026-12-04 (fast-forward, sin push) y está instalada en el `~/.claude` del propietario (nivel 4).
+    Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`): en curso en la rama `feat/nivel-por-proyecto` (creada el 2026-12-04 desde `main`), 0 de 5, ya
+    sumada al avance. V4 corrida en modo no interactivo (CLI 2.1.310, proyecto temporal, con control): una copia `<proyecto>/.claude/agents/<nombre>.md` reemplaza al agente global, sin duplicados, también
+    desde una subcarpeta; pero los `hooks:` del frontmatter de la copia NO se ejecutan (la guarda `tests-only` de `anubis` no bloqueó; un hook de `settings.json` del proyecto sí dispara en el mismo modo). Decisión D21
+    del propietario: el nivel por proyecto copia cinco agentes (`atlas`, `sindri`, `shakespeare`, `hermes`, `heimdall`) y nunca `anubis`, que sigue siendo el global. Sin verificar: `/agents` interactivo, el nombre
+    a igualar con alias, reinicio de sesiones, worktree sin copias versionadas (el plan trae el registro, sección 8).
   - Fase 8, T3 (puntero, 2026-12-02): `install.ps1` escribe `<Target>/synclayer-source.json` (`ConvertTo-SourceBytes`, `Get-SourceProblem`,
     marcador `# Origen:`, una sola línea y ancla de `patch_script`), sólo en una instalación real y sólo si difiere; no es un archivo
     gestionado ni va al manifiesto. `STATE_FILES = 2` en `tests/managed_ref.py` (árbol instalado de 14 en T3; hoy 29: 27 gestionados + estado + puntero). El origen inválido, o un puntero

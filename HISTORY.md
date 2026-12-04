@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 9, alta)
+
+- Alta de la Fase 9 (nivel por proyecto, 0 de 5 unidades) en la rama `feat/nivel-por-proyecto`, desde `main` con la Fase 8 integrada. V4 se corrió en modo no interactivo (CLI 2.1.310, proyecto temporal, con control en cada prueba): la copia de proyecto reemplaza al agente global y no se duplica, pero sus `hooks:` no se ejecutan, así que el plan se enmendó con la decisión D21: el nivel por proyecto copia cinco agentes y nunca `anubis`. Sin verificar: `/agents` interactivo, alias, reinicio de sesiones y worktree sin copias versionadas. Detalle en `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md` (sección 8).
+
 ### Añadido (guarda de esperas y huérfanos)
 
 - `hooks/agent_guard.py`: modo `bounded-waits` (sólo Bash). Bloquea bucles `until`/`while` con `sleep`/`Start-Sleep` y bucles infinitos

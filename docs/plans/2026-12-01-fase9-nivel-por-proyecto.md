@@ -1,8 +1,11 @@
 # Plan: Fase 9, nivel de SyncLayer por proyecto
 
-Fecha: 2026-12-01. Estado: **diseño decidido por el propietario (2026-12-01; D13 a D18 del plan de
-la Fase 8); inicio condicionado a V4 y al cierre de la Fase 8.** Rama: `feat/nivel-por-proyecto`,
-creada desde `main` después de cerrar e integrar la Fase 8 (D1). Avance: 0 de 5 unidades.
+Fecha: 2026-12-01 (enmendado el 2026-12-04). Estado: **diseño decidido por el propietario
+(2026-12-01; D13 a D18 del plan de la Fase 8; D21, 2026-12-04). V4 corrida parcialmente por la
+sesión principal el 2026-12-04 (modo no interactivo, CLI 2.1.310; sección 8): el reemplazo
+funciona y los `hooks:` de una copia de proyecto no se ejecutan, de ahí D21 (no se copia `anubis`).**
+Rama: `feat/nivel-por-proyecto`, creada desde `main` (ab8d65d) tras cerrar e integrar la Fase 8
+(D1). Avance: 0 de 5 unidades.
 
 Fuentes: pedido del propietario (2026-12-01), el plan de la Fase 8
 ([`2026-12-01-fase8-comandos-sl.md`](2026-12-01-fase8-comandos-sl.md): comandos, lanzador,
@@ -16,7 +19,8 @@ comprueba el propietario y no se documenta como probado.
 Un proyecto puede tener su propio nivel de SyncLayer (por ejemplo 5 con la global en 3). Un
 proyecto sin configuración propia no tiene copias y usa la global de forma automática, también
 cuando la global cambia. Un proyecto con nivel propio es una instantánea: un cambio de la global no
-lo toca. Sólo `level` es por proyecto (D13).
+lo toca. Sólo `level` es por proyecto (D13). El nivel propio alcanza a cinco agentes; `anubis`
+(con guarda) siempre usa el nivel global (D21).
 
 Dentro de alcance: modo `-Project` de `install.ps1`; alcance de proyecto en `tools/sl_cli.py`
 (retira `MSG_PROJECT_PHASE9`); plantillas y skills con alcance; documentación. Fuera: alias y
@@ -25,30 +29,46 @@ comando; alcance de proyecto en la UI local; reglas por proyecto.
 
 ## 2. Supuestos
 
-1. La Fase 8 está cerrada e integrada en `main`: existen `tools/sl_cli.py` con la gramática
-   reservada, el lanzador (que ya pasa `--cwd`), las doce skills, el puntero y
-   `tests/managed_ref.py`.
+1. La Fase 8 está cerrada e integrada en `main` e instalada: existen `tools/sl_cli.py` con la
+   gramática reservada, el lanzador (que ya pasa `--cwd`), las catorce skills, el puntero, los 27
+   archivos gestionados y `tests/managed_ref.py`.
 2. Documentado por Claude Code (README, «Perfiles por proyecto»): un
    `<proyecto>/.claude/agents/<nombre>.md` con el mismo `name:` reemplaza al global sólo en ese
    proyecto; prioridad gestionado, `--agents`, proyecto, usuario, plugin. Toda la fase se apoya en
-   esto. **[V] No verificado en una máquina real:**
-   - que la copia del proyecto reemplace de verdad al global y no aparezca duplicada en `/agents`;
-   - que el bloque `hooks:` de una copia de proyecto se dispare (afecta a `anubis`, el único de
-     los seis con guarda);
+   esto. **Observado el 2026-12-04 en modo no interactivo (`claude -p`, CLI 2.1.310), sin
+   verificar en una sesión interactiva** (registro en la sección 8):
+   - (a) una copia de proyecto con otro `model:` reemplaza al agente global: `modelUsage` de la
+     sesión sólo trae el modelo de la copia; el control sin copia trae también el global;
+   - (b) la lista de agentes de la sesión trae cada agente una sola vez (sin duplicados);
+   - (c) desde una subcarpeta del proyecto la copia sigue ganando (el descubrimiento sube hasta la
+     raíz);
+   - (d) un worktree con las copias versionadas las usa;
+   - (e) **los `hooks:` del frontmatter de una copia de proyecto NO se ejecutan**: la copia de un
+     agente con guarda `tests-only` creó un archivo fuera de `tests/` sin bloqueo, mientras el
+     agente global (control) lo bloquea; un hook de `.claude/settings.json` del proyecto sí
+     dispara en el mismo modo (no es un problema de confianza del espacio de trabajo). De ahí D21.
+
+   **[V] No probado:**
+   - `/agents` interactivo (listado y cuál gana);
    - que, con alias, el nombre que hay que igualar sea el alias;
-   - desde qué carpeta descubre Claude Code `.claude/agents/` (carpeta de arranque, raíz git o
-     ambas) y si un worktree tiene los suyos;
-   - que las sesiones abiertas necesiten reinicio para ver una copia nueva (se asume que sí).
+   - que las sesiones abiertas necesiten reinicio para ver una copia nueva (se asume que sí);
+   - un worktree sin copias versionadas;
+   - el descubrimiento desde otras carpetas que una subcarpeta o un worktree con copias
+     versionadas (raíz git frente a carpeta de arranque);
+   - que (e) se mantenga en otras versiones de la CLI: la prueba P5 fija el criterio por
+     frontmatter, no por comportamiento.
 3. El directorio de trabajo del shell de la sesión puede no ser la carpeta donde arrancó la sesión
    (un `cd` previo lo mueve). Por eso todo comando de proyecto muestra la ruta que resolvió.
 4. Ningún agente usa este repositorio ni un proyecto real como `-Project` o `--cwd`: siempre
    carpetas temporales.
 
-**V4 (propietario; compuerta de la fase):** en un proyecto de prueba, copiar a mano un agente de
-`~/.claude/agents/` a `<proyecto>/.claude/agents/` cambiando sólo `model:`; reiniciar la sesión;
-mirar `/agents` (¿uno o dos?, ¿cuál gana?), delegar y comprobar el modelo usado; repetir con el
-agente que tiene guarda y comprobar que la guarda bloquea; repetir desde una subcarpeta y desde un
-worktree. Si el reemplazo no funciona como dice la documentación, la fase no empieza y se replantea.
+**V4 (compuerta de la fase; corrida parcialmente, 2026-12-04):** la sesión principal ejecutó las
+pruebas (a) a (e) arriba en modo no interactivo (sección 8). El reemplazo funciona (a a d) y los
+`hooks:` no (e): la consecuencia es D21, y la fase puede empezar. **V4 interactivo queda como
+confirmación opcional del propietario, no como compuerta:** en un proyecto de prueba, copiar a mano
+un agente de `~/.claude/agents/` a `<proyecto>/.claude/agents/` cambiando sólo `model:`; reiniciar
+la sesión; mirar `/agents` (¿uno o dos?, ¿cuál gana?), delegar y comprobar el modelo usado; repetir
+desde una subcarpeta y desde un worktree sin copias versionadas.
 
 ## 3. Diseño
 
@@ -56,7 +76,8 @@ worktree. Si el reemplazo no funciona como dice la documentación, la fase no em
 
 | Opción | A favor | En contra | Veredicto |
 |---|---|---|---|
-| **Sólo `level`** | Es lo pedido. Sólo afecta a los seis agentes de `$LevelAgents`: seis copias como mucho. Los tres fijos (dos de ellos con guarda) no se copian nunca | — | **Decidida (D13)** |
+| **Sólo `level`** | Es lo pedido. Sólo afecta a los agentes de `$LevelAgents` sin bloque `hooks:`: cinco copias como mucho. Los tres fijos y `anubis` (los cuatro con guarda) no se copian nunca | — | **Decidida (D13, D21)** |
+| También `anubis` | Un proyecto podría subir o bajar también el nivel de `anubis` | La copia de proyecto no dispara los `hooks:` (V4 e): `anubis` perdería su guarda en silencio | Descartada (D21) |
 | También `aliases` | — | El alias es el nombre con el que la sesión delega y el que usan `rules/agentes.md` y `docs/agentes.md`, que son globales: un alias distinto en un proyecto dejaría las reglas nombrando a un agente que allí no existe, y el agente global seguiría visible con el otro nombre | Descartada |
 | También `plans_dir` | La carpeta de planes es, por naturaleza, cosa del proyecto | El literal vive también en las reglas y en la guía, globales: la copia de `atlas` diría una carpeta y las reglas otra. Exigiría reglas por proyecto | Descartada; candidata al backlog |
 
@@ -72,33 +93,40 @@ Contrato (`install.ps1 -Target <global> -Project <carpeta> [-DryRun]`):
 - **Raíz de escritura** = `<carpeta>\.claude`. Todo lo que el modo escribe, lee como destino,
   respalda y verifica está ahí. En `-Target` sólo **lee** `synclayer-config.json`. Sin `-Project`,
   el instalador se comporta byte a byte como antes.
-- **Qué se copia (D16).** Sólo las entradas `agents/<rol>.md` del manifiesto con el rol en
-  `$LevelAgents`: seis archivos, siempre los seis. Ni el hook, ni las reglas, ni la guía, ni las
-  skills, ni el lanzador, ni el puntero. `salomon`, `hector` y `sherlock` nunca se copian.
+- **Qué se copia (D16, modificada por D21).** Sólo las entradas `agents/<rol>.md` del manifiesto
+  con el rol en `$LevelAgents` **y cuyo origen no lleva bloque `hooks:`**: cinco archivos
+  (`atlas`, `sindri`, `shakespeare`, `hermes`, `heimdall`), siempre los cinco. `anubis`,
+  `salomon`, `hector` y `sherlock` nunca se copian (`salomon`, `hector` y `sherlock` ya no estaban
+  en `$LevelAgents`; `anubis` sí, y se excluye por llevar guarda). Ni el hook, ni las reglas, ni
+  la guía, ni las skills, ni el lanzador, ni el puntero. El conjunto se calcula del frontmatter
+  del origen (P5): si un agente de la lista gana `hooks:`, queda excluido o la prueba falla. Una
+  copia de `anubis` puesta a mano por el usuario es un archivo propio: no está en el subconjunto,
+  SyncLayer no la mira ni la toca.
 - **Nivel.** Sale de `<carpeta>\.claude\synclayer-config.json`, obligatorio en este modo, con la
   misma lectura defensiva que la global y **una sola clave permitida, `level`**; `aliases` o
   `plans_dir` ahí dan exit 1 con un motivo fijo («solo se configuran en la global»). Sin archivo:
   exit 1 («el proyecto no tiene nivel propio»). Con nivel 5 no se llama al renderizado.
 - **Alias y carpeta de planes.** Los de la **global**, tal como estén al aplicar: la copia se
   escribe en `agents/<alias>.md` con `name: <alias>`, igual que el global, para que lo reemplace y
-  no lo duplique. El nivel de la global se ignora en este modo.
-- **`hooks:` byte a byte.** `ConvertTo-LevelBytes` sólo toca `model:` y `effort:` y se
-  autocomprueba línea a línea; `ConvertTo-AliasBytes` deja los bloques `hooks:` intactos. Una
-  prueba lo fija para la copia de `anubis` en los cinco niveles, con y sin alias. La copia sigue
-  apuntando a `$HOME/.claude/hooks/agent_guard.py`. Que Claude Code la dispare desde una copia de
-  proyecto es **[V]**.
+  no lo duplique (que el nombre a igualar sea el alias es **[V]**). Vale para las cinco copias. El
+  nivel de la global se ignora en este modo.
+- **Sin `hooks:` en las copias.** Ninguna de las cinco copias lleva bloque `hooks:` (P5 lo fija en
+  los cinco niveles, con y sin alias). Motivo (V4 e): una copia de proyecto no dispara los
+  `hooks:` de su frontmatter. El nivel de `anubis` en un proyecto es siempre el global.
 - **Estado.** `<carpeta>\.claude\synclayer-manifest.json`, con el formato de siempre (esquema 2, o
-  3 si hay alias) y seis entradas. `Read-State` y la clasificación se usan sin cambios, con la
+  3 si hay alias) y cinco entradas. `Read-State` y la clasificación se usan sin cambios, con la
   lista de rutas del subconjunto. Un archivo propio del usuario en `<carpeta>\.claude\agents\` con
   el nombre de una copia no está en el estado: sale `MODIFICADO`, exit 3, y no se toca.
 - **Catálogo por nivel.** No aplica: no se copian textos. Límite: en un proyecto con nivel propio
-  el catálogo de las reglas sigue mostrando el modelo del nivel global; la frase bajo la tabla se
+  el catálogo de las reglas sigue mostrando el modelo del nivel global (la fila de `anubis` del
+  catálogo es siempre la global, también correcta para el proyecto); la frase bajo la tabla se
   amplía para decirlo y `status` es la referencia.
 - **Respaldo.** Junto a `-Target` (`<Target>-backup-<fecha>`), nunca dentro del proyecto.
 - **Salida.** `Destino:` muestra la raíz de escritura; línea nueva `Proyecto: nivel N
   (synclayer-config.json del proyecto)`; `Alias:` y `Planes:` como siempre; filas y `Resumen:` de
-  los seis. Tras escribir, un recordatorio fijo: reiniciar las sesiones de ese proyecto y decidir
-  si esos archivos se versionan (con las líneas de `.gitignore` sugeridas, D15).
+  las cinco; línea fija: `anubis` usa el nivel global (no se copia al proyecto). Tras escribir, un
+  recordatorio fijo: reiniciar las sesiones de ese proyecto y decidir si esos archivos se
+  versionan (con las líneas de `.gitignore` sugeridas, D15).
 - **Validación de `-Project`** (exit 1 antes de leer nada más, también con `-DryRun`): debe
   existir y ser una carpeta; ni ella ni `.claude` ni `.claude\agents` pueden ser puntos de
   reanálisis; no puede ser la raíz de una unidad ni una ruta UNC; su `.claude` no puede ser
@@ -111,7 +139,7 @@ Contrato (`install.ps1 -Target <global> -Project <carpeta> [-DryRun]`):
 | Situación | Qué hay en el proyecto | Qué rige | Si cambia la global |
 |---|---|---|---|
 | Sin nivel propio | Nada de SyncLayer | Los agentes de `~/.claude` | El proyecto la sigue sin hacer nada |
-| Con nivel propio aplicado | Configuración, estado y seis copias | Las copias | No lo toca. Si cambian el repositorio, los alias o la carpeta de planes, las copias quedan **atrasadas**: `status` lo dice y `/sl-apply` las pone al día |
+| Con nivel propio aplicado | Configuración, estado y cinco copias | Las copias (cinco agentes); `anubis` sigue siendo el global | No lo toca. `anubis` sigue siempre a la global. Si cambian el repositorio, los alias o la carpeta de planes, las copias quedan **atrasadas**: `status` lo dice y `/sl-apply` las pone al día |
 | Con nivel propio escrito y sin aplicar | Sólo la configuración | Los agentes de `~/.claude` | `status` dice «pendiente de aplicar (proyecto): si» |
 
 Si los alias de la global cambian después de la instantánea, las copias conservan el nombre viejo y
@@ -127,7 +155,8 @@ Nivel de SyncLayer global configurado: N (...)
 Nivel de SyncLayer global instalado: M | desconocido | mezclado
 Nivel de SyncLayer del proyecto configurado: N | no tiene (hereda la global)
 Nivel de SyncLayer del proyecto instalado: M | sin copias | desconocido
-Copias del proyecto: K de 6 al dia | atrasadas | modificadas a mano | con un nombre que ya no es el global | no se pudo determinar
+Copias del proyecto: K de 5 al dia | atrasadas | modificadas a mano | con un nombre que ya no es el global | no se pudo determinar
+Agente con guarda (anubis): nivel global N (no se copia al proyecto)
 (alias, carpeta de planes y agentes instalados, como en la Fase 8)
 Pendiente de aplicar (global): si | no | no se pudo determinar
 Pendiente de aplicar (proyecto): si | no | no aplica | no se pudo determinar
@@ -135,9 +164,10 @@ Glosario: (...)
 ```
 
 «Efectivo aquí» = el nivel **instalado** del proyecto si hay estado de proyecto válido con copias;
-si no, el instalado global. Lo configurado y no aplicado nunca cuenta como efectivo. Las líneas de
-copias y de pendiente salen del ensayo de cada alcance (`ACTUALIZAR` = atrasadas; `MODIFICADO` =
-modificadas a mano). La línea «Nivel por proyecto: Fase 9, no disponible» desaparece.
+si no, el instalado global. Lo configurado y no aplicado nunca cuenta como efectivo. Vale para los
+cinco agentes copiados; `anubis` siempre rige con el nivel global, que es lo que dice su línea. Las
+líneas de copias y de pendiente salen del ensayo de cada alcance (`ACTUALIZAR` = atrasadas;
+`MODIFICADO` = modificadas a mano). La línea «Nivel por proyecto: Fase 9, no disponible» desaparece.
 
 ### 3.5 Volver a heredar (`level --inherit`)
 
@@ -151,7 +181,7 @@ Es la única operación de SyncLayer que **borra**, y por eso no vive en `instal
 Reglas del borrado:
 
 - El estado del proyecto se lee con un lector **estricto**: esquema 2 o 3, claves cerradas,
-  exactamente rutas `agents/<rol>.md` de los seis roles, `dest` con la forma del alias. Estado
+  exactamente rutas `agents/<rol>.md` de los cinco roles, `dest` con la forma del alias. Estado
   ausente o inválido: no se borra nada; mensaje fijo que explica qué archivos revisar a mano.
 - Se borra una copia sólo si es un archivo regular, con un solo enlace duro, no es enlace ni
   junction (ni lo son sus carpetas) y su hash canónico es **igual a `written`**. Una copia editada
@@ -175,13 +205,13 @@ Reglas del borrado:
 | Riesgo | Qué hace el plan |
 |---|---|
 | `cwd` dentro de `~/.claude` o en la carpeta personal | Rechazado: «no hay proyecto aqui; usa --global» |
-| Subcarpeta de un repositorio | Se usa la raíz git, no la subcarpeta |
+| Subcarpeta de un repositorio | Se usa la raíz git, no la subcarpeta (observado en modo no interactivo que desde una subcarpeta la copia de la raíz gana: V4 c) |
 | Carpeta sin git | Se usa tal cual; la línea `Alcance:` la muestra antes de escribir |
-| Worktrees | Cada worktree es un proyecto distinto. Si Claude Code comparte agentes entre worktrees es **[V]** |
+| Worktrees | Cada worktree es un proyecto distinto. Observado que un worktree con las copias versionadas las usa (V4 d); un worktree sin copias versionadas es **[V]** |
 | Repositorio anidado o submódulo | Gana el más interno. Se documenta |
 | Rutas con espacios, comillas o no ASCII | Viajan como un elemento de la lista de argumentos, nunca por un shell |
 | El shell de la sesión hizo `cd` a otro sitio | No se puede detectar. La skill prohíbe cambiar de directorio y toda escritura muestra `Alcance:`; `apply` e `--inherit` piden confirmación con la ruta a la vista |
-| Claude Code busca `.claude/agents` en otra carpeta que la raíz git | **[V]** (V4). Si no coincide, se corrige la regla antes de publicar |
+| Claude Code busca `.claude/agents` en otra carpeta que la raíz git | **[V]** más allá de la subcarpeta y del worktree con copias versionadas (V4 c y d). Si no coincide, se corrige la regla antes de publicar |
 
 ### 3.7 Alcance de cada comando (D14, D17)
 
@@ -209,11 +239,13 @@ frase «decide si los versionas». No se llama a git.
 
 ### 3.9 Dos fuentes para el mismo agente
 
-Mitigado: la copia lleva siempre el mismo `name:` que el agente global; sólo se copian los seis
-agentes cuyo frontmatter depende del nivel; `status` avisa cuando una copia tiene un nombre que ya
-no es el global. **No** mitigable desde SyncLayer: cómo lista Claude Code los agentes ni qué elige
-la delegación si ambos quedaran activos. Es **[V]** (V4) y condición para documentar la función
-como utilizable.
+Mitigado: la copia lleva siempre el mismo `name:` que el agente global; sólo se copian los cinco
+agentes cuyo frontmatter depende del nivel y no lleva `hooks:`; `status` avisa cuando una copia
+tiene un nombre que ya no es el global. Observado en modo no interactivo (CLI 2.1.310) que la copia
+reemplaza al global y que la lista de agentes de la sesión trae cada uno una sola vez (V4 a y b).
+**No** mitigable desde SyncLayer: cómo lista Claude Code los agentes ni qué elige la delegación si
+ambos quedaran activos; `/agents` interactivo y el nombre a igualar con alias son **[V]**, y son
+condición (V4 interactivo, opcional, y V5) para documentar la función como verificada.
 
 ### 3.10 Amenazas propias de la fase (las revisa `hector`)
 
@@ -224,6 +256,7 @@ como utilizable.
 | Enlaces o junctions en el proyecto | Rechazo en el instalador y en `sl_cli` |
 | La carpeta personal o `~/.claude` tratadas como proyecto | Rechazo explícito |
 | Las copias se versionan sin querer en un repositorio público o ajeno | Aviso fijo; sin rutas en esos archivos |
+| Un agente con guarda pierde la guarda al copiarse al proyecto (V4 e) | No se copia ningún agente con `hooks:` (D21); P5 lo fija por frontmatter |
 
 ### 3.11 Casos de prueba
 
@@ -231,25 +264,27 @@ Modo proyecto del instalador (T1):
 
 - P1. Sin `-Project`, la salida y los bytes son idénticos a los de antes de la tarea en los
   escenarios de regresión existentes (`F4T6_GOLDEN` sin cambio).
-- P2. Global en nivel 3 instalada y proyecto en nivel 5: seis copias y el estado; cada copia es
+- P2. Global en nivel 3 instalada y proyecto en nivel 5: cinco copias y el estado; cada copia es
   igual a lo que la global escribiría en nivel 5; el `~/.claude` temporal queda idéntico (hash de
-  cada archivo), sin puntero nuevo. Y al revés (global 5, proyecto 1). Los tres agentes fijos, el
-  hook, los textos y las skills no aparecen. Conteos en `tests/managed_ref.py`
-  (`PROJECT_COPIES = 6`, `PROJECT_TREE = 8`).
+  cada archivo), sin puntero nuevo. Y al revés (global 5, proyecto 1). `anubis`, los tres agentes
+  fijos, el hook, los textos y las skills no aparecen. Conteos en `tests/managed_ref.py`
+  (`PROJECT_COPIES = 5`, `PROJECT_TREE = 7`).
 - P3. `-Project` inválido: inexistente, archivo, raíz de unidad, UNC, junction o enlace en la
   carpeta, en `.claude` o en `.claude\agents`, la carpeta personal, dentro de `-Target`: exit 1 sin
   escribir, también con `-DryRun`.
 - P4. Configuración del proyecto: ausente, `{}`, con `aliases` o `plans_dir`, nivel fuera de rango,
   ilegible, enlace: exit 1 con motivo fijo y sin eco.
-- P5. `hooks:` de la copia del agente con guarda `tests-only`: byte a byte igual al origen en los
-  cinco niveles, con y sin alias.
-- P6. Con nueve alias y carpeta de planes en la global: las copias van a `agents/<alias>.md` con
-  `name: <alias>`, llevan la carpeta y el estado del proyecto es de esquema 3.
-- P7. Clasificación en el proyecto: reaplicar = seis `IGUAL` y nada escrito; cambiar el nivel del
+- P5. Ninguna de las cinco copias contiene `hooks:` en los cinco niveles, con y sin alias; `anubis`
+  no se copia. El conjunto copiado se calcula del frontmatter del origen (los agentes de
+  `$LevelAgents` sin bloque `hooks:`) y debe coincidir con los cinco esperados: si un agente de la
+  lista gana `hooks:`, la prueba falla o queda excluido.
+- P6. Con nueve alias y carpeta de planes en la global: las cinco copias van a `agents/<alias>.md`
+  con `name: <alias>`, llevan la carpeta y el estado del proyecto es de esquema 3.
+- P7. Clasificación en el proyecto: reaplicar = cinco `IGUAL` y nada escrito; cambiar el nivel del
   proyecto = `ACTUALIZAR` sólo donde cambia la celda; cambiar el origen = `ACTUALIZAR`; editar una
   copia a mano o tener un agente propio con ese nombre = `MODIFICADO`, exit 3, nada escrito; estado
   ilegible = nunca `ACTUALIZAR`; cambiar los alias de la global = huérfano por cambio de nombre;
-  cambiar el **nivel** de la global y reaplicar el proyecto = seis `IGUAL`. El respaldo queda junto
+  cambiar el **nivel** de la global y reaplicar el proyecto = cinco `IGUAL`. El respaldo queda junto
   a `-Target`.
 
 `sl_cli`, alcance de proyecto (T2, T3):
@@ -264,19 +299,22 @@ Modo proyecto del instalador (T1):
 - P10. `status` con: proyecto sin nivel propio (origen `global`); nivel propio sin aplicar; aplicado
   (origen `proyecto`); global cambiada después (el efectivo del proyecto no cambia); origen
   cambiado después (atrasadas); alias de la global cambiados después (nombre viejo); copia editada.
+  En todos, la línea `Agente con guarda (anubis): nivel global N (no se copia al proyecto)` con el
+  nivel global instalado.
 - P11. `dryrun` y `apply` sin opción usan el proyecto si tiene configuración propia y la global si
   no; `--global` fuerza la global; primera línea `Alcance:`; la lista de proyecto termina en
   `-Project <ruta>`. La huella cambia con la ruta, la configuración o el estado del proyecto y con
   la configuración global.
-- P12. `level --inherit` sin `--confirm`: no borra y lista. Con huella correcta: borra las seis
+- P12. `level --inherit` sin `--confirm`: no borra y lista. Con huella correcta: borra las cinco
   copias intactas, el estado y la configuración; no borra carpetas ni ningún otro archivo. Con una
   copia editada: la deja, conserva estado y configuración, exit 1. Con estado ausente, inválido,
-  con una ruta fuera de los seis roles, con `dest` que sale de `agents/`, con una copia que es
+  con una ruta fuera de los cinco roles, con `dest` que sale de `agents/`, con una copia que es
   enlace o tiene dos enlaces duros: no borra nada.
 - P13. Tras `--inherit`, `status` da origen `global`; repetir `--inherit` no hace nada y sale con 0.
 - P14. De punta a punta en carpetas temporales, con PowerShell real: global en 3, `level 5`, `apply`
-  y su confirmación en un proyecto con un `.git` vacío; `status`; cambiar la global a 1 y aplicar;
-  el proyecto sigue en 5; `--inherit` con confirmación; `status` da 1.
+  y su confirmación en un proyecto con un `.git` vacío (cinco copias; `anubis` sigue en el nivel
+  global); `status`; cambiar la global a 1 y aplicar; el proyecto sigue en 5 (salvo `anubis`, que
+  sigue a la global); `--inherit` con confirmación; `status` da 1.
 - P15. Estático con mutación: el único código que borra archivos es la función de heredar de
   `tools/sl_cli.py`; `install.ps1` sigue sin borrar.
 
@@ -286,7 +324,8 @@ Skills y documentación (T4):
   cambiar de directorio; se retira la instrucción de «Fase 9, no disponible». README («Nivel por
   proyecto» con tabla de certezas, «Comandos», «Límites»), `CLAUDE.md`, `HISTORY.md`,
   `rules/agentes.md` y `docs/agentes.md` (rutas del proyecto, frase del catálogo): nada [V] como
-  probado; vocabulario e inventarios en verde.
+  probado; lo observado en modo no interactivo se dice como tal; vocabulario e inventarios en
+  verde.
 
 ## 4. Tareas
 
@@ -298,9 +337,12 @@ coautoría; todo secuencial (D12).
 
 ### Paso previo (sesión principal; no cuenta como unidad)
 
-- Fase 8 cerrada e integrada en `main`; rama `feat/nivel-por-proyecto` creada desde `main` (D1).
-- V4 corrida por el propietario, con resultado favorable.
-- `PLAN.md` y README: fila «9. Nivel por proyecto», 0 de 5; el global se recalcula (4.6).
+- Fase 8 cerrada e integrada en `main`; rama `feat/nivel-por-proyecto` creada desde `main`
+  (ab8d65d) (D1). Hecho.
+- V4 corrida parcialmente por la sesión principal (2026-12-04, modo no interactivo, sección 8),
+  con la decisión D21. V4 interactivo: opcional del propietario.
+- `PLAN.md` y README: fila «9. Nivel por proyecto», 0 de 5; el global se recalcula (4.6). Lo hará la
+  sesión principal en el mismo commit.
 
 #### T1. Modo proyecto de `install.ps1` — tamaño L — revisión de seguridad
 
@@ -309,10 +351,12 @@ coautoría; todo secuencial (D12).
   `tests/levels_ref.py` si hace falta.
 - **Pasos:** pruebas rojas de P1 a P7. Primero, en verde y sin cambio de comportamiento, separar
   «raíz de escritura» de `-Target` en los Pasos 3 a 9 (P1 como red). Después el parámetro, su
-  validación, la configuración del proyecto, el subconjunto del manifiesto y la salida.
+  validación, la configuración del proyecto, el subconjunto del manifiesto (cinco archivos, el
+  criterio de 3.2) y la salida.
 - **Pruebas:** P1 a P7; `tests/test_install.py` completo.
 - **Aceptación:** sin `-Project` nada cambia (golden intacto); con `-Project` no se escribe ni se
-  respalda nada dentro de `-Target`; `hooks:` byte a byte; el script sigue sin borrar.
+  respalda nada dentro de `-Target`; ninguna copia lleva `hooks:`; `anubis` no se copia; el script
+  sigue sin borrar.
 - **Dependencias:** paso previo. **Revisa:** `salomon` y `hector` (escritura en una carpeta ajena,
   validación de rutas, enlaces, configuración no confiable de un repositorio).
 
@@ -329,7 +373,7 @@ coautoría; todo secuencial (D12).
 #### T3. `sl_cli`: ensayo y aplicar del proyecto, y volver a heredar — tamaño L — revisión de seguridad
 
 - **Objetivo:** 3.5 y 3.7: alcance por defecto de `dryrun` y `apply`, huella de proyecto, líneas de
-  `status` que dependen del ensayo y `level --inherit`.
+  `status` que dependen del ensayo (copias K de 5 y la línea de `anubis`) y `level --inherit`.
 - **Archivos:** `tools/sl_cli.py`, `tests/test_sl_project.py`.
 - **Pruebas:** P10 (completo) a P15.
 - **Aceptación:** el borrado sólo alcanza copias con hash igual a `written` bajo la raíz validada;
@@ -347,20 +391,22 @@ coautoría; todo secuencial (D12).
   `PLAN.md`, backlog.
 - **Pruebas:** P16; `build_commands.py --check` y `build_manifest.py --check`.
 - **Aceptación:** P16 pasa; ningún texto promete que la copia de proyecto funciona en Claude Code
-  sin la marca de no verificado; nombres vigentes y sin tilde.
+  sin la marca de no verificado (lo observado se dice como observado en modo no interactivo);
+  nombres vigentes y sin tilde.
 - **Dependencias:** T3. **Revisa:** `salomon` y `hector`.
 
 #### Cierre (lo coordina la sesión principal; cuenta como una unidad)
 
 - **C1. `anubis`:** suite completa con la salida a la vista; P1 a P16 cubiertos.
 - **C2. `hector`** sobre T1 a T4: destino del proyecto, configuración y estado de un repositorio
-  hostil, borrado al heredar, que el proyecto no salga de un argumento.
+  hostil, borrado al heredar, que el proyecto no salga de un argumento, que ninguna copia lleve
+  `hooks:`.
 - **C3. `salomon`** sobre el cambio completo.
 - **C4.** Memoria del proyecto actualizada por la sesión principal.
 - **V5 (propietario; fuera del conteo):** en un proyecto de prueba, `/sl-level 5`, `/sl-apply`,
   reiniciar la sesión, `/agents` y una delegación (modelo usado); cambiar la global y comprobar que
-  el proyecto no cambia; `/sl-level --inherit` y comprobar que vuelve a seguirla y que no queda
-  ningún archivo de SyncLayer en el proyecto.
+  el proyecto no cambia (salvo `anubis`, que sigue a la global); `/sl-level --inherit` y comprobar
+  que vuelve a seguirla y que no queda ningún archivo de SyncLayer en el proyecto.
 
 ### 4.6 Unidades y aritmética
 
@@ -381,16 +427,16 @@ La Fase 9 tiene **5 unidades**: T1 a T4 y el cierre. El paso previo, V4 y V5 no 
 | 4 | 80 % | 8 |
 | 5 | 100 % | 10 |
 
-**La línea de tiempo y el porcentaje global se calculan cuando la Fase 8 cierre:** con las fases 1
-a 8 al 100 % y nueve fases de igual peso será (800 + 100 × k ÷ 5) ÷ 9 (88,89 % con k = 0); si la
-Fase 8 no estuviera al 100 %, se usa su valor real. Hasta entonces la Fase 9 no entra en `PLAN.md`
-ni en el README.
+La Fase 8 está cerrada e integrada al 100 %: con las fases 1 a 8 al 100 % y nueve fases de igual
+peso, el global es (800 + 100 × k ÷ 5) ÷ 9: 88,89 % con k = 0, mostrado 89 % (9 cuadros). Si la
+Fase 8 dejara de estar al 100 %, se usa su valor real.
 
 ## 5. Riesgos
 
 | Riesgo | Mitigación |
 |---|---|
-| La copia de proyecto no reemplaza al global, se lista duplicada o pierde la guarda | V4 como compuerta; nada se documenta como probado |
+| La copia de proyecto no reemplaza al global o se lista duplicada | Observado en modo no interactivo que reemplaza y no duplica (V4 a y b); `/agents` interactivo y el nombre con alias siguen **[V]**; nada se documenta como verificado |
+| La copia de proyecto no dispara los `hooks:` del agente (V4 e) | D21: no se copia ningún agente con `hooks:`; prueba P5 por frontmatter; `anubis` conserva su guarda global |
 | El modo proyecto altera la instalación global | Primer paso en verde con P1 como red; golden intacto |
 | Se escribe en el proyecto equivocado (subcarpeta, `cd` previo, worktree) | Raíz git; `Alcance:` con la ruta; huella que incluye la ruta; rechazo de la carpeta personal y de `~/.claude` |
 | Se pisa un agente propio del usuario en el proyecto | No está en el estado: `MODIFICADO`, exit 3, sin `-Force` |
@@ -399,21 +445,61 @@ ni en el README.
 | Las copias se versionan sin querer | Aviso fijo con las líneas de `.gitignore`; SyncLayer no toca git |
 | Instantánea atrasada o con alias viejos: dos agentes para un rol | Línea propia en `status`; el ensayo lo muestra; se documenta cómo ponerla al día |
 | El catálogo de las reglas muestra el nivel global en un proyecto con nivel propio | Frase bajo la tabla; `status` es la referencia; límite documentado |
+| El usuario espera que el nivel del proyecto cambie también a `anubis` | Línea fija en la salida del instalador y en `status`; documentado como límite |
 
 ## 6. Decisiones
 
 Decididas por el propietario (2026-12-01; texto completo en la sección 6.1 del plan de la Fase 8):
 D1 (rama tras la Fase 8), D11 (huella también en `--inherit`), D12 (todo secuencial), D13 (sólo
 `level`), D14 (alcance por defecto de `level N`: el proyecto), D15 (no tocar git; avisar), D16
-(siempre seis copias), D17 (alcance por defecto de `dryrun` y `apply`), D18 (modo `-Project`), D19
-(fase aparte, 5 unidades).
+(copias de los agentes de `$LevelAgents`; eran seis y D21 las deja en cinco), D17 (alcance por
+defecto de `dryrun` y `apply`), D18 (modo `-Project`), D19 (fase aparte, 5 unidades).
 
-Abierto: sólo el resultado de **V4**, que es la compuerta de la fase.
+**D21 (propietario, 2026-12-04; modifica D16):** el nivel por proyecto copia sólo cinco agentes:
+`atlas`, `sindri`, `shakespeare`, `hermes` y `heimdall` (los de `$LevelAgents` sin `anubis`).
+`anubis` no se copia nunca: sigue siendo el global, con su guarda, y usa el nivel global aunque el
+proyecto tenga nivel propio. Motivo: V4 (e) midió que los `hooks:` de una copia de proyecto no se
+ejecutan, así que una copia de un agente con guarda perdería la guarda en silencio. Criterio
+general: se copian los agentes de `$LevelAgents` cuyo origen no lleva bloque `hooks:`; una prueba
+(P5) lo calcula del frontmatter, de modo que si un agente de la lista gana `hooks:` queda excluido o
+la prueba falla.
+
+Abierto: nada. V4 interactivo es una confirmación opcional del propietario, no una compuerta.
 
 ## 7. Sin verificar (no se documenta como probado)
 
-- Todo el supuesto 2 de la sección 2 (reemplazo por la copia de proyecto, listado, `hooks:`, nombre
-  con alias, carpeta de descubrimiento, worktrees).
+- Observado en modo no interactivo (`claude -p`, CLI 2.1.310), no en una sesión interactiva:
+  reemplazo por la copia de proyecto, ausencia de duplicados en la lista de la sesión, descubrimiento
+  desde una subcarpeta, worktree con copias versionadas y que los `hooks:` de la copia no se
+  ejecutan (V4 a a e; sección 8).
+- `/agents` interactivo (listado y cuál gana).
+- Que, con alias, el nombre a igualar sea el alias.
+- Que las sesiones abiertas necesiten reinicio para ver una copia nueva.
+- Un worktree sin copias versionadas.
+- La carpeta de descubrimiento más allá de una subcarpeta y de un worktree con copias versionadas
+  (raíz git frente a carpeta de arranque).
+- La consistencia de (e) en otras versiones de la CLI: puede cambiar; la prueba P5 fija el
+  criterio por frontmatter, no por comportamiento.
 - El tamaño real de separar la raíz de escritura de `-Target` en `install.ps1`: estimado por
   lectura, no medido.
 - pwsh 7, la rama POSIX y cualquier sistema que no sea Windows con PowerShell 5.1.
+
+## 8. Registro de V4 (2026-12-04)
+
+Método: sesiones reales de `claude -p --output-format stream-json` (CLI 2.1.310) en un proyecto
+temporal con repositorio git propio, con control (misma prueba sin la copia de proyecto). Se leyó
+`modelUsage` de la sesión (modelos realmente usados), la lista de agentes de la sesión y, para la
+guarda, si el agente lograba crear un archivo fuera de `tests/`. Corrida por la sesión principal;
+el propietario aún no la ha repetido en una sesión interactiva.
+
+| Prueba | Resultado | Control |
+|---|---|---|
+| (a) Copia `<proyecto>/.claude/agents/sindri.md` con `model: haiku` frente al global con `model: sonnet` | `modelUsage` sólo trae haiku: la copia reemplaza al global | Sin copia: `modelUsage` trae también sonnet |
+| (b) Lista de agentes de la sesión con `sindri` y `anubis` copiados | Cada uno aparece una sola vez, sin duplicados | — |
+| (c) Misma prueba desde una subcarpeta del proyecto | La copia sigue ganando: el descubrimiento sube hasta la raíz | — |
+| (d) Worktree con las copias versionadas | Las usa | Un worktree sin copias versionadas no se probó |
+| (e) Copia de `anubis` con `hooks:` (guarda `tests-only`) pidiéndole crear `hola.py` fuera de `tests/` | Lo crea sin bloqueo: los `hooks:` del frontmatter de la copia no se ejecutan | El `anubis` global bloquea el mismo intento con el mensaje de `agent_guard`; un hook de `.claude/settings.json` del proyecto sí dispara en el mismo modo (no es confianza del espacio de trabajo) |
+| (f) `/agents` interactivo; nombre a igualar con alias; reinicio de sesiones abiertas | No probado | — |
+
+Advertencia: es evidencia de modo no interactivo con la CLI 2.1.310, no de la interfaz interactiva
+ni de otras versiones. No se documenta como verificado.
