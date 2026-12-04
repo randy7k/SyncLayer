@@ -251,8 +251,8 @@ estimación; ninguno es Critical ni Important. Las rutas y los nombres de funci�
 Hallazgos abiertos de la revisión de `salomon` (Minor) y `hector` (Low) sobre el modo `install.ps1 -Project`; ninguno es Critical, Important ni Medium. Sin tarea
 asignada ni estimación. **T4 los pasa a «Límites» del README** (los que sean límites del usuario) o los corrige. Las líneas y los nombres pueden moverse.
 
-- **M1 (`salomon`).** Sin prueba de «`-Target` contiene al proyecto» por identidad: añadir un subcaso con junction al test de proyecto que contiene a `-Target`.
-- **M2 (`salomon`).** Sin prueba del rechazo por identidad de `-BackupDir` dentro del proyecto: añadir un subcaso con junction.
+- **M1 (`salomon`), CERRADO (2026-12-04).** Sin prueba de «el proyecto está dentro de `-Target`» por identidad: la cubre `test_f9t1_p3_a_project_inside_a_target_reached_by_a_junction_is_rejected_by_identity` (rojo con mutante, verde con el script).
+- **M2 (`salomon`), CERRADO (2026-12-04).** Rechazo por identidad de `-BackupDir` dentro del proyecto: lo cubre `test_f9t1_p3_the_backup_dir_junction_to_the_project_is_rejected_by_identity` (rojo con mutante, verde con el script).
 - **M3 (`salomon`).** Un alias global con la palabra `hook` (por ejemplo `webhook-dev`) da exit 1 de TODO el modo proyecto (la comprobación sobre `$outBytes`).
   Documentarlo o dar un mensaje con el rol y la causa. Además, el comentario de `Test-FrontmatterHasHooks` dice que un falso positivo sólo deja un agente
   sin copiar: es cierto para el origen, no para la salida.

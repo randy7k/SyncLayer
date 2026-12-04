@@ -9960,6 +9960,21 @@ class InstallCases:
         self.assertEqual(snapshot(project), before)
         self.assertFalse(os.path.exists(self.target))
 
+    def test_f9t1_p3_the_backup_dir_junction_to_the_project_is_rejected_by_identity(self):
+        self.f9t1_windows()
+        self.f9t1_synthetic()
+        project = self.f9t1_project(5)
+        link = os.path.join(self.f9t1_links_root(), "respaldo enlace")
+        self.f9t1_junction(link, project)
+        before = snapshot(project)
+        for mode in ((), ("-DryRun",)):
+            with self.subTest(mode=mode):
+                code, out, err = self.run_install("-Project", project, "-BackupDir", os.path.join(link, "sub"), *mode)
+                self.assertEqual(code, 1, out + err)
+                self.assertIn("-BackupDir no puede estar dentro del proyecto", err)
+                self.assertEqual(snapshot(project), before)
+                self.assertFalse(os.path.exists(self.target))
+
     # P4: configuracion del proyecto
 
     def test_f9t1_p4_project_config_problems_exit1_with_a_fixed_reason_and_no_echo_in_both_modes(self):
@@ -10410,6 +10425,17 @@ class InstallCases:
             self.f9t1_junction(link2, os.path.join(proj, ".claude"))
             self.f9t1_expect_rejected(proj, target=os.path.join(link2, "sub"), expect="su carpeta .claude contiene a -Target")
             self.f9t1_expect_rejected(proj, target=link2, expect="es -Target")
+
+    def test_f9t1_p3_a_project_inside_a_target_reached_by_a_junction_is_rejected_by_identity(self):
+        self.f9t1_windows()
+        self.f9t1_synthetic()
+        root = os.path.join(self.f9t1_links_root(), "equis")
+        project = os.path.join(root, "destino tres", "proyecto dentro")
+        os.makedirs(os.path.join(project, ".claude"))
+        write(os.path.join(project, ".claude"), self.F9T1_CONFIG, b'{"level": 5}')
+        link = os.path.join(self.f9t1_links_root(), "enlace destino")
+        self.f9t1_junction(link, root)
+        self.f9t1_expect_rejected(project, target=os.path.join(link, "destino tres"), expect="esta dentro de -Target")
 
     def test_f9t1_p3_a_dot_claude_with_marks_of_a_global_install_is_rejected(self):
         self.f9t1_synthetic()
