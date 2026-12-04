@@ -49,13 +49,22 @@ Muestra el plan y no escribe nada.
 
 .PARAMETER Force
 Permite sobrescribir archivos con cambios locales (siempre con respaldo).
+
+.PARAMETER Project
+Modo proyecto (Fase 9): carpeta de un proyecto existente. Todo lo que el modo escribe, lee como destino, respalda y
+verifica esta en <Project>\.claude; en -Target solo lee synclayer-config.json (nivel y alias de la global). Copia solo los
+agentes de los seis modificables por nivel cuyo origen no lleva un bloque hooks: (cinco: anubis, con guarda, no se copia: los
+hooks: de una copia de proyecto no se ejecutan). El nivel sale de <Project>\.claude\synclayer-config.json (obligatorio, solo la
+clave level); los alias y la carpeta de planes, de la global. El estado va en <Project>\.claude\synclayer-manifest.json. No
+escribe el puntero, no crea -Project y no toca .gitignore ni .git. Sin -Project el instalador se comporta como siempre.
 #>
 [CmdletBinding()]
 param(
     [string]$Target = (Join-Path $HOME '.claude'),
     [string]$BackupDir = '',
     [switch]$DryRun,
-    [switch]$Force
+    [switch]$Force,
+    [string]$Project = ''
 )
 
 Set-StrictMode -Version 2
@@ -83,6 +92,8 @@ $ManifestName = 'install-manifest.json'
 # Tamano maximo del estado previo que se interpreta (entrada no confiable): el de 27 archivos son
 # unos 7 KB; un estado mayor se trata como no valido.
 $StateMaxBytes = 1048576
+# Modo proyecto (Fase 9, T1): $true hace que Read-State trate el estado como entrada no confiable de un proyecto (solo agents/<nombre>.md, 12 como mucho).
+$script:StrictProjectState = $false
 # Archivo de configuracion del nivel (Fase 3): <Target>/synclayer-config.json, lo escribe el usuario a mano.
 # Es entrada no confiable: tope de tamano, validacion cerrada y el instalador solo lo lee (una vez).
 $ConfigName = 'synclayer-config.json'
@@ -211,6 +222,175 @@ function Get-LegacyNewName($Old) {
     foreach ($row in $LegacyRoles) {
         $parts = ([string]$row).Split('|')
         if ($parts.Count -eq 2 -and (Test-OrdinalEqual $parts[0] $Old)) { return $parts[1] }
+    }
+    return $null
+}
+
+# Modo proyecto (Fase 9, T1, D18 y D21): $true si ALGUNA linea del frontmatter del agente (bytes canonicos del origen) contiene la
+# palabra hook sin distinguir mayusculas (criterio CONSERVADOR: no intenta entender el YAML, asi que hooks:, Hooks:, "hooks":, con
+# tabuladores, espacios, comillas o sangria, o un hook escrito de otra forma, excluyen el agente; un falso positivo solo deja un agente
+# sin copiar). Funcion PURA. Motivo: los hooks: del frontmatter de una copia de proyecto no se ejecutan (V4 e), asi que un agente con
+# guarda no se copia. Lanza ante un frontmatter que no entiende (primera linea distinta de tres guiones o sin cierre); el llamador lo
+# convierte en exit 1.
+function Test-FrontmatterHasHooks([byte[]]$Canon) {
+    $ord = [System.StringComparison]::Ordinal
+    $latin1 = [System.Text.Encoding]::GetEncoding(28591)
+    $lines = $latin1.GetString($Canon).Split([char]10)
+    if ($lines.Count -lt 2 -or -not [string]::Equals($lines[0], '---', $ord)) { throw 'la primera linea no es ---' }
+    $close = -1
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        if ([string]::Equals($lines[$i], '---', $ord)) { $close = $i; break }
+    }
+    if ($close -lt 0) { throw 'frontmatter sin cierre' }
+    for ($i = 1; $i -lt $close; $i++) {
+        if ($lines[$i].IndexOf('hook', [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+    }
+    return $false
+}
+
+# Modo proyecto (Fase 9, T1): codigo C# de la identidad de carpeta (solo ASCII). Se compila una vez con Add-Type y solo en modo proyecto.
+$FolderIdSource = @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class SyncLayerFolderId {
+    [StructLayout(LayoutKind.Sequential)]
+    struct FT { public uint Low; public uint High; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct INFO {
+        public uint Attributes; public FT Creation; public FT Access; public FT Write;
+        public uint Volume; public uint SizeHigh; public uint SizeLow; public uint Links; public uint IndexHigh; public uint IndexLow;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle handle, out INFO info);
+    public static string Get(string path) {
+        using (SafeFileHandle h = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            if (h.IsInvalid) { return null; }
+            INFO i;
+            if (!GetFileInformationByHandle(h, out i)) { return null; }
+            return i.Volume.ToString("x8") + ":" + i.IndexHigh.ToString("x8") + ":" + i.IndexLow.ToString("x8");
+        }
+    }
+}
+'@
+
+# Modo proyecto (Fase 9, T1): identidad (volumen:indice de archivo) de una carpeta EXISTENTE, tomada del destino final (sigue junctions y
+# enlaces). Las carpetas se comparan por lo que SON y no por como se escriben (punto final, nombre corto 8.3, junction en una carpeta
+# superior, la junction Documents and Settings). $null si la carpeta no existe; si existe y no se puede obtener, lanza (el llamador da
+# exit 1: falla cerrado). El motivo es fijo y nunca lleva la ruta.
+function Get-FolderIdentity([string]$Path) {
+    if (-not [System.IO.Directory]::Exists($Path)) { return $null }
+    if (-not ('SyncLayerFolderId' -as [type])) {
+        Add-Type -TypeDefinition $FolderIdSource -ErrorAction Stop
+    }
+    $id = [SyncLayerFolderId]::Get($Path)
+    if ([string]::IsNullOrEmpty($id)) { throw 'no se pudo obtener la identidad de una carpeta' }
+    return $id
+}
+
+# Modo proyecto (Fase 9, T1): cadena de identidades de una ruta (existente o no): Ids = identidad de cada carpeta existente desde la mas
+# profunda hasta la raiz (la propia ruta incluida si existe), Deep = la mas profunda que existe, Rest = componentes por debajo de Deep
+# (la parte que no existe). Lanza si ninguna existe.
+function Get-PathChain([string]$Path) {
+    $seps = [char[]]@([char]92, [char]47)
+    $ids = New-Object System.Collections.Generic.List[string]
+    $rest = New-Object System.Collections.Generic.List[string]
+    $cur = $Path
+    if ($cur.Length -gt 3) { $cur = $cur.TrimEnd($seps) }
+    while (-not [string]::IsNullOrEmpty($cur)) {
+        $id = Get-FolderIdentity $cur
+        if ($null -ne $id) { $ids.Add($id) }
+        elseif ($ids.Count -eq 0) { $rest.Insert(0, [System.IO.Path]::GetFileName($cur)) }
+        $cur = [System.IO.Path]::GetDirectoryName($cur)
+    }
+    if ($ids.Count -eq 0) { throw 'no se pudo resolver una carpeta' }
+    return @{ Ids = $ids; Deep = $ids[0]; Rest = $rest }
+}
+
+# Modo proyecto (Fase 9, T1): problemas de -Project (ya resuelto a ruta absoluta) y de su .claude frente a -Target. Devuelve un
+# motivo fijo, sin la ruta, o $null si es valido: ni UNC ni de dispositivo ni raiz de unidad; ningun componente termina en punto o
+# espacio ni tiene forma de nombre corto (~digito); existe y es una carpeta (no se crea); ni ella ni NINGUNA carpeta superior ni
+# .claude ni .claude\agents son archivos o puntos de reanalisis; ni es ni contiene la carpeta personal (HOME y USERPROFILE); su .claude
+# no es -Target ni lo contiene ni esta dentro de el, y el proyecto no contiene a -Target; su .claude no lleva marcas de una instalacion
+# global. Las comparaciones de carpetas son por IDENTIDAD (Get-FolderIdentity), con el texto solo como apoyo.
+function Get-ProjectProblem([string]$ProjectFull, [string]$TargetFull) {
+    $ci = [System.StringComparison]::OrdinalIgnoreCase
+    $ord = [System.StringComparison]::Ordinal
+    $bs = [string][char]92
+    $seps = [char[]]@([char]92, [char]47)
+    if ($ProjectFull.StartsWith($bs + $bs, $ord) -or $ProjectFull.StartsWith('//', $ord)) {
+        return 'no puede ser una ruta UNC ni de dispositivo'
+    }
+    $trimmed = $ProjectFull.TrimEnd($seps)
+    $rootTrimmed = [System.IO.Path]::GetPathRoot($ProjectFull).TrimEnd($seps)
+    if ([string]::Equals($trimmed, $rootTrimmed, $ci)) { return 'no puede ser la raiz de una unidad' }
+    foreach ($part in $ProjectFull.Split($seps)) {
+        if ($part.Length -gt 0 -and ($part.EndsWith('.', $ord) -or $part.EndsWith(' ', $ord))) {
+            return 'un componente de la ruta termina en punto o espacio'
+        }
+        if ([regex]::IsMatch($part, '~[0-9]')) { return 'un componente de la ruta tiene forma de nombre corto (~digito)' }
+    }
+    if (-not [System.IO.Directory]::Exists($ProjectFull)) {
+        if ([System.IO.File]::Exists($ProjectFull)) { return 'es un archivo, no una carpeta' }
+        return 'la carpeta no existe (el instalador no la crea)'
+    }
+    $walk = $trimmed
+    while (-not [string]::IsNullOrEmpty($walk)) {
+        if (Test-IsReparse $walk) {
+            if ([string]::Equals($walk, $trimmed, $ci)) { return 'es un punto de reanalisis (enlace simbolico o junction)' }
+            return 'una de sus carpetas superiores es un punto de reanalisis (enlace simbolico o junction)'
+        }
+        $walk = [System.IO.Path]::GetDirectoryName($walk)
+    }
+    $claude = Join-Path $ProjectFull '.claude'
+    if ([System.IO.File]::Exists($claude)) { return 'su carpeta .claude es un archivo' }
+    if (Test-IsReparse $claude) { return 'su carpeta .claude es un punto de reanalisis' }
+    $agents = Join-Path $claude 'agents'
+    if ([System.IO.File]::Exists($agents)) { return 'su carpeta .claude/agents es un archivo' }
+    if (Test-IsReparse $agents) { return 'su carpeta .claude/agents es un punto de reanalisis' }
+    $idP = Get-FolderIdentity $ProjectFull
+    foreach ($homeCandidate in @([string]$HOME, [System.Environment]::GetEnvironmentVariable('USERPROFILE'))) {
+        if (-not [string]::IsNullOrEmpty($homeCandidate)) {
+            if ([string]::Equals($homeCandidate.TrimEnd($seps), $trimmed, $ci)) { return 'es la carpeta personal (no es un proyecto)' }
+            $homeChain = Get-PathChain $homeCandidate
+            if ($homeChain.Rest.Count -eq 0 -and [string]::Equals($homeChain.Deep, $idP, $ord)) { return 'es la carpeta personal (no es un proyecto)' }
+            if ($homeChain.Ids.Contains($idP)) { return 'contiene la carpeta personal (no es un proyecto)' }
+        }
+    }
+    $claudeTrim = $claude.TrimEnd($seps)
+    $targetTrim = $TargetFull.TrimEnd($seps)
+    if ([string]::Equals($claudeTrim, $targetTrim, $ci)) { return 'su carpeta .claude es -Target (la carpeta personal no es un proyecto)' }
+    if (($claudeTrim + $bs).StartsWith(($targetTrim + $bs), $ci)) { return 'su carpeta .claude esta dentro de -Target' }
+    if (($targetTrim + $bs).StartsWith(($claudeTrim + $bs), $ci)) { return 'su carpeta .claude contiene a -Target' }
+    $claudeExists = [System.IO.Directory]::Exists($claude)
+    $idC = $null
+    if ($claudeExists) { $idC = Get-FolderIdentity $claude }
+    $chainT = Get-PathChain $TargetFull
+    $inClaude = $false
+    $isClaude = $false
+    if ($claudeExists) {
+        if ($chainT.Ids.Contains($idC)) {
+            $inClaude = $true
+            if ($chainT.Rest.Count -eq 0 -and [string]::Equals($chainT.Deep, $idC, $ord)) { $isClaude = $true }
+        }
+    }
+    elseif ([string]::Equals($chainT.Deep, $idP, $ord) -and $chainT.Rest.Count -gt 0 -and
+        [string]::Equals($chainT.Rest[0].TrimEnd([char]46, [char]32), '.claude', $ci)) {
+        $inClaude = $true
+        if ($chainT.Rest.Count -eq 1) { $isClaude = $true }
+    }
+    if ($isClaude) { return 'su carpeta .claude es -Target (la carpeta personal no es un proyecto)' }
+    if ($inClaude) { return 'su carpeta .claude contiene a -Target' }
+    $chainP = Get-PathChain $ProjectFull
+    $idT = Get-FolderIdentity $TargetFull
+    if ($null -ne $idT -and $chainP.Ids.Contains($idT)) { return 'su carpeta .claude esta dentro de -Target' }
+    if ($chainT.Ids.Contains($idP)) { return 'el proyecto contiene a -Target (-Target esta dentro del proyecto)' }
+    foreach ($mark in @('synclayer-source.json', 'hooks/agent_guard.py', 'rules/agentes.md')) {
+        if ([System.IO.File]::Exists((Join-Path $claude $mark))) {
+            return ('su carpeta .claude parece una instalacion global (trae ' + $mark + '): no es la de un proyecto')
+        }
     }
     return $null
 }
@@ -566,6 +746,14 @@ function Read-State([string]$FilePath, $ManifestPaths) {
         throw 'algorithm debe ser sha256'
     }
     $entries = Get-ManifestEntries $m
+    # Estado de PROYECTO (Fase 9, T1, entrada no confiable): solo entradas agents/<nombre>.md de hasta 74 caracteres (tambien en el
+    # esquema 2) y como mucho 12 (los nueve agentes con margen). Motivo fijo: el llamador no muestra el motivo en este modo.
+    if ($script:StrictProjectState) {
+        if ($entries.Order.Count -gt 12) { throw 'estado de proyecto no valido' }
+        foreach ($stateRel in $entries.Order) {
+            if ($stateRel.Length -gt 74 -or $stateRel -cnotmatch '^agents/[a-z0-9_-]+\.md\z') { throw 'estado de proyecto no valido' }
+        }
+    }
     $written = @{}
     $levels = @{}
     # Tablas nuevas de la Fase 4: ordinales (un Hashtable de 5.1 compara con la cultura y sin distinguir mayusculas).
@@ -681,7 +869,7 @@ function Format-SafeShort([string]$Text) {
 # $script:ConfigPlansPair (hashtable con la clave Value; $null si la clave no esta) y Get-PlansDirProblem lo valida.
 # Lanza un motivo fijo y escapado: nunca el contenido del archivo ni
 # el texto de .NET. El llamador comprueba antes que no sea carpeta ni punto de reanalisis.
-function Read-LevelConfig([string]$FilePath) {
+function Read-LevelConfig([string]$FilePath, [switch]$LevelOnly) {
     $script:ConfigAliasPairs = New-Object System.Collections.Generic.List[object]
     $script:ConfigPlansPair = $null
     try {
@@ -734,12 +922,20 @@ function Read-LevelConfig([string]$FilePath) {
         throw 'debe ser un objeto'
     }
     foreach ($p in $m.PSObject.Properties) {
+        # Fase 9 (T1): la configuracion de un proyecto solo admite level (motivos fijos, sin el nombre de la clave recibida).
+        if ($LevelOnly -and ((Test-OrdinalEqual $p.Name 'aliases') -or (Test-OrdinalEqual $p.Name 'plans_dir'))) {
+            throw 'aliases y plans_dir solo se configuran en la global'
+        }
+        if ($LevelOnly -and -not (Test-OrdinalEqual $p.Name 'level')) {
+            throw 'clave no permitida: la configuracion de un proyecto solo admite level'
+        }
         if (-not ((Test-OrdinalEqual $p.Name 'level') -or (Test-OrdinalEqual $p.Name 'aliases') -or (Test-OrdinalEqual $p.Name 'plans_dir'))) {
             throw ('clave desconocida: ' + (Format-SafeShort $p.Name) + ' (el instalador puede ser anterior al archivo)')
         }
     }
     $levelResult = 5
     $levelProp = Get-PropRaw $m 'level'
+    if ($LevelOnly -and $null -eq $levelProp) { throw 'falta level en la configuracion del proyecto' }
     if ($null -ne $levelProp) {
         $lv = $levelProp.Value
         if (-not (($lv -is [int] -or $lv -is [long]) -and $lv -ge 1 -and $lv -le 5)) {
@@ -1659,6 +1855,41 @@ try {
         Stop-Install 1 ('error: -BackupDir no puede estar dentro de -Target (ni ser -Target): ' + (Format-Safe $BackupFull))
     }
 
+    # Raiz de escritura (Fase 9, T1): donde se LEE, escribe, respalda y verifica. Sin -Project es -Target (identidad).
+    $ProjectMode = $PSBoundParameters.ContainsKey('Project')
+    $WriteRoot = $TargetFull
+    # Raiz y prefijo de las comprobaciones de punto de reanalisis (Find-Reparse $ReparseRoot ($ReparsePre + ruta)): sin -Project son -Target
+    # y vacio (identidad); en modo proyecto, la carpeta del PROYECTO y .claude/, para que cambiar <Project> por una junction entre validar
+    # y escribir tambien falle cerrado (con $WriteRoot como raiz el chequeo empezaria en .claude y no la veria).
+    $ReparseRoot = $TargetFull
+    $ReparsePre = ''
+    # Modo proyecto (Fase 9, T1): -Project se valida ANTES de leer nada mas, tambien con -DryRun (exit 1, sin escribir). La raiz de
+    # escritura pasa a <Project>\.claude; el respaldo sigue junto a -Target y nunca puede quedar dentro del proyecto.
+    # Decisiones propias de la T1, documentadas aqui: (a) una configuracion de proyecto {} da exit 1 (falta level), no el nivel 5; (b) la
+    # carpeta personal no es un proyecto (exit 1); (c) -BackupDir dentro del proyecto da exit 1 (el respaldo va junto a -Target); (d) el
+    # origen se verifica ENTERO (los 27 archivos del manifiesto, Paso 2) aunque solo se copien cinco agentes; (e) las carpetas se comparan
+    # por identidad (volumen e indice de archivo), no por texto, y ninguna carpeta superior del proyecto puede ser un enlace.
+    if ($ProjectMode) {
+        if ([string]::IsNullOrWhiteSpace($Project)) { Stop-Install 1 'error: -Project no puede estar vacio.' }
+        $ProjectFull = Resolve-FsPath $Project '-Project'
+        $projectProblem = Get-ProjectProblem $ProjectFull $TargetFull
+        if ($null -ne $projectProblem) {
+            Stop-Install 1 ('error: -Project no es valido: ' + $projectProblem + '. No se escribio nada.')
+        }
+        $projectPrefix = $ProjectFull.TrimEnd([char]92, [char]47) + [string][char]92
+        $backupInProject = $backupPrefix.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+        if (-not $backupInProject) {
+            $backupChain = Get-PathChain $BackupFull
+            if ($backupChain.Ids.Contains((Get-FolderIdentity $ProjectFull))) { $backupInProject = $true }
+        }
+        if ($backupInProject) {
+            Stop-Install 1 'error: -BackupDir no puede estar dentro del proyecto. No se escribio nada.'
+        }
+        $WriteRoot = Join-Path $ProjectFull '.claude'
+        $ReparseRoot = $ProjectFull
+        $ReparsePre = '.claude/'
+    }
+
     # Validacion de la tabla de niveles: antes de leer el origen y sin escribir nada.
     $levelProblem = Get-LevelTableProblem
     if ($null -ne $levelProblem) {
@@ -1752,6 +1983,70 @@ try {
             }
         }
     }
+    # Modo proyecto (Fase 9, T1): el nivel sale de <Project>\.claude\synclayer-config.json (obligatorio, solo la clave level; aliases y
+    # plans_dir dan exit 1 con un motivo fijo). Los alias y la carpeta de planes son los de la GLOBAL, ya leidos arriba; el nivel de la
+    # global se ignora. Lectura unica y defensiva (la misma que la global); la lectura no pisa los pares de alias ni la carpeta de planes.
+    if ($ProjectMode) {
+        $projectConfigPath = Join-Path $WriteRoot $ConfigName
+        $badLink = Find-Reparse $ReparseRoot ($ReparsePre + $ConfigName)
+        if ($null -ne $badLink) { Stop-Install 1 ((Get-ReparseMessage $badLink) + ' No se escribio nada.') }
+        if ([System.IO.Directory]::Exists($projectConfigPath)) {
+            Stop-Install 1 ('error: ' + $ConfigName + ' del proyecto no es valido: es una carpeta, no un archivo. No se escribio nada.')
+        }
+        if (-not [System.IO.File]::Exists($projectConfigPath)) {
+            Stop-Install 1 ('error: el proyecto no tiene nivel propio: falta ' + $ConfigName + ' en su carpeta .claude. No se escribio nada.')
+        }
+        $savedAliasPairs = $script:ConfigAliasPairs
+        $savedPlansPair = $script:ConfigPlansPair
+        try {
+            $level = [int](Read-LevelConfig $projectConfigPath -LevelOnly)
+        }
+        catch {
+            Stop-Install 1 ('error: ' + $ConfigName + ' del proyecto no es valido: ' + (Get-ErrorText $_) + '. No se escribio nada.')
+        }
+        $script:ConfigAliasPairs = $savedAliasPairs
+        $script:ConfigPlansPair = $savedPlansPair
+        $badLink = Find-Reparse $ReparseRoot ($ReparsePre + $ConfigName)
+        if ($null -ne $badLink) { Stop-Install 1 ((Get-ReparseMessage $badLink) + ' No se escribio nada.') }
+        $levelFromFile = $true
+        # Subconjunto del manifiesto (D21): los agentes de $LevelAgents cuyo origen no lleva bloque hooks:, calculado del frontmatter
+        # (nunca de una lista fija de nombres). Desde aqui $manifest solo tiene esas entradas: Pasos 3 a 9, el estado y los alias
+        # (ya validados contra el manifiesto entero) trabajan sobre ellas. Ni el hook, ni los textos, ni las skills, ni el lanzador.
+        $projectOrder = New-Object System.Collections.Generic.List[string]
+        # Roles excluidos de las copias por llevar hooks: (de $LevelAgents) y roles con guarda de todo el origen (para avisar si el proyecto ya
+        # trae un agente propio con ese nombre o con su alias). Los dos salen del frontmatter del origen, nunca de una lista fija.
+        $projectExcluded = New-Object System.Collections.Generic.List[string]
+        $projectGuardRoles = New-Object System.Collections.Generic.List[string]
+        foreach ($rel in $manifest.Order) {
+            $projectRole = [regex]::Match($rel, '^agents/([a-z0-9_-]+)\.md\z')
+            if ($projectRole.Success) {
+                $projectRoleName = $projectRole.Groups[1].Value
+                if (Test-OrdinalIn $LevelAgents $projectRoleName) {
+                    try {
+                        $projectHasHooks = Test-FrontmatterHasHooks $canonSrc[$rel]
+                    }
+                    catch {
+                        Stop-Install 1 ('error: no se puede leer el frontmatter de ' + $rel + ': ' + (Get-ErrorText $_) + '. No se escribio nada.')
+                    }
+                    if ($projectHasHooks) {
+                        $projectExcluded.Add($projectRoleName)
+                        $projectGuardRoles.Add($projectRoleName)
+                    }
+                    else { $projectOrder.Add($rel) }
+                }
+                else {
+                    # Un agente fuera de $LevelAgents nunca se copia: su frontmatter solo sirve para el aviso, y uno ilegible no detiene.
+                    $otherHasHooks = $false
+                    try { $otherHasHooks = Test-FrontmatterHasHooks $canonSrc[$rel] } catch { $otherHasHooks = $false }
+                    if ($otherHasHooks) { $projectGuardRoles.Add($projectRoleName) }
+                }
+            }
+        }
+        if ($projectOrder.Count -eq 0) {
+            Stop-Install 1 'error: el origen no trae ningun agente que se pueda copiar a un proyecto. No se escribio nada.'
+        }
+        $manifest = @{ Order = $projectOrder; Hashes = $manifest.Hashes }
+    }
     # Avisos de entorno (T6): con el nivel 1 a 4, dos variables anulan el model: y el effort: de los agentes
     # y el nivel no lo puede lograr. Solo lectura (GetEnvironmentVariable): el instalador no define, cambia ni
     # borra variables, y NUNCA imprime el valor, solo el nombre y un texto fijo. Salen por stderr, antes del
@@ -1770,6 +2065,23 @@ try {
     # (sin aliases, aliases vacio o cada alias igual a su rol): nada cambia, ni la salida ni los bytes, y no se llama a
     # ninguna funcion de transformacion.
     $aliasEffective = Get-AliasEffective $script:ConfigAliasPairs
+    # Modo proyecto (Fase 9, T1): un agente propio del proyecto con el nombre de un rol con guarda (o con su alias) reemplaza al global y sus
+    # hooks: no se ejecutan en una copia de proyecto. Solo se avisa (stderr, mismo texto en -DryRun): SyncLayer no lo toca ni cambia el exit code.
+    if ($ProjectMode) {
+        foreach ($guardRole in $projectGuardRoles) {
+            $guardNames = New-Object System.Collections.Generic.List[string]
+            $guardNames.Add($guardRole)
+            foreach ($aliasPick in $aliasEffective) {
+                if (Test-OrdinalEqual $aliasPick.Role $guardRole) { $guardNames.Add($aliasPick.Alias) }
+            }
+            foreach ($guardName in $guardNames) {
+                $guardRel = 'agents/' + $guardName + '.md'
+                if ([System.IO.File]::Exists((ConvertTo-LocalPath $WriteRoot $guardRel))) {
+                    Write-Err ('aviso: ' + $guardRel + ': agente con guarda en el proyecto: sus hooks: no se ejecutan y reemplaza al global; SyncLayer no lo toca.')
+                }
+            }
+        }
+    }
     # Ruta de destino por rol (Fase 4, T4 y T5): $destRel[$rel] es la ruta (relativa a -Target) donde se LEE, ESCRIBE,
     # RESPALDA y VERIFICA el archivo del rol $rel; $rel (la ruta del manifiesto) sigue siendo el rol: origen,
     # $outBytes, $outHash, tabla de niveles y estado (path). Es la identidad salvo para el agents/<rol>.md de un rol
@@ -1914,72 +2226,91 @@ try {
         $outBytes[$rel] = $bytesOut
         $outHash[$rel] = Get-Sha256Hex $bytesOut
     }
+    # Modo proyecto (Fase 9, T1): ninguna copia lleva hook en su frontmatter, comprobado sobre los bytes que se van a escribir (con alias,
+    # planes y nivel ya aplicados). Un frontmatter ilegible tambien detiene: exit 1 antes de escribir, tambien en -DryRun.
+    if ($ProjectMode) {
+        foreach ($rel in $manifest.Order) {
+            $copyHasHooks = $true
+            try { $copyHasHooks = Test-FrontmatterHasHooks $outBytes[$rel] } catch { $copyHasHooks = $true }
+            if ($copyHasHooks) {
+                Stop-Install 1 ('error: la copia de ' + $rel + ' no se puede comprobar o lleva hook en su frontmatter. No se escribio nada.')
+            }
+        }
+    }
 
     # Paso 3: estado previo del destino (las pruebas inyectan codigo justo despues de esta linea).
     # Ni -Target ni el estado pueden ser puntos de reanalisis. Un estado ilegible, invalido o de un
     # schema no reconocido se trata como ausente: aviso a stderr, no se hace hash de el ni se respalda,
     # y se reescribe al final. Un estado no reconocido nunca produce ACTUALIZAR.
-    $statePath = Join-Path $TargetFull $StateName
-    $badLink = Find-Reparse $TargetFull $StateName
+    $statePath = Join-Path $WriteRoot $StateName
+    $badLink = Find-Reparse $ReparseRoot ($ReparsePre + $StateName)
     if ($null -ne $badLink) { Stop-Install 1 (Get-ReparseMessage $badLink) }
     if ([System.IO.Directory]::Exists($statePath)) {
         Stop-Install 1 ('error: el estado ' + (Format-Safe $statePath) + ' es una carpeta, no un archivo.')
     }
-    # Puntero al clon (Fase 8, T3): igual que el estado, una carpeta o un punto de reanalisis en su ruta es exit 1 antes de
-    # escribir nada, tambien con -DryRun. Los bytes se calculan ya: una ruta imposible tambien falla antes de escribir.
-    $sourcePath = Join-Path $TargetFull $SourceName
-    $badLink = Find-Reparse $TargetFull $SourceName
-    if ($null -ne $badLink) { Stop-Install 1 (Get-ReparseMessage $badLink) }
-    if ([System.IO.Directory]::Exists($sourcePath)) {
-        Stop-Install 1 ('error: el puntero ' + (Format-Safe $sourcePath) + ' es una carpeta, no un archivo.')
-    }
-    $sourceBytes = ConvertTo-SourceBytes $Source
-    $sourceHash = Get-Sha256Hex $sourceBytes
-    # Hay que escribir el puntero si no existe o si su contenido no es exactamente $sourceBytes. Lectura acotada y exacta, sin
-    # tope fijo: se abre una vez, solo si no es un enlace; si su tamano no es el esperado ya difiere sin leerlo, y si lo es se
-    # leen como mucho el tamano esperado mas un byte y se comparan uno a uno (un puntero legitimo de ruta larga no se reescribe
-    # en cada corrida, y uno enorme nunca se lee entero). Un enlace, un error de lectura o cualquier otra duda cuentan como 'difiere'.
-    $sourceExists = [System.IO.File]::Exists($sourcePath)
-    $sourceNeedsWrite = $true
-    if ($sourceExists) {
-        try {
-            if ($null -eq (Find-Reparse $TargetFull $SourceName)) {
-                $fsSource = [System.IO.File]::Open($sourcePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-                try {
-                    if ($fsSource.Length -eq $sourceBytes.Length) {
-                        $sourceBuf = New-Object byte[] ($sourceBytes.Length + 1)
-                        $sourceTotal = 0
-                        while ($sourceTotal -lt $sourceBuf.Length) {
-                            $sourceRead = $fsSource.Read($sourceBuf, $sourceTotal, $sourceBuf.Length - $sourceTotal)
-                            if ($sourceRead -le 0) { break }
-                            $sourceTotal += $sourceRead
-                        }
-                        if ($sourceTotal -eq $sourceBytes.Length) {
-                            $sourceNeedsWrite = $false
-                            for ($i = 0; $i -lt $sourceTotal; $i++) {
-                                if ($sourceBuf[$i] -ne $sourceBytes[$i]) { $sourceNeedsWrite = $true; break }
+    # Fase 9 (T1): en modo proyecto el puntero no se escribe ni se comprueba.
+    $sourcePath = $null
+    $sourceBytes = $null
+    $sourceHash = $null
+    $sourceExists = $false
+    $sourceNeedsWrite = $false
+    if (-not $ProjectMode) {
+        # Puntero al clon (Fase 8, T3): igual que el estado, una carpeta o un punto de reanalisis en su ruta es exit 1 antes de
+        # escribir nada, tambien con -DryRun. Los bytes se calculan ya: una ruta imposible tambien falla antes de escribir.
+        $sourcePath = Join-Path $TargetFull $SourceName
+        $badLink = Find-Reparse $TargetFull $SourceName
+        if ($null -ne $badLink) { Stop-Install 1 (Get-ReparseMessage $badLink) }
+        if ([System.IO.Directory]::Exists($sourcePath)) {
+            Stop-Install 1 ('error: el puntero ' + (Format-Safe $sourcePath) + ' es una carpeta, no un archivo.')
+        }
+        $sourceBytes = ConvertTo-SourceBytes $Source
+        $sourceHash = Get-Sha256Hex $sourceBytes
+        # Hay que escribir el puntero si no existe o si su contenido no es exactamente $sourceBytes. Lectura acotada y exacta, sin
+        # tope fijo: se abre una vez, solo si no es un enlace; si su tamano no es el esperado ya difiere sin leerlo, y si lo es se
+        # leen como mucho el tamano esperado mas un byte y se comparan uno a uno (un puntero legitimo de ruta larga no se reescribe
+        # en cada corrida, y uno enorme nunca se lee entero). Un enlace, un error de lectura o cualquier otra duda cuentan como 'difiere'.
+        $sourceExists = [System.IO.File]::Exists($sourcePath)
+        $sourceNeedsWrite = $true
+        if ($sourceExists) {
+            try {
+                if ($null -eq (Find-Reparse $TargetFull $SourceName)) {
+                    $fsSource = [System.IO.File]::Open($sourcePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+                    try {
+                        if ($fsSource.Length -eq $sourceBytes.Length) {
+                            $sourceBuf = New-Object byte[] ($sourceBytes.Length + 1)
+                            $sourceTotal = 0
+                            while ($sourceTotal -lt $sourceBuf.Length) {
+                                $sourceRead = $fsSource.Read($sourceBuf, $sourceTotal, $sourceBuf.Length - $sourceTotal)
+                                if ($sourceRead -le 0) { break }
+                                $sourceTotal += $sourceRead
+                            }
+                            if ($sourceTotal -eq $sourceBytes.Length) {
+                                $sourceNeedsWrite = $false
+                                for ($i = 0; $i -lt $sourceTotal; $i++) {
+                                    if ($sourceBuf[$i] -ne $sourceBytes[$i]) { $sourceNeedsWrite = $true; break }
+                                }
                             }
                         }
                     }
-                }
-                finally {
-                    $fsSource.Dispose()
+                    finally {
+                        $fsSource.Dispose()
+                    }
                 }
             }
+            catch {
+                $sourceNeedsWrite = $true
+            }
         }
-        catch {
-            $sourceNeedsWrite = $true
-        }
-    }
-    # Si hay que reescribirlo, se exige que se pueda, como el estado: solo lectura o bloqueado es exit 1 antes de escribir
-    # (tambien con -DryRun). Un puntero ya correcto de solo lectura no es problema: no hay nada que escribir.
-    if ($sourceExists -and $sourceNeedsWrite) {
-        if (Test-IsReadOnly $sourcePath) {
-            Stop-Install 1 ('error: el puntero ' + (Format-Safe $sourcePath) + ' es de solo lectura (no escribible). No se escribio nada.')
-        }
-        $problem = Get-OpenProblem $sourcePath
-        if ($null -ne $problem) {
-            Stop-Install 1 ('error: el puntero ' + (Format-Safe $sourcePath) + ' esta bloqueado o no se puede escribir (' + $problem + '). No se escribio nada.')
+        # Si hay que reescribirlo, se exige que se pueda, como el estado: solo lectura o bloqueado es exit 1 antes de escribir
+        # (tambien con -DryRun). Un puntero ya correcto de solo lectura no es problema: no hay nada que escribir.
+        if ($sourceExists -and $sourceNeedsWrite) {
+            if (Test-IsReadOnly $sourcePath) {
+                Stop-Install 1 ('error: el puntero ' + (Format-Safe $sourcePath) + ' es de solo lectura (no escribible). No se escribio nada.')
+            }
+            $problem = Get-OpenProblem $sourcePath
+            if ($null -ne $problem) {
+                Stop-Install 1 ('error: el puntero ' + (Format-Safe $sourcePath) + ' esta bloqueado o no se puede escribir (' + $problem + '). No se escribio nada.')
+            }
         }
     }
     $prev = $null
@@ -1987,14 +2318,17 @@ try {
     $stateDestHash = $null
     if ($stateExists) {
         try {
+            $script:StrictProjectState = $ProjectMode
             $prev = Read-State $statePath $manifest.Order
             $stateDestHash = Get-Sha256Hex (ConvertTo-CanonicalBytes $prev.Bytes)
         }
         catch {
             $prev = $null
             $stateDestHash = $null
+            # En modo proyecto el estado es entrada no confiable: el aviso lleva un motivo fijo, nunca el texto de la causa.
+            if ($ProjectMode) { $stateReason = 'motivo no mostrado en modo proyecto' } else { $stateReason = Get-ErrorText $_ }
             Write-Err ('aviso: ' + (Format-Safe $statePath) + ' no se pudo leer o no es valido (' +
-                (Get-ErrorText $_) + '). Se trata como ausente: no se respalda.')
+                $stateReason + '). Se trata como ausente: no se respalda.')
         }
     }
     # Nivel de la instalacion previa, solo para informar (linea "Nivel anterior:"): hay estado valido y todas sus
@@ -2020,11 +2354,11 @@ try {
     foreach ($rel in $manifest.Order) {
         # $rel es el rol; la ruta de destino ($destPath) es lo unico que se mira en el disco.
         $destPath = $destRel[$rel]
-        $dest = ConvertTo-LocalPath $TargetFull $destPath
-        $badLink = Find-Reparse $TargetFull $destPath
+        $dest = ConvertTo-LocalPath $WriteRoot $destPath
+        $badLink = Find-Reparse $ReparseRoot ($ReparsePre + $destPath)
         if ($null -ne $badLink) { Stop-Install 1 (Get-ReparseMessage $badLink) }
         $parts = $destPath.Split('/')
-        $cur = $TargetFull
+        $cur = $WriteRoot
         for ($i = 0; $i -lt $parts.Length - 1; $i++) {
             $cur = Join-Path $cur $parts[$i]
             if ([System.IO.File]::Exists($cur)) {
@@ -2039,6 +2373,10 @@ try {
             $state = 'NUEVO'
         }
         else {
+            # Modo proyecto (Fase 9, T1): un destino de mas de 1 MiB no es un agente: no se lee entero (exit 1, motivo fijo).
+            if ($ProjectMode -and (New-Object System.IO.FileInfo $dest).Length -gt 1048576) {
+                Stop-Install 1 ('error: destino demasiado grande (mas de 1048576 bytes): ' + (Format-Safe $dest) + '. No se escribio nada.')
+            }
             try {
                 $destHash = Get-CanonicalHash $dest
             }
@@ -2110,15 +2448,18 @@ try {
     $backupItems = New-Object System.Collections.Generic.List[object]
     foreach ($row in $writeRows) {
         if ($row.State -ceq 'ACTUALIZAR' -or $row.State -ceq 'MODIFICADO') {
-            $backupItems.Add(@{ Rel = $row.Dest; From = (ConvertTo-LocalPath $TargetFull $row.Dest); Hash = $row.DestHash })
+            $backupItems.Add(@{ Rel = $row.Dest; From = (ConvertTo-LocalPath $WriteRoot $row.Dest); Hash = $row.DestHash })
         }
     }
     if ($stateExists -and $null -ne $stateDestHash -and $stateNeedsWrite) {
         $backupItems.Add(@{ Rel = $StateName; From = $statePath; Hash = $stateDestHash })
     }
     # Paso 5: mostrar el plan.
-    Write-Out ('Destino: ' + (Format-Safe $TargetFull))
-    if ($levelFromFile) {
+    Write-Out ('Destino: ' + (Format-Safe $WriteRoot))
+    if ($ProjectMode) {
+        Write-Out ('Proyecto: nivel ' + $level + ' (' + $ConfigName + ' del proyecto)')
+    }
+    elseif ($levelFromFile) {
         Write-Out ('Nivel: ' + $level + ' (' + $ConfigName + ')')
     }
     else {
@@ -2137,13 +2478,32 @@ try {
     }
     if ($backupItems.Count -gt 0) { Write-Out ('Respaldo: ' + (Format-Safe $BackupFull)) }
     if ($DryRun) { Write-Out 'Modo: -DryRun (no se escribe nada)' }
+    # Modo proyecto (Fase 9, T1): tope de filas HUERFANO impresas (defensa en profundidad: el estado de proyecto ya admite como mucho 12 entradas).
+    $orphanSeen = 0
     foreach ($row in $rows) {
+        if ($ProjectMode -and $row.State -ceq 'HUERFANO') {
+            $orphanSeen++
+            if ($orphanSeen -gt 20) { continue }
+        }
         Write-Out ($row.State.PadRight(10) + '  ' + $row.Dest)
     }
+    if ($orphanSeen -gt 20) { Write-Out ('... y ' + ($orphanSeen - 20) + ' HUERFANO mas') }
     Write-Out ('Resumen: NUEVO=' + $counts['NUEVO'] + ' IGUAL=' + $counts['IGUAL'] +
         ' ACTUALIZAR=' + $counts['ACTUALIZAR'] + ' MODIFICADO=' + $counts['MODIFICADO'] +
         ' HUERFANO=' + $counts['HUERFANO'])
     foreach ($adjustLine in $adjustLines) { Write-Out $adjustLine }
+    if ($ProjectMode -and $projectExcluded.Count -gt 0) {
+        # Roles excluidos por llevar hooks:, con su alias si lo tienen (el nombre con el que el agente existe en la global).
+        $guardShown = New-Object System.Collections.Generic.List[string]
+        foreach ($guardRole in $projectExcluded) {
+            $guardShownName = $guardRole
+            foreach ($aliasPick in $aliasEffective) {
+                if (Test-OrdinalEqual $aliasPick.Role $guardRole) { $guardShownName = $aliasPick.Alias }
+            }
+            $guardShown.Add($guardShownName)
+        }
+        Write-Out ('Agente con guarda (' + ($guardShown -join ', ') + '): usa el nivel global (no se copia al proyecto: los hooks: de una copia de proyecto no se ejecutan).')
+    }
     # La nota habla de archivos que ya no estan en el manifiesto: solo vale para un huerfano clasico. Uno por cambio de
     # nombre (RenamedTo) tiene su aviso por stderr; con solo de esos la nota seria falsa y no se imprime.
     $classicOrphans = 0
@@ -2157,7 +2517,7 @@ try {
     # nunca se abre, respalda ni borra. No cambia el codigo de salida. Mismo texto en -DryRun y en la corrida real.
     foreach ($row in $rows) {
         if ($row.State -ceq 'HUERFANO' -and $null -ne $row.RenamedTo) {
-            if ([System.IO.File]::Exists((ConvertTo-LocalPath $TargetFull $row.Dest))) {
+            if ([System.IO.File]::Exists((ConvertTo-LocalPath $WriteRoot $row.Dest))) {
                 Write-Err ('aviso: ' + (Format-Safe $row.Dest) + ' es el nombre anterior de ' + (Format-Safe $row.RenamedTo) +
                     ' y sigue en el destino: no se borra. Mientras exista hay dos agentes activos con descripciones casi' +
                     ' iguales y la delegacion puede elegir cualquiera. Quitalo a mano si ya no lo usas.')
@@ -2174,6 +2534,11 @@ try {
                 $aliasHint = "`nSi el archivo es un agente tuyo con el mismo nombre que un alias, elige otro alias."
             }
         }
+        if ($ProjectMode) {
+            Stop-Install 3 ("error: hay archivos del proyecto distintos de la copia de SyncLayer (MODIFICADO):`n  " + ($mod -join "`n  ") +
+                "`nNo se escribio nada. Un archivo del proyecto con ese nombre no es una copia de SyncLayer: renombra el tuyo o borra la copia a mano;" +
+                " el instalador no lo pisa sin -Force (con -Force se respalda lo que se sobrescribe, junto a -Target).")
+        }
         Stop-Install 3 ("error: hay cambios locales en el destino (MODIFICADO):`n  " + ($mod -join "`n  ") +
             "`nNo se escribio nada. Opciones: lleva el cambio al repositorio (regla de copia inversa del README)" +
             " o repite con -Force (se respalda lo que se sobrescribe)." + $aliasHint +
@@ -2183,7 +2548,7 @@ try {
     # Destino no escribible: archivo de solo lectura que hay que reemplazar (o el estado). Exit 1 en ambos modos.
     foreach ($row in $writeRows) {
         if ($row.State -cne 'NUEVO') {
-            $d = ConvertTo-LocalPath $TargetFull $row.Dest
+            $d = ConvertTo-LocalPath $WriteRoot $row.Dest
             if (Test-IsReadOnly $d) {
                 Stop-Install 1 ('error: el destino ' + (Format-Safe $d) + ' es de solo lectura (no escribible). No se escribio nada.')
             }
@@ -2197,7 +2562,7 @@ try {
     # detecta ahora, antes de escribir. Exit 1 en ambos modos; el exit 4 queda para fallos al escribir.
     foreach ($row in $writeRows) {
         if ($row.State -cne 'NUEVO') {
-            $d = ConvertTo-LocalPath $TargetFull $row.Dest
+            $d = ConvertTo-LocalPath $WriteRoot $row.Dest
             $problem = Get-OpenProblem $d
             if ($null -ne $problem) {
                 Stop-Install 1 ('error: el destino ' + (Format-Safe $d) + ' esta bloqueado o no se puede escribir (' + $problem + '). No se escribio nada.')
@@ -2308,11 +2673,11 @@ try {
         # $rel es el rol (bytes y hash esperados); $destPath, la ruta de destino donde se escribe.
         $rel = $row.Path
         $destPath = $row.Dest
-        $dest = ConvertTo-LocalPath $TargetFull $destPath
+        $dest = ConvertTo-LocalPath $WriteRoot $destPath
         $existing = ($row.State -cne 'NUEVO')
         try {
             # TOCTOU basico: el punto de reanalisis se vuelve a comprobar justo antes de escribir cada archivo.
-            $badLink = Find-Reparse $TargetFull $destPath
+            $badLink = Find-Reparse $ReparseRoot ($ReparsePre + $destPath)
             if ($null -ne $badLink) { throw (Get-ReparseText $badLink) }
             if ($existing -and ((Get-CanonicalHash $dest) -cne $row.DestHash)) {
                 throw 'el archivo cambio en el destino despues de clasificarlo'
@@ -2322,7 +2687,7 @@ try {
             $written.Add($destPath)
             # La carrera no se cierra: si un enlace aparecio tras la comprobacion, el archivo ya pudo ir
             # fuera. Se detecta y se informa (exit 4); no se deshace.
-            $badLink = Find-Reparse $TargetFull $destPath
+            $badLink = Find-Reparse $ReparseRoot ($ReparsePre + $destPath)
             if ($null -ne $badLink) { throw ((Get-ReparseText $badLink) + ' Aparecio mientras se escribia: el archivo pudo escribirse fuera del destino; revisalo.') }
             Write-Out ('Copiado: ' + $destPath)
             if ((Get-CanonicalHash $dest) -cne $outHash[$rel]) {
@@ -2340,9 +2705,9 @@ try {
     foreach ($rel in $manifest.Order) { $roleByDest[$destRel[$rel]] = $rel }
     $badDest = New-Object System.Collections.Generic.List[string]
     foreach ($destPath in $written) {
-        $dest = ConvertTo-LocalPath $TargetFull $destPath
+        $dest = ConvertTo-LocalPath $WriteRoot $destPath
         try {
-            $badLink = Find-Reparse $TargetFull $destPath
+            $badLink = Find-Reparse $ReparseRoot ($ReparsePre + $destPath)
             if ($null -ne $badLink) {
                 $badDest.Add($destPath + ' (' + (Get-ReparseText $badLink) + ')')
             }
@@ -2362,11 +2727,11 @@ try {
     # Paso 9: estado, solo si todo lo anterior paso.
     if ($stateNeedsWrite) {
         try {
-            $badLink = Find-Reparse $TargetFull $StateName
+            $badLink = Find-Reparse $ReparseRoot ($ReparsePre + $StateName)
             if ($null -ne $badLink) { throw (Get-ReparseText $badLink) }
             # Ultimo punto de escritura del estado (las pruebas inyectan una carrera justo antes de esta linea).
             Write-Atomic $statePath $stateBytes $stateExists
-            $badLink = Find-Reparse $TargetFull $StateName
+            $badLink = Find-Reparse $ReparseRoot ($ReparsePre + $StateName)
             if ($null -ne $badLink) { throw ((Get-ReparseText $badLink) + ' Aparecio mientras se escribia: el estado pudo escribirse fuera del destino; revisalo.') }
             if ((Get-CanonicalHash $statePath) -cne $stateHash) { throw 'el estado escrito no coincide' }
         }
@@ -2405,34 +2770,45 @@ try {
     if ($backupMade) {
         Write-Out ('Respaldo de lo sobrescrito: ' + (Format-Safe $BackupFull))
     }
-    if ($written.Count -gt 0) {
+    if ($written.Count -gt 0 -and $ProjectMode) {
+        Write-Out 'Recordatorio: reinicia las sesiones de Claude Code abiertas en este proyecto; no ven agentes nuevos o modificados.'
+        Write-Out 'Recordatorio: decide si versionas estos archivos del proyecto: este instalador no escribe .gitignore ni toca .git. Para no versionarlos, anade a .gitignore (la primera linea tambien cubre los agentes propios que tengas en esa carpeta):'
+        Write-Out '  .claude/agents/'
+        Write-Out '  .claude/synclayer-config.json'
+        Write-Out '  .claude/synclayer-manifest.json'
+        Write-Out 'Recordatorio: no hay sincronizacion automatica; si cambian el repositorio, los alias o la carpeta de planes, repite la instalacion del proyecto.'
+    }
+    if ($written.Count -gt 0 -and -not $ProjectMode) {
         Write-Out 'Recordatorio: reinicia las sesiones de Claude Code abiertas; no ven agentes nuevos o modificados.'
         Write-Out 'Recordatorio: este instalador no toca settings.json ni CLAUDE.md; ~/.claude/CLAUDE.md debe apuntar a ~/.claude/rules/agentes.md.'
         Write-Out 'Recordatorio: no hay sincronizacion automatica; repite la instalacion cuando cambien los archivos del repositorio.'
     }
-    $defaultTarget = (Join-Path $HOME '.claude').TrimEnd('\', '/')
-    if ($TargetFull.TrimEnd('\', '/') -ine $defaultTarget) {
-        Write-Err 'aviso: -Target no es ~/.claude y los hooks: de los agentes apuntan a $HOME/.claude/hooks/agent_guard.py.'
-    }
-    # $HOME del shell que lance el hook: el aviso dice que copia de agent_guard.py correra en cada caso.
-    $envHome = [System.Environment]::GetEnvironmentVariable('HOME')
-    if (-not [string]::IsNullOrEmpty($envHome)) {
-        $envHomeNorm = $envHome.Replace('/', '\').TrimEnd('\')
-        $psHomeNorm = ([string]$HOME).Replace('/', '\').TrimEnd('\')
-        if ($envHomeNorm -ine $psHomeNorm) {
-            Write-Err ('aviso: la variable de entorno HOME (' + (Format-Safe $envHome) + ') difiere de $HOME de PowerShell (' + (Format-Safe ([string]$HOME)) +
-                '). Los hooks: de los agentes usan $HOME del shell que los lanza: un shell con HOME=' + (Format-Safe $envHome) +
-                ' correra ' + (Format-Safe $envHome) + '/.claude/hooks/agent_guard.py y uno con $HOME=' + (Format-Safe ([string]$HOME)) +
-                ' correra ' + (Format-Safe ([string]$HOME)) + '/.claude/hooks/agent_guard.py. Esta instalacion escribio en ' + (Format-Safe $TargetFull) + '.')
+    # Fase 9 (T1): los avisos de hooks: y de ~/.claude no aplican al modo proyecto (las copias no llevan hooks:).
+    if (-not $ProjectMode) {
+        $defaultTarget = (Join-Path $HOME '.claude').TrimEnd('\', '/')
+        if ($TargetFull.TrimEnd('\', '/') -ine $defaultTarget) {
+            Write-Err 'aviso: -Target no es ~/.claude y los hooks: de los agentes apuntan a $HOME/.claude/hooks/agent_guard.py.'
         }
-    }
-    # Quien pueda escribir agent_guard.py cambia lo que corre antes de cada llamada de herramienta.
-    $hookDest = ConvertTo-LocalPath $TargetFull $hookPath
-    if ([System.IO.File]::Exists($hookDest)) {
-        $foreign = Get-ForeignWriteAces $hookDest
-        if ($foreign.Count -gt 0) {
-            Write-Err ('aviso: ' + (Format-Safe $hookDest) + ' tiene permisos de escritura explicitos para otras cuentas (SID: ' + ($foreign -join ', ') +
-                '). Quien lo pueda escribir cambia lo que se ejecuta antes de cada llamada de herramienta. Revisa los permisos con icacls.')
+        # $HOME del shell que lance el hook: el aviso dice que copia de agent_guard.py correra en cada caso.
+        $envHome = [System.Environment]::GetEnvironmentVariable('HOME')
+        if (-not [string]::IsNullOrEmpty($envHome)) {
+            $envHomeNorm = $envHome.Replace('/', '\').TrimEnd('\')
+            $psHomeNorm = ([string]$HOME).Replace('/', '\').TrimEnd('\')
+            if ($envHomeNorm -ine $psHomeNorm) {
+                Write-Err ('aviso: la variable de entorno HOME (' + (Format-Safe $envHome) + ') difiere de $HOME de PowerShell (' + (Format-Safe ([string]$HOME)) +
+                    '). Los hooks: de los agentes usan $HOME del shell que los lanza: un shell con HOME=' + (Format-Safe $envHome) +
+                    ' correra ' + (Format-Safe $envHome) + '/.claude/hooks/agent_guard.py y uno con $HOME=' + (Format-Safe ([string]$HOME)) +
+                    ' correra ' + (Format-Safe ([string]$HOME)) + '/.claude/hooks/agent_guard.py. Esta instalacion escribio en ' + (Format-Safe $TargetFull) + '.')
+            }
+        }
+        # Quien pueda escribir agent_guard.py cambia lo que corre antes de cada llamada de herramienta.
+        $hookDest = ConvertTo-LocalPath $TargetFull $hookPath
+        if ([System.IO.File]::Exists($hookDest)) {
+            $foreign = Get-ForeignWriteAces $hookDest
+            if ($foreign.Count -gt 0) {
+                Write-Err ('aviso: ' + (Format-Safe $hookDest) + ' tiene permisos de escritura explicitos para otras cuentas (SID: ' + ($foreign -join ', ') +
+                    '). Quien lo pueda escribir cambia lo que se ejecuta antes de cada llamada de herramienta. Revisa los permisos con icacls.')
+            }
         }
     }
     exit 0

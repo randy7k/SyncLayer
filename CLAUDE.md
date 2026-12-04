@@ -1355,6 +1355,41 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     marcos de los errores en la suite. Revisión de cierre de `hector` y `salomon` sin Critical ni High (H1 aceptado). El recuento de la suite verde final
     quedó medido en la corrida final del cierre: 3079 pruebas, 446 saltadas, OK (ver «Comandos»). Sin verificar: Claude Code real (V0 a V3 del propietario), la rama POSIX y
     PowerShell 7. El manifiesto se regenera tras editar el lanzador.
+  - Fase 9, T1 (modo `install.ps1 -Project <carpeta>`, HECHA, 2026-12-04; plan `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`, D21 y sección 8, registro de V4):
+    sólo `install.ps1`, `tests/test_install.py` y `tests/managed_ref.py`; el manifiesto no cambia (ningún archivo gestionado). Sin `-Project` el instalador se comporta como siempre.
+    Contrato del modo: la raíz de escritura (`$WriteRoot`) es `<proyecto>\.claude` y ahí se LEE, escribe y verifica; `-Target` sólo aporta la
+    configuración global (alias y carpeta de planes; el nivel global se ignora) y el respaldo, que va junto a `-Target` y nunca dentro del proyecto
+    (comparación textual y por identidad). El nivel sale de `<proyecto>\.claude\synclayer-config.json`, OBLIGATORIO y con sólo la clave `level`: sin archivo o con
+    `{}` da exit 1 (`falta level`; `aliases` y `plans_dir` también dan exit 1). No crea `-Project`, no escribe el puntero, ni `.gitignore`, ni toca `.git` (los
+    recordatorios finales lo dicen). Escribe `agents/<nombre>.md` y `synclayer-manifest.json` en esa carpeta. Con el origen real son CINCO copias: los roles de
+    `$LevelAgents` cuyo frontmatter NO lleva `hooks:` (D21); `anubis` queda fuera y sigue siendo el global. El criterio es CONSERVADOR (`Test-FrontmatterHasHooks`,
+    función pura): cualquier línea del frontmatter con `hook` sin distinguir mayúsculas excluye el agente, calculado del frontmatter y nunca de una lista de nombres; ante un
+    frontmatter ilegible, exit 1. Se comprueba otra vez sobre `$outBytes` (con alias, planes y nivel ya aplicados): una sola copia con `hook` detiene todo el modo con exit 1
+    antes de escribir, también con `-DryRun`. Sin ningún agente copiable, exit 1. Ni el hook, ni los textos, ni las skills, ni el lanzador se copian al proyecto.
+    Carpeta personal: `-Project` igual a la personal, que la contenga, o cuya `.claude` sea `-Target`, se rechaza.
+  - T1, `Get-ProjectProblem` (motivo fijo, sin la ruta; exit 1 antes de leer nada más, también con `-DryRun`): rechaza UNC y de dispositivo, raíz de unidad, componentes que
+    terminan en punto o espacio o con forma `~<dígito>`, carpeta inexistente o archivo, y cualquier ancestro (o `.claude` o `.claude\agents`) que sea archivo o punto de reanálisis. Las
+    comparaciones de carpetas (carpeta personal por `HOME` y `USERPROFILE`, `.claude` frente a `-Target`, `-Target` dentro del proyecto, `-BackupDir` dentro del proyecto) son por
+    IDENTIDAD (volumen e índice de archivo) y no por texto: `Get-FolderIdentity` compila con `Add-Type` el tipo `SyncLayerFolderId` (`GetFileInformationByHandle`; sigue junctions y
+    nombres cortos) y `Get-PathChain` da la cadena de identidades de una ruta aunque no exista. Rechaza también una `.claude` con marcas de instalación global
+    (`synclayer-source.json`, `hooks/agent_guard.py`, `rules/agentes.md`). Si la identidad no se puede obtener, lanza y el llamador da exit 1 (falla cerrado).
+  - T1, reanálisis y estado: `$ReparseRoot` y `$ReparsePre` generalizan las comprobaciones de `Find-Reparse`: sin `-Project` son `-Target` y vacío (identidad); en modo
+    proyecto, `Find-Reparse` parte de la carpeta del PROYECTO con el prefijo `.claude/<rel>`, para que cambiar el proyecto por una junction entre validar y escribir se detecte.
+    `$script:StrictProjectState` (sólo en modo proyecto; entrada no confiable) hace que `Read-State` acepte sólo entradas `agents/<nombre>.md` de hasta 74 caracteres y como mucho 12,
+    con motivo fijo `estado de proyecto no valido` que el llamador NO muestra (`motivo no mostrado en modo proyecto`): sin eco; un estado inválido es ausente, nunca
+    `ACTUALIZAR`. Tope de 1 MiB por destino (`destino demasiado grande`, exit 1: no se lee entero). Se imprimen como mucho 20 filas `HUERFANO` (luego `... y N HUERFANO mas`).
+    Línea nueva `Proyecto: nivel N (synclayer-config.json del proyecto)` en lugar de `Nivel:`.
+  - T1, avisos y exit 3: aviso FIJO por stdout (`Agente con guarda (<nombres>): usa el nivel global (no se copia al proyecto: ...)`, con el alias si lo hay) y, por stderr, otro si el
+    proyecto ya trae un `agents/<rol o alias>.md` con guarda (un agente propio reemplaza al global y sus `hooks:` no corren); sólo avisa, nunca toca ese archivo ni cambia el exit code.
+    Mira el NOMBRE DE ARCHIVO, no el `name:` del frontmatter (límite, ver backlog). El exit 3 por `MODIFICADO` tiene texto propio de modo proyecto: no habla de copia inversa ni de
+    `model:`/`effort:`, dice que un archivo del proyecto con ese nombre no es una copia de SyncLayer (renombrarlo o borrar la copia a mano; `-Force` respalda junto a `-Target`).
+  - T1, contrato con las pruebas: `PROJECT_COPIES = 5` y `PROJECT_TREE = 7` (configuración, estado y las cinco copias) en `tests/managed_ref.py`, sólo ahí. Las funciones nuevas
+    (`Test-FrontmatterHasHooks`, `$FolderIdSource`, `Get-FolderIdentity`, `Get-PathChain`, `Get-ProjectProblem`) van ANTES de `# Canales de salida`: las pruebas estáticas
+    cortan el texto del script ahí; no las muevas después. Pruebas `test_f9t1_*` (44 en `tests/test_install.py`) con la referencia independiente `f9t1_roles` (roles de `$LevelAgents`
+    sin `hook` en ninguna línea del frontmatter, calculados de `agents/*.md` sin pasar por el instalador; la lista esperada de cinco roles se fija aparte).
+  - T1, revisión: `salomon` y `hector` en dos rondas. Ronda 1: 1 Important de `salomon` y 1 Medium de `hector`, el mismo hallazgo (validación por texto en lugar de identidad); cerrados.
+    Ronda 2: sin Critical, Important ni Medium. Minor y Low abiertos, con destino T4 («Límites» del README): ver «Pendientes de T1 de la Fase 9» del backlog. Efecto en Claude Code
+    real NO verificado (G1): V4 parcial, los `hooks:` de una copia de proyecto no se ejecutan; no lo documentes como probado.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con

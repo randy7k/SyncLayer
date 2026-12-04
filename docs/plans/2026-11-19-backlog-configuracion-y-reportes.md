@@ -246,6 +246,29 @@ estimación; ninguno es Critical ni Important. Las rutas y los nombres de funci�
 - **Comprobar dueño y DACL del clon.** El lanzador no mira quién puede escribir en la carpeta del clon, que entra en la base de confianza.
 - **`ui_server.MSG_USAGE`.** Dice «vea las opciones con -h». Programa no tocado en la Fase 8.
 
+## Pendientes de T1 de la Fase 9 (2026-12-04)
+
+Hallazgos abiertos de la revisión de `salomon` (Minor) y `hector` (Low) sobre el modo `install.ps1 -Project`; ninguno es Critical, Important ni Medium. Sin tarea
+asignada ni estimación. **T4 los pasa a «Límites» del README** (los que sean límites del usuario) o los corrige. Las líneas y los nombres pueden moverse.
+
+- **M1 (`salomon`).** Sin prueba de «`-Target` contiene al proyecto» por identidad: añadir un subcaso con junction al test de proyecto que contiene a `-Target`.
+- **M2 (`salomon`).** Sin prueba del rechazo por identidad de `-BackupDir` dentro del proyecto: añadir un subcaso con junction.
+- **M3 (`salomon`).** Un alias global con la palabra `hook` (por ejemplo `webhook-dev`) da exit 1 de TODO el modo proyecto (la comprobación sobre `$outBytes`).
+  Documentarlo o dar un mensaje con el rol y la causa. Además, el comentario de `Test-FrontmatterHasHooks` dice que un falso positivo sólo deja un agente
+  sin copiar: es cierto para el origen, no para la salida.
+- **M4 (`salomon`).** Una clave YAML entre comillas con escapes (`"\x68ooks":`) no contiene `hook` literal y no se detecta. POSIBLE: el origen es base de
+  confianza (D6).
+- **Mensaje confuso.** El motivo «su carpeta .claude es -Target (la carpeta personal no es un proyecto)» confunde cuando el proyecto no es la carpeta personal.
+- **L1 (`hector`).** Las cadenas de ancestros de `-Target`, `HOME` y `-BackupDir` son textuales: una junction en un ancestro esquiva «contiene a». Arreglo
+  posible: `GetFinalPathNameByHandleW`.
+- **L2 (`hector`).** TOCTOU residual en las carpetas superiores del proyecto (una carpeta creada en la raíz de una unidad hereda escritura para `Authenticated Users`).
+- **L3 (`hector`).** El aviso de guarda mira el nombre de archivo y no el `name:` del frontmatter: un `.claude/agents/otro.md` con `name: anubis` reemplaza al
+  global sin aviso; igual con las copias.
+- **L4 (`hector`).** Rutas con barras mezcladas, y unidades de red mapeadas o `subst` a red, sin confirmar.
+- **L5 (`hector`).** `Add-Type` necesita `csc.exe` y falla cerrado bajo Constrained Language Mode, WDAC o AppLocker; un tipo `SyncLayerFolderId` ya cargado por un
+  perfil se reutilizaría. Un proyecto bajo OneDrive con Files On-Demand puede caer en «punto de reanalisis» (POSIBLE). En ReFS el índice es de 64 bits y los
+  falsos positivos de identidad sólo van hacia el rechazo. Un `~<dígito>` legítimo (`proj~1`) se rechaza.
+
 ## Orden sugerido
 
 1. Terminar el instalador (la configuración se apoya en él).

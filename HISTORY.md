@@ -2,6 +2,21 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 9, T1)
+
+- `install.ps1 -Project <carpeta>`: modo proyecto (nivel por proyecto, D21). Copia a `<proyecto>\.claude` los agentes de los seis modificables por nivel
+  cuyo frontmatter no lleva `hook` (cinco con el origen real; `anubis` queda fuera y sigue siendo el global), con el nivel de
+  `<proyecto>\.claude\synclayer-config.json` (obligatorio, sólo `level`) y los alias y la carpeta de planes de la global. El estado va en
+  `<proyecto>\.claude\synclayer-manifest.json`; el respaldo, junto a `-Target`. No escribe el puntero, ni `.gitignore`, ni toca `.git`, y no crea `-Project`.
+  Sin `-Project` el instalador no cambia.
+- Validación de `-Project` por identidad de carpeta (`Get-ProjectProblem`, `Get-FolderIdentity`, `Get-PathChain`): rechaza carpeta personal o que la contenga,
+  `.claude` igual a `-Target` o relacionada con él, ancestros con punto de reanálisis, componentes con punto o espacio final o `~<dígito>`, y una `.claude` con marcas de
+  instalación global. Estado de proyecto estricto (sólo `agents/<nombre>.md`, hasta 74 caracteres y 12 entradas, sin eco), tope de 1 MiB por destino, aviso fijo de
+  agente con guarda y texto propio del exit 3.
+- 44 pruebas `test_f9t1_*` en `tests/test_install.py`; `tests/managed_ref.py` suma `PROJECT_COPIES = 5` y `PROJECT_TREE = 7`. Revisión de `salomon` y `hector` en dos
+  rondas: la primera halló 1 Important y 1 Medium (el mismo: validación por texto), cerrados; la segunda, sin Critical, Important ni Medium. Pendientes Minor y Low en el backlog.
+  Avance: 1 de 5 unidades de la Fase 9 (aritmética en `PLAN.md`). Efecto en Claude Code real NO verificado (G1; V4 parcial: los `hooks:` de una copia de proyecto no se ejecutan).
+
 ### Añadido (Fase 9, alta)
 
 - Alta de la Fase 9 (nivel por proyecto, 0 de 5 unidades) en la rama `feat/nivel-por-proyecto`, desde `main` con la Fase 8 integrada. V4 se corrió en modo no interactivo (CLI 2.1.310, proyecto temporal, con control en cada prueba): la copia de proyecto reemplaza al agente global y no se duplica, pero sus `hooks:` no se ejecutan, así que el plan se enmendó con la decisión D21: el nivel por proyecto copia cinco agentes y nunca `anubis`. Sin verificar: `/agents` interactivo, alias, reinicio de sesiones y worktree sin copias versionadas. Detalle en `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md` (sección 8).

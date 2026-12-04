@@ -631,6 +631,28 @@ class StaticChecks(unittest.TestCase):
         self.assertIn("ConfigPlansPair", reader)
         self.assertIn("level, aliases y plans_dir", text)
 
+    def test_f9t1_project_parameter_and_a_single_write_root(self):
+        text = self.raw.decode("ascii").replace("\r\n", "\n")
+        self.assertIn("[string]$Project = ''", text)
+        self.assertEqual(text.count("$WriteRoot = $TargetFull\n"), 1)
+        self.assertEqual(text.count("$WriteRoot = Join-Path $ProjectFull '.claude'"), 1)
+        # el modo proyecto no borra nada: el script sigue sin comandos de borrado (solo el temporal propio de Write-Atomic)
+        self.assertNotRegex(text, r"(?i)Remove-Item|rmdir|Directory\]::Delete")
+        self.assertEqual(text.count("::Delete("), 1)
+
+    def test_f9t1_after_step_3_target_full_is_only_used_for_the_pointer_and_the_final_warnings(self):
+        text = self.raw.decode("ascii").replace("\r\n", "\n")
+        tail = text[text.index("    # Paso 3:"):]
+        allowed = ("SourceName", "sourcePath", "$defaultTarget", "Esta instalacion escribio en", "$hookDest")
+        for line in tail.split("\n"):
+            if "$TargetFull" in line:
+                self.assertTrue(any(k in line for k in allowed), line)
+
+    def test_f9t1_managed_ref_project_counts(self):
+        self.assertEqual(mr.PROJECT_COPIES, 5)
+        self.assertEqual(mr.PROJECT_TREE, 7)
+        self.assertEqual(mr.PROJECT_TREE, mr.PROJECT_COPIES + 2)
+
 
 class InstallCases:
     """Casos de install.ps1. Cada subclase fija self.exe (un interprete)."""
@@ -9717,6 +9739,890 @@ class InstallCases:
         with self.assertRaises(ValueError):
             pr.expected_bytes("rules/agentes.md", files["rules/agentes.md"], 3, table, PLANS_DIR,
                               order=("alias", "catalog", "plans", "level"))
+
+    # --- Fase 9, T1: modo proyecto (-Project; casos P1 a P7 del plan docs/plans/2026-12-01-fase9-nivel-por-proyecto.md) ---
+    # D21: el modo proyecto copia solo los agentes de LevelAgents cuyo origen no lleva un bloque hooks: (cinco). Todo en carpetas
+    # temporales (HOME y USERPROFILE tambien: run_install); nunca este repositorio ni un ~/.claude real como proyecto o destino.
+
+    F9T1_CONFIG = "synclayer-config.json"
+
+    def f9t1_roles(self):
+        """Los roles que el modo proyecto debe copiar, calculados de agents/*.md del repositorio sin pasar por el instalador: los de
+        LevelAgents sin la palabra hook (sin distinguir mayusculas) en ninguna linea del frontmatter. Referencia independiente: no repite
+        la logica del script (que usa IndexOf ordinal), y la lista esperada de cinco roles se fija aparte en las pruebas."""
+        found = []
+        for role in lr.read_ps_list("LevelAgents"):
+            if not any("hook" in line.lower() for line in lr.repo_frontmatter(role)):
+                found.append(role)
+        return found
+
+    def f9t1_guard_line(self, names=None):
+        names = [nm.QA] if names is None else names
+        return ("Agente con guarda (%s): usa el nivel global (no se copia al proyecto: los hooks: de una copia de proyecto no se ejecutan)."
+                % ", ".join(names))
+
+    def f9t1_project(self, level=5, name="proyecto uno", config=None):
+        """Carpeta de proyecto existente con su .claude/synclayer-config.json ({"level": level} por defecto; config=False: sin archivo;
+        bytes o dict: ese contenido)."""
+        project = os.path.join(self.tmp, name)
+        os.makedirs(project, exist_ok=True)
+        if config is False:
+            return project
+        if config is None:
+            config = {"level": level}
+        data = config if isinstance(config, bytes) else json.dumps(config).encode("ascii")
+        write(os.path.join(project, ".claude"), self.F9T1_CONFIG, data)
+        return project
+
+    def f9t1_real(self, global_level=None, aliases=None, plans=None):
+        """Repositorio real como origen; la configuracion de la GLOBAL solo si se pide algo."""
+        files = self.f5t4_repo()
+        if global_level is not None or aliases is not None or plans is not None:
+            self.f5t3_config(plans, level=global_level, aliases=aliases)
+        return files
+
+    def f9t1_synthetic(self, files=None):
+        files = dict(LEVEL_SAMPLE) if files is None else files
+        self.make_source(files)
+        return files
+
+    def f9t1_state_bytes(self, files, roles, hashes, level, table):
+        """El estado esperado del proyecto segun las referencias independientes (levels_ref y aliases_ref)."""
+        manifest = json.loads(read(self.src, "install-manifest.json"))
+        wanted = {"agents/%s.md" % r for r in roles}
+        sub = {"files": [e for e in manifest["files"] if e["path"] in wanted]}
+        if ar.effective(table):
+            return ar.state_for3(sub, hashes, level, {rel: ar.dest_for(rel, table) for rel in wanted})
+        return lr.state_for(sub, hashes, level)
+
+    def f9t1_check_copies(self, files, project, level, roles, table=None, plans=None):
+        """El arbol del proyecto es exactamente la configuracion, el estado y las copias esperadas, byte a byte, y ninguna copia lleva hooks:."""
+        table = {} if table is None else table
+        tree = self.f4_tree(project)
+        want_paths = [".claude/" + ar.dest_for("agents/%s.md" % r, table) for r in roles]
+        want_paths += [".claude/" + self.F9T1_CONFIG, ".claude/synclayer-manifest.json"]
+        self.assertEqual(sorted(tree), sorted(want_paths))
+        self.assertEqual(len(tree), len(roles) + 2)
+        hashes = {}
+        for role in roles:
+            rel = "agents/%s.md" % role
+            want = pr.expected_bytes(rel, files[rel], level, table, plans)
+            self.assertEqual(tree[".claude/" + ar.dest_for(rel, table)], want, rel)
+            front = want.decode("utf-8").split("\n---\n")[0]
+            self.assertNotIn("hook", front.lower(), rel)
+            hashes[rel] = bm.canonical_sha256(want)
+        self.assertEqual(tree[".claude/synclayer-manifest.json"], self.f9t1_state_bytes(files, roles, hashes, level, table))
+
+    # P1: sin -Project nada cambia (la red es F4T6_GOLDEN y los casos de regresion; aqui, el contrato estatico).
+
+    def test_f9t1_p2_global_3_project_5_and_global_5_project_1_copy_only_the_five_agents(self):
+        roles = self.f9t1_roles()
+        self.assertEqual(sorted(roles), sorted([nm.PLANNER, nm.DEVELOPER, nm.WRITER, nm.RESEARCHER, nm.ANALYST]))
+        self.assertEqual(len(roles), mr.PROJECT_COPIES)
+        for glevel, plevel in ((3, 5), (5, 1)):
+            with self.subTest(global_level=glevel, project_level=plevel):
+                shutil.rmtree(self.target, ignore_errors=True)
+                files = self.f9t1_real(global_level=glevel)
+                self.install_ok()
+                before = self.f4_tree(self.target)
+                project = self.f9t1_project(plevel, name="proyecto %d" % plevel)
+                tmp_before = sorted(os.listdir(self.tmp))
+                out, err = self.install_ok("-Project", project)
+                # el destino queda byte a byte igual (sin puntero ni estado nuevos) y no aparece ningun respaldo ni carpeta nueva
+                self.assertEqual(self.f4_tree(self.target), before)
+                self.assertEqual(sorted(os.listdir(self.tmp)), tmp_before)
+                self.f9t1_check_copies(files, project, plevel, roles)
+                # el agente con guarda, el hook, los textos y las skills no aparecen en el proyecto
+                tree = self.f4_tree(project)
+                for rel in tree:
+                    self.assertFalse(rel.startswith((".claude/rules", ".claude/hooks", ".claude/docs", ".claude/skills", ".claude/synclayer/")), rel)
+                    self.assertNotEqual(rel, ".claude/agents/%s.md" % nm.QA)
+                    self.assertNotIn("synclayer-source", rel)
+                lines = out.splitlines()
+                self.assertIn("Destino: " + os.path.join(project, ".claude"), lines)
+                self.assertIn("Proyecto: nivel %d (synclayer-config.json del proyecto)" % plevel, lines)
+                self.assertFalse([l for l in lines if l.startswith("Nivel:") or l.startswith("Origen:")])
+                self.assertIn(self.f9t1_guard_line(), lines)
+                self.assertEqual(self.states(out), {"agents/%s.md" % r: "NUEVO" for r in roles})
+                self.assertIn("Resumen: NUEVO=5 IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0", lines)
+                self.assertEqual(len([l for l in lines if l.startswith("Ajuste:")]), 0 if plevel == 5 else mr.PROJECT_COPIES)
+                self.assertEqual(self.leftover_temps(), [])
+                self.assertEqual([p for dirpath, _d, names in os.walk(project) for p in names if p.endswith(".tmp")], [])
+
+    def test_f9t1_p2_level_5_never_calls_the_renderer(self):
+        files = self.f9t1_real()
+        self.patch_script("# Alias:", "function ConvertTo-LevelBytes { throw 'no debe llamarse' }")
+        project = self.f9t1_project(5)
+        self.install_ok("-Project", project)
+        self.f9t1_check_copies(files, project, 5, self.f9t1_roles())
+
+    def test_f9t1_p2_levels_1_to_4_use_the_project_cell(self):
+        files = self.f9t1_real()
+        roles = self.f9t1_roles()
+        for level in (1, 2, 3, 4):
+            with self.subTest(level=level):
+                project = self.f9t1_project(level, name="proyecto n%d" % level)
+                out, err = self.install_ok("-Project", project)
+                self.f9t1_check_copies(files, project, level, roles)
+                ajustes = [l for l in out.splitlines() if l.startswith("Ajuste:")]
+                for role in roles:
+                    model, effort = self.f4t6_cell(level, role)
+                    self.assertIn("Ajuste: agents/%s.md  model: %s  effort: %s" % (role, model, effort), ajustes)
+                self.assertEqual(len(ajustes), mr.PROJECT_COPIES)
+
+    # P3: -Project invalido
+
+    def f9t1_expect_rejected(self, project, target=None, extra=(), expect=None):
+        for mode in ((), ("-DryRun",)):
+            with self.subTest(project=os.path.basename(project), mode=mode):
+                before = self.f9t1_snapshot()
+                args = ["-Project", project] + list(extra) + list(mode)
+                if target is None:
+                    code, out, err = self.run_install(*args)
+                else:
+                    code, out, err = self.run_install("-Target", target, *args, target=False)
+                self.assertEqual(code, 1, out + err)
+                self.assertIn(expect or "-Project no es valido", err)
+                err.encode("ascii")
+                self.assertEqual(self.f9t1_snapshot(), before)
+
+    def f9t1_snapshot(self):
+        """Todo lo que hay bajo la carpeta temporal salvo HOME (PowerShell escribe ahi su cache de modulos)."""
+        return {k: v for k, v in snapshot(self.tmp).items() if k != "home" and not k.startswith("home" + os.sep)}
+
+    def test_f9t1_p3_invalid_project_exit1_without_writing_in_both_modes(self):
+        self.f9t1_synthetic()
+        os.makedirs(self.target)
+        self.f9t1_expect_rejected(os.path.join(self.tmp, "no existe"), expect="la carpeta no existe")
+        self.f9t1_expect_rejected(write(self.tmp, "archivo.txt", b"x"), expect="es un archivo")
+        unc = os.sep * 2 + "sync-layer-no-existe" + os.sep + "recurso" + os.sep + "p"
+        self.f9t1_expect_rejected(unc, expect="UNC")
+        if os.name == "nt":
+            self.f9t1_expect_rejected(os.path.splitdrive(self.tmp)[0] + os.sep, expect="raiz de una unidad")
+        # la carpeta personal (HOME y USERPROFILE temporales de la prueba)
+        self.f9t1_expect_rejected(self.home, expect="carpeta personal")
+        # dentro de -Target
+        inside = os.path.join(self.target, "proy")
+        os.makedirs(inside)
+        self.f9t1_expect_rejected(inside, expect="esta dentro de -Target")
+        # su .claude es -Target, esta dentro de -Target o lo contiene
+        proj = self.f9t1_project(5, name="proyecto dos")
+        self.f9t1_expect_rejected(proj, target=os.path.join(proj, ".claude"), expect="es -Target")
+        sub = os.path.join(proj, ".claude", "sub")
+        self.f9t1_expect_rejected(proj, target=sub, expect="contiene a -Target")
+        parent = os.path.join(self.tmp, "padre")
+        nested = os.path.join(parent, "hijo")
+        os.makedirs(nested)
+        self.f9t1_expect_rejected(nested, target=parent, expect="esta dentro de -Target")
+        # vacio
+        for mode in ((), ("-DryRun",)):
+            code, out, err = self.run_install("-Project", "   ", *mode)
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("-Project no puede estar vacio", err)
+
+    def test_f9t1_p3_links_in_the_project_its_dot_claude_or_its_agents_folder_exit1_in_both_modes(self):
+        self.f9t1_synthetic()
+        os.makedirs(self.target)
+        # el propio proyecto
+        real = os.path.join(self.tmp, "proyecto real")
+        os.makedirs(real)
+        link = os.path.join(self.tmp, "proyecto enlace")
+        self.make_link_dir(link, real)
+        self.addCleanup(lambda: os.path.isdir(link) and os.rmdir(link))
+        self.f9t1_expect_rejected(link, expect="punto de reanalisis")
+        # su .claude
+        proj = os.path.join(self.tmp, "proyecto tres")
+        os.makedirs(proj)
+        outside = os.path.join(self.tmp, "fuera uno")
+        claude = os.path.join(proj, ".claude")
+        self.make_link_dir(claude, outside)
+        self.addCleanup(lambda: os.path.isdir(claude) and os.rmdir(claude))
+        self.f9t1_expect_rejected(proj, expect=".claude es un punto de reanalisis")
+        self.assertEqual(os.listdir(outside), [])
+        # su .claude/agents
+        proj2 = os.path.join(self.tmp, "proyecto cuatro")
+        os.makedirs(os.path.join(proj2, ".claude"))
+        outside2 = os.path.join(self.tmp, "fuera dos")
+        agents = os.path.join(proj2, ".claude", "agents")
+        self.make_link_dir(agents, outside2)
+        self.addCleanup(lambda: os.path.isdir(agents) and os.rmdir(agents))
+        write(os.path.join(proj2, ".claude"), self.F9T1_CONFIG, b'{"level": 5}')
+        self.f9t1_expect_rejected(proj2, expect=".claude/agents es un punto de reanalisis")
+        self.assertEqual(os.listdir(outside2), [])
+
+    def test_f9t1_p3_the_backup_dir_cannot_be_inside_the_project_and_the_project_is_not_created(self):
+        self.f9t1_synthetic()
+        project = self.f9t1_project(5)
+        before = snapshot(project)
+        code, out, err = self.run_install("-Project", project, "-BackupDir", os.path.join(project, "respaldo"))
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("-BackupDir no puede estar dentro del proyecto", err)
+        self.assertEqual(snapshot(project), before)
+        self.assertFalse(os.path.exists(self.target))
+
+    # P4: configuracion del proyecto
+
+    def test_f9t1_p4_project_config_problems_exit1_with_a_fixed_reason_and_no_echo_in_both_modes(self):
+        self.f9t1_synthetic()
+        marker = "zzmarker"
+        cases = [
+            ("falta el archivo", False, "el proyecto no tiene nivel propio"),
+            ("vacio {}", b"{}", "falta level"),
+            ("aliases", {"level": 3, "aliases": {nm.DEVELOPER: marker}}, "solo se configuran en la global"),
+            ("aliases vacio", b'{"level": 3, "aliases": {}}', "solo se configuran en la global"),
+            ("plans_dir", {"level": 3, "plans_dir": marker}, "solo se configuran en la global"),
+            ("clave desconocida", {"level": 3, marker: 1}, "solo admite level"),
+            ("nivel 0", b'{"level": 0}', "level debe ser un entero de 1 a 5"),
+            ("nivel 6", b'{"level": 6}', "level debe ser un entero de 1 a 5"),
+            ("nivel texto", b'{"level": "3"}', "level debe ser un entero de 1 a 5"),
+            ("nivel decimal", b'{"level": 3.5}', "level debe ser un entero de 1 a 5"),
+            ("nivel bool", b'{"level": true}', "level debe ser un entero de 1 a 5"),
+            ("nivel null", b'{"level": null}', "level debe ser un entero de 1 a 5"),
+            ("archivo vacio", b"", "archivo vacio"),
+            ("lista", b"[1]", "debe ser un objeto"),
+            ("no es json", b"{no es json " + marker.encode("ascii"), "JSON invalido"),
+            ("no es utf8", b"\xff\xfe{" + marker.encode("ascii"), "no es UTF-8"),
+            ("demasiado grande", b'{"level": 3, "x": "' + b"a" * 70000 + b'"}', "supera"),
+            ("__type", b'{"level": 3, "__type": "' + marker.encode("ascii") + b'"}', "__type"),
+        ]
+        for label, config, reason in cases:
+            project = self.f9t1_project(5, name="proyecto cfg", config=config)
+            for mode in ((), ("-DryRun",)):
+                with self.subTest(case=label, mode=mode):
+                    before = snapshot(project)
+                    code, out, err = self.run_install("-Project", project, *mode)
+                    self.assertEqual(code, 1, out + err)
+                    self.assertIn(reason, err)
+                    self.assertNotIn(marker, out + err)
+                    err.encode("ascii")
+                    self.assertEqual(snapshot(project), before)
+                    self.assertFalse(os.path.exists(self.target))
+            shutil.rmtree(project)
+        # sin .claude en el proyecto, y la configuracion como carpeta
+        project = self.f9t1_project(5, name="proyecto sin claude", config=False)
+        code, out, err = self.run_install("-Project", project)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("el proyecto no tiene nivel propio", err)
+        self.assertEqual(os.listdir(project), [])
+        project = self.f9t1_project(5, name="proyecto carpeta", config=False)
+        os.makedirs(os.path.join(project, ".claude", self.F9T1_CONFIG))
+        code, out, err = self.run_install("-Project", project)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("es una carpeta", err)
+
+    def test_f9t1_p4_a_link_as_the_project_config_exit1_in_both_modes(self):
+        self.f9t1_synthetic()
+        project = self.f9t1_project(5, name="proyecto enlace cfg", config=False)
+        outside = os.path.join(self.tmp, "fuera cfg")
+        link = os.path.join(project, ".claude", self.F9T1_CONFIG)
+        os.makedirs(os.path.dirname(link))
+        self.make_link_dir(link, outside)
+        self.addCleanup(lambda: os.path.isdir(link) and os.rmdir(link))
+        for mode in ((), ("-DryRun",)):
+            with self.subTest(mode=mode):
+                code, out, err = self.run_install("-Project", project, *mode)
+                self.assertEqual(code, 1, out + err)
+                self.assertIn("punto de reanalisis", err)
+                self.assertEqual(os.listdir(outside), [])
+                self.assertEqual(sorted(os.listdir(os.path.join(project, ".claude"))), [self.F9T1_CONFIG])
+
+    def test_f9t1_p4_the_global_config_is_still_read_and_an_invalid_global_config_stops_the_project_mode(self):
+        self.f9t1_synthetic()
+        project = self.f9t1_project(5)
+        self.write_config(b'{"level": 9}')
+        code, out, err = self.run_install("-Project", project)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("level debe ser un entero de 1 a 5", err)
+        self.assertEqual(sorted(self.f4_tree(project)), [".claude/" + self.F9T1_CONFIG])
+
+    # P5: ninguna copia lleva hooks:; el conjunto se calcula del frontmatter
+
+    def test_f9t1_p5_the_copied_set_is_computed_from_the_real_agents_frontmatter(self):
+        roles = self.f9t1_roles()
+        self.assertEqual(sorted(roles), sorted([nm.PLANNER, nm.DEVELOPER, nm.WRITER, nm.RESEARCHER, nm.ANALYST]))
+        self.assertNotIn(nm.QA, roles)
+        self.assertEqual(len(roles), mr.PROJECT_COPIES)
+        # el agente excluido es, justamente, el unico de LevelAgents con bloque hooks:
+        excluded = [r for r in lr.read_ps_list("LevelAgents") if r not in roles]
+        self.assertEqual(excluded, [nm.QA])
+        self.assertTrue([l for l in lr.repo_frontmatter(nm.QA) if l.startswith("hooks:")])
+        self.assertEqual(mr.PROJECT_TREE, mr.PROJECT_COPIES + 2)
+
+    def test_f9t1_p5_no_copy_carries_hooks_at_the_five_levels_with_and_without_aliases(self):
+        roles = self.f9t1_roles()
+        for aliases in (None, dict(self.ALIAS_NINE)):
+            for level in (1, 2, 3, 4, 5):
+                with self.subTest(level=level, aliases=bool(aliases)):
+                    shutil.rmtree(self.target, ignore_errors=True)
+                    files = self.f9t1_real(aliases=aliases)
+                    project = self.f9t1_project(level, name="proyecto h%d%s" % (level, "a" if aliases else "s"))
+                    self.install_ok("-Project", project)
+                    table = aliases or {}
+                    self.f9t1_check_copies(files, project, level, roles, table)
+                    self.assertFalse(os.path.exists(os.path.join(project, ".claude", "agents", nm.QA + ".md")))
+                    if aliases:
+                        self.assertFalse(os.path.exists(os.path.join(project, ".claude", "agents", aliases[nm.QA] + ".md")))
+
+    def test_f9t1_p5_the_set_comes_from_the_origin_frontmatter_not_from_a_fixed_list_of_names(self):
+        # el desarrollador gana un bloque hooks: y el agente de pruebas lo pierde: el conjunto copiado cambia
+        files = dict(LEVEL_SAMPLE)
+        files["agents/%s.md" % nm.DEVELOPER] = agent_md(nm.DEVELOPER, "sonnet", after=QA_HOOKS)
+        files["agents/%s.md" % nm.QA] = agent_md(nm.QA, "sonnet")
+        self.f9t1_synthetic(files)
+        project = self.f9t1_project(5)
+        out, err = self.install_ok("-Project", project)
+        want = {"agents/%s.md" % r for r in (nm.PLANNER, nm.WRITER, nm.RESEARCHER, nm.ANALYST, nm.QA)}
+        self.assertEqual(set(self.states(out)), want)
+        self.assertEqual(sorted(self.f4_tree(project)),
+                         sorted([".claude/" + r for r in want] + [".claude/" + self.F9T1_CONFIG, ".claude/synclayer-manifest.json"]))
+
+    def test_f9t1_p5_a_frontmatter_that_cannot_be_understood_is_exit1_before_writing(self):
+        files = dict(LEVEL_SAMPLE)
+        files["agents/%s.md" % nm.PLANNER] = b"sin frontmatter\n"
+        self.f9t1_synthetic(files)
+        project = self.f9t1_project(5)
+        before = snapshot(project)
+        for mode in ((), ("-DryRun",)):
+            code, out, err = self.run_install("-Project", project, *mode)
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("no se puede leer el frontmatter de agents/%s.md" % nm.PLANNER, err)
+            self.assertEqual(snapshot(project), before)
+
+    # P6: alias y carpeta de planes de la global
+
+    def test_f9t1_p6_nine_aliases_and_a_plans_folder_in_the_global_go_to_the_five_copies(self):
+        roles = self.f9t1_roles()
+        table = dict(self.ALIAS_NINE)
+        files = self.f9t1_real(global_level=1, aliases=table, plans=PLANS_DIR)
+        project = self.f9t1_project(3)
+        out, err = self.install_ok("-Project", project)
+        self.f9t1_check_copies(files, project, 3, roles, table, PLANS_DIR)
+        state = json.loads(read(os.path.join(project, ".claude"), "synclayer-manifest.json"))
+        self.assertEqual(state["schema"], 3)
+        self.assertEqual(len(state["files"]), mr.PROJECT_COPIES)
+        for entry in state["files"]:
+            self.assertEqual(entry["dest"], ar.dest_for(entry["path"], table))
+            self.assertEqual(entry["level"], 3)
+        for role in roles:
+            front = read(os.path.join(project, ".claude"), "agents/%s.md" % table[role]).decode("utf-8").split("\n---\n")[0]
+            self.assertEqual(front.count("\nname: %s\n" % table[role]), 1, role)
+            self.assertNotIn("\nname: %s\n" % role, front)
+            self.assertFalse(os.path.exists(os.path.join(project, ".claude", "agents", role + ".md")), role)
+        planner_body = read(os.path.join(project, ".claude"), "agents/%s.md" % table[nm.PLANNER]).decode("utf-8")
+        self.assertIn(PLANS_DIR + "/", planner_body)
+        lines = out.splitlines()
+        for line in alias_lines(table):
+            self.assertIn(line, lines)
+        self.assertIn("Planes: " + PLANS_DIR, lines)
+        # el nivel 1 de la global no cuenta: el proyecto esta en 3 (Ajuste: lleva la ruta de destino y la celda del ROL)
+        model, effort = self.f4t6_cell(3, nm.PLANNER)
+        self.assertIn("Ajuste: agents/%s.md  model: %s  effort: %s" % (table[nm.PLANNER], model, effort), lines)
+        self.assertIn("lo esperado para el nivel 3, los alias y la carpeta de planes", out)
+
+    # P7: clasificacion y respaldo
+
+    def f9t1_roles_synthetic(self):
+        return [nm.PLANNER, nm.DEVELOPER, nm.WRITER, nm.RESEARCHER, nm.ANALYST]
+
+    def test_f9t1_p7_reapplying_is_five_igual_and_writes_nothing(self):
+        self.f9t1_synthetic()
+        project = self.f9t1_project(3)
+        self.install_ok("-Project", project)
+        before = snapshot(project)
+        parent = sorted(os.listdir(self.tmp))
+        out, err = self.install_ok("-Project", project)
+        self.assertEqual(set(self.states(out).values()), {"IGUAL"})
+        self.assertEqual(len(self.states(out)), mr.PROJECT_COPIES)
+        self.assertIn("Instalacion terminada: escritos=0 IGUAL=5.", out.splitlines())
+        self.assertNotIn("Recordatorio", out)
+        self.assertEqual(snapshot(project), before)
+        self.assertEqual(sorted(os.listdir(self.tmp)), parent)
+        self.assertFalse(os.path.exists(self.target))
+
+    def test_f9t1_p7_changing_the_project_level_updates_only_where_the_cell_changes_and_backs_up_next_to_target(self):
+        files = self.f9t1_synthetic()
+        roles = self.f9t1_roles_synthetic()
+        project = self.f9t1_project(3)
+        self.install_ok("-Project", project)
+        write(os.path.join(project, ".claude"), self.F9T1_CONFIG, b'{"level": 4}')
+        out, err = self.install_ok("-Project", project)
+        st = self.states(out)
+        changed = [r for r in roles if self.f4t6_cell(3, r) != self.f4t6_cell(4, r)]
+        self.assertTrue(changed and len(changed) < len(roles))
+        for r in roles:
+            self.assertEqual(st["agents/%s.md" % r], "ACTUALIZAR" if r in changed else "IGUAL", r)
+        self.assertIn("Nivel anterior: 3", out.splitlines())
+        backups = [n for n in os.listdir(self.tmp) if n.startswith(os.path.basename(self.target) + "-backup-")]
+        self.assertEqual(len(backups), 1)
+        saved = self.f4_tree(os.path.join(self.tmp, backups[0]))
+        self.assertEqual(sorted(saved), sorted(["agents/%s.md" % r for r in changed] + ["synclayer-manifest.json"]))
+        self.assertFalse([p for p in os.listdir(os.path.join(project, ".claude")) if "backup" in p])
+        self.assertFalse(os.path.exists(self.target))
+        self.f9t1_check_copies(files, project, 4, roles)
+
+    def test_f9t1_p7_a_new_origin_updates_the_copy(self):
+        files = self.f9t1_synthetic()
+        roles = self.f9t1_roles_synthetic()
+        project = self.f9t1_project(5)
+        self.install_ok("-Project", project)
+        files["agents/%s.md" % nm.PLANNER] = agent_md(nm.PLANNER, "claude-fable-5-2") + b"Una linea mas.\n"
+        self.f9t1_synthetic(files)
+        out, err = self.install_ok("-Project", project, "-BackupDir", os.path.join(self.tmp, "respaldo"))
+        st = self.states(out)
+        self.assertEqual(st["agents/%s.md" % nm.PLANNER], "ACTUALIZAR")
+        self.assertEqual(sorted(v for v in st.values()), ["ACTUALIZAR"] + ["IGUAL"] * 4)
+        self.f9t1_check_copies(files, project, 5, roles)
+
+    def test_f9t1_p7_an_edited_copy_or_an_own_agent_with_that_name_is_modificado_exit3_and_untouched(self):
+        files = self.f9t1_synthetic()
+        roles = self.f9t1_roles_synthetic()
+        rel = "agents/%s.md" % nm.DEVELOPER
+        # editar una copia a mano
+        project = self.f9t1_project(3, name="proyecto editado")
+        self.install_ok("-Project", project)
+        write(os.path.join(project, ".claude"), rel, b"editado a mano\n")
+        before = snapshot(project)
+        for mode in ((), ("-DryRun",)):
+            code, out, err = self.run_install("-Project", project, *mode)
+            self.assertEqual(code, 3, out + err)
+            self.assertEqual(self.states(out)[rel], "MODIFICADO")
+            self.assertIn(rel, err)
+            self.assertEqual(snapshot(project), before)
+        # un agente propio con el nombre de una copia, sin estado
+        own = self.f9t1_project(5, name="proyecto propio")
+        write(os.path.join(own, ".claude"), rel, b"mi agente\n")
+        before = snapshot(own)
+        for mode in ((), ("-DryRun",)):
+            code, out, err = self.run_install("-Project", own, *mode)
+            self.assertEqual(code, 3, out + err)
+            self.assertEqual(self.states(out)[rel], "MODIFICADO")
+            self.assertEqual(snapshot(own), before)
+        # con -Force se sobrescribe con respaldo junto a -Target, nunca dentro del proyecto
+        out, err = self.install_ok("-Project", own, "-Force")
+        self.f9t1_check_copies(files, own, 5, roles)
+        backups = [n for n in os.listdir(self.tmp) if n.startswith(os.path.basename(self.target) + "-backup-")]
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(read(os.path.join(self.tmp, backups[0]), rel), b"mi agente\n")
+
+    def test_f9t1_p7_an_unreadable_project_state_never_gives_actualizar(self):
+        self.f9t1_synthetic()
+        roles = self.f9t1_roles_synthetic()
+        project = self.f9t1_project(3)
+        self.install_ok("-Project", project)
+        write(os.path.join(project, ".claude"), "synclayer-manifest.json", b"{no es json")
+        write(os.path.join(project, ".claude"), self.F9T1_CONFIG, b'{"level": 4}')
+        code, out, err = self.run_install("-Project", project, "-DryRun")
+        self.assertEqual(code, 3, out + err)
+        self.assertNotIn("ACTUALIZAR", set(self.states(out).values()))
+        self.assertIn("no se pudo leer o no es valido", err)
+        self.assertIn("MODIFICADO", set(self.states(out).values()))
+
+    def test_f9t1_p7_changing_the_global_aliases_leaves_the_old_copy_as_a_renamed_orphan(self):
+        table = dict(self.ALIAS_NINE)
+        self.f9t1_real(aliases=table)
+        project = self.f9t1_project(5)
+        self.install_ok("-Project", project)
+        new = dict(table)
+        new[nm.DEVELOPER] = "otro-dev"
+        self.f5t3_config(None, aliases=new)
+        out, err = self.install_ok("-Project", project)
+        st = self.states(out)
+        self.assertEqual(st["agents/%s.md" % table[nm.DEVELOPER]], "HUERFANO")
+        self.assertEqual(st["agents/otro-dev.md"], "NUEVO")
+        self.assertIn("agents/%s.md es el nombre anterior de agents/otro-dev.md" % table[nm.DEVELOPER], err)
+        # nunca se borra: la copia vieja sigue ahi
+        self.assertTrue(os.path.isfile(os.path.join(project, ".claude", "agents", table[nm.DEVELOPER] + ".md")))
+        tree = self.f4_tree(project)
+        self.assertIn(".claude/agents/otro-dev.md", tree)
+
+    def test_f9t1_p7_changing_the_global_level_and_reapplying_the_project_is_five_igual(self):
+        files = self.f9t1_real(global_level=3)
+        roles = self.f9t1_roles()
+        self.install_ok()
+        project = self.f9t1_project(5)
+        self.install_ok("-Project", project)
+        before = snapshot(project)
+        for glevel in (1, 5):
+            self.f5t3_config(None, level=glevel)
+            out, err = self.install_ok("-Project", project)
+            self.assertEqual(set(self.states(out).values()), {"IGUAL"})
+            self.assertEqual(len(self.states(out)), mr.PROJECT_COPIES)
+            self.assertEqual(snapshot(project), before)
+        self.f9t1_check_copies(files, project, 5, roles)
+
+    # DryRun, recordatorio y salida
+
+    def test_f9t1_dryrun_writes_nothing_and_prints_no_reminder_and_the_real_run_prints_it(self):
+        self.f9t1_synthetic()
+        project = self.f9t1_project(3)
+        before = snapshot(project)
+        parent = sorted(os.listdir(self.tmp))
+        code, out, err = self.run_install("-Project", project, "-DryRun")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(snapshot(project), before)
+        self.assertEqual(sorted(os.listdir(self.tmp)), parent)
+        self.assertEqual(set(self.states(out).values()), {"NUEVO"})
+        self.assertIn("Modo: -DryRun (no se escribe nada)", out)
+        self.assertNotIn("Recordatorio", out)
+        self.assertFalse(os.path.exists(os.path.join(project, ".claude", "agents")))
+        out, err = self.install_ok("-Project", project)
+        lines = out.splitlines()
+        self.assertIn("Recordatorio: reinicia las sesiones de Claude Code abiertas en este proyecto; no ven agentes nuevos o modificados.", lines)
+        for gitignore in ("  .claude/agents/", "  .claude/synclayer-config.json", "  .claude/synclayer-manifest.json"):
+            self.assertIn(gitignore, lines)
+        self.assertTrue([l for l in lines if "decide si versionas" in l and ".gitignore" in l])
+        self.assertFalse([l for l in lines if "settings.json" in l or "CLAUDE.md" in l])
+        # el instalador no toca git ni .gitignore
+        self.assertFalse(os.path.exists(os.path.join(project, ".gitignore")))
+        self.assertFalse(os.path.exists(os.path.join(project, ".git")))
+        self.assertIn("Instalacion terminada: escritos=5 IGUAL=0.", lines)
+        for stream in (out, err):
+            self.assertNotIn("aviso: -Target no es", stream)
+            self.assertNotIn("hooks/agent_guard.py", stream)
+
+    def test_f9t1_nothing_is_written_or_backed_up_inside_target_even_with_force_and_a_populated_target(self):
+        self.f9t1_synthetic()
+        for rel, data in LEVEL_SAMPLE.items():
+            write(self.target, rel, data)
+        write(self.target, "agents/ajeno.md", b"ajeno")
+        write(self.target, self.F9T1_CONFIG, b'{"level": 2}')
+        before = snapshot(self.target)
+        project = self.f9t1_project(4)
+        write(os.path.join(project, ".claude"), "agents/%s.md" % nm.PLANNER, b"mio\n")
+        self.install_ok("-Project", project, "-Force")
+        self.assertEqual(snapshot(self.target), before)
+
+
+    # --- Fase 9, T1, correcciones de la revision: carpetas por identidad, TOCTOU del proyecto, hooks conservador, estado no confiable,
+    # tope de tamano, avisos de agentes con guarda y texto del exit 3 en modo proyecto. Solo carpetas temporales (las junctions, en otra
+    # carpeta temporal: una junction a la temporal dentro de ella haria un bucle al recorrerla).
+
+    def f9t1_script_text(self):
+        with open(SCRIPT, "rb") as f:
+            return f.read().decode("ascii").replace("\r\n", "\n")
+
+    def f9t1_windows(self):
+        if os.name != "nt":
+            self.skipTest("las junctions y los nombres cortos 8.3 son de Windows")
+
+    def f9t1_links_root(self):
+        root = tempfile.mkdtemp(prefix="sl-enlaces ")
+        self.addCleanup(shutil.rmtree, root, True)
+        return root
+
+    def f9t1_junction(self, link, target):
+        """Junction de Windows; se quita ANTES de borrar la carpeta que la contiene (rmdir de una junction no entra en ella)."""
+        self.make_link_dir(link, target)
+        self.addCleanup(lambda: os.path.isdir(link) and os.rmdir(link))
+
+    def f9t1_neutralize(self, old, new):
+        """Cambia UNA linea de la copia del script de prueba (para comprobar que la capa de identidad atrapa por si sola lo que las
+        reglas de texto ya atrapaban)."""
+        path = os.path.join(self.src, "install.ps1")
+        with open(path, "rb") as f:
+            content = f.read().decode("ascii")
+        self.assertEqual(content.count(old), 1, old)
+        with open(path, "wb") as f:
+            f.write(content.replace(old, new).encode("ascii"))
+
+    def f9t1_short_path(self, path):
+        import ctypes
+        buf = ctypes.create_unicode_buffer(1024)
+        n = ctypes.windll.kernel32.GetShortPathNameW(path, buf, 1024)
+        return buf.value if n else None
+
+    RULE_DOT = "        if ($part.Length -gt 0 -and ($part.EndsWith('.', $ord) -or $part.EndsWith(' ', $ord))) {"
+    RULE_SHORT = "        if ([regex]::IsMatch($part, '~[0-9]')) { return 'un componente de la ruta tiene forma de nombre corto (~digito)' }"
+    RULE_ANCESTORS = "        if (Test-IsReparse $walk) {"
+
+    def test_f9t1_p3_identity_a_trailing_dot_or_space_in_a_component_is_rejected(self):
+        self.f9t1_windows()
+        self.f9t1_synthetic()
+        os.makedirs(self.target)
+        self.f9t1_expect_rejected(self.home + ".", expect="termina en punto o espacio")
+        self.f9t1_expect_rejected(self.home + " ")
+        proj = self.f9t1_project(5, name="proyecto punto")
+        self.f9t1_expect_rejected(proj + ".", expect="termina en punto o espacio")
+
+    def test_f9t1_p3_identity_a_short_8_3_name_is_rejected(self):
+        self.f9t1_windows()
+        self.f9t1_synthetic()
+        os.makedirs(self.target)
+        # simulado (siempre): la regla de forma actua antes de comprobar que la carpeta exista, asi que no depende del volumen
+        self.f9t1_expect_rejected(os.path.join(self.tmp, "PROYEC~1"), expect="nombre corto")
+        # real: solo si el volumen genera nombres cortos (aqui si; en uno sin 8.3 la forma corta es igual a la larga y solo corre lo anterior)
+        short = self.f9t1_short_path(self.home)
+        if short and short.lower() != self.home.lower():
+            self.f9t1_expect_rejected(short, expect="nombre corto")
+            proj = self.f9t1_project(5, name="proyecto con nombre largo para el corto")
+            self.f9t1_expect_rejected(self.f9t1_short_path(proj), expect="nombre corto")
+
+    def test_f9t1_p3_identity_a_junction_in_a_parent_folder_is_rejected_even_when_it_leads_to_the_personal_folder(self):
+        self.f9t1_windows()
+        self.f9t1_synthetic()
+        os.makedirs(self.target)
+        link = os.path.join(self.f9t1_links_root(), "Documents and Settings")
+        self.f9t1_junction(link, self.tmp)
+        # el perfil visto a traves de la junction (la forma de C:\Documents and Settings\<usuario>)
+        self.f9t1_expect_rejected(os.path.join(link, "home"), expect="carpetas superiores")
+        # y un proyecto corriente alcanzado por esa junction
+        proj = self.f9t1_project(5, name="proyecto por junction")
+        self.f9t1_expect_rejected(os.path.join(link, os.path.basename(proj)), expect="carpetas superiores")
+
+    def test_f9t1_p3_identity_alone_catches_the_personal_folder_by_dot_short_name_or_parent_junction(self):
+        # Sin las reglas de forma ni la de carpetas superiores, solo la comparacion por IDENTIDAD con HOME y USERPROFILE: debe rechazar igual.
+        self.f9t1_windows()
+        self.f9t1_synthetic()
+        os.makedirs(self.target)
+        self.f9t1_neutralize(self.RULE_DOT, "        if ($false) {")
+        self.f9t1_neutralize(self.RULE_SHORT, "        if ($false) { return 'x' }")
+        self.f9t1_neutralize(self.RULE_ANCESTORS, "        if ($false) {")
+        self.f9t1_expect_rejected(self.home + ".", expect="carpeta personal")
+        short = self.f9t1_short_path(self.home)
+        if short and short.lower() != self.home.lower():
+            self.f9t1_expect_rejected(short, expect="carpeta personal")
+        link = os.path.join(self.f9t1_links_root(), "Documents and Settings")
+        self.f9t1_junction(link, self.tmp)
+        self.f9t1_expect_rejected(os.path.join(link, "home"), expect="carpeta personal")
+
+    def test_f9t1_p3_a_project_that_contains_the_personal_folder_or_target_is_rejected_with_its_own_reasons(self):
+        self.f9t1_synthetic()
+        # contiene a HOME y a -Target (la temporal de la prueba los tiene dentro)
+        self.f9t1_expect_rejected(self.tmp, expect="contiene la carpeta personal")
+        # contiene a -Target pero no a HOME: motivo propio, no el del respaldo
+        parent = os.path.join(self.tmp, "padre dos")
+        os.makedirs(parent)
+        inner = os.path.join(parent, "destino dos")
+        for mode in ((), ("-DryRun",)):
+            code, out, err = self.run_install("-Target", inner, "-Project", parent, *mode, target=False)
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("el proyecto contiene a -Target", err)
+            self.assertNotIn("BackupDir", err)
+            self.assertFalse(os.path.exists(inner))
+        if os.name == "nt":
+            # lo mismo por identidad: -Target alcanzado por una junction que lleva al proyecto
+            link = os.path.join(self.f9t1_links_root(), "enlace")
+            self.f9t1_junction(link, parent)
+            self.f9t1_expect_rejected(parent, target=os.path.join(link, "otro"), expect="el proyecto contiene a -Target")
+            # y -Target dentro de .claude por una junction que lleva a .claude
+            proj = self.f9t1_project(5, name="proyecto con junction al claude")
+            link2 = os.path.join(self.f9t1_links_root(), "enlace claude")
+            self.f9t1_junction(link2, os.path.join(proj, ".claude"))
+            self.f9t1_expect_rejected(proj, target=os.path.join(link2, "sub"), expect="su carpeta .claude contiene a -Target")
+            self.f9t1_expect_rejected(proj, target=link2, expect="es -Target")
+
+    def test_f9t1_p3_a_dot_claude_with_marks_of_a_global_install_is_rejected(self):
+        self.f9t1_synthetic()
+        for mark in ("synclayer-source.json", "hooks/agent_guard.py", "rules/agentes.md"):
+            project = self.f9t1_project(5, name="proyecto marca " + mark.replace("/", "-"))
+            write(os.path.join(project, ".claude"), mark, b"x")
+            self.f9t1_expect_rejected(project, expect="instalacion global")
+        # un .claude con sus propios archivos que no son marcas no se rechaza por esto
+        project = self.f9t1_project(5, name="proyecto sin marcas")
+        write(os.path.join(project, ".claude"), "settings.json", b"{}")
+        write(os.path.join(project, ".claude"), "hooks/otro.py", b"x")
+        self.install_ok("-Project", project, "-DryRun")
+
+    def test_f9t1_toctou_the_reparse_checks_start_at_the_project_folder_not_at_dot_claude(self):
+        text = self.f9t1_script_text()
+        self.assertNotIn("Find-Reparse $WriteRoot", text)
+        self.assertEqual(text.count("$ReparseRoot = $ProjectFull\n"), 1)
+        self.assertEqual(text.count("$ReparsePre = '.claude/'\n"), 1)
+
+    def test_f9t1_toctou_replacing_the_project_by_a_junction_after_validating_fails_closed_without_writing_through_it(self):
+        self.f9t1_windows()
+        self.f9t1_synthetic()
+        project = self.f9t1_project(5, name="proyecto cambiado")
+        real = project + " real"
+        self.addCleanup(lambda: os.path.isjunction(project) and os.rmdir(project))
+        # entre validar y escribir (antes del Paso 7) la carpeta del proyecto pasa a ser una junction a otra carpeta
+        self.patch_script("# Paso 6:", "[System.IO.Directory]::Move($ProjectFull, ($ProjectFull + ' real'))\n"
+                          "cmd /c mklink /J $ProjectFull ($ProjectFull + ' real') | Out-Null")
+        code, out, err = self.run_install("-Project", project)
+        self.assertTrue(os.path.isjunction(project), "la prueba no logro poner la junction: " + out + err)
+        self.assertEqual(code, 4, out + err)
+        self.assertIn("punto de reanalisis", err)
+        # nada se escribio a traves de la junction: la carpeta real conserva solo su configuracion
+        self.assertEqual(sorted(self.f4_tree(real)), [".claude/" + self.F9T1_CONFIG])
+        self.assertFalse(os.path.exists(os.path.join(real, ".claude", "agents")))
+
+    def test_f9t1_p5_conservative_hooks_criterion_any_frontmatter_line_with_the_word_hook_excludes_the_agent(self):
+        variants = ["hooks\t:", "Hooks:", '"hooks":', "'hooks' :", "  hooks:", "\thooks:", "HOOKS :", "x-hook: algo", "hooks :  # comentario",
+                    "hooks:\t"]
+        expected = {"agents/%s.md" % r for r in (nm.PLANNER, nm.WRITER, nm.RESEARCHER, nm.ANALYST, nm.QA)}
+        count = 0
+        for crlf in (False, True):
+            for line in variants:
+                count += 1
+                with self.subTest(line=line, crlf=crlf):
+                    files = dict(LEVEL_SAMPLE)
+                    files["agents/%s.md" % nm.DEVELOPER] = agent_md(nm.DEVELOPER, "sonnet", after=[line])
+                    files["agents/%s.md" % nm.QA] = agent_md(nm.QA, "sonnet")
+                    self.make_source(files, crlf=crlf)
+                    project = self.f9t1_project(5, name="proyecto hook %d" % count)
+                    out, err = self.install_ok("-Project", project)
+                    self.assertEqual(set(self.states(out)), expected)
+                    self.assertFalse(os.path.exists(os.path.join(project, ".claude", "agents", nm.DEVELOPER + ".md")))
+                    self.assertIn(self.f9t1_guard_line([nm.DEVELOPER]), out.splitlines())
+
+    def test_f9t1_p5_an_agent_without_hook_in_its_frontmatter_is_not_excluded_even_with_the_word_in_the_body(self):
+        files = dict(LEVEL_SAMPLE)
+        files["agents/%s.md" % nm.DEVELOPER] = agent_md(nm.DEVELOPER, "sonnet") + b"hooks: esto es el cuerpo, no el frontmatter\n"
+        self.f9t1_synthetic(files)
+        project = self.f9t1_project(5)
+        out, err = self.install_ok("-Project", project)
+        self.assertEqual(self.states(out)["agents/%s.md" % nm.DEVELOPER], "NUEVO")
+        self.assertEqual(len(self.states(out)), mr.PROJECT_COPIES)
+
+    def test_f9t1_p5_the_output_bytes_of_every_copy_are_checked_for_hook_before_writing(self):
+        # el origen no lleva hook, pero un alias con esa palabra la mete en name: de la copia: exit 1 antes de escribir, en los dos modos
+        self.f9t1_synthetic()
+        self.f5t3_config(None, aliases={nm.PLANNER: "mi-hook"})
+        project = self.f9t1_project(5)
+        before = snapshot(project)
+        for mode in ((), ("-DryRun",)):
+            code, out, err = self.run_install("-Project", project, *mode)
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("lleva hook en su frontmatter", err)
+            self.assertEqual(snapshot(project), before)
+
+    def test_f9t1_p4_an_untrusted_project_state_is_treated_as_absent_with_a_fixed_reason_and_no_echo(self):
+        self.f9t1_synthetic()
+        marker = "zzmarker"
+        project = self.f9t1_project(3)
+        self.install_ok("-Project", project)
+        claude = os.path.join(project, ".claude")
+        base = json.loads(read(claude, "synclayer-manifest.json"))
+        entry = dict(base["files"][0])
+
+        def with_entries(paths):
+            data = json.loads(json.dumps(base))
+            for path in paths:
+                extra = dict(entry)
+                extra["path"] = path
+                data["files"].append(extra)
+            return data
+
+        reason = "no se pudo leer o no es valido (motivo no mostrado en modo proyecto)"
+        cases = [
+            ("fuera de agents", with_entries(["rules/agentes.md"])),
+            ("mas de doce", with_entries(["agents/a%02d.md" % i for i in range(8)])),
+            ("ruta de mas de 74", with_entries(["agents/" + "a" * 70 + ".md"])),
+            ("ruta con marcador", with_entries(["agents/../" + marker])),
+            ("ruta fuera de la lista con marcador", with_entries(["otra/" + marker + ".md"])),
+        ]
+        for label, data in cases:
+            with self.subTest(case=label):
+                write(claude, "synclayer-manifest.json", (json.dumps(data, indent=2) + "\n").encode("ascii"))
+                before = snapshot(project)
+                code, out, err = self.run_install("-Project", project, "-DryRun")
+                self.assertEqual(code, 0, out + err)
+                self.assertIn(reason, err)
+                self.assertNotIn(marker, out + err)
+                self.assertNotIn("ACTUALIZAR", set(self.states(out).values()))
+                self.assertEqual(snapshot(project), before)
+        # doce entradas validas siguen siendo un estado valido (las que sobran son huerfanas)
+        write(claude, "synclayer-manifest.json", (json.dumps(with_entries(["agents/a%02d.md" % i for i in range(7)]), indent=2) + "\n").encode("ascii"))
+        code, out, err = self.run_install("-Project", project, "-DryRun")
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn(reason, err)
+        self.assertEqual(len([s for s in self.states(out).values() if s == "HUERFANO"]), 7)
+
+    def test_f9t1_p4_the_project_state_schema_3_with_a_dest_outside_agents_is_absent_too(self):
+        table = {nm.PLANNER: "mapa"}
+        self.f9t1_real(aliases=table)
+        project = self.f9t1_project(3)
+        self.install_ok("-Project", project)
+        claude = os.path.join(project, ".claude")
+        data = json.loads(read(claude, "synclayer-manifest.json"))
+        self.assertEqual(data["schema"], 3)
+        data["files"][0]["dest"] = "agents/" + "b" * 70 + ".md"
+        write(claude, "synclayer-manifest.json", (json.dumps(data, indent=2) + "\n").encode("ascii"))
+        code, out, err = self.run_install("-Project", project, "-DryRun")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("motivo no mostrado en modo proyecto", err)
+
+    def test_f9t1_p5_a_destination_over_one_mib_is_exit1_without_reading_it(self):
+        self.f9t1_synthetic()
+        project = self.f9t1_project(5)
+        self.install_ok("-Project", project)
+        rel = "agents/%s.md" % nm.DEVELOPER
+        write(os.path.join(project, ".claude"), rel, b"x" * 1048577)
+        before = snapshot(project)
+        for mode in ((), ("-DryRun",), ("-Force",)):
+            code, out, err = self.run_install("-Project", project, *mode)
+            self.assertEqual(code, 1, out + err)
+            self.assertIn("destino demasiado grande", err)
+            self.assertEqual(snapshot(project), before)
+        # justo en el tope se lee y se clasifica: es una copia editada (MODIFICADO), no un error de tamano
+        write(os.path.join(project, ".claude"), rel, b"x" * 1048576)
+        code, out, err = self.run_install("-Project", project, "-DryRun")
+        self.assertEqual(code, 3, out + err)
+        self.assertEqual(self.states(out)[rel], "MODIFICADO")
+
+    def test_f9t1_p5_an_own_agent_with_the_name_of_a_guarded_role_or_its_alias_only_warns(self):
+        table = dict(self.ALIAS_NINE)
+        for aliases in (None, table):
+            with self.subTest(aliases=bool(aliases)):
+                shutil.rmtree(self.target, ignore_errors=True)
+                self.f9t1_real(aliases=aliases)
+                project = self.f9t1_project(5, name="proyecto guarda %s" % bool(aliases))
+                guarded = [nm.QA, nm.REVIEWER, nm.SECURITY, nm.DEBUGGER]
+                names = [(aliases or {}).get(r, r) for r in guarded]
+                for name in names:
+                    write(os.path.join(project, ".claude"), "agents/%s.md" % name, b"mi agente propio\n")
+                write(os.path.join(project, ".claude"), "agents/ajeno.md", b"otro\n")
+                before = snapshot(project)
+                code, out, err = self.run_install("-Project", project, "-DryRun")
+                self.assertEqual(code, 0, out + err)
+                for name in names:
+                    self.assertIn("aviso: agents/%s.md: agente con guarda en el proyecto: sus hooks: no se ejecutan y reemplaza al global; "
+                                  "SyncLayer no lo toca." % name, err)
+                self.assertNotIn("agents/ajeno.md", err)
+                self.assertEqual(snapshot(project), before)
+                # tambien con la corrida real: sin cambiar el exit code, y el agente propio queda como estaba
+                self.install_ok("-Project", project)
+                for name in names:
+                    self.assertEqual(read(os.path.join(project, ".claude"), "agents/%s.md" % name), b"mi agente propio\n")
+
+    def test_f9t1_p5_the_guarded_roles_come_from_the_origin_frontmatter_not_from_a_fixed_list(self):
+        files = dict(LEVEL_SAMPLE)
+        files["agents/%s.md" % nm.DEVELOPER] = agent_md(nm.DEVELOPER, "sonnet", after=QA_HOOKS)
+        files["agents/%s.md" % nm.QA] = agent_md(nm.QA, "sonnet")
+        files["agents/%s.md" % nm.REVIEWER] = agent_md(nm.REVIEWER, "opus")
+        self.f9t1_synthetic(files)
+        project = self.f9t1_project(5)
+        for role in (nm.DEVELOPER, nm.QA, nm.REVIEWER, nm.SECURITY):
+            write(os.path.join(project, ".claude"), "agents/%s.md" % role, b"mio\n")
+        code, out, err = self.run_install("-Project", project, "-DryRun")
+        self.assertEqual(code, 3, out + err)
+        self.assertIn("aviso: agents/%s.md: agente con guarda" % nm.DEVELOPER, err)
+        self.assertNotIn("aviso: agents/%s.md: agente con guarda" % nm.QA, err)
+        self.assertNotIn("aviso: agents/%s.md: agente con guarda" % nm.REVIEWER, err)
+        self.assertIn(self.f9t1_guard_line([nm.DEVELOPER]), out.splitlines())
+
+    def test_f9t1_p6_the_guard_line_is_derived_from_the_excluded_roles_and_uses_the_alias(self):
+        table = dict(self.ALIAS_NINE)
+        self.f9t1_real(aliases=table)
+        project = self.f9t1_project(5)
+        out, err = self.install_ok("-Project", project, "-DryRun")
+        self.assertIn(self.f9t1_guard_line([table[nm.QA]]), out.splitlines())
+        self.assertNotIn("(%s)" % nm.QA, out)
+
+    def test_f9t1_p7_the_exit3_text_in_project_mode_has_its_own_wording(self):
+        self.f9t1_synthetic()
+        project = self.f9t1_project(3)
+        self.install_ok("-Project", project)
+        rel = "agents/%s.md" % nm.DEVELOPER
+        write(os.path.join(project, ".claude"), rel, b"editado a mano\n")
+        code, out, err = self.run_install("-Project", project, "-DryRun")
+        self.assertEqual(code, 3, out + err)
+        self.assertIn("no es una copia de SyncLayer: renombra el tuyo o borra la copia a mano", err)
+        self.assertIn("el instalador no lo pisa sin -Force", err)
+        for stale in ("copia inversa", "synclayer-config.json", "model: o effort:", "alias"):
+            self.assertNotIn(stale, err)
+        # sin -Project el texto de siempre no cambia
+        self.assertIn("regla de copia inversa del README", self.f9t1_script_text())
 
 
 def f4t6_normalize_paths(text, pairs):
