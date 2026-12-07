@@ -3,7 +3,7 @@
 Fijan lo que T4 escribio: la seccion del README "Nivel por proyecto" y sus tres apartados, la tabla de certezas con su
 marca de no verificado, la ausencia de la redaccion de la Fase 8 ("Fase 9, no disponible", `level` exige `--global`,
 `--cwd` reservado), las seis reglas `permissions.ask` y que `*--confirm*` cubre tambien el borrado de `level --inherit`,
-sin porcentajes fuera del avance ni rutas personales, el avance de la fase (4 de 5) coherente entre README y PLAN.md, las
+sin porcentajes fuera del avance ni rutas personales, el avance de la fase (5 de 5) coherente entre README y PLAN.md, las
 skills al dia, la guia docs/agentes.md y CLAUDE.md e HISTORY.md.
 
 Las comprobaciones son funciones que reciben el texto, para alimentarlas con textos mutados: el control de mutacion
@@ -52,8 +52,8 @@ PERSONAL = re.compile(r"[A-Za-z]:\\Users\\|/Users/[a-z]|/home/[a-z]", re.I)
 VOCAB_IDIOMS = ("el modelo y el esfuerzo de ese nivel", "el modelo y el esfuerzo de una copia")
 GREEN, WHITE, DIV, TIMES = "\U0001F7E9", "\u2B1C", "\u00f7", "\u00d7"
 
-# Unidades cerradas de la Fase 9 al cerrar T4. Al cerrar la Fase 9 (T5) se sube a 5 y las cifras de abajo se recalculan.
-PHASE9_DONE = 4
+# Unidades cerradas de la Fase 9: 5 de 5 al cerrar la fase (2026-12-07).
+PHASE9_DONE = 5
 PHASE9_UNITS = 5
 
 
@@ -225,6 +225,8 @@ def ask_rules_problems(md):
 
 # --- el avance --------------------------------------------------------------------------------------------------------
 def fmt_pct(x):
+    if x == int(x):
+        return "%d" % x
     return ("%.2f" % x).replace(".", ",")
 
 
@@ -344,8 +346,9 @@ def claude_problems(md):
 
 HISTORY_REQUIRED = (
     ("entrada de T4", r"### A.adido \(Fase 9, T4\)"),
-    ("avance 4 de 5", r"4 de 5 unidades de la Fase 9"),
-    ("aritmetica 880", r"880 " + DIV + r" 9"),
+    ("entrada del cierre", r"### A.adido \(Fase 9, cierre\)"),
+    ("avance 5 de 5", r"5 de 5 unidades de la Fase 9"),
+    ("aritmetica 900", r"900 " + DIV + r" 9"),
 )
 
 
@@ -533,28 +536,29 @@ class Progress(unittest.TestCase):
         self.readme = read_text(README)
         self.plan = read_text(PLAN)
 
-    def test_the_real_progress_is_4_of_5_in_both_files(self):
+    def test_the_real_progress_is_5_of_5_in_both_files(self):
         self.assertEqual(progress_all(self.readme, self.plan), [])
 
     def test_the_numbers_are_the_ones_of_the_task(self):
-        # 4 de 5 = 80 % (8 cuadros), global (800 + 80) / 9 = 97,78 % -> 98 % (10 cuadros)
-        self.assertEqual((PHASE9_DONE, PHASE9_UNITS), (4, 5))
+        # 5 de 5 = 100 % (10 cuadros), global (800 + 100) / 9 = 100 % (10 cuadros)
+        self.assertEqual((PHASE9_DONE, PHASE9_UNITS), (5, 5))
         for text in (section(self.readme, TIMELINE), self.plan):
-            self.assertIn("880 " + DIV + " 9 = 97,78 %", text)
-            self.assertIn(GREEN * 8 + WHITE * 2 + " | **80%** | 4 de 5", text)
-            self.assertIn(GREEN * 10 + " | **98%**", text)
+            self.assertIn("900 " + DIV + " 9 = 100 %", text)
+            self.assertIn(GREEN * 10 + " | **100%** | 5 de 5", text)
+            self.assertIn(GREEN * 10 + " | **100%** | 9 fases", text)
 
     def test_each_mutation_is_caught(self):
         sec = section(self.readme, TIMELINE)
+        row = GREEN * 10 + " | **100%** | 5 de 5"
         mutants = {
-            "README: 3 de 5": (self.readme.replace(sec, sec.replace("| 4 de 5 |", "| 3 de 5 |", 1), 1), self.plan),
-            "README: 7 cuadros": (self.readme.replace(sec, sec.replace(GREEN * 8 + WHITE * 2, GREEN * 7 + WHITE * 3, 1), 1), self.plan),
-            "README: 98 a 97": (self.readme.replace(sec, sec.replace("**98%**", "**97%**", 1), 1), self.plan),
-            "README: sin aritmetica": (self.readme.replace(sec, sec.replace("880 " + DIV + " 9 = 97,78 %", "880 " + DIV + " 9", 1), 1), self.plan),
-            "PLAN: 3 de 5": (self.readme, self.plan.replace("| 4 de 5 (T1 a T4) |", "| 3 de 5 (T1 a T3) |", 1)),
-            "PLAN: 60 %": (self.readme, self.plan.replace("**80%**", "**60%**", 1)),
-            "PLAN: global 96": (self.readme, self.plan.replace("**98%** | 9 fases", "**96%** | 9 fases", 1)),
-            "PLAN: sin aritmetica": (self.readme, self.plan.replace("880 " + DIV + " 9 = 97,78 %", "880", 1)),
+            "README: 4 de 5": (self.readme.replace(sec, sec.replace(row, GREEN * 10 + " | **100%** | 4 de 5", 1), 1), self.plan),
+            "README: 7 cuadros": (self.readme.replace(sec, sec.replace(row, GREEN * 7 + WHITE * 3 + " | **100%** | 5 de 5", 1), 1), self.plan),
+            "README: 100 a 99": (self.readme.replace(sec, sec.replace("**100%** | 9 fases", "**99%** | 9 fases", 1), 1), self.plan),
+            "README: sin aritmetica": (self.readme.replace(sec, sec.replace("900 " + DIV + " 9 = 100 %", "900 " + DIV + " 9", 1), 1), self.plan),
+            "PLAN: 4 de 5": (self.readme, self.plan.replace("| 5 de 5 (T1 a T4 y el cierre) |", "| 4 de 5 (T1 a T4) |", 1)),
+            "PLAN: 80 %": (self.readme, self.plan.replace("**100%** | 5 de 5 (T1", "**80%** | 5 de 5 (T1", 1)),
+            "PLAN: global 96": (self.readme, self.plan.replace("**100%** | 9 fases", "**96%** | 9 fases", 1)),
+            "PLAN: sin aritmetica": (self.readme, self.plan.replace("900 " + DIV + " 9 = 100 %", "900", 1)),
             "PLAN: sin fila": (self.readme, self.plan.replace("9. Nivel por proyecto", "9. Otra", 1)),
         }
         for label, (readme, plan) in mutants.items():
@@ -564,9 +568,11 @@ class Progress(unittest.TestCase):
 
     def test_readme_and_plan_must_agree(self):
         sec = section(self.readme, TIMELINE)
-        # los dos coherentes entre si pero con otro k: el esperado (4) lo detecta
-        readme3 = self.readme.replace(sec, sec.replace("| 4 de 5 |", "| 3 de 5 |", 1).replace("**80%**", "**60%**", 1), 1)
-        self.assertTrue(any("la fase 9 dice 3 de 5" in p for p in progress_all(readme3, self.plan)))
+        # los dos coherentes entre si pero con otro k: el esperado (5) lo detecta
+        row = GREEN * 10 + " | **100%** | 5 de 5 |"
+        readme4 = self.readme.replace(sec, sec.replace(row, GREEN * 8 + WHITE * 2 + " | **80%** | 4 de 5 |", 1), 1)
+        self.assertNotEqual(readme4, self.readme)
+        self.assertTrue(any("la fase 9 dice 4 de 5" in p for p in progress_all(readme4, self.plan)))
 
 
 class SkillsUpToDate(unittest.TestCase):

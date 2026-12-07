@@ -2624,6 +2624,63 @@ class StaticGuarantees(unittest.TestCase):
         self.assertIn('"project_keys"', text)
         self.assertIn('"no_level"', text)
 
+    # P8: la resolucion del proyecto no lanza procesos ni nombra git como comando (defensa en profundidad: se esquiva).
+    GIT_ROOT = "_resolve_project"
+    PROCESS_NAMES = frozenset(("subprocess", "run_job", "Popen", "system", "popen", "startfile", "spawnl", "spawnv",
+                               "execv", "execl", "check_output", "check_call"))
+
+    @classmethod
+    def git_problems(cls, text):
+        """Funciones alcanzables por nombre desde `_resolve_project` dentro del modulo: ninguna menciona un nombre de proceso
+        ni una cadena que sea el comando `git` (sola o al inicio de una linea de comandos). El marcador `.git` es una ruta."""
+        import ast
+        tree = ast.parse(text)
+        funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+        if cls.GIT_ROOT not in funcs:
+            return ["falta " + cls.GIT_ROOT]
+        seen, todo, problems = set(), [cls.GIT_ROOT], []
+        while todo:
+            name = todo.pop()
+            if name in seen or name not in funcs:
+                continue
+            seen.add(name)
+            for node in ast.walk(funcs[name]):
+                if isinstance(node, ast.Name) and node.id in cls.PROCESS_NAMES:
+                    problems.append("%s usa %s" % (name, node.id))
+                if isinstance(node, ast.Attribute) and node.attr in cls.PROCESS_NAMES:
+                    problems.append("%s usa .%s" % (name, node.attr))
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    first = node.value.strip().split(None, 1)[0] if node.value.strip() else ""
+                    if first == "git" or first.endswith(("/git", "\\git", "git.exe")):
+                        problems.append("%s nombra el comando git" % name)
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                    todo.append(node.func.id)
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    problems.append("%s importa dentro de la funcion" % name)
+        return problems
+
+    def test_the_project_resolution_never_runs_git(self):
+        self.assertEqual(self.git_problems(source_lf()), [])
+
+    def test_the_git_verifier_catches_mutants(self):
+        base = source_lf()
+        anchor = "    if cwd is None:\n        return None, \"no_dir\"\n"
+        self.assertIn(anchor, base)
+        mutants = {
+            "subprocess": anchor + "    subprocess.run(['git', 'rev-parse'])\n",
+            "cadena git": anchor + "    _x = 'git rev-parse --show-toplevel'\n",
+            "run_job": anchor + "    run_job(['x'], 1, 1)\n",
+            "os.system": anchor + "    os.system('x')\n",
+            "import interno": anchor + "    import subprocess\n",
+        }
+        for label, mutant in mutants.items():
+            with self.subTest(mutation=label):
+                self.assertNotEqual(self.git_problems(base.replace(anchor, mutant, 1)), [])
+        helper = "def _lstat(path):\n"
+        self.assertIn(helper, base)
+        callee = base.replace(helper, helper + "    subprocess.run(['x'])\n", 1)
+        self.assertNotEqual(self.git_problems(callee), [])
+
 
 if __name__ == "__main__":
     unittest.main()

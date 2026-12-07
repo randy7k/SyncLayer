@@ -9,8 +9,8 @@ python -B -m unittest discover -s tests
 ```
 
 Sólo biblioteca estándar, Python 3.12. Corre siempre Python con `-B` para no generar
-`__pycache__`. La suite completa, medida en el cierre de la Fase 8 (2026-12-03, sobre el árbol del cierre, 79 min 44 s, con la salida a la vista): 3079 pruebas, 446 saltadas, OK, sin errores ni fallos (la Fase 8 sumó `test_sl_cli.py`, `test_sl_launcher.py`, `test_commands.py`, `test_phase8_docs.py` y `test_phase8_readme.py`; el recuento anterior, el del cierre de la Fase 7, quedó superado). pwsh no está instalado, así que sus pruebas se saltan, y la
-rama POSIX del reporte de uso (permisos 0600, `fchmod`, FIFO) no corre en Windows. Tarda entre unos 43 y 70 minutos.
+`__pycache__`. La suite completa, medida en el cierre de la Fase 9 (2026-12-07, sobre el árbol del cierre, 106 min 36 s, con la salida a la vista): 3379 pruebas, 491 saltadas, OK, sin errores ni fallos (la Fase 9 sumó `test_sl_project.py` y `test_phase9_docs.py`; el recuento anterior, el del cierre de la Fase 8, 3079 pruebas y 446 saltadas, quedó superado). pwsh no está instalado, así que sus pruebas se saltan, y la
+rama POSIX del reporte de uso (permisos 0600, `fchmod`, FIFO) no corre en Windows. Tarda entre unos 43 y 107 minutos.
 Las pruebas de `install.ps1` corren en esta máquina contra Windows PowerShell 5.1. No la
 corras en paralelo con procesos pesados: da fallos por memoria («paging file too small»,
 OutOfMemory).
@@ -584,7 +584,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
 - Los comentarios `# Paso N:` de `install.ps1` son un contrato con las pruebas: `patch_script`
   inyecta código justo después de esa línea. No los renombres ni los muevas sin ajustar las
   pruebas.
-- pwsh no está instalado: las pruebas contra pwsh se saltan (en la corrida del cierre de la Fase 7, 2026-12-01, HEAD cffd2e6, fueron 2540 pruebas y 393 saltadas; ese recuento quedó superado: el del cierre de la Fase 8 son 3079 pruebas y 446 saltadas, ver «Comandos»; además no corre la rama POSIX del reporte de uso).
+- pwsh no está instalado: las pruebas contra pwsh se saltan (en la corrida del cierre de la Fase 7, 2026-12-01, HEAD cffd2e6, fueron 2540 pruebas y 393 saltadas; ese recuento quedó superado: el del cierre de la Fase 9 son 3379 pruebas y 491 saltadas, ver «Comandos»; además no corre la rama POSIX del reporte de uso).
 - El instalador: `MODIFICADO` aborta con exit 3 sin `-Force`; copia primero el hook; nunca
   borra; los `HUERFANO` sólo se informan. Un `-Target` o un destino que es punto de reanálisis
   se rechaza. Un `-Target` distinto de `~/.claude` no sirve para uso real: los `hooks:` de los
@@ -1014,7 +1014,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
     `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, hechas T1 a T12 (13 de 14) y el cierre (14 de 14; fase cerrada en la rama), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). La Fase 8 se integró en `main` el 2026-12-04 (fast-forward, sin push) y está instalada en el `~/.claude` del propietario (nivel 4).
-    Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`): en curso en la rama `feat/nivel-por-proyecto` (creada el 2026-12-04 desde `main`), 4 de 5 (T1 a T4; falta el cierre), ya
+    Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`): en curso en la rama `feat/nivel-por-proyecto` (creada el 2026-12-04 desde `main`), 5 de 5 (T1 a T4 y el cierre; fase cerrada en la rama el 2026-12-07, falta integrarla en `main`), ya
     sumada al avance. V4 corrida en modo no interactivo (CLI 2.1.310, proyecto temporal, con control): una copia `<proyecto>/.claude/agents/<nombre>.md` reemplaza al agente global, sin duplicados, también
     desde una subcarpeta; pero los `hooks:` del frontmatter de la copia NO se ejecutan (la guarda `tests-only` de `anubis` no bloqueó; un hook de `settings.json` del proyecto sí dispara en el mismo modo). Decisión D21
     del propietario: el nivel por proyecto copia cinco agentes (`atlas`, `sindri`, `shakespeare`, `hermes`, `heimdall`) y nunca `anubis`, que sigue siendo el global. Sin verificar: `/agents` interactivo, el nombre
@@ -1051,7 +1051,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `-I -B`; no se instala) solo LEE: no abre archivos para escribir ni lanza procesos. `status` y las formas sin argumento de `level`,
     `alias` y `plans` funcionan; las de escritura, `dryrun` y `apply` responden `MSG_NOT_YET` (exit 1) hasta T7/T8. La gramática reservada de
     la Fase 9 (`level N|-` sin `--global`, `level --inherit`) da exit 1 con `MSG_PROJECT_PHASE9`, constante única que no se duplica; `--cwd`
-    se acepta y nunca se usa. Contrato con las pruebas: `tests/test_sl_cli.py` está en `PARAMETRIZED` (sin nombres de agente como literal).
+    se acepta y en T6 nunca se usa (desde la Fase 9, T2 define el proyecto actual). Contrato con las pruebas: `tests/test_sl_cli.py` está en `PARAMETRIZED` (sin nombres de agente como literal).
     Sus verificadores estáticos con `ast` (`cwd_problems`, `write_problems`, `path_problems`, `import_problems`) son defensa en profundidad
     y se esquivan; la garantía es la prueba de comportamiento, y sus listas prohibidas son el alcance de T6: T7 y T8 las ajustan
     (`write_config`, `subprocess`, `cwd=REPO_ROOT`). `visible_escapes` escapa por categoría Unicode (también `\r`) y T8 la reutiliza.
@@ -1342,7 +1342,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `cwd`) antes de importar `ui_config`; el lanzador decide el destino (la carpeta padre de la suya: nunca sale de `HOME`, de `USERPROFILE`, del `cwd` ni
     de un argumento, y `--target` y `--cwd` los pone él); `build_apply_argv` vive en `tools/sl_cli.py`, fuera de `tools/ui_jobs.py`, para que la UI local
     siga sin camino a instalar; el orden de transformación del instalador es catálogo, alias, planes y nivel (las skills y el lanzador no se transforman);
-    `--cwd` se acepta y se valida sólo como texto, no se usa en ningún sitio y está reservado para la Fase 9.
+    `--cwd` lo pone el lanzador y, desde la Fase 9 (T2), es la única fuente del proyecto actual (`_resolve_project`); se valida como texto antes de resolverlo.
     Reglas `permissions.ask`: las seis EXACTAS (`Bash(*--confirm*)` y `PowerShell(*--confirm*)`, `Bash(*install.ps1*)` y `PowerShell(*install.ps1*)`,
     `Bash(*sl_cli.py*)` y `PowerShell(*sl_cli.py*)`, más seis OPCIONALES para las formas que escriben por el lanzador: `Bash(*launcher.py* level *)`, `alias` y
     `plans`, y las tres con `PowerShell(`) se documentan en el README como una heurística, no un control, y con su sintaxis, la precedencia deny,
@@ -1496,6 +1496,9 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - T4, pendientes abiertos (backlog, «Pendientes de T4 de la Fase 9»): `handoff` sigue sin la frase de no editar `.claude` (no lleva el fragmento común); las skills viejas instaladas conviven con el `sl_cli` nuevo del árbol de
     trabajo hasta reinstalar; sin verificar: el efecto en Claude Code real (V0 y V5 del propietario), las reglas `ask`, la suite completa, la rama POSIX y PowerShell 7; Ctrl+C durante `level --inherit --confirm` (ventana de carrera,
     sin aviso); las pruebas de las skills y de la documentación son de PRESENCIA de frases y no de comportamiento.
+  - Cierre de la Fase 9 (2026-12-07; 5 de 5 unidades, fase cerrada en la rama `feat/nivel-por-proyecto`, falta integrarla en `main`): suite completa 3379 pruebas, 491 saltadas, OK, 106 min 36 s, medida sobre
+    el árbol del cierre (con la ronda de correcciones de documentación). `hector` sin Critical, High ni Medium; `salomon` aprobado con observaciones; los Minor y Low se cerraron o están en el backlog. La aritmética del avance
+    está en `PLAN.md`. Sin verificar: Claude Code real (V0 y V5 del propietario), las reglas `permissions.ask`, la rama POSIX y PowerShell 7. Al integrar, las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con
@@ -1544,6 +1547,6 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas mas el cierre: 11 de 11 unidades; fase cerrada en la rama el 2026-12-01) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». La Fase 8 (comandos `/sl-*`, rama `feat/comandos-sl`, plan `docs/plans/2026-12-01-fase8-comandos-sl.md`) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos están en los bullets «Fase 8» de «Comportamientos no obvios». La Fase 9 (nivel por proyecto, rama `feat/nivel-por-proyecto`, plan `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`, 4 de 5 con T4 hecha) usa la tabla de la sección 4.6 de su plan; sus contratos están en los bullets «Fase 9» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas mas el cierre: 11 de 11 unidades; fase cerrada en la rama el 2026-12-01) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». La Fase 8 (comandos `/sl-*`, rama `feat/comandos-sl`, plan `docs/plans/2026-12-01-fase8-comandos-sl.md`) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos están en los bullets «Fase 8» de «Comportamientos no obvios». La Fase 9 (nivel por proyecto, rama `feat/nivel-por-proyecto`, plan `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`, 5 de 5, fase cerrada en la rama el 2026-12-07) usa la tabla de la sección 4.6 de su plan; sus contratos están en los bullets «Fase 9» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

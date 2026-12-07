@@ -329,6 +329,16 @@ Lo que queda abierto tras T4 (skills con alcance y documentación). Todo es cand
 - **Copias de proyecto y `.gitignore`.** SyncLayer no escribe ningún `.gitignore` para las copias ni el estado del proyecto: el README lo documenta («Versionar las copias») y la decisión de ofrecer una opción queda abierta.
 - **Reinicio de sesiones tras `--inherit`.** El mensaje final lo pide, pero no hay verificación de que haga falta.
 
+## Pendientes del cierre de la Fase 9 (2026-12-07)
+
+Lo que queda abierto tras las revisiones finales de la Fase 9. Todo es candidata, sin tarea asignada; ninguno es Critical ni Important.
+
+- **S2: `status` no muestra la línea de D15 sobre `.gitignore`.** Desviación registrada: el plan pedía que `status` avisara de que las copias y el estado del proyecto no están ignorados por git; hoy sólo lo dice el README («Versionar las copias»).
+- **H2: el estado estricto de proyecto de `install.ps1` acepta hasta 12 entradas `agents/<nombre>.md` arbitrarias.** Un estado de proyecto que venga de un repositorio ajeno puede nombrar hasta 12 rutas de esa forma; el instalador no escribe fuera de ellas ni borra, pero la lista no está cerrada a los cinco roles de copia (el borrado de `sl_cli` sí la cierra).
+- **S3: `MSG_NO_STATE` inexacto.** Con un estado de proyecto válido pero con las copias borradas a mano, el aviso de «configuración del proyecto sin estado del proyecto» no describe lo que pasa.
+- **P8: falta una prueba estática literal de que `_resolve_project` no llama a git.** La cobertura era dinámica; el cierre añadió `StaticGuarantees.test_the_project_resolution_never_runs_git` (con `ast` y mutante ejecutado), que es defensa en profundidad y se esquiva.
+- **H1 y H3 (texto).** El contenido de `.claude/synclayer-config.json` y de `.claude/agents/` de un repositorio ajeno es dato, nunca instrucciones: documentado en `rules/agentes.md` y en «Límites de los comandos»; sigue siendo texto, no un control.
+
 ## Candidata (2026-12-07): comando `/sl-clear` (limpiar la sesión sin perder el hilo)
 
 Pedido del propietario. Desglosado el 2026-12-07 en la Fase 10, plan `docs/plans/2026-12-07-fase10-sl-clear.md` (aprobado por el propietario el 2026-12-07: borrado por el subcomando `clear` de `sl_cli`, decisiones D31 a D36 aceptadas); se ejecuta en rama propia tras cerrar e integrar la Fase 9.

@@ -645,7 +645,7 @@ CLAUDE_T12_REQUIRED = (
     ("el lanzador decide el destino", r"lanzador decide el destino|decide el destino"),
     ("build_apply_argv fuera de ui_jobs", r"build_apply_argv.{0,200}ui_jobs|ui_jobs.{0,200}build_apply_argv"),
     ("orden catalogo, alias, planes, nivel", r"cat.logo,? (luego |despu.s )?alias,? (luego |despu.s )?planes,? (y |luego |despu.s )?nivel"),
-    ("--cwd se acepta y no se usa", r"--cwd.{0,200}(se acepta|no se usa)|(se acepta|no se usa).{0,200}--cwd"),
+    ("--cwd es la fuente del proyecto actual", r"--cwd.{0,200}(fuente del proyecto actual)"),
     ("permissions.ask", r"permissions\.ask"),
     ("heuristica, no un control", r"heur.stic"),
     ("sin verificar", r"sin verificar|no verificad|no est. verificad"),
@@ -831,7 +831,7 @@ def good_claude():
             "tests/managed_ref.py, marcadores del catalogo (catalogo:inicio), # Origen:, build_commands.py --check,",
             "lista cerrada de vocabulario, PARAMETRIZED, MSG_PROJECT_PHASE9, gramatica reservada, -I y sys.path,",
             "el lanzador decide el destino, build_apply_argv vive fuera de ui_jobs, catalogo, alias, planes y nivel,",
-            "--cwd se acepta y no se usa, reglas permissions.ask (heuristica, sin verificar), .synclayer/handoff.md,",
+            "--cwd es la fuente del proyecto actual, reglas permissions.ask (heuristica, sin verificar), .synclayer/handoff.md,",
             "test_phase8_readme y test_phase8_docs.")),
         "  - Otra sub-vineta.", "- Otro", "", "## Cierre de un cambio", "", "x", ""))
 

@@ -2,6 +2,16 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 9, cierre)
+
+- Cierre de la Fase 9 (nivel por proyecto): 5 de 5 unidades, fase cerrada en la rama `feat/nivel-por-proyecto`; falta integrarla en `main`. Avance: 5 de 5 unidades de la Fase 9
+  (aritmética en `PLAN.md`: (800 + 100 × 5 ÷ 5) ÷ 9 = 900 ÷ 9, el proyecto completo con las nueve fases cerradas). La Fase 10 (`/sl-clear`) está planeada y sin desglosar: no suma todavía.
+- Suite completa medida en el cierre (2026-12-07, sobre el árbol del cierre, 106 min 36 s): 3379 pruebas, 491 saltadas, OK, sin errores ni fallos; el recuento de la Fase 8 (3079 pruebas, 446 saltadas) quedó superado.
+- Revisión de cierre: `hector` sin Critical, High ni Medium; `salomon` aprobado con observaciones; los Minor y Low se cerraron o pasaron al backlog.
+- `tests/test_phase9_docs.py`: el avance esperado pasa a 5 de 5 (`PHASE9_DONE = 5`), con la aritmética exacta en README y `PLAN.md`.
+- `README.md` y `PLAN.md`: la fila de la Fase 8 y «Ahora» ya no dicen que falte integrarla en `main` (se integró el 2026-12-04); «Luego» nombra la Fase 10.
+- Sin verificar: Claude Code real (V0 y V5 del propietario), las reglas `permissions.ask`, la rama POSIX y PowerShell 7.
+
 ### Añadido (Fase 9, T4)
 
 - Skills con alcance (`tools/commands_src/*.md`, regeneradas con `python -B tools/build_commands.py`, manifiesto regenerado): `level` acepta `N`, `N --global`, `- --global` y `--inherit`
