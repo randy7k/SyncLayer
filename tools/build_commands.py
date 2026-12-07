@@ -9,7 +9,9 @@ Origen unico: tools/commands_src/<comando>.md (una plantilla por comando) y tool
 fragmento comun). Cada plantilla se genera dos veces, para los prefijos sl y synclayer: los gemelos difieren solo en
 el nombre. Marcadores: {{NAME}} (nombre completo, p. ej. sl-status) y {{COMMON}} (el fragmento comun); no hay mas, y
 cualquier {{ sobrante en la salida es un error. Salida ASCII, LF y un salto final. Los comandos de STANDALONE_COMMANDS
-(handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador.
+(handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador. Los de HYBRID_COMMANDS (clear, Fase 10) tampoco usan
+{{COMMON}}, pero SI nombran el lanzador (solo sus dos lineas de invocacion, para el borrado); no pueden nombrar sl_cli ni
+install.ps1.
 `--check` compara con CRLF normalizado a LF (con core.autocrlf un checkout deja los archivos en CRLF; mismo criterio
 que el hash canonico de tools/build_manifest.py). Las fuentes no admiten bytes de control salvo LF (ni CR suelta).
 Antes de escribir se rechazan, con lstat, enlaces y puntos de reanalisis en skills/, en la carpeta de cada comando y en
@@ -28,11 +30,13 @@ import stat
 import sys
 
 PREFIXES = ("sl", "synclayer")
-# Comandos con lanzador (T10) y comandos sin el (T10b: handoff). La plantilla de un comando sin lanzador no lleva el
-# fragmento comun (que habla de lo que imprime el comando) ni la linea de invocacion, ni nombra el lanzador.
+# Comandos con lanzador (T10), comandos sin el (T10b: handoff) y comandos hibridos (Fase 10: clear). La plantilla de un comando
+# sin lanzador no lleva el fragmento comun (que habla de lo que imprime el comando) ni la linea de invocacion, ni nombra el
+# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus dos lineas de invocacion).
 LAUNCHER_COMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
 STANDALONE_COMMANDS = ("handoff",)
-COMMANDS = LAUNCHER_COMMANDS + STANDALONE_COMMANDS
+HYBRID_COMMANDS = ("clear",)
+COMMANDS = LAUNCHER_COMMANDS + STANDALONE_COMMANDS + HYBRID_COMMANDS
 SRC_DIR = ("tools", "commands_src")
 COMMON_NAME = "_common.md"
 OUT_DIR = "skills"
@@ -68,6 +72,11 @@ def render(template, name, command, common):
             raise BuildError("la plantilla de " + command + " debe llevar {{NAME}} y no {{COMMON}}")
         if "launcher.py" in template or "sl_cli" in template:
             raise BuildError("la plantilla de " + command + " no puede nombrar el lanzador ni sl_cli")
+    elif command in HYBRID_COMMANDS:
+        if "{{COMMON}}" in template or "{{NAME}}" not in template:
+            raise BuildError("la plantilla de " + command + " debe llevar {{NAME}} y no {{COMMON}}")
+        if "sl_cli" in template or "install.ps1" in template:
+            raise BuildError("la plantilla de " + command + " no puede nombrar sl_cli ni install.ps1")
     elif "{{COMMON}}" not in template or "{{NAME}}" not in template:
         raise BuildError("la plantilla de " + command + " debe llevar {{NAME}} y {{COMMON}}")
     if "{{" in common:
@@ -91,7 +100,7 @@ def render(template, name, command, common):
 
 
 def expected(root):
-    """{ruta relativa con /: texto} de las catorce skills."""
+    """{ruta relativa con /: texto} de las dieciseis skills."""
     src = os.path.join(root, *SRC_DIR)
     common = _read_source(os.path.join(src, COMMON_NAME))
     out = {}

@@ -2306,7 +2306,7 @@ class InstallCases:
     def make_tagged_reparse_file(self, path):
         """Archivo con punto de reanalisis de etiqueta propia (FSCTL_SET_REPARSE_POINT, tag 0x80001234 + GUID).
         No requiere privilegio, a diferencia del enlace simbolico de archivo. Windows solamente.
-        Se usa un tag con el bit 31 (Microsoft) y sin asignar: en este equipo 0x1234 da ERROR_INVALID_REPARSE_DATA (4392)."""
+        Se usa un tag con el bit alto (Microsoft) y sin asignar: en este equipo 0x1234 da ERROR_INVALID_REPARSE_DATA (4392)."""
         import ctypes
         import struct
         from ctypes import wintypes

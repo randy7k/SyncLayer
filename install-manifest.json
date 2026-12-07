@@ -49,7 +49,7 @@
     },
     {
       "path": "rules/agentes.md",
-      "sha256": "b43aa658039ff0494106610bfe07ed2035e0381663baae754ba8eb7ef1cf80d6"
+      "sha256": "7828f980196bf8bbc398c3a8bd09b18a5e9460a809e81c4a7ad3c128334fc730"
     },
     {
       "path": "skills/sl-alias/SKILL.md",
@@ -58,6 +58,10 @@
     {
       "path": "skills/sl-apply/SKILL.md",
       "sha256": "24cfe547de24ccfa203d7b18d3f2b1b0485b025807425d2c25c24c18ee057ed3"
+    },
+    {
+      "path": "skills/sl-clear/SKILL.md",
+      "sha256": "46fdadaee3b18795dbcbc625a638a1ec5edff237db6b102ce49fd9448f039bd0"
     },
     {
       "path": "skills/sl-dryrun/SKILL.md",
@@ -86,6 +90,10 @@
     {
       "path": "skills/synclayer-apply/SKILL.md",
       "sha256": "766442d238bf92744f0948e112494581841baa9941d1f6b943a106a7b18e9e0b"
+    },
+    {
+      "path": "skills/synclayer-clear/SKILL.md",
+      "sha256": "30f0a32733d0776b6042876e465141371183a6f8e3d368d8b550f50234170e21"
     },
     {
       "path": "skills/synclayer-dryrun/SKILL.md",

@@ -1,7 +1,7 @@
 """Pruebas de la carpeta de planes (Fase 5, T1): constantes de install.ps1, inventario de los textos del
 repositorio y referencia independiente (plans_ref.py). Casos del plan: 1 (constantes), 2 (inventario),
 3 (zonas sensibles), 4 (validacion L1 a L5), 5 (limite izquierdo), 6 (una sola pasada), 7 (repositorio real),
-8 (orden con alias y nivel), 9 (nombres de dispositivo) y 31 (install.ps1 sigue limpio). Sin PowerShell: solo
+8 (orden con alias y nivel), 9 (nombres de dispositivo) y el ultimo (install.ps1 sigue limpio). Sin PowerShell: solo
 biblioteca estandar.
 """
 

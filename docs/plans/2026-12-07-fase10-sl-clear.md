@@ -493,6 +493,10 @@ ir en paralelo.
   empezar y, si es así, T2 incluye la regex, `tests/managed_ref.py` y el caso Q16, y T3 conserva Q17
   y la documentación. Las dos formas son válidas; se anota cuál se usó.
 
+#### Enmienda de T2 (2026-12-07, aprobada por el propietario)
+
+El orden de `resume` de 3.5 cambia (D32 y Q12 enmendados): primero se valida, luego corre la vista previa `launcher.py clear` (sólo lee, no imprime contenido), se compara la ruta de `Alcance:` con la carpeta del proyecto (la que contiene `.synclayer`) y **sólo si hay huella y las rutas coinciden** se lee `.synclayer/sl-handoff.md`. Un código de salida distinto de 0 en ese primer paso detiene `resume` sin leer ni preguntar y sin caer a las herramientas de archivo. Después: resumen, descartados, pregunta de borrado («Conservar» primero), borrado y pregunta del siguiente paso. Motivo: hallazgo de `hector` (el archivo se leía antes de comprobar que era el de esta carpeta). Además, el alta en la lista permitida (`ALLOWED`, `$AllowedPattern`, `tests/managed_ref.py`, caso Q16 y el manifiesto con 29 entradas) se adelantó a T2 por la prueba de sincronía; T3 conserva Q17 y la documentación.
+
 #### T3. Alta en el manifiesto, prueba de punta a punta y documentación — tamaño M — revisión de seguridad
 
 - **Objetivo:** 3.9: el repositorio instala 29 archivos; documentación al día. El código y las
