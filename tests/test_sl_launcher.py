@@ -615,7 +615,7 @@ VALID_FORMS = (
     ["alias", ROLE, "mapa-x"], ["alias", ROLE, "-"], ["plans"], ["plans", "notas/planes"], ["plans", "-"],
     ["dryrun"], ["dryrun", "--global"], ["apply"], ["apply", "--global"], ["apply", "--confirm", TOKEN],
     ["apply", "--global", "--confirm", TOKEN, "--show-paths"], ["apply", "--show-paths", "--confirm", TOKEN],
-    ["level", "5", "--show-paths", "--global"],
+    ["level", "5", "--show-paths", "--global"], ["clear"], ["clear", "--confirm", TOKEN], ["clear", "--show-paths"],
 )
 
 

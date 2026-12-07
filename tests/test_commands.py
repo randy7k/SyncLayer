@@ -1901,14 +1901,21 @@ class Case50To52Handoff(unittest.TestCase):
     def test_case52_no_code_path_runs_or_knows_handoff(self):
         for rel in (("tools", "sl_cli.py"), ("synclayer", "launcher.py")):
             with self.subTest(file=rel[-1]):
-                self.assertEqual(code_mentions_handoff(read_ascii(os.path.join(ROOT, *rel))), [])
+                self.assertEqual(code_mentions_handoff(read_ascii(os.path.join(ROOT, *rel)), exempt=rel[-1] == "sl_cli.py"), [])
         self.assertNotIn(HANDOFF, L.SUBCOMMANDS)
-        self.assertEqual([n for n in dir(sl_cli) if HANDOFF in n.lower()], [])
+        self.assertEqual([n for n in dir(sl_cli) if HANDOFF in n.lower() and n not in CLEAR_TOKENS], [])
         self.assertFalse(L.args_valid([HANDOFF]))
         self.assertFalse(L.args_valid([HANDOFF, "save"]))
-        for mutant in ("\nSUBCOMMANDS = ('handoff',)\n", "\n# Handoff\n", "\nx = 'HANDOFF'\n"):
-            with self.subTest(mutant=mutant):
-                self.assertNotEqual(code_mentions_handoff(read_ascii(os.path.join(ROOT, "synclayer", "launcher.py")) + mutant), [])
+        launcher = read_ascii(os.path.join(ROOT, "synclayer", "launcher.py"))
+        cli = read_ascii(os.path.join(ROOT, "tools", "sl_cli.py"))
+        for mutant in ("\nSUBCOMMANDS = ('handoff',)\n", "\n# Handoff\n", "\nx = 'HANDOFF'\n", "\nHANDOFF_DIRS = 1\n", "\nMY_HANDOFF_DIR = 1\n", "\nHANDOFF_DIR_X = 1\n", "\nx = 'sl-handoff.md.bak'\n"):
+            with self.subTest(file="launcher", mutant=mutant):
+                self.assertNotEqual(code_mentions_handoff(launcher + mutant, exempt=False), [])
+            with self.subTest(file="sl_cli", mutant=mutant):
+                self.assertNotEqual(code_mentions_handoff(cli + mutant), [])
+        # la lista cerrada solo se exime en sl_cli: en el lanzador la misma palabra completa ya es una mencion
+        self.assertNotEqual(code_mentions_handoff(launcher + "\nx = HANDOFF_DIR\n", exempt=False), [])
+        self.assertEqual(code_mentions_handoff(cli + "\nx = HANDOFF_DIR\n"), [])
 
     def test_case52_the_launcher_rejects_handoff_with_exit_2_and_launches_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1957,8 +1964,19 @@ class SkillsAreManaged(unittest.TestCase):
         self.assertEqual(names_on_disk, sorted("%s-%s" % (pre, verb) for pre in mr.SKILL_PREFIXES for verb in mr.SKILL_VERBS))
 
 
-def code_mentions_handoff(text):
-    """Una mencion de handoff (sin distinguir mayusculas) en el texto de un modulo: ninguna ruta de codigo lo conoce."""
+# Fase 10 (T1): `sl_cli clear` borra el archivo de /sl-clear, que se llama sl-handoff.md; son los unicos nombres con esa palabra
+# que el codigo puede traer (lista cerrada). `/sl-handoff` (save y resume) sigue sin camino de codigo.
+CLEAR_TOKENS = ("sl-handoff.md", "sl-handoff" + chr(92) + ".md", "_HANDOFF_REL_RE", "HANDOFF_DIR", "HANDOFF_FILE")
+
+
+def code_mentions_handoff(text, exempt=True):
+    """Una mencion de handoff (sin distinguir mayusculas) en el texto de un modulo: ninguna ruta de codigo lo conoce. Con
+    `exempt` (solo tools/sl_cli.py) se quitan antes los CLEAR_TOKENS, pero SOLO como palabra completa: ni como subcadena de otro
+    nombre (`MY_HANDOFF_DIR`, `HANDOFF_DIRS`) ni pegados a un identificador o a una ruta (limite de palabra por delante y por
+    detras). El lanzador se evalua con `exempt=False`: ninguna palabra, ni siquiera las de la lista."""
+    if exempt:
+        for token in CLEAR_TOKENS:
+            text = re.sub(r"(?<![\w-])" + re.escape(token) + r"(?![\w.-])", "", text)
     return ["handoff"] if re.search(r"handoff", text, re.I) else []
 
 

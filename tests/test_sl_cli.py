@@ -1066,6 +1066,12 @@ class CwdIsReserved(Base):
             with self.subTest(mutant=name):
                 self.assertNotEqual(cwd_problems(base + extra), [])
         self.assertEqual(cwd_problems(base + "\nREPO_ROOT = 1\nrun_job([], cwd=REPO_ROOT)\n"), [])
+        # sin ninguna llamada a una de las dos funciones de resolucion con args.cwd, el verificador falla
+        for name in ("_resolve_project", "_resolve_folder"):
+            with self.subTest(removed=name):
+                mutant = base.replace(name + "(args.cwd", name + "(None")
+                self.assertNotEqual(mutant, base)
+                self.assertIn(("no-resolve-call", name, None), cwd_problems(mutant))
         for name, extra in mutants.items():
             with self.subTest(line_of=name):
                 problems = cwd_problems(base + extra)
@@ -1156,8 +1162,10 @@ def _enclosing_function(node, parents):
 
 
 def cwd_problems(text):
-    """--cwd llega a UN solo sitio (T2 de la Fase 9): `_resolve_project(args.cwd, target)`, con `args.cwd` como PRIMER
-    argumento posicional y sin palabras clave. El valor solo existe como dest `cwd`, 'args' solo se lee por atributo
+    """--cwd llega a dos funciones de resolucion (T2 de la Fase 9 y T1 de la Fase 10): `_resolve_project(args.cwd, target)` y
+    `_resolve_folder(args.cwd, target)` (esta ultima, la de `clear`), con `args.cwd` como PRIMER argumento posicional y sin
+    palabras clave; hace falta AL MENOS una llamada a cada una (si se quitan las de una, es un problema), y `args.cwd` solo
+    puede ser el primer argumento de esas dos o de _warn_rejected_project. El valor solo existe como dest `cwd`, 'args' solo se lee por atributo
     publico (o se pasa a COMMANDS[...]), ningun atributo de args que empiece por '_', ninguna forma de lectura indirecta
     (getattr fuera de _say, vars, argv y orig_argv por cualquier via, listados, el cwd del proceso, read_config con otro
     argumento que 'target' o, solo dentro de _project_config, 'claude') ni 'cwd=' distinto de REPO_ROOT. Ajuste de T7: la escritura (ui_config.write_config) no cambia nada
@@ -1174,7 +1182,7 @@ def cwd_problems(text):
     problems = []
     dest_count = 0
     dest_line = None
-    resolve_calls = 0
+    resolve_calls = {"_resolve_project": 0, "_resolve_folder": 0}
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
@@ -1188,10 +1196,11 @@ def cwd_problems(text):
             if node.attr == "cwd":
                 call = parents.get(id(node))
                 allowed = (isinstance(node.value, ast.Name) and node.value.id == "args" and isinstance(call, ast.Call)
-                           and _dotted(call.func) in ("_resolve_project", "_warn_rejected_project") and not call.keywords and
+                           and _dotted(call.func) in ("_resolve_project", "_resolve_folder", "_warn_rejected_project") and not call.keywords and
                            bool(call.args) and call.args[0] is node)
                 if allowed:
-                    resolve_calls += 1
+                    if _dotted(call.func) in resolve_calls:
+                        resolve_calls[_dotted(call.func)] += 1
                 else:
                     problems.append(("attr", node.attr, line))
             elif "cwd" in node.attr.lower() or node.attr in ("__dict__", "argv", "orig_argv", "curdir"):
@@ -1244,8 +1253,9 @@ def cwd_problems(text):
                     problems.append(("cwd-kw", None, line))
     if dest_count != 1:
         problems.append(("dest-count", dest_count, dest_line))
-    if resolve_calls < 1:
-        problems.append(("no-resolve-project", resolve_calls, None))
+    for name, count in resolve_calls.items():
+        if count < 1:
+            problems.append(("no-resolve-call", name, None))
     return problems
 
 
@@ -1308,7 +1318,9 @@ def mkdir_problems(text):
 
 def unlink_problems(text):
     """Fase 9, T3 (P15): UNICA llamada a os.unlink del modulo, dentro de `_delete_owned`, con un argumento posicional (`path`) y
-    sin palabras clave; `_delete_owned` solo la llama `_inherit_run` y `_inherit_run` solo `_level_inherit`. Ni os.remove, os.rmdir,
+    sin palabras clave; `_delete_owned` solo la llaman `_inherit_run` y `_clear_run` (Fase 10), `_inherit_run` solo
+    `_level_inherit` y `_clear_run` solo `cmd_clear`. Toda llamada a `_inspect_owned` o `_delete_owned` pasa como area (segundo
+    argumento) una de las dos constantes cerradas PROJECT_DIR o HANDOFF_DIR, nunca una expresion. Ni os.remove, os.rmdir,
     os.removedirs ni shutil (os_problems y el texto lo vigilan). Cada problema es (clase, detalle, linea)."""
     problems = []
     tree = ast.parse(text)
@@ -1325,7 +1337,16 @@ def unlink_problems(text):
         if len(call.args) != 1 or call.keywords or not (isinstance(call.args[0], ast.Name) and
                                                          call.args[0].id == "path"):
             problems.append(("unlink-args", None, call.lineno))
-    for name, allowed in (("_delete_owned", ("_inherit_run",)), ("_inherit_run", ("_level_inherit",))):
+    for call in ast.walk(tree):
+        if isinstance(call, ast.Call) and _dotted(call.func) in ("_inspect_owned", "_delete_owned"):
+            area = call.args[1] if len(call.args) > 1 else None
+            # la unica excepcion: _delete_owned reenvia su propio parametro `area` (ya validado por sus llamadores)
+            forwarded = (isinstance(area, ast.Name) and area.id == "area" and
+                         _enclosing_function(call, parents) == "_delete_owned" and _dotted(call.func) == "_inspect_owned")
+            if not (forwarded or (isinstance(area, ast.Name) and area.id in ("PROJECT_DIR", "HANDOFF_DIR"))):
+                problems.append(("owned-area", _dotted(call.func), call.lineno))
+    for name, allowed in (("_delete_owned", ("_inherit_run", "_clear_run")), ("_inherit_run", ("_level_inherit",)),
+                          ("_clear_run", ("cmd_clear",))):
         for node in ast.walk(tree):
             mentioned = (isinstance(node, ast.Name) and node.id == name) or \
                         (isinstance(node, ast.Attribute) and node.attr == name)
@@ -1686,9 +1707,13 @@ class ModuleContract(unittest.TestCase):
             "keyword": base.replace("os.unlink(path)", "os.unlink(path=path)"),
             "none": base.replace("os.unlink(path)", "pass"),
             "moved": base.replace("def _delete_owned(", "def _delete_other(").replace(
-                "_delete_owned(claude, rel, expected)", "_delete_other(claude, rel, expected)"),
-            "new-caller-of-the-delete": base + "\ndef _sneaky(claude):\n    return _delete_owned(claude, 'x', 'y')\n",
+                "_delete_owned(root, PROJECT_DIR, rel, expected)", "_delete_other(root, PROJECT_DIR, rel, expected)"),
+            "area-from-the-folder-name": base.replace("_delete_owned(folder, HANDOFF_DIR,", "_delete_owned(folder, os.path.basename(folder),"),
+            "area-as-a-literal": base.replace("_inspect_owned(folder, HANDOFF_DIR,", "_inspect_owned(folder, '.synclayer',"),
+            "inspect-without-area": base + "\ndef _sneaky(root):\n    return _inspect_owned(root)\n",
+            "new-caller-of-the-delete": base + "\ndef _sneaky(claude):\n    return _delete_owned(claude, PROJECT_DIR, 'x', 'y')\n",
             "new-caller-of-the-run": base + "\ndef _sneaky(root, plan):\n    return _inherit_run(root, plan)\n",
+            "new-caller-of-the-clear-run": base + "\ndef _sneaky(folder, digest):\n    return _clear_run(folder, digest)\n",
         }
         for name, body in mutants.items():
             with self.subTest(mutant=name):

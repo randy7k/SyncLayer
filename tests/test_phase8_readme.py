@@ -136,7 +136,7 @@ def launcher_codes_in_code(path=LAUNCHER_PATH):
     return frozenset((returned_ints(path, broad=LAUNCHER_BROAD) - {LAUNCHER_CLAMP}) | exit_codes_dict(path))
 
 
-SUBCOMMANDS = tuple(sl_cli.COMMANDS)              # los seis con lanzador
+SUBCOMMANDS = tuple(sl_cli.COMMANDS)              # los siete subcomandos (con `clear`, Fase 10)
 ALL_COMMANDS = tuple(bc.COMMANDS)                  # los siete (suma handoff)
 PREFIXES = tuple("/%s-" % p for p in bc.PREFIXES)  # /sl- y /synclayer-
 TERM_LEVEL, TERM_EFFORT, TERM_SESSION = p8.TERM_LEVEL, p8.TERM_EFFORT, p8.TERM_SESSION
@@ -241,7 +241,7 @@ def first_ints(cell):
 
 
 def table_problems(sec):
-    """Las cuatro tablas de la seccion "Comandos": los siete comandos con los dos prefijos, los seis subcomandos de
+    """Las cuatro tablas de la seccion "Comandos": los siete comandos con los dos prefijos, los siete subcomandos de
     sl_cli y los codigos de salida de sl_cli y del lanzador (iguales a los del codigo)."""
     problems = []
     tables = md_tables(sec)
@@ -863,10 +863,13 @@ def replace_section(md, title, new_body):
 class CodeTruth(unittest.TestCase):
     """La verdad de las tablas: lo que expone el codigo (sin copiar a ciegas)."""
 
-    def test_the_subcommands_are_the_same_in_the_cli_and_the_launcher_and_are_six(self):
+    def test_the_subcommands_are_the_same_in_the_cli_and_the_launcher_and_are_seven(self):
         self.assertEqual(sorted(sl_cli.COMMANDS), sorted(launcher.SUBCOMMANDS))
-        self.assertEqual(len(SUBCOMMANDS), 6)
-        self.assertEqual(ALL_COMMANDS, SUBCOMMANDS + ("handoff",))
+        self.assertEqual(len(SUBCOMMANDS), 7)
+        self.assertIn("clear", SUBCOMMANDS)
+        # los comandos con skill son los subcomandos mas `handoff`; `clear` aun no tiene skill (T2 de la Fase 10 la agrega)
+        self.assertEqual(set(SUBCOMMANDS) - set(ALL_COMMANDS), {"clear"} - set(ALL_COMMANDS))
+        self.assertEqual(set(ALL_COMMANDS) - set(SUBCOMMANDS), {"handoff"})
         self.assertEqual(bc.PREFIXES, ("sl", "synclayer"))
 
     def test_the_exit_codes_in_the_code_are_the_documented_constants(self):

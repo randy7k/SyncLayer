@@ -7,6 +7,8 @@ delega en `<clon>/tools/sl_cli.py` con una lista de argumentos, sin shell.
 Reglas:
 - El destino es la carpeta padre de la carpeta de este archivo (de `__file__`): nunca sale de HOME, de
   USERPROFILE, del directorio actual ni de un argumento.
+- Subcomandos: los seis de siempre y `clear` (Fase 10, T1: borra el archivo de traspaso de /sl-clear en dos pasos con huella;
+  `--confirm` con 12 hex ya lo admite args_valid tras cualquier subcomando y sl_cli rechaza con exit 2 lo que `clear` no define).
 - Los argumentos del usuario tienen una lista cerrada y un alfabeto cerrado. `--target` y `--cwd` los fija este
   lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
 - Todo mensaje es fijo y no lleva rutas ni valores recibidos. Exit 1: entorno o datos (puntero, clon); 2: uso
@@ -57,7 +59,7 @@ import unicodedata
 if __name__ == "__main__":
     sys.tracebacklimit = 0
 
-SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
+SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear")
 OPTION_FLAGS = ("--global", "--inherit", "--show-paths")
 CONFIRM_FLAG = "--confirm"
 MAX_ARGS = 5

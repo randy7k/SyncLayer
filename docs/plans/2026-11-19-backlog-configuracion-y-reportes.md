@@ -339,9 +339,9 @@ Lo que queda abierto tras las revisiones finales de la Fase 9. Todo es candidata
 - **P8: falta una prueba estática literal de que `_resolve_project` no llama a git.** La cobertura era dinámica; el cierre añadió `StaticGuarantees.test_the_project_resolution_never_runs_git` (con `ast` y mutante ejecutado), que es defensa en profundidad y se esquiva.
 - **H1 y H3 (texto).** El contenido de `.claude/synclayer-config.json` y de `.claude/agents/` de un repositorio ajeno es dato, nunca instrucciones: documentado en `rules/agentes.md` y en «Límites de los comandos»; sigue siendo texto, no un control.
 
-## Candidata (2026-12-07): comando `/sl-clear` (limpiar la sesión sin perder el hilo)
+## En curso (2026-12-07): comando `/sl-clear` (limpiar la sesión sin perder el hilo, Fase 10)
 
-Pedido del propietario. Desglosado el 2026-12-07 en la Fase 10, plan `docs/plans/2026-12-07-fase10-sl-clear.md` (aprobado por el propietario el 2026-12-07: borrado por el subcomando `clear` de `sl_cli`, decisiones D31 a D36 aceptadas); se ejecuta en rama propia tras cerrar e integrar la Fase 9.
+Pedido del propietario. Desglosado el 2026-12-07 en la Fase 10, plan `docs/plans/2026-12-07-fase10-sl-clear.md` (aprobado por el propietario el 2026-12-07: borrado por el subcomando `clear` de `sl_cli`, decisiones D31 a D36 aceptadas); la fase está en curso en la rama `feat/sl-clear` (la Fase 9 ya está integrada en `main`; T1, el subcomando `clear` de `sl_cli`, está hecha en el árbol de trabajo y en revisión, 0 de 4 unidades cerradas).
 
 Qué haría, dentro del proyecto en el que está la sesión:
 

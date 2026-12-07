@@ -83,7 +83,7 @@ python -I -B tools/sl_cli.py --target DIR dryrun [--global]
 python -I -B tools/sl_cli.py --target DIR apply [--global] [--confirm HUELLA]
 ```
 
-Subcomandos: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`. Exit 0, 1 (entorno o datos), 2 (uso o valor inválido), 3 (el instalador salió con un código distinto de 0), 130.
+Subcomandos: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`, `clear`. Exit 0, 1 (entorno o datos), 2 (uso o valor inválido), 3 (el instalador salió con un código distinto de 0), 130.
 
 Lanzador de los comandos `/sl-*` (Fase 8, T9; las skills lo invocan). Lo instala `install.ps1` en `~/.claude/synclayer/launcher.py` (desde T11); en las pruebas se copia a
 `<carpeta-temporal>/synclayer/launcher.py` con un puntero sintético al clon. Sus códigos propios son 1, 2 y 130; en lo demás devuelve tal cual el de `sl_cli`. Forma de uso una vez instalado:
@@ -1326,7 +1326,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     Contrato con las pruebas (`tests/test_phase8_readme.py`, casos 44 completo, 46 y 47; en `PARAMETRIZED` de `tests/test_rename.py`, igual que
     `test_phase8_docs.py`, `test_sl_cli.py`, `test_sl_launcher.py` y `test_commands.py`: ningún nombre de agente como literal). Los títulos `## Comandos`
     y `## Límites de los comandos` del README (con `(#comandos)` y `(#límites-de-los-comandos)` en el índice) son exactos y únicos: no los renombres.
-    «Comandos» lleva las tablas de comandos (siete, con los dos prefijos), de subcomandos (los seis de `sl_cli`, sin `handoff`) y de códigos de salida de
+    «Comandos» lleva las tablas de comandos (siete, con los dos prefijos), de subcomandos (los siete de `sl_cli`, con `clear` desde la Fase 10, sin `handoff`) y de códigos de salida de
     `sl_cli` y del lanzador, iguales al conjunto de códigos de salida LITERALES del código (`CodeTruth` de `tests/test_phase8_readme.py`, con `ast`: cubre
     `return <entero>`, `sys.exit(<n>)`, `SystemExit(<n>)` y `EXIT_CODES`; NO cubre los códigos que viajan en variables ni el significado de cada código por
     función; si el conjunto cambia falla la prueba que lo ata y hay que revisar el README, este archivo y las constantes). La línea que precede a cada tabla de códigos nombra `sl_cli` o el lanzador y la fila del 3

@@ -1696,7 +1696,7 @@ class NoHiddenChars(unittest.TestCase):
         found += glob.glob(os.path.join(ROOT, "synclayer", "*"))
         found += glob.glob(os.path.join(ROOT, "tools", "commands_src", "*"))
         found += [os.path.join(ROOT, "tools", "sl_cli.py"), os.path.join(ROOT, "tools", "build_commands.py"),
-                  os.path.join(HERE, "test_commands.py")]
+                  os.path.join(HERE, "test_commands.py"), os.path.join(HERE, "test_sl_clear.py")]
         self.assertGreaterEqual(len(found), 10)
         for part in ("skills", "synclayer", "commands_src", "sl_cli.py", "build_commands.py"):
             self.assertTrue(any(part in os.path.relpath(f, ROOT).split(os.sep) for f in found), part)

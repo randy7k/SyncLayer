@@ -2187,8 +2187,8 @@ class InheritHostileState(InheritBase):
                     "synclayer-source.json", "agents/.md", "agents/" + "a" * 65 + ".md", "agents/x.md ",
                     "agents/x.md/", "CLAUDE.md", "settings.json", ""):
             with self.subTest(rel=rel):
-                self.assertEqual(sl_cli._inspect_owned(self.claude, rel), ("bad", None))
-                self.assertEqual(sl_cli._delete_owned(self.claude, rel, SHA0), "kept")
+                self.assertEqual(sl_cli._inspect_owned(self.proj, sl_cli.PROJECT_DIR, rel), ("bad", None))
+                self.assertEqual(sl_cli._delete_owned(self.proj, sl_cli.PROJECT_DIR, rel, SHA0), "kept")
 
 
 class InheritLinks(InheritBase):
@@ -2325,9 +2325,9 @@ class InheritMutation(InheritBase):
         edited = self.copy_paths[COPY_ROLES[0]]
         tc.write(edited, "editada\n")
         keep = tc.tree_hash(self.claude)
-        if module._delete_owned(self.claude, "agents/%s.md" % COPY_ROLES[0], "0" * 64) != "kept" or not os.path.exists(edited):
+        if module._delete_owned(self.proj, module.PROJECT_DIR, "agents/%s.md" % COPY_ROLES[0], "0" * 64) != "kept" or not os.path.exists(edited):
             problems.append("delete-without-the-hash")
-        if module._delete_owned(self.claude, "agents/%s.md" % COPY_ROLES[2], "0" * 64) != "kept":
+        if module._delete_owned(self.proj, module.PROJECT_DIR, "agents/%s.md" % COPY_ROLES[2], "0" * 64) != "kept":
             problems.append("delete-with-another-hash")
         code, out, _err = self.main_in_process(module, ["level", "--inherit"])
         if tc.tree_hash(self.claude) != keep:
