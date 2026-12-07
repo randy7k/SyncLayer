@@ -3,7 +3,7 @@
 Casos del plan docs/plans/2026-12-01-fase8-comandos-sl.md, seccion 3.11: 44 (completo: "esfuerzo" y `effort` solo dentro
 de las frases de la lista cerrada, tambien en el texto nuevo del README, de CLAUDE.md y de HISTORY.md), 46 (README:
 secciones "Comandos" y "Limites de los comandos", tablas de sl_cli iguales a las del codigo, nada [H] o [V] como probado,
-el nivel por proyecto solo como "Fase 9, no disponible") y 47 (README "Estructura", "Instalacion", "Niveles", "Limites del
+sin la redaccion de la Fase 8 sobre el nivel por proyecto; la Fase 9 lo describe) y 47 (README "Estructura", "Instalacion", "Niveles", "Limites del
 instalador" y "Pruebas"; CLAUDE.md; HISTORY.md; la guia docs/agentes.md; el backlog).
 
 La verdad de las tablas no se copia a ciegas: los subcomandos salen de `sl_cli.COMMANDS`, de `launcher.SUBCOMMANDS` y de
@@ -173,7 +173,10 @@ HV_TOPIC = re.compile(r"disable-model-invocation|permissions\.ask|bypassPermissi
                       r"disableSkillShellExecution|/reload-skills|\bV[0-3]\b|\[H\]|\[V\]|claude code|"
                       r"no volver a preguntar|don't ask again|AskUserQuestion", re.I)
 UNVERIFIED_EXTRA = re.compile(r"por verificar|pendiente de verificar|queda sin verificar", re.I)
-PHASE9_TOPIC = re.compile(r"por proyecto|--inherit|nivel de proyecto|project level", re.I)
+# Fase 9 cerrada para el README: ninguna frase vuelve a decir que el nivel por proyecto "no esta disponible", que es de
+# una fase futura, que `level` exige --global ni que --cwd este reservado o no se use (la redaccion de la Fase 8).
+PHASE9_STALE = re.compile(r"Fase 9, no disponible|no disponible.{0,40}Fase 9|llega en la Fase 9|(exige|requiere|obliga)\w*.{0,30}--global|"
+                          r"todavia no esta disponible|--cwd.{0,200}(no se usa|reservad\w+)|(no se usa|reservad\w+).{0,200}--cwd", re.I)
 
 
 def hv_problems(text):
@@ -184,15 +187,19 @@ def hv_problems(text):
             and not NOT_PROVEN.search(s)]
 
 
+# Modismo del espanol que contiene la palabra vigilada ("de mejor esfuerzo" = en la medida de lo posible): no es el ajuste
+# `effort:` ni el ajuste de la sesion. Lista cerrada.
+EXTRA_VOCAB = ("de mejor esfuerzo",)
+
+
 def phase9_problems(text):
-    """El nivel por proyecto solo aparece como "Fase 9, no disponible" (una frase que lo nombra trae las dos marcas)."""
-    return ["nivel por proyecto sin 'Fase 9, no disponible': " + s[:70] for s in sentences(text)
-            if PHASE9_TOPIC.search(s) and not ("Fase 9, no disponible" in s)]
+    """Ninguna frase conserva la redaccion de la Fase 8 sobre el nivel por proyecto (PHASE9_STALE)."""
+    return ["redaccion vieja del nivel por proyecto: " + s[:70] for s in sentences(text) if PHASE9_STALE.search(s)]
 
 
 def hygiene_problems(label, text, phase9=True):
     problems = [label + ": " + p for p in claim_problems(text)]
-    problems += [label + ": " + p for p in p8.vocab_problems(text)]
+    problems += [label + ": " + p for p in p8.vocab_problems(text, EXTRA_VOCAB)]
     problems += [label + ": " + p for p in hv_problems(text)]
     if phase9:
         problems += [label + ": " + p for p in phase9_problems(text)]
@@ -289,11 +296,28 @@ COMMANDS_REQUIRED = (
      "Hace falta el clon del repositorio."),
     ("lanzador launcher.py", r"launcher\.py", "El lanzador instalado, launcher.py, lee el puntero synclayer-source.json."),
     ("tools/sl_cli.py", r"sl_cli\.py", "El lanzador delega en tools/sl_cli.py del clon."),
-    ("level exige --global",
-     r"(exig\w+|requier\w+|obliga\w+|hace falta|necesit\w+).{0,60}--global|--global.{0,60}(obligatori\w+|exig\w+|requier\w+)",
-     "El comando level exige --global para escribir."),
-    ("sin --global no escribe", r"sin .?--global.?.{0,120}(no (cambia|escribe|modifica)|rechaz\w+|exit 1)",
-     "Sin --global no escribe nada y sale con exit 1."),
+    ("level N sin --global fija el proyecto", r"level N.{0,3} sin .{0,3}--global.{0,3} fija el nivel del proyecto actual",
+     "El comando level N sin --global fija el nivel del proyecto actual."),
+    ("level: escribir la global exige --global", r"para escribir la global hace falta .{0,3}--global",
+     "Para escribir la global hace falta --global."),
+    ("level - sin --global se rechaza", r"level -.{0,3} sin .{0,3}--global.{0,3} se rechaza.{0,120}--inherit",
+     "El comando level - sin --global se rechaza: volver a heredar es level --inherit."),
+    ("level --inherit en dos pasos y borra", r"level --inherit.{0,6}, en dos pasos y con confirmaci.n del usuario",
+     "La unica forma que borra es level --inherit, en dos pasos y con confirmacion del usuario."),
+    ("linea Alcance:", r"empieza con la l.nea .{0,3}Alcance: global.{0,6} o .{0,3}Alcance: proyecto.{0,300}status.{0,6} no la lleva",
+     "La salida empieza con la linea Alcance: global o Alcance: proyecto <ruta>; status no la lleva."),
+    ("dryrun y apply: alcance por defecto", r"--global.{0,3} es opcional.{0,300}proyecto actual si .{0,60}synclayer-config\.json",
+     "El indicador --global es opcional: sin el, dryrun y apply usan el proyecto actual si tiene synclayer-config.json."),
+    ("dryrun y apply: -Project", r"-Project <ra.z validada>",
+     "Con alcance de proyecto, el instalador corre con -Project <raiz validada>."),
+    ("un repositorio clonado puede traer el nivel", r"repositorio clonado que traiga",
+     "Un repositorio clonado que traiga la configuracion del proyecto cambia el alcance por defecto."),
+    ("huella con dominio propio", r"huella.{0,80}dominio propio",
+     "La huella de un plan de proyecto es de un dominio propio."),
+    ("el proyecto actual sale de --cwd", r"sale s.lo de .{0,3}--cwd",
+     "El proyecto actual sale solo de --cwd, que pone el lanzador."),
+    ("la ruta del proyecto sale sin --show-paths", r"nica que sale sin .{0,3}--show-paths",
+     "Esa ruta del proyecto es la unica que sale sin --show-paths."),
     ("apply en dos pasos", r"dos pasos", "El comando apply va en dos pasos."),
     ("huella", r"\bhuella\b", "El primer paso muestra la huella del plan."),
     ("--confirm", r"--confirm", "El segundo paso es apply --confirm con la huella."),
@@ -345,16 +369,33 @@ LIMITS_REQUIRED = (
     ("PowerShell 7 sin verificar", r"pwsh|PowerShell 7", "PowerShell 7 queda sin verificar."),
     ("la huella no es una confirmacion", r"huella.{0,160}no es (una |la )?(confirmaci.n|garant.a|criptogr.fic\w+)",
      "La huella no es una confirmacion del usuario ni una garantia."),
-    ("status corre un ensayo", r"status.{0,200}ensayo", "El comando status corre un ensayo del instalador."),
-    ("nivel por proyecto: Fase 9, no disponible", r"nivel por proyecto.{0,40}Fase 9, no disponible",
-     "El nivel por proyecto: Fase 9, no disponible."),
-    ("--cwd no se usa", r"--cwd.{0,200}(no se usa|reservad\w+)|(no se usa|reservad\w+).{0,200}--cwd",
-     "La opcion --cwd se acepta y no se usa: esta reservada."),
+    ("status corre dos ensayos", r"status.{0,3} corre dos ensayos", "El comando status corre dos ensayos del instalador."),
+    ("--cwd y el proyecto actual", r"--cwd.{0,3} es la .nica fuente del proyecto actual",
+     "La opcion --cwd es la unica fuente del proyecto actual."),
+    ("nivel por proyecto: el repositorio decide el alcance", r"nivel por proyecto: el repositorio decide el alcance.{0,500}Alcance:",
+     "Nivel por proyecto: el repositorio decide el alcance por defecto; la barrera es la linea Alcance: de la pregunta."),
+    ("nivel por proyecto: level --inherit borra", r"nivel por proyecto: .{0,3}level --inherit.{0,3} borra.{0,500}lista cerrada",
+     "Nivel por proyecto: level --inherit borra solo rutas de una lista cerrada."),
+    ("nivel por proyecto: el borrado tiene una ventana de carrera", r"ventana \(TOCTOU\).{0,500}130 sin mensaje",
+     "El borrado tiene una ventana (TOCTOU) y con Ctrl+C sale con 130 sin mensaje."),
+    ("nivel por proyecto: rutas por identidad", r"samefile.{0,300}GetFileInformationByHandle",
+     "Las rutas se comparan por identidad: samefile y GetFileInformationByHandle."),
+    ("nivel por proyecto: proyectos que se rechazan", r"proyectos que se rechazan por precauci.n.{0,900}~<d.gito>",
+     "Nivel por proyecto: proyectos que se rechazan por precaucion, como un componente ~<digito>."),
+    ("nivel por proyecto: agentes ajenos, heuristica", r"agentes de .{0,3}<proyecto>/\.claude/agents/.{0,3} que no son de SyncLayer.{0,200}heur.stica",
+     "Lista los agentes de <proyecto>/.claude/agents/ que no son de SyncLayer con una heuristica."),
+    ("nivel por proyecto: hook en un alias rechaza el modo", r"webhook-dev",
+     "Un alias global como webhook-dev da exit 1 de todo el modo proyecto."),
+    ("nivel por proyecto: raiz no resoluble", r"ra.z no resoluble con configuraci.n.{0,300}cae(n)? a la global",
+     "Una raiz no resoluble con configuracion: dryrun y apply caen a la global."),
+    ("nivel por proyecto: integrar sin copiar a ciegas", r"skill vieja instalada y un .{0,3}sl_cli.{0,3} nuevo conviven",
+     "Una skill vieja instalada y un sl_cli nuevo conviven hasta reinstalar."),
     ("ACL del clon", r"\bACL\b", "Una carpeta en la raiz de C hereda una ACL que deja escribir a otros usuarios, sin verificar."),
     ("clon dedicado", r"clon dedicado.{0,200}s.lo.{0,60}(pueda|puedas|puede) escribir",
      "Usa un clon dedicado bajo tu carpeta de usuario, que solo tu cuenta pueda escribir."),
-    ("base de confianza", r"base de confianza", "El clon entra en la base de confianza."),
-    ("arbol de trabajo", r".rbol de trabajo", "Se ejecuta lo que haya en el arbol de trabajo del clon."),
+    ("base de confianza", r"El clon es la base de confianza", "El clon es la base de confianza."),
+    ("arbol de trabajo", r"ejecutan lo que haya en el .rbol de trabajo",
+     "Los comandos ejecutan lo que haya en el arbol de trabajo del clon."),
     ("no cambies de rama en el clon", r"cambiar de rama.{0,40}(git pull|checkout)|no hagas checkout",
      "Cambiar de rama o hacer git pull cambia lo que ejecutan los comandos: no hagas checkout de ramas ajenas en el clon."),
     ("lanzador mas viejo que sl_cli", r"lanzador.{0,60}(m.s viej\w+|desactualiz\w+|desfas\w+).{0,30}sl_cli",
@@ -413,8 +454,8 @@ LIMITS_REQUIRED = (
     ("alias y carpeta llegan al modelo como texto", r"modelo.{0,200}(alfabeto|inerte)|(alfabeto|inerte).{0,200}modelo",
      "Un alias llega al modelo como texto de alfabeto inerte."),
     ("Ctrl+C", r"Ctrl\+C", "Ctrl+C real queda sin verificar."),
-    ("pruebas de presencia de frases", r"presencia de frases|pruebas? de presencia",
-     "Las pruebas de las skills son de presencia de frases."),
+    ("pruebas de presencia de frases", r"Pruebas de presencia de frases\.(\*\*)? Las pruebas de las skills",
+     "Pruebas de presencia de frases. Las pruebas de las skills son de presencia de frases."),
     ("plazo 180000", r"\b180000\b", "Status y dryrun fijan timeout 180000."),
     ("plazo 600000", r"\b600000\b", "Apply fija timeout 600000."),
     # --- piezas de la revision de T12 (el texto las trae despues) ---
@@ -1017,18 +1058,31 @@ class Case46Commands(unittest.TestCase):
         bad_md = replace_section(good_md, LIMITS_TITLE, sec + "\nLa regla permissions.ask esta probada.\n")
         self.assertTrue(any("dicho como probado" in p for p in limits_problems(bad_md)))
 
-    def test_case46_project_level_only_as_phase9_not_available(self):
-        self.assertEqual(phase9_problems("El nivel por proyecto: Fase 9, no disponible."), [])
-        for label, bad in (("disponible", "El nivel por proyecto se elige con level."),
+    def test_case46_project_level_has_no_phase8_wording(self):
+        # Fase 9: el nivel por proyecto ya existe; la redaccion de la Fase 8 (no disponible, level exige --global, --cwd
+        # reservado) no puede volver.
+        self.assertEqual(phase9_problems("El nivel por proyecto se elige con level N sin --global. Para escribir la global hace falta --global."), [])
+        self.assertEqual(phase9_problems("--cwd es la unica fuente del proyecto actual."), [])
+        for label, bad in (("no disponible", "El nivel por proyecto: Fase 9, no disponible."),
                            ("solo Fase 9", "El nivel por proyecto llega en la Fase 9."),
-                           ("--inherit", "Con --inherit se hereda la global."),
-                           ("sin comillas", "El nivel por proyecto: Fase 9 no disponible.")):
+                           ("level exige", "El comando level exige --global para escribir."),
+                           ("todavia no", "Volver a heredar todavia no esta disponible."),
+                           ("--cwd reservado", "La opcion --cwd se acepta y no se usa: esta reservada."),
+                           ("--cwd reservado al reves", "Esta reservada la opcion --cwd.")):
             with self.subTest(mutation=label):
                 self.assertNotEqual(phase9_problems(bad), [])
         good = good_readme()
-        sec = section(good, COMMANDS_TITLE)
-        bad_md = replace_section(good, COMMANDS_TITLE, sec + "\nEl nivel por proyecto ya funciona.\n")
-        self.assertTrue(any("sin 'Fase 9, no disponible'" in p for p in commands_problems(bad_md)))
+        for title, check in ((COMMANDS_TITLE, commands_problems), (LIMITS_TITLE, limits_problems)):
+            sec = section(good, title)
+            bad_md = replace_section(good, title, sec + "\nEl nivel por proyecto: Fase 9, no disponible.\n")
+            with self.subTest(section=title):
+                self.assertTrue(any("redaccion vieja del nivel por proyecto" in p for p in check(bad_md)))
+        # cada pieza nueva de la Fase 9 existe en las tablas (si se quita su bloque del README real, muere: Revision12)
+        labels = {label for label, _, _ in COMMANDS_REQUIRED} | {label for label, _, _ in LIMITS_REQUIRED}
+        for label in ("level N sin --global fija el proyecto", "level --inherit en dos pasos y borra", "linea Alcance:",
+                      "dryrun y apply: alcance por defecto", "huella con dominio propio",
+                      "nivel por proyecto: level --inherit borra", "nivel por proyecto: el repositorio decide el alcance"):
+            self.assertIn(label, labels)
 
     def test_case46_new_sections_have_no_promises_percentages_or_personal_paths(self):
         good = good_readme()
@@ -1056,7 +1110,7 @@ class Case44Vocabulary(unittest.TestCase):
         md = read_text(README)
         for title in (COMMANDS_TITLE, LIMITS_TITLE):
             with self.subTest(section=title):
-                self.assertEqual(p8.vocab_problems(section(md, title) or ""), [])
+                self.assertEqual(p8.vocab_problems(section(md, title) or "", EXTRA_VOCAB), [])
 
     def test_new_claude_block_vocabulary(self):
         block = claude_t12_block(read_text(CLAUDE_MD))
@@ -1233,8 +1287,12 @@ class Revision12(unittest.TestCase):
     # Piezas que dos o mas bloques del README real dicen a la vez, a proposito (mismo tema): quitar uno deja la pieza.
     SHARED_OK = {
         COMMANDS_TITLE: frozenset(("tools/sl_cli.py", "apply en dos pasos", "huella", "--confirm", "Instalador: codigo N",
-                                   "handoff: archivo", "handoff: save y resume", "termino: nivel de SyncLayer")),
-        LIMITS_TITLE: frozenset(("disable-model-invocation", "propietario", "status corre un ensayo", "modelo de amenazas")),
+                                   "handoff: archivo", "handoff: save y resume", "termino: nivel de SyncLayer",
+                                   # Fase 9: el alcance de proyecto repite estas piezas en otros parrafos, a proposito
+                                   "--show-paths", "nunca usa -Force")),
+        LIMITS_TITLE: frozenset(("disable-model-invocation", "propietario", "modelo de amenazas",
+                                 # Fase 9: los bullets de nivel por proyecto repiten estos temas, a proposito
+                                 "Ctrl+C", "origen estricto: unidad no fija", "subagentes y segundo plano", "OneDrive")),
         INSTALLER_LIMITS_TITLE: frozenset(),
     }
     TABLES = ((COMMANDS_TITLE, COMMANDS_REQUIRED), (LIMITS_TITLE, LIMITS_REQUIRED), (INSTALLER_LIMITS_TITLE, INSTALLER_REQUIRED))
@@ -1264,6 +1322,19 @@ class Revision12(unittest.TestCase):
                         self.assertEqual(survives, len(hits) > 1, "la pieza pasa con texto ajeno" if survives else "")
             with self.subTest(section=title, what="lista de piezas compartidas"):
                 self.assertEqual(shared, set(self.SHARED_OK[title]))
+
+    def test_the_anchored_pieces_die_with_their_own_bullet_and_ignore_the_phase_9_ones(self):
+        """Hallazgo S5 de la ronda 2: cuatro piezas se anclan a la frase de su propia vineta; los bullets del nivel por
+        proyecto que repiten el tema ya no las sostienen. Control de mutacion: se EJECUTA el verificador sin la vineta."""
+        anchored = {"status corre dos ensayos": r"- \*\*`status` corre dos ensayos\.\*\*",
+                    "base de confianza": r"- \*\*El clon es la base de confianza\.\*\*",
+                    "arbol de trabajo": r"- \*\*El clon es la base de confianza\.\*\*",
+                    "pruebas de presencia de frases": r"- \*\*Pruebas de presencia de frases\.\*\*"}
+        for label, head in anchored.items():
+            with self.subTest(piece=label):
+                self.assertNotIn(label, self.SHARED_OK[LIMITS_TITLE])
+                mutated = self.drop_bullet(LIMITS_TITLE, head)
+                self.assertIn("Limites de los comandos: falta: " + label, limits_problems(mutated))
 
     def drop_bullet(self, title, head_rx):
         sec = section(self.md, title)

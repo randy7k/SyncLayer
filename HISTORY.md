@@ -2,6 +2,29 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 9, T4)
+
+- Skills con alcance (`tools/commands_src/*.md`, regeneradas con `python -B tools/build_commands.py`, manifiesto regenerado): `level` acepta `N`, `N --global`, `- --global` y `--inherit`
+  (pista `[N | N --global | - --global | --inherit]`); `dryrun` y `apply` aceptan `--global` opcional (pista `[--global]`) y la pregunta de `apply` repite la línea `Alcance:`.
+  `--inherit` va en dos pasos separados por una pregunta con `AskUserQuestion` que repite `Alcance:`, la ruta y la lista («Se borraria», «Ya no existe», «Se deja», «Se conservan»),
+  con la opción de no borrar primero y sin ninguna recomendada; la huella del borrado no cuenta como confirmación. Las skills prohíben cambiar de directorio y pasar `--cwd` o `--target`,
+  y el fragmento común prohíbe editar archivos bajo `~/.claude` y bajo la carpeta `.claude` del proyecto. Plazos: `status` 300000 (dos ensayos), `level` y `dryrun` 180000, `apply` 600000.
+  Se retiraron las frases «Fase 9, no disponible» y «el nivel por proyecto no existe todavía»; `alias` y `plans` remiten a `--global`.
+- `tests/test_commands.py`: clases `P16Scopes` y `P16LevelBody` (frases fijas con mutantes ejecutados, `level_sentence_problems`: toda frase del cuerpo de `level` sale de una lista cerrada).
+  Son pruebas de presencia de frases, no de comportamiento.
+- `docs/agentes.md` y `rules/agentes.md` (gestionados y transformados al instalar; manifiesto regenerado): la guía describe el alcance de proyecto, `/sl-status` con su origen y `--inherit` (con su límite:
+  la confirmación es texto de la skill y la barrera real es el permiso de la herramienta); las reglas mandan mirar también `<proyecto>/.claude/synclayer-config.json` y usar `/sl-status`.
+- `tests/test_phase9_docs.py` (nuevo) fija la documentación de la fase; `tests/test_phase8_readme.py` se reescribió a la redacción de la Fase 9 y ancla sus piezas de «Límites» a la frase de su
+  propia viñeta; `tests/test_phase8_docs.py` fija las frases nuevas de las reglas.
+- `tools/sl_cli.py`: los avisos «el plan cambio» y «pudo quedar a medias» nombran el alcance usado (`/sl-apply --global` y `/sl-dryrun --global` tras un `apply --global`).
+- `README.md`: sección «Nivel por proyecto» (flujo, qué copia y qué no, tabla de certezas, versionar las copias), «Comandos» y «Límites de los comandos» al día (alcances, tablas de formas y
+  de códigos de salida, reglas `permissions.ask`: `*--confirm*` cubre también el borrado de `--inherit` y la de `level` cubre la escritura del proyecto, ambas sin verificar) y los pendientes
+  de T1 a T3 pasados a «Límites». Cambio de comportamiento respecto a la Fase 8: `/sl-dryrun` y `/sl-apply` sin argumentos usan el proyecto si éste trae `.claude/synclayer-config.json`.
+  Lo observado en modo no interactivo (CLI 2.1.310) se dice como observado; `/agents` interactivo, alias, reinicio de sesiones, worktree sin copias versionadas y la guarda de `anubis` en una copia
+  siguen sin verificar.
+  Avance: 4 de 5 unidades de la Fase 9 (aritmética en `PLAN.md`: (800 + 100 × 4 ÷ 5) ÷ 9 = 880 ÷ 9). Ya se pueden integrar T3 y T4 juntas; el lanzador instalado ejecuta el árbol de trabajo del clon.
+  Efecto en Claude Code real NO verificado (G1).
+
 ### Añadido (Fase 9, T3)
 
 - `tools/sl_cli.py`: `dryrun` y `apply` toman por defecto el alcance del proyecto cuando éste tiene `.claude/synclayer-config.json` (con `--global` fuerzan la global) y lanzan

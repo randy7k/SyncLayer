@@ -503,3 +503,9 @@ el propietario aún no la ha repetido en una sesión interactiva.
 
 Advertencia: es evidencia de modo no interactivo con la CLI 2.1.310, no de la interfaz interactiva
 ni de otras versiones. No se documenta como verificado.
+
+## 9. Notas de T4 (2026-12-07)
+
+- T4 sí tocó `rules/agentes.md` (archivo gestionado y transformado al instalar), por la ronda 2 de revisión: las viñetas del nivel y de la consulta dicen que un proyecto puede tener su
+  `<proyecto>/.claude/synclayer-config.json` y mandan usar `/sl-status`, que muestra el origen. La sección sigue en 15 líneas no vacías; el manifiesto se regeneró y `tests/test_phase8_docs.py`
+  fija las frases nuevas (`PROJECT_PHRASES`) con control de mutación (`tests/test_phase9_docs.py`, `RulesAskTheProjectLevel`). `docs/agentes.md` también cambió (alcance de proyecto y `--inherit`).

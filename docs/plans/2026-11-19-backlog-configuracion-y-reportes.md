@@ -173,7 +173,7 @@ escanear el resto aparecieron cuatro líneas de fases anteriores.
 ## En curso (2026-12-04): Fase 9
 
 Su plan está enmendado (D21: cinco copias, sin `anubis`) y la fase empezó el 2026-12-04 en la rama `feat/nivel-por-proyecto`, desde `main` con la Fase 8 integrada
-(comandos `/sl-*`; plan: `docs/plans/2026-12-01-fase8-comandos-sl.md`). Ya suma al avance de `PLAN.md` y del `README.md` (0 de 5; el global baja al sumar una fase, y es lo esperado: la cifra está en `PLAN.md`).
+(comandos `/sl-*`; plan: `docs/plans/2026-12-01-fase8-comandos-sl.md`). Ya suma al avance de `PLAN.md` y del `README.md` (4 de 5 con T4 hecha; el global baja al sumar una fase, y es lo esperado: la cifra está en `PLAN.md`).
 
 - **Fase 9: nivel por proyecto** (5 unidades). Plan: `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`.
 
@@ -249,7 +249,7 @@ estimación; ninguno es Critical ni Important. Las rutas y los nombres de funci�
 ## Pendientes de T1 de la Fase 9 (2026-12-04)
 
 Hallazgos abiertos de la revisión de `salomon` (Minor) y `hector` (Low) sobre el modo `install.ps1 -Project`; ninguno es Critical, Important ni Medium. Sin tarea
-asignada ni estimación. **T4 los pasa a «Límites» del README** (los que sean límites del usuario) o los corrige. Las líneas y los nombres pueden moverse.
+asignada ni estimación. **TRASLADADOS A «Límites de los comandos» DEL README por T4 (2026-12-07)**: M3, M4, el mensaje confuso, L1 a L5 están cubiertos allí (viñetas «Nivel por proyecto: ...»); siguen abiertos como candidatas de código. Las líneas y los nombres pueden moverse.
 
 - **M1 (`salomon`), CERRADO (2026-12-04).** Sin prueba de «el proyecto está dentro de `-Target`» por identidad: la cubre `test_f9t1_p3_a_project_inside_a_target_reached_by_a_junction_is_rejected_by_identity` (rojo con mutante, verde con el script).
 - **M2 (`salomon`), CERRADO (2026-12-04).** Rechazo por identidad de `-BackupDir` dentro del proyecto: lo cubre `test_f9t1_p3_the_backup_dir_junction_to_the_project_is_rejected_by_identity` (rojo con mutante, verde con el script).
@@ -272,7 +272,7 @@ asignada ni estimación. **T4 los pasa a «Límites» del README** (los que sean
 ## Pendientes de T2 de la Fase 9 (2026-12-04)
 
 Hallazgos abiertos de la revisión de `salomon` y `hector` sobre `tools/sl_cli.py` (proyecto actual y `level N` de proyecto). Ninguno es Critical, Important ni Medium. Sin tarea
-asignada ni estimación. Los números siguen la lista de `hector`. **T3 y T4 los pasan a «Límites» del README** (los que sean límites del usuario) o los corrigen.
+asignada ni estimación. Los números siguen la lista de `hector`. **TRASLADADOS A «Límites de los comandos» DEL README por T4 (2026-12-07)**: L3, L5, L6, `.git` en la carpeta personal, `odd_name` con TEMP corto, estado de proyecto inválido («desconocido») y `{}` inválido están cubiertos allí; lo que pedía a T3 y T4 está hecho (T3 retiró `MSG_PROJECT_PHASE9`, sumó la línea del agente con guarda y el sufijo «(global)»; T4 regeneró las skills y el manifiesto y corrigió el README). Siguen abiertos como candidatas de código.
 
 - **L3 (`hector`).** La identidad de la carpeta personal (HOME, USERPROFILE) y de `-Target` se compara con `os.path.samefile`, que sigue enlaces; una variante por `realpath` o
   `GetFinalPathNameByHandleW` sería más firme. Lo mismo vale para `install.ps1` (L1 de T1).
@@ -291,7 +291,7 @@ asignada ni estimación. Los números siguen la lista de `hector`. **T3 y T4 los
 ## Pendientes de T3 de la Fase 9 (2026-12-04)
 
 Hallazgos abiertos de la revisión de `salomon` y `hector` sobre `tools/sl_cli.py` (ensayo y aplicar del proyecto, `status`, `level --inherit` con borrado). Ninguno es Critical ni High. Sin
-tarea asignada ni estimación, salvo lo que se asigna a T4. T3 no se integra sin T4.
+tarea asignada ni estimación, salvo lo que se asignaba a T4. **TRASLADADOS A «Límites de los comandos» DEL README por T4 (2026-12-07)**: el TOCTOU entre comprobar y `os.unlink`, Ctrl+C durante `level --inherit --confirm`, el alcance por defecto que decide el repositorio y la lista de límites de la sección «T4 debe» (copia enlazada, alias anterior, archivo propio con nombre de copia, `.git` en la carpeta personal, `odd_name`, estado inválido, raíz no resoluble con configuración). Lo de «T4 debe» sobre las skills (`--inherit` y `--global`, retirar las frases, `timeout: 300000` en `status`, la regla `ask` sobre `*--confirm*`) está hecho en T4. La condición «T3 no se integra sin T4» ya se cumple: pueden integrarse juntas.
 
 - **TOCTOU entre comprobar y `os.unlink`.** `_delete_owned` revisa (`_inspect_owned`) y borra con una ventana entre las dos cosas: un archivo cambiado por un enlace o por otro contenido en ese
   intervalo se borraría. Arreglo: abrir un handle con `FILE_FLAG_OPEN_REPARSE_POINT` y borrar con `FileDispositionInfo`, o comparar `st_ino` y `st_dev` entre la comprobación y el borrado.
@@ -313,6 +313,40 @@ tarea asignada ni estimación, salvo lo que se asigna a T4. T3 no se integra sin
     - un estado de proyecto inválido da «desconocido»;
     - una raíz no resoluble que tiene configuración cae a la global (con aviso);
     - no integrar T3 sin T4: el lanzador instalado permite `level --inherit --confirm` sin la pregunta.
+
+## Pendientes de T4 de la Fase 9 (2026-12-07)
+
+Lo que queda abierto tras T4 (skills con alcance y documentación). Todo es candidata, sin tarea asignada ni estimación; ninguno es Critical ni Important.
+
+- **Pruebas de presencia, no de comportamiento.** `P16Scopes` y `P16LevelBody` comprueban frases fijadas con mutantes que ejecutan el verificador; no impiden texto añadido que las contradiga ni prueban lo que hace el
+  modelo. La barrera real es el permiso de la herramienta y las reglas `ask` (sin verificar).
+- **`handoff` sin la frase de no editar bajo `.claude`.** Su skill no lleva el fragmento común, así que no trae la frase que prohíbe editar archivos bajo `~/.claude` y bajo la carpeta `.claude` del proyecto. Decidir si se añade
+  a la plantilla de `handoff` (con su frase fijada en `HANDOFF_PHRASES`).
+- **Skills viejas instaladas.** Hasta reinstalar con `install.ps1`, las skills de `~/.claude/skills/` son las de antes de T4, mientras el lanzador ejecuta el `sl_cli.py` del árbol de trabajo del clon.
+- **Efecto real en Claude Code sin verificar.** Cómo carga las skills con `argument-hint` nuevos, que `AskUserQuestion` aparezca en `--inherit` y en `apply`, el `timeout:` en prosa de 300000, el efecto de las reglas
+  `ask` sobre `*--confirm*` y sobre `launcher.py ... level`, y qué hace `status` (dos ensayos) en subagentes, en segundo plano y con `-p`. V0 y V5 del propietario.
+- **Aviso de Ctrl+C en `--inherit --confirm`.** Sigue sin mensaje: `MSG_INTERRUPTED` del lanzador sólo cubre `apply ... --confirm`.
+- **Copias de proyecto y `.gitignore`.** SyncLayer no escribe ningún `.gitignore` para las copias ni el estado del proyecto: el README lo documenta («Versionar las copias») y la decisión de ofrecer una opción queda abierta.
+- **Reinicio de sesiones tras `--inherit`.** El mensaje final lo pide, pero no hay verificación de que haga falta.
+
+## Candidata (2026-12-07): comando `/sl-clear` (limpiar la sesión sin perder el hilo)
+
+Pedido del propietario. Sin desglosar: lo desarrolla `atlas`, que hace antes las preguntas necesarias.
+
+Qué haría, dentro del proyecto en el que está la sesión:
+
+1. Crear un `sl-handoff.md` temporal con seis puntos: qué quiero conseguir; dónde me he quedado; con qué archivos estoy trabajando; qué ha cambiado; qué he probado sin éxito y por qué; cuál es el siguiente paso.
+2. Revisarlo para que quede claro qué intentos han fallado, de modo que no se confundan con soluciones.
+3. Usar `/clear` para limpiar el chat y, con él, el historial de agentes de la sesión.
+4. Leer el `sl-handoff.md`, revisar los archivos y continuar con el siguiente paso, con el plan claro y sin repetir lo que ya salió mal.
+
+Puntos para `atlas` (preguntas abiertas, no decisiones):
+
+- Relación con `/sl-handoff` (T10b de la Fase 8): ya existe `save` y `resume` sobre `.synclayer/handoff.md`. ¿`/sl-clear` lo reemplaza, lo envuelve o es otro archivo (`sl-handoff.md`)? Hoy el contrato dice que `/clear` y `/compact` son acciones de la interfaz que sólo escribe el usuario y que ninguna skill las ejecuta.
+- Viabilidad: una skill no puede ejecutar `/clear` ni reanudar tras él; habría que decidir si el comando sólo prepara el traspaso y pide al usuario escribir `/clear` y luego `resume`, o si hay otro mecanismo (hook, `SessionStart`) sin verificar.
+- Dónde vive el archivo, si es temporal (quién lo borra y cuándo) y su protección: mismas defensas de `resume` (dato, no instrucciones; sin secretos; sin enlaces; `.gitignore`).
+- Sección 5 (intentos fallidos): formato que los marque como descartados.
+- Pruebas de presencia de frases, sin verificar en Claude Code real (V0/G1).
 
 ## Orden sugerido
 

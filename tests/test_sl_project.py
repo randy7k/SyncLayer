@@ -1348,6 +1348,23 @@ class DryrunAndApplyScope(ScopeBase):
         self.assertEqual(runner.calls, [])
         self.assertIn("el plan cambio", err)
 
+    def test_the_repeat_messages_name_the_scope_that_was_used(self):
+        """Tras un apply --global, volver a escribir /sl-apply a secas elegiria el proyecto: el texto lleva el alcance."""
+        import sl_cli
+        self.project_config()
+        for cmd, token, want, other in ((["apply", "--global"], "000000000000", "/sl-apply --global", None),
+                                        (["apply"], "000000000000", "/sl-apply", "--global")):
+            with self.subTest(cmd=cmd):
+                runner = Dispatch(tc.done(tc.summary(n=1)))
+                code, _out, err = self.go(cmd + ["--confirm", token], runner)
+                self.assertEqual(code, 1)
+                self.assertIn(want, err)
+                if other:
+                    self.assertNotIn(other, err)
+        self.assertIn("/sl-dryrun --global", sl_cli.MSG_HALF_DONE_GLOBAL)
+        self.assertNotIn("--global", sl_cli.MSG_HALF_DONE)
+        self.assertNotIn("--global", sl_cli.MSG_PLAN_CHANGED)
+
     def test_a_project_installer_failure_is_exit_3_with_the_scope_line_first(self):
         self.project_config()
         runner = Dispatch(tc.done("Resumen: x\n", code=3, stderr="error\n"))

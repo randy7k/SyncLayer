@@ -2317,10 +2317,10 @@ MSG_TRUNCATED = "la salida del instalador paso el tope y se detuvo"
 MSG_NO_CODE = "el instalador no devolvio un codigo de salida"
 MSG_JOB = "no se pudo lanzar el instalador"
 MSG_PLAN_CHANGED = ("el plan cambio desde que se mostro: no se aplico nada. Para ver el plan nuevo, el usuario vuelve a "
-                    "escribir /sl-apply")
+                    "escribir /sl-apply --global")
 MSG_NO_FORCE = ("/sl-apply nunca fuerza la instalacion; solo el usuario, fuera del chat, puede resolverlo corriendo "
                 "install.ps1 a mano desde el clon")
-MSG_HALF_DONE = "la instalacion pudo quedar a medias; el usuario puede ver el estado con /sl-dryrun"
+MSG_HALF_DONE = "la instalacion pudo quedar a medias; el usuario puede ver el estado con /sl-dryrun --global"
 
 
 def summary(n=0, i=0, a=0, m=0, h=0):

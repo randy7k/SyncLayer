@@ -65,18 +65,27 @@ también con el prefijo `/synclayer-<comando>` (por ejemplo `/synclayer-status`)
 comando. Seis de ellos necesitan el clon del repositorio: el lanzador instalado (`~/.claude/synclayer/launcher.py`)
 lo ubica con el puntero `~/.claude/synclayer-source.json` y ejecuta ahí la herramienta; sin el clon no hacen
 nada. Los argumentos son datos: sólo `a-z`, `0-9`, `_`, `/`, `-` y espacios simples. Los que escriben dejan la
-configuración en `~/.claude/synclayer-config.json` y no tocan los agentes hasta que corrés `/sl-apply`.
+configuración (la global en `~/.claude/synclayer-config.json`, la de un proyecto en `<proyecto>/.claude/synclayer-config.json`)
+y no tocan los agentes hasta que corrés `/sl-apply`, salvo `/sl-level --inherit`, que borra las copias del proyecto sin pasar por `/sl-apply`. Cada escritura y cada ensayo empiezan con la línea
+`Alcance: global` o `Alcance: proyecto <ruta>`: leela antes de confirmar.
 
-- `/sl-status`: sólo lectura. Muestra el nivel de SyncLayer configurado y el instalado (este sale de
-  `~/.claude/synclayer-manifest.json`), los alias, la carpeta de planes, los agentes instalados, si hay algo
-  pendiente de aplicar y un glosario de los tres términos.
-- `/sl-level N --global`: fija el nivel de SyncLayer (1 a 5). Con `-` en lugar de `N` quita la clave y
-  vuelve el 5. Sin `--global` no cambia nada y avisa. Sin argumento muestra el valor actual y no escribe.
+- `/sl-status`: sólo lectura. Muestra el proyecto actual, el nivel en vigor con su origen (proyecto o global), el nivel de
+  SyncLayer configurado y el instalado (este sale de `~/.claude/synclayer-manifest.json`), los alias, la carpeta de planes,
+  los agentes instalados, las «Copias del proyecto» (K de N al día), si hay algo pendiente de aplicar (global y proyecto)
+  y un glosario de los tres términos.
+- `/sl-level N`: fija el nivel de SyncLayer (1 a 5) del proyecto actual, en `<proyecto>/.claude/synclayer-config.json`
+  (sólo la clave `level`). `/sl-level N --global` lo fija en la configuración global; con `-` en lugar de `N`
+  (`/sl-level - --global`) quita la clave global y vuelve el 5. `/sl-level --inherit` hace que el proyecto vuelva a
+  heredar el global: va en dos pasos (el primero lista lo que borraría y muestra una huella; el segundo, con
+  `--confirm <huella>`, borra sólo si el usuario lo confirmó) y es la única forma que borra archivos. Igual que en
+  `/sl-apply`, esa confirmación es texto de la skill: la barrera real es el permiso de la herramienta de shell. Sin
+  argumento muestra el nivel en vigor, su origen (proyecto o global) y los dos configurados, y no escribe.
 - `/sl-alias <rol> <alias>`: fija el alias de un agente; recibe el rol, no el alias. Con `-` como alias lo
   quita. Sin argumentos muestra la tabla.
 - `/sl-plans <carpeta>`: fija `plans_dir`. Con `-` quita la clave y vuelve la carpeta por defecto. Sin argumento muestra el valor actual y no escribe.
-- `/sl-dryrun`: ensayo del instalador (`-DryRun`). No escribe nada.
-- `/sl-apply`: instala de verdad. Va en dos pasos: el primero corre el ensayo y muestra el plan con una
+- `/sl-dryrun`: ensayo del instalador (`-DryRun`). No escribe nada. `--global` es opcional: sin él, el alcance es
+  el proyecto actual si éste tiene su propio nivel, y el global si no; con `--global`, siempre el global.
+- `/sl-apply`: instala de verdad, con el mismo alcance que `/sl-dryrun`. Va en dos pasos: el primero corre el ensayo y muestra el plan con una
   huella; el segundo, `apply --confirm <huella>`, lo aplica sólo si el plan no cambió. La skill pide que ese segundo paso corra sólo después de que veas
   el plan mostrado y respondas que sí, pero es texto: la barrera real es el permiso de la herramienta de shell (ver el `README.md`,
   «La huella no es una confirmación»). La huella ata lo aplicado a lo visto, pero no es una garantía. Nunca usa `-Force`:
@@ -248,8 +257,13 @@ repo con el mismo `name`. Reemplaza al global sólo ahí. No copies los nueve.
   proyecto no lo trae. No verificado: tratalo como riesgo, no como hecho.
 - **Con alias, igualá el alias.** El nombre a igualar es el alias instalado, no el rol. No verificado
   en un Claude Code real.
-- **El nivel no llega.** El nivel de `synclayer-config.json` sólo se aplica a lo que el instalador
-  escribe en `-Target`; una copia de proyecto conserva lo que tenga escrito.
+- **El nivel no llega.** El nivel global de `synclayer-config.json` sólo se aplica a lo que el instalador
+  escribe en `-Target`; una copia de proyecto hecha a mano conserva lo que tenga escrito.
+- **Nivel por proyecto (copias de SyncLayer).** Con `/sl-level N` más `/sl-apply`, SyncLayer escribe en
+  `<proyecto>/.claude/agents/` cinco agentes con los ajustes de modelo de ese nivel: los que cambian con el nivel
+  y cuyo frontmatter no lleva `hooks:`. El agente con guarda no se copia y sigue el nivel global. El efecto en un
+  Claude Code real no está verificado: se observó una vez en modo no interactivo que la copia reemplaza al
+  global y que sus `hooks:` no se ejecutan; ver «Nivel por proyecto» en el `README.md`.
 - **Desactivar un agente.** La vía oficial es `permissions.deny` con `Agent(<nombre>)` (o
   `--disallowedTools`). SyncLayer no lo configura ni lo comprueba; las reglas siguen nombrando al
   agente y la sesión principal puede intentar delegar y recibir la negativa. No verificado en un Claude

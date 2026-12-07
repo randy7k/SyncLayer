@@ -227,9 +227,12 @@ MSG_PLAN_TOKEN = ("Huella del plan: %s. Aplicarlo es decision del usuario: hace 
                   "pregunta de confirmacion de /sl-apply.")
 MSG_PLAN_CHANGED = ("el plan cambio desde que se mostro: no se aplico nada. Para ver el plan nuevo, el usuario vuelve a "
                     "escribir /sl-apply")
+MSG_PLAN_CHANGED_GLOBAL = ("el plan cambio desde que se mostro: no se aplico nada. Para ver el plan nuevo, el usuario "
+                           "vuelve a escribir /sl-apply --global")
 MSG_NO_FORCE = ("/sl-apply nunca fuerza la instalacion; solo el usuario, fuera del chat, puede resolverlo corriendo "
                 "install.ps1 a mano desde el clon")
 MSG_HALF_DONE = "la instalacion pudo quedar a medias; el usuario puede ver el estado con /sl-dryrun"
+MSG_HALF_DONE_GLOBAL = "la instalacion pudo quedar a medias; el usuario puede ver el estado con /sl-dryrun --global"
 MSG_FILES_UNREADABLE = ("no se pudo leer install.ps1 o install-manifest.json del repositorio (enlace, no es archivo o "
                         "ilegible): no se aplica nada")
 MSG_HIDE_FAILED = "<salida omitida: no se pudieron ocultar las rutas>"
@@ -1884,7 +1887,7 @@ def cmd_dryrun(args, target):
     return _report(ran, target, args.show_paths)
 
 
-def _apply_plan(target, show_paths, fingerprint, ensayo):
+def _apply_plan(target, show_paths, fingerprint, ensayo, kind="global"):
     """apply sin --confirm: el ensayo y, solo si salio 0 y la huella no cambio durante el, la huella. `fingerprint()` es la
     del alcance (global o proyecto) y `ensayo(powershell, target)` su ejecutor."""
     before = fingerprint()
@@ -1894,18 +1897,18 @@ def _apply_plan(target, show_paths, fingerprint, ensayo):
     if ran[0] != 0:
         return _report(ran, target, show_paths)
     if fingerprint() != before:
-        _say(MSG_PLAN_CHANGED, sys.stderr)
+        _say(MSG_PLAN_CHANGED_GLOBAL if kind == "global" else MSG_PLAN_CHANGED, sys.stderr)
         return 1
     status = _report(ran, target, show_paths)
     _say(MSG_PLAN_TOKEN % before)
     return status
 
 
-def _apply_confirm(expected, target, show_paths, fingerprint, install):
+def _apply_confirm(expected, target, show_paths, fingerprint, install, kind="global"):
     """apply --confirm: sin ensayo. La huella se recalcula y, si coincide, otra vez justo antes de lanzar el unico
     proceso (la instalacion). Un fallo del hijo reenvia la salida parcial y dice que pudo quedar a medias."""
     if fingerprint() != expected:
-        _say(MSG_PLAN_CHANGED, sys.stderr)
+        _say(MSG_PLAN_CHANGED_GLOBAL if kind == "global" else MSG_PLAN_CHANGED, sys.stderr)
         return 1
     attempted = []
     launched = []
@@ -1926,13 +1929,13 @@ def _apply_confirm(expected, target, show_paths, fingerprint, install):
     try:
         ran, message, partial = _try_run(guarded, target)
     except _PlanChanged:
-        _say(MSG_PLAN_CHANGED, sys.stderr)
+        _say(MSG_PLAN_CHANGED_GLOBAL if kind == "global" else MSG_PLAN_CHANGED, sys.stderr)
         return 1
     except KeyboardInterrupt:
         # run_job mata el arbol y relanza: no hay salida parcial que reenviar. Con Ctrl+C no se sabe si el proceso llego a
         # lanzarse; basta que se haya intentado.
         if attempted:
-            _say(MSG_HALF_DONE, sys.stderr)
+            _say(MSG_HALF_DONE_GLOBAL if kind == "global" else MSG_HALF_DONE, sys.stderr)
         raise
     if ran is None:
         if partial is not None:
@@ -1940,7 +1943,7 @@ def _apply_confirm(expected, target, show_paths, fingerprint, install):
             _forward(partial[1], sys.stderr, target, show_paths)
         _say(message, sys.stderr)
         if launched:
-            _say(MSG_HALF_DONE, sys.stderr)
+            _say(MSG_HALF_DONE_GLOBAL if kind == "global" else MSG_HALF_DONE, sys.stderr)
         return 1
     return _report(ran, target, show_paths)
 
@@ -1964,8 +1967,8 @@ def cmd_apply(args, target):
         ensayo, install = _with_project(_run_ensayo, root), _with_project(_run_install, root)
     try:
         if args.confirm is None:
-            return _apply_plan(target, args.show_paths, fingerprint, ensayo)
-        return _apply_confirm(args.confirm, target, args.show_paths, fingerprint, install)
+            return _apply_plan(target, args.show_paths, fingerprint, ensayo, kind)
+        return _apply_confirm(args.confirm, target, args.show_paths, fingerprint, install, kind)
     except _PlanUnreadable:
         _say(MSG_FILES_UNREADABLE, sys.stderr)
         return 1

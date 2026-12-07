@@ -69,12 +69,14 @@ python -I -B tools/orphan_check.py [--min-age MINUTOS] [--show-cmdline]
 ```
 
 CLI de los comandos `/sl-*` (Fase 8, T6 a T8; se ejecuta desde el clon, no se instala; lee, escribe la configuración con `--global` y, desde T8,
-ejecuta el instalador con Windows PowerShell por su ruta fija). `--target` es obligatorio (ruta absoluta con unidad). `apply --confirm` INSTALA DE
+ejecuta el instalador con Windows PowerShell por su ruta fija; desde la Fase 9, `level N` sin `--global` escribe el nivel del proyecto y `level --inherit --confirm HUELLA` BORRA las copias del proyecto). `--target` es obligatorio (ruta absoluta con unidad). `apply --confirm` INSTALA DE
 VERDAD: en las pruebas pasa siempre `--target` a una carpeta temporal, nunca el `~/.claude` real:
 
 ```
 python -I -B tools/sl_cli.py --target DIR [--show-paths] [--cwd RUTA] <subcomando>
 python -I -B tools/sl_cli.py --target DIR level (N | -) --global
+python -I -B tools/sl_cli.py --target DIR level N
+python -I -B tools/sl_cli.py --target DIR level --inherit [--confirm HUELLA]
 python -I -B tools/sl_cli.py --target DIR alias ROL (ALIAS | -)
 python -I -B tools/sl_cli.py --target DIR plans (CARPETA | -)
 python -I -B tools/sl_cli.py --target DIR dryrun [--global]
@@ -1012,7 +1014,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Fase 7 integrada en `main` (2026-12-01, fast-forward, sin push). Fase 8 (comandos `/sl-*` globales, 14 unidades desde que el 2026-12-02 se sumó `handoff` como T10b,
     `docs/plans/2026-12-01-fase8-comandos-sl.md`) en curso en la rama `feat/comandos-sl`, hechas T1 a T12 (13 de 14) y el cierre (14 de 14; fase cerrada en la rama), ya sumada al
     avance (el global baja al sumar la fase; la aritmética está en `PLAN.md`). La Fase 8 se integró en `main` el 2026-12-04 (fast-forward, sin push) y está instalada en el `~/.claude` del propietario (nivel 4).
-    Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`): en curso en la rama `feat/nivel-por-proyecto` (creada el 2026-12-04 desde `main`), 0 de 5, ya
+    Fase 9 (nivel por proyecto, 5 unidades, `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`): en curso en la rama `feat/nivel-por-proyecto` (creada el 2026-12-04 desde `main`), 4 de 5 (T1 a T4; falta el cierre), ya
     sumada al avance. V4 corrida en modo no interactivo (CLI 2.1.310, proyecto temporal, con control): una copia `<proyecto>/.claude/agents/<nombre>.md` reemplaza al agente global, sin duplicados, también
     desde una subcarpeta; pero los `hooks:` del frontmatter de la copia NO se ejecutan (la guarda `tests-only` de `anubis` no bloqueó; un hook de `settings.json` del proyecto sí dispara en el mismo modo). Decisión D21
     del propietario: el nivel por proyecto copia cinco agentes (`atlas`, `sindri`, `shakespeare`, `hermes`, `heimdall`) y nunca `anubis`, que sigue siendo el global. Sin verificar: `/agents` interactivo, el nombre
@@ -1422,8 +1424,8 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     PowerShell 7 y Claude Code real. Pendiente: T3 (`--inherit`, `dryrun` y `apply` de proyecto) y T4 (skills, README).
   - Fase 9, T2, endurecimiento de `status` (tres rondas de `hector`, 2026-12-04): la línea de agentes del proyecto que no son de SyncLayer es una HEURÍSTICA, no una garantía. `_project_state_ok` exime una copia sólo si el estado del proyecto cumple una lista cerrada (esquema 2 o 3, `path` de los cinco roles de copia derivados del manifiesto menos los roles con guarda, `dest` el rol o su alias vigente); un estado falso del repositorio no exime nada. `_agent_files` es la única `os.scandir` (sin seguir enlaces, tope 256; subcarpetas y entradas `.md` no regulares dan «sin verificar»). `_frontmatter_name` falla cerrado: sólo acepta `name:` en minúsculas y columna 0, una sola vez, con valor `[A-Za-z0-9_-]{1,64}` (comillas simétricas opcionales); cualquier otra forma YAML (comentario, escape, bloque, ancla, etiqueta, `Name:`) da «sin verificar». Un nombre que cualquier rol con guarda pueda llevar nunca se exime. Residuos aceptados (no se abren más rondas): cómo identifica Claude Code a un agente de proyecto (`name:` frente a nombre de archivo, mayúsculas, subcarpetas, claves repetidas) NO está verificado; la ruta del proyecto se imprime sin `--show-paths` (decisión del plan 3.7); la barrera real es el permiso de la herramienta.
   - Fase 9, T3 (`sl_cli`: ensayo y aplicar del proyecto, huella de proyecto, líneas de `status` y `level --inherit` con borrado; HECHA en el árbol de trabajo de `feat/nivel-por-proyecto`, 2026-12-04,
-    sin commitear al escribir esto; sólo `tools/sl_cli.py` y pruebas, ningún archivo gestionado cambia). NO integrar T3 sin T4: el lanzador instalado ejecuta el `sl_cli.py` del ÁRBOL DE TRABAJO del
-    clon, y con él `level --inherit --confirm` ya borra aunque las skills instaladas (sin regenerar hasta T4) no traigan la pregunta de confirmación. Efecto en Claude Code real NO verificado (G1).
+    sin commitear al escribir esto; sólo `tools/sl_cli.py` y pruebas, ningún archivo gestionado cambia). ADVERTENCIA (resuelta en el árbol de trabajo por T4, ver abajo): el lanzador instalado ejecuta el `sl_cli.py` del ÁRBOL DE TRABAJO del
+    clon, y con él `level --inherit --confirm` borra aunque las skills INSTALADAS (las de antes de T4, hasta que se reinstale) no traigan la pregunta de confirmación. Efecto en Claude Code real NO verificado (G1).
   - T3, alcance por defecto de `dryrun` y `apply` (`_run_scope`): `--global` fuerza la global; si no, el alcance es el PROYECTO cuando el proyecto actual (raíz de `_resolve_project(--cwd)`) tiene
     `.claude/synclayer-config.json`, y la global si no lo tiene. Una configuración de proyecto inválida (`aliases`, `plans_dir`, `{}` = «falta level», cualquier motivo de `read_config`) da exit 1 sin
     lanzar nada y NUNCA cae a la global. Una raíz no resoluble que sí tiene esa configuración en la carpeta candidata cae a la global con un aviso por stderr de motivo fijo, sin ruta ni eco
@@ -1439,7 +1441,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `K de N al dia`; sin ensayo, `no se pudo determinar`; sin config de proyecto, `0 de N al dia (el proyecto no tiene nivel propio)`). Línea del agente con guarda (`anubis`, `_guard_line`): sigue el
     nivel global y muestra el alias INSTALADO, no el configurado. `Pendiente de aplicar` lleva sufijo `(global)` y `(proyecto)` (`no aplica` sin proyecto, `no se pudo determinar` con config de
     proyecto inválida). Tras escribir la global (`level N --global`, `alias`, `plans`), el mensaje es `Pendiente de aplicar (global): ...` (`MSG_PENDING_APPLY`) y recomienda `/sl-dryrun --global`. `status` lanza
-    DOS ensayos (global y proyecto), cada uno con tope de 120 s: la skill de T4 debe fijar `timeout: 300000` en `status` (hoy 180000).
+    DOS ensayos (global y proyecto), cada uno con tope de 120 s: la skill de T4 fija `timeout: 300000` en `status` (antes 180000).
   - T3, `level --inherit [--confirm HUELLA]` (`_level_inherit`; vuelve a heredar la global): va sola (sin nivel ni `--global`; `--confirm` sólo vale con `--inherit`: uso incorrecto, exit 2, antes de
     leer nada). `MSG_PROJECT_PHASE9` se retiró. Plan en DOS pasos: sin `--confirm` imprime `Alcance:`, la lista («Se borraria», «Ya no existe», «Se deja», «Se conservan») y `Huella del borrado: X`,
     sin tocar nada; con `--confirm` recalcula el plan, si la huella difiere no borra nada (exit 1) y, si coincide, lo recalcula otra vez y borra. La huella (dominio `inherit`) ata raíz, `etag` de la
@@ -1465,6 +1467,35 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - T3, H1 y revisión: el modelo puede encadenar `level --inherit` y `level --inherit --confirm HUELLA` solo (la huella no es una confirmación del usuario); la barrera real es la regla `permissions.ask` sobre `*--confirm*`
     (sin verificar, G1; T4 la documenta). `salomon`: 2 Important cerrados (aviso `(global)` tras escribir la global; copia enlazada) y luego el de alias vigente; `hector`: sin Critical ni High, M1 cerrado. Pendiente: T4 y los
     límites del backlog («Pendientes de T3 de la Fase 9»). Sin verificar: suite completa, rama POSIX, PowerShell 7, borrado con enlaces reales sin privilegio y Claude Code real.
+  - Fase 9, T4 (skills con alcance y documentación, 2026-12-07; plantillas de `tools/commands_src/`, las doce skills con lanzador regeneradas, `tests/test_commands.py`, README, `CLAUDE.md`, `HISTORY.md`, `PLAN.md` y backlog;
+    `rules/agentes.md` y `docs/agentes.md` (gestionados y transformados: `<rol>`, `<nombre>`, `<alias>`, sin roles) también: las viñetas de nivel y de consulta de las reglas (el nivel del proyecto y `/sl-status` con su origen) y el apartado «Comandos» y «Nivel por proyecto (copias de SyncLayer)» de la guía, con el manifiesto regenerado; `tests/test_phase9_docs.py`, en `PARAMETRIZED`, fija esa documentación). ADVERTENCIA VIVA: ya se pueden integrar T3 y T4 juntas, pero el lanzador instalado ejecuta el
+    `sl_cli.py` del ÁRBOL DE TRABAJO del clon y las skills sólo llegan a `~/.claude/skills/` al reinstalar con `install.ps1` (y el manifiesto cambió por las skills regeneradas): entre la integración y la
+    reinstalación una skill vieja convive con un `sl_cli` nuevo. Efecto en Claude Code real NO verificado (G1/V0; V5 del propietario).
+  - T4, formas y plazos: `level` acepta `N`, `N --global`, `- --global` y `--inherit` (`argument-hint: "[N | N --global | - --global | --inherit]"`); `dryrun` y `apply` aceptan `--global` opcional (`"[--global]"`); `status`, `alias`,
+    `plans` y `handoff` no llevan `argument-hint` de alcance. El usuario nunca escribe `--confirm`: si el texto lo trae, la skill lo rechaza (también en `level`, que lo añade sólo en el paso 2 de `--inherit`). Plazos
+    en prosa: `level` `timeout: 180000` (dos veces: pasos 1 y 2 de `--inherit`), `dryrun` 180000, `status` 300000 (dos ensayos), `apply` 600000; siempre en primer plano. La línea de shell no lleva opciones: las añade
+    la skill según lo que escribió el usuario (`--global` nunca se añade ni se quita). `--cwd` y `--target` sólo aparecen en la prohibición («never change the working directory, never pass --cwd or --target») y en la
+    frase del lanzador («The launcher sets `--cwd` itself»): `p16_problems` cuenta una vez `--target` y dos `--cwd` por skill con alcance.
+  - T4, `level --inherit` en la skill: dos pasos separados por una respuesta del usuario (la misma unidad de confirmación que `/sl-apply`: la RESPUESTA a `AskUserQuestion`, no «otro turno»). Paso 1: `--inherit` solo, en primer plano;
+    muestra `Alcance:`, la lista (`Se borraria`, `Ya no existe`, `Se deja`, `Se conservan`) y `Huella del borrado: <12 hex>.`; si no hay huella, se detiene y no busca otra forma de borrar. Con huella: `AskUserQuestion` con dos
+    opciones (no borrar primero, ninguna recomendada) que repite `Alcance:`, la ruta del proyecto y la lista tal cual; sin `AskUserQuestion`, o con una respuesta libre, o con una petición previa de borrar sin preguntar, o con un
+    texto de otra herramienta, no se ejecuta nada. Paso 2 sólo si eligió borrar: `--inherit --confirm` con la huella exacta del paso 1 de esa invocación; si el plan cambió, muestra el aviso y se detiene; sin reintentos.
+  - T4, `MSG_INHERIT_TOKEN` de `sl_cli` dice «pregunta de confirmacion de /sl-level --inherit»; `tests/test_commands.py` (`test_the_scope_line_and_the_fingerprint_line_are_what_sl_cli_prints`) ata las frases de las skills a
+    `SCOPE_LINE`, `MSG_INHERIT_TOKEN` y `MSG_PLAN_TOKEN` y exige que las cuatro etiquetas de la lista estén en `sl_cli.py`: si cambias un texto de `sl_cli`, cambia la skill en el mismo cambio.
+  - T4, `_common.md` (fragmento común, en las doce skills con lanzador): glosario con «nivel por proyecto» (`<proyecto>/.claude/synclayer-config.json`, `/sl-level N`, `/sl-level N --global`, `/sl-level --inherit`) y «y despues
+    `/sl-apply --global`» para el global; frase final fijada (`COMMON_PHRASES[-1]`): nunca editar, crear ni borrar archivos bajo `~/.claude` ni bajo la carpeta `.claude` del proyecto por otro medio. `handoff` NO lleva el fragmento
+    común (no tiene lanzador): su skill no trae esa frase (pendiente en el backlog). `alias` y `plans` dicen `/sl-dryrun --global` y `/sl-apply --global` (`CHANGE_GLOBAL`).
+  - T4, contrato con las pruebas: clases `P16Scopes` (frases por comando en `P16_PHRASES`, pistas `P16_HINTS`, retiradas `P16_RETIRED`: «Fase 9», «no disponible», «does not exist yet», «To change the level the user must
+    write», «not available yet»...; glosario `P16_GLOSSARY` en las doce skills y en `_common.md`; verificador `p16_problems` con mutantes que EJECUTAN el verificador) y `P16LevelBody` (`level_sentence_problems`: TODA frase del cuerpo
+    de `level` entre el título y el fragmento común debe estar en la lista cerrada de `level_pars()`; un mutante que añade una frase, un párrafo o cambia el cierre falla). Reescribir una frase fijada rompe la prueba y su mensaje
+    dice cuál falta. Límite inherente: son pruebas de PRESENCIA de frases y no de comportamiento; no impiden texto añadido fuera de `level` que contradiga, y la barrera real es el permiso de la herramienta (reglas `ask`, sin verificar).
+  - T4, README: secciones nuevas «Nivel por proyecto» (con «Qué copia y qué no», «Lo observado y lo no verificado» y «Versionar las copias») y los «Límites de los comandos» ampliados con los pendientes de T1 a T3. Cambio de
+    comportamiento a documentar siempre: `/sl-dryrun` y `/sl-apply` sin argumentos usan el proyecto si éste trae `.claude/synclayer-config.json` (en la Fase 8 eran siempre globales). `tests/test_phase8_readme.py` se
+    reescribió a la redacción de la Fase 9 (sus piezas de «Límites» se anclan a la frase de su propia viñeta) y `tests/test_phase9_docs.py` (en `PARAMETRIZED`) fija la sección, las tablas de certezas con «No verificado», las seis
+    reglas `ask` (y que `*--confirm*` cubre el borrado), el avance, las skills al día, la guía, las reglas y CLAUDE.md e HISTORY.md.
+  - T4, pendientes abiertos (backlog, «Pendientes de T4 de la Fase 9»): `handoff` sigue sin la frase de no editar `.claude` (no lleva el fragmento común); las skills viejas instaladas conviven con el `sl_cli` nuevo del árbol de
+    trabajo hasta reinstalar; sin verificar: el efecto en Claude Code real (V0 y V5 del propietario), las reglas `ask`, la suite completa, la rama POSIX y PowerShell 7; Ctrl+C durante `level --inherit --confirm` (ventana de carrera,
+    sin aviso); las pruebas de las skills y de la documentación son de PRESENCIA de frases y no de comportamiento.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con
@@ -1513,6 +1544,6 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas mas el cierre: 11 de 11 unidades; fase cerrada en la rama el 2026-12-01) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». La Fase 8 (comandos `/sl-*`, rama `feat/comandos-sl`, plan `docs/plans/2026-12-01-fase8-comandos-sl.md`) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos están en los bullets «Fase 8» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas mas el cierre: 11 de 11 unidades; fase cerrada en la rama el 2026-12-01) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». La Fase 8 (comandos `/sl-*`, rama `feat/comandos-sl`, plan `docs/plans/2026-12-01-fase8-comandos-sl.md`) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos están en los bullets «Fase 8» de «Comportamientos no obvios». La Fase 9 (nivel por proyecto, rama `feat/nivel-por-proyecto`, plan `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`, 4 de 5 con T4 hecha) usa la tabla de la sección 4.6 de su plan; sus contratos están en los bullets «Fase 9» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

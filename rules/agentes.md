@@ -119,14 +119,14 @@ copies los nueve.
 
 ## Configuración de SyncLayer
 
-- El nivel de SyncLayer es un entero de 1 a 5. Se configura en `~/.claude/synclayer-config.json`
-  (clave `level`; sin archivo vale 5) y el instalado figura en `~/.claude/synclayer-manifest.json`.
+- El nivel de SyncLayer es un entero de 1 a 5. Se configura en `~/.claude/synclayer-config.json` (clave `level`; sin archivo vale 5) y el instalado figura en `~/.claude/synclayer-manifest.json`;
+  un proyecto puede tener el suyo en `<proyecto>/.claude/synclayer-config.json`, que manda en ese proyecto.
 - El `effort:` del agente es una línea del frontmatter de su archivo: la escribe el instalador
   según el nivel de SyncLayer y nadie la edita a mano.
 - El `effortLevel` de la sesión es un ajuste de Claude Code (`/effort`, `settings.json`):
   SyncLayer no lo toca.
-- Si te preguntan por el nivel o por el modelo de un agente, usa `/sl-status` o lee esos dos
-  archivos; no confundas el nivel de SyncLayer con el `effortLevel` de la sesión.
+- Si te preguntan por el nivel o por el modelo de un agente, mira también `<proyecto>/.claude/synclayer-config.json` y usa `/sl-status`, que muestra el origen;
+  no confundas el nivel de SyncLayer con el `effortLevel` de la sesión.
 - Comandos: `/sl-status` (sólo lectura), `/sl-level`, `/sl-alias` y `/sl-plans` (cambian la
   configuración), `/sl-dryrun` (ensayo), `/sl-apply` (instala) y `/sl-handoff` (traspaso de sesión).
 - `/sl-level`, `/sl-alias`, `/sl-plans`, `/sl-dryrun` y `/sl-apply` los invoca sólo el usuario. No ejecutes
