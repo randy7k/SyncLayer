@@ -1255,6 +1255,71 @@ class Case41InstalledEndToEnd(unittest.TestCase):
         self.assertTrue(any(p.endswith("synclayer-manifest.json") for p in saved), saved)
         self.assertFalse(any(p.endswith(".md") or p.endswith(".py") for p in saved), saved)
 
+    def test_q17_update_from_an_install_of_twentyseven_adds_the_two_clear_skills(self):
+        # Fase 10, T3: origen previo SINTETICO = el repositorio sin las dos skills de clear (27 archivos). Se cuenta len(origen).
+        clear_paths = [p for p in mr.NEW_PATHS if p.endswith("-clear/SKILL.md")]
+        self.assertEqual(len(clear_paths), 2, clear_paths)
+        old = os.path.join(self.tmp, "old-source")
+        os.makedirs(old)
+        shutil.copyfile(INSTALL, os.path.join(old, "install.ps1"))
+        manifest = json.loads(read(os.path.join(ROOT, "install-manifest.json")))
+        manifest["files"] = [e for e in manifest["files"] if e["path"] not in clear_paths]
+        origin = len(manifest["files"])
+        self.assertEqual(origin, mr.MANAGED_FILES - 2)
+        write(os.path.join(old, "install-manifest.json"), (json.dumps(manifest, indent=2) + "\n").encode("ascii"))
+        for e in manifest["files"]:
+            write(os.path.join(old, *e["path"].split("/")), read(os.path.join(ROOT, *e["path"].split("/"))))
+        proc = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                               os.path.join(old, "install.ps1"), "-Target", self.claude], cwd=self.work, env=self.env(),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        out = proc.stdout.decode("utf-8", "replace")
+        self.assertEqual(proc.returncode, 0, out + proc.stderr.decode("utf-8", "replace"))
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % origin, out.splitlines())
+        for rel in clear_paths:
+            self.assertFalse(os.path.exists(os.path.join(self.claude, *rel.split("/"))), rel)
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        lines = out.splitlines()
+        self.assertIn("Resumen: NUEVO=2 IGUAL=%d ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % origin, lines)
+        for rel in clear_paths:
+            self.assertEqual(read(os.path.join(self.claude, *rel.split("/"))),
+                             read(os.path.join(ROOT, *rel.split("/"))).replace(b"\r\n", b"\n"), rel)
+        files = [p for p, h in tree_hash(self.claude).items() if h != "<dir>"]
+        self.assertEqual(len(files), mr.INSTALLED_TREE)
+
+    def test_q17_the_installed_launcher_runs_clear_preview_and_confirm(self):
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        proj = os.path.join(self.tmp, "proj")
+        marker = sl_cli.CLEAR_MARKER
+        write(os.path.join(proj, ".git", "HEAD"), b"ref: refs/heads/x\n")
+        write(os.path.join(proj, ".synclayer", "sl-handoff.md"), (marker + "\nRama: x\n").encode("utf-8"))
+        write(os.path.join(proj, ".synclayer", "handoff.md"), b"otro traspaso\n")
+        write(os.path.join(proj, ".synclayer", ".gitignore"), b"*\n")
+        write(os.path.join(proj, "notes.txt"), b"ajeno\n")
+
+        def run_in_proj(*args):
+            proc = subprocess.run([sys.executable, "-I", "-B", self.installed] + list(args), cwd=proj, env=self.env(),
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+            return proc.returncode, proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
+
+        before = tree_hash(proj)
+        code, out, err = run_in_proj("clear")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Alcance:", out)
+        found = re.findall(r"Huella del borrado: ([0-9a-f]{12})\.", out)
+        self.assertEqual(len(found), 1, out)
+        self.assertEqual(tree_hash(proj), before)
+        code, out, err = run_in_proj("clear", "--confirm", "0" * 12)
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(tree_hash(proj), before)
+        code, out, err = run_in_proj("clear", "--confirm", found[0])
+        self.assertEqual(code, 0, out + err)
+        after = tree_hash(proj)
+        self.assertEqual(after, {k: v for k, v in before.items()
+                                 if k != os.path.join(".synclayer", "sl-handoff.md")})
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
+
     def test_case41_status_level_dryrun_apply_and_confirm_from_the_installed_launcher(self):
         code, out, err = self.install()
         self.assertEqual(code, 0, out + err)

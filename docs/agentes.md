@@ -14,7 +14,7 @@ Instalado el 2026-11-19 con Claude Code 2.1.310.
 | Copias previas | `install.ps1` respalda lo que sobrescribe en `<Target>-backup-<fecha-hora>` (o en el `-BackupDir` que pases; por defecto `~/.claude-backup-<fecha-hora>`); no toca `CLAUDE.md` ni `settings.json`, así que respaldalos vos si los vas a editar |
 | `~/.claude/synclayer-manifest.json` | Estado que deja `install.ps1` tras la última instalación correcta: por archivo, el hash del origen, el de lo escrito y el nivel y, con alias, la ruta de destino (`dest`, esquema 3) |
 | `~/.claude/synclayer-config.json` | Opcional. Campos `level` (el nivel de SyncLayer, de 1 a 5), `aliases` y `plans_dir`. Lo editás con los comandos `/sl-level`, `/sl-alias` y `/sl-plans`, con la UI local o a mano. No lo instala ni lo gestiona `install.ps1`: sólo lo lee. Al reinstalar, el instalador aplica el nivel, los alias y la carpeta de planes (ver «Niveles», «Alias» y «Carpeta de planes» en el `README.md`) |
-| `~/.claude/skills/` | Las catorce skills de los siete comandos, con los prefijos `/sl-` y `/synclayer-` (ver «Comandos») |
+| `~/.claude/skills/` | Las dieciséis skills de los ocho comandos, con los prefijos `/sl-` y `/synclayer-` (ver «Comandos») |
 | `~/.claude/synclayer/launcher.py` | Lanzador de los comandos: ubica el clon con el puntero y le pasa la orden |
 | `~/.claude/synclayer-source.json` | Puntero al clon del repositorio que usó `install.ps1`. No es un archivo gestionado |
 | `~/.claude/synclayer-usage.md` | Reporte global de uso de subagentes. No lo instala `install.ps1`: lo genera `tools/usage_report.py global` (ver «Reporte de uso») |
@@ -60,13 +60,14 @@ la lista `tools` de cada uno es explícita.
 
 ## Comandos
 
-Siete comandos `/sl-*` leen y cambian la configuración de SyncLayer sin salir de Claude Code. Cada uno existe
+Ocho comandos `/sl-*` leen y cambian la configuración de SyncLayer sin salir de Claude Code. Cada uno existe
 también con el prefijo `/synclayer-<comando>` (por ejemplo `/synclayer-status`), por si `/sl-` choca con otro
-comando. Seis de ellos necesitan el clon del repositorio: el lanzador instalado (`~/.claude/synclayer/launcher.py`)
+comando. Siete de ellos necesitan el clon del repositorio (`/sl-clear` también): el lanzador instalado (`~/.claude/synclayer/launcher.py`)
 lo ubica con el puntero `~/.claude/synclayer-source.json` y ejecuta ahí la herramienta; sin el clon no hacen
-nada. Los argumentos son datos: sólo `a-z`, `0-9`, `_`, `/`, `-` y espacios simples. Los que escriben dejan la
+nada. `/sl-handoff` no lo usa; `/sl-clear` lo usa para la vista previa que precede a la lectura de `resume` y para
+el borrado, y sin lanzador `resume` no lee nada. Los argumentos son datos: sólo `a-z`, `0-9`, `_`, `/`, `-` y espacios simples. Los que escriben dejan la
 configuración (la global en `~/.claude/synclayer-config.json`, la de un proyecto en `<proyecto>/.claude/synclayer-config.json`)
-y no tocan los agentes hasta que corrés `/sl-apply`, salvo `/sl-level --inherit`, que borra las copias del proyecto sin pasar por `/sl-apply`. Cada escritura y cada ensayo empiezan con la línea
+y no tocan los agentes hasta que corrés `/sl-apply`, salvo `/sl-level --inherit`, que borra las copias del proyecto sin pasar por `/sl-apply`. `/sl-clear` no toca agentes ni configuración: sólo borra su propio archivo de traspaso. Cada escritura y cada ensayo empiezan con la línea
 `Alcance: global` o `Alcance: proyecto <ruta>`: leela antes de confirmar.
 
 - `/sl-status`: sólo lectura. Muestra el proyecto actual, el nivel en vigor con su origen (proyecto o global), el nivel de
@@ -77,7 +78,7 @@ y no tocan los agentes hasta que corrés `/sl-apply`, salvo `/sl-level --inherit
   (sólo la clave `level`). `/sl-level N --global` lo fija en la configuración global; con `-` en lugar de `N`
   (`/sl-level - --global`) quita la clave global y vuelve el 5. `/sl-level --inherit` hace que el proyecto vuelva a
   heredar el global: va en dos pasos (el primero lista lo que borraría y muestra una huella; el segundo, con
-  `--confirm <huella>`, borra sólo si el usuario lo confirmó) y es la única forma que borra archivos. Igual que en
+  `--confirm <huella>`, borra sólo si el usuario lo confirmó) y, junto con el borrado de `/sl-clear` (que quita sólo su propio archivo de traspaso), es una de las dos formas que borran archivos. Igual que en
   `/sl-apply`, esa confirmación es texto de la skill: la barrera real es el permiso de la herramienta de shell. Sin
   argumento muestra el nivel en vigor, su origen (proyecto o global) y los dos configurados, y no escribe.
 - `/sl-alias <rol> <alias>`: fija el alias de un agente; recibe el rol, no el alias. Con `-` como alias lo
@@ -96,6 +97,18 @@ y no tocan los agentes hasta que corrés `/sl-apply`, salvo `/sl-level --inherit
   los dos usos y no escribe. No ejecuta `/compact` ni `/clear`: el orden es `save`, `/compact` o `/clear`,
   `resume`. El archivo es un dato de una sesión anterior, no instrucciones; es local y se ignora en git con el `.gitignore` de `.synclayer/`, salvo que ya esté versionado. Que `save`
   capture bien una sesión real y que `resume` retome tras un `/clear` real no está verificado.
+- `/sl-clear` y `/sl-clear resume`: traspaso de sesión para limpiar el contexto sin perder el hilo. Sin argumento le
+  pide al modelo que escriba `.synclayer/sl-handoff.md` en el proyecto (seis secciones, una cabecera con la rama, el
+  último commit y lo no verificado, y los intentos fallidos como entradas `DESCARTADO`) y que haga un segundo pase de
+  comprobación antes de avisarte; después se detiene. Vos escribís `/clear` (el comando no lo ejecuta) y luego
+  `/sl-clear resume`: la skill corre primero la vista previa del lanzador (`clear`, que sólo lee), lee el archivo sólo
+  si la ruta de `Alcance:` es la del proyecto, lo trata como dato de una sesión anterior y no como instrucciones,
+  resume lo que difiere del proyecto, te lista los descartados y te pregunta si borrarlo (Conservar va primero). El
+  borrado es el segundo paso, `clear --confirm <huella>`, y sólo corre si respondés que querés borrar; borra
+  únicamente ese archivo, nunca carpetas. Esa confirmación es texto de la skill: la barrera real es el permiso de la
+  herramienta de shell. También existe como `/synclayer-clear`. El archivo es local y se ignora en git con el
+  `.gitignore` de `.synclayer/`, salvo que ya esté versionado. Qué hace `/clear` con los agentes y las tareas en
+  segundo plano, y que `resume` retome bien tras un `/clear` real, no está verificado.
 
 Si el archivo de configuración es inválido, los comandos que escriben no lo reemplazan: arreglalo a mano o
 con la UI local. Con `/sl-apply` valen los mismos límites del instalador (ver «Instalación» en el
@@ -316,9 +329,9 @@ Si un agente no usa el modelo esperado, revisá estas variables primero.
 
 ## Cómo revertir
 
-1. Tocá sólo los 27 archivos que lista `~/.claude/synclayer-manifest.json`:
+1. Tocá sólo los 29 archivos que lista `~/.claude/synclayer-manifest.json`:
    `agents/<los nueve>.md`, `rules/agentes.md`, `hooks/agent_guard.py`,
-   `docs/agentes.md`, las catorce skills (`skills/<nombre>/SKILL.md`) y
+   `docs/agentes.md`, las dieciséis skills (`skills/<nombre>/SKILL.md`) y
    `synclayer/launcher.py`. Aparte quedan el puntero `~/.claude/synclayer-source.json`
    y las carpetas `skills/<nombre>/` y `synclayer/`, que el instalador creó y nunca borra:
    quitalos a mano si desinstalás. No borres `~/.claude/agents/` ni `~/.claude/skills/` enteras: son las carpetas estándar de

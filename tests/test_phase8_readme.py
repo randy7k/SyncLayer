@@ -137,7 +137,7 @@ def launcher_codes_in_code(path=LAUNCHER_PATH):
 
 
 SUBCOMMANDS = tuple(sl_cli.COMMANDS)              # los siete subcomandos (con `clear`, Fase 10)
-ALL_COMMANDS = tuple(bc.COMMANDS)                  # los siete (suma handoff)
+ALL_COMMANDS = tuple(bc.COMMANDS)                  # los ocho (suma handoff)
 PREFIXES = tuple("/%s-" % p for p in bc.PREFIXES)  # /sl- y /synclayer-
 TERM_LEVEL, TERM_EFFORT, TERM_SESSION = p8.TERM_LEVEL, p8.TERM_EFFORT, p8.TERM_SESSION
 CLI_PARAMS_IN_CLAUDE = ("--target", "--cwd", "--show-paths", "--global", "--confirm")
@@ -867,9 +867,8 @@ class CodeTruth(unittest.TestCase):
         self.assertEqual(sorted(sl_cli.COMMANDS), sorted(launcher.SUBCOMMANDS))
         self.assertEqual(len(SUBCOMMANDS), 7)
         self.assertIn("clear", SUBCOMMANDS)
-        # los comandos con skill son los subcomandos mas `handoff`; `clear` aun no tiene skill (T2 de la Fase 10 la agrega)
-        self.assertEqual(set(SUBCOMMANDS) - set(ALL_COMMANDS), {"clear"} - set(ALL_COMMANDS))
-        self.assertEqual(set(ALL_COMMANDS) - set(SUBCOMMANDS), {"handoff"})
+        # los comandos con skill son los subcomandos mas `handoff` (Fase 10: `clear` ya tiene skill)
+        self.assertEqual(set(ALL_COMMANDS), set(SUBCOMMANDS) | {"handoff"})
         self.assertEqual(bc.PREFIXES, ("sl", "synclayer"))
 
     def test_the_exit_codes_in_the_code_are_the_documented_constants(self):

@@ -2,6 +2,24 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 10, T1 a T3)
+
+- Comando `/sl-clear` (y `/synclayer-clear`), traspaso de sesión para limpiar el contexto sin perder el hilo. Sin argumento escribe `.synclayer/sl-handoff.md` (marcador en la primera línea, `Rama:`, `Ultimo commit:`,
+  `No verificado:`, seis secciones de título fijo, los intentos fallidos como entradas `DESCARTADO` con cinco campos y un segundo pase obligatorio) y se detiene; el usuario escribe `/clear`; `/sl-clear resume` valida,
+  corre la vista previa del lanzador, lee el archivo sólo si la ruta de `Alcance:` es la del proyecto, lo trata como dato, pregunta si borrarlo (Conservar primero) y propone el siguiente paso. El comando no ejecuta `/clear`.
+- `tools/sl_cli.py` (T1): subcomando `clear`, dos pasos con huella (dominio `clear`), borra sólo `<--cwd>/.synclayer/sl-handoff.md` con el marcador exacto, sin subir a la raíz git; el borrado conserva UNA llamada a
+  `os.unlink` en `_delete_owned`, que recibe un área explícita de la tabla cerrada `_DELETE_RULES`. `synclayer/launcher.py` acepta `clear`. Los códigos de salida de `sl_cli` no cambian.
+- `tools/build_commands.py` y skills (T2): tercera clase de comando, `HYBRID_COMMANDS` (`clear`), plantilla `tools/commands_src/clear.md`, dieciséis skills en total; `rules/agentes.md` nombra `/sl-clear` en sus tres viñetas
+  sin añadir ninguna línea. El orden de `resume` cambió por una enmienda: valida y corre la vista previa antes de leer el archivo (la lectura posterior del modelo no queda atada a la huella).
+- Alta en el manifiesto (T3): el repositorio instala 29 archivos gestionados y un árbol de 31 (`tests/managed_ref.py`); quien reinstala desde la Fase 9 ve 2 `NUEVO` y `ACTUALIZAR` en el lanzador, `rules/agentes.md` y
+  `docs/agentes.md`. Las skills no se transforman (prueba general del caso 8 de `Case41InstalledEndToEnd`, no específica de `clear`). Q17 de punta a punta en `Case41InstalledEndToEnd`.
+- Documentación (T3): `README.md` («Comandos» con ocho comandos y siete subcomandos, «Límites de los comandos», «Estructura», «Instalación», «Pruebas» y «Mantenimiento»), la guía `docs/agentes.md` (manifiesto
+  regenerado), `CLAUDE.md`, el backlog («Pendientes de la Fase 10») y `tests/test_phase10_docs.py`. Los límites quedan dichos: el segundo pase es una instrucción, las pruebas son de presencia de frases, el borrado
+  no protege un `sl-handoff.md` versionado y la regla `*--confirm*` cubre también `clear --confirm`.
+- Avance: 3 de 4 unidades de la Fase 10 (T1 a T3 cerradas; falta el cierre); la aritmética está en `PLAN.md`: (900 + 100 × 3 ÷ 4) ÷ 10 = 975 ÷ 10, el proyecto completo con la Fase 10 en 3 de 4.
+- Sin verificar: qué hace `/clear` con el Agent map y las tareas en segundo plano, el formato real de las skills y `AskUserQuestion` en `-p`, en el SDK y en subagentes, el aviso de permiso y las reglas `ask`,
+  que el segundo pase detecte un descartado disfrazado (V6 del propietario), la rama POSIX y PowerShell 7.
+
 ### Añadido (Fase 9, cierre)
 
 - Cierre de la Fase 9 (nivel por proyecto): 5 de 5 unidades, fase cerrada en la rama `feat/nivel-por-proyecto`; falta integrarla en `main`. Avance: 5 de 5 unidades de la Fase 9

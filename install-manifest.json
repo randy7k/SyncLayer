@@ -41,7 +41,7 @@
     },
     {
       "path": "docs/agentes.md",
-      "sha256": "ee3a0f6a852c1b4fb5a5f5a6e8ebee3fdf1c6e701aa5f075adcf33591c46edcb"
+      "sha256": "05af53bdfeb601fe77ba42642ddc82fa2c6dc548548169019e5bd4151c3e0a03"
     },
     {
       "path": "hooks/agent_guard.py",
@@ -61,7 +61,7 @@
     },
     {
       "path": "skills/sl-clear/SKILL.md",
-      "sha256": "46fdadaee3b18795dbcbc625a638a1ec5edff237db6b102ce49fd9448f039bd0"
+      "sha256": "7ac4c4acd021a4a6ee27a88b412c4510712103f6d89edf9dfd5efe01ee310673"
     },
     {
       "path": "skills/sl-dryrun/SKILL.md",
@@ -93,7 +93,7 @@
     },
     {
       "path": "skills/synclayer-clear/SKILL.md",
-      "sha256": "30f0a32733d0776b6042876e465141371183a6f8e3d368d8b550f50234170e21"
+      "sha256": "ca3a8959a98297d869b9517b4bdec0dee56e1b93dc6ba440d0dc5e46bb76a113"
     },
     {
       "path": "skills/synclayer-dryrun/SKILL.md",

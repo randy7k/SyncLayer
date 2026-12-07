@@ -15,7 +15,7 @@ Las pruebas de `install.ps1` corren en esta máquina contra Windows PowerShell 5
 corras en paralelo con procesos pesados: da fallos por memoria («paging file too small»,
 OutOfMemory).
 
-Manifiesto del instalador (regenerar tras cambiar cualquiera de los 27 archivos gestionados):
+Manifiesto del instalador (regenerar tras cambiar cualquiera de los 29 archivos gestionados):
 
 ```
 python -B tools/build_manifest.py
@@ -81,7 +81,10 @@ python -I -B tools/sl_cli.py --target DIR alias ROL (ALIAS | -)
 python -I -B tools/sl_cli.py --target DIR plans (CARPETA | -)
 python -I -B tools/sl_cli.py --target DIR dryrun [--global]
 python -I -B tools/sl_cli.py --target DIR apply [--global] [--confirm HUELLA]
+python -I -B tools/sl_cli.py --target DIR --cwd RUTA clear [--confirm HUELLA]
 ```
+
+`clear` (Fase 10) BORRA `<--cwd>/.synclayer/sl-handoff.md`, y sólo ese archivo, con `--confirm HUELLA`; la carpeta es `--cwd` tal cual, sin subir a la raíz git.
 
 Subcomandos: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`, `clear`. Exit 0, 1 (entorno o datos), 2 (uso o valor inválido), 3 (el instalador salió con un código distinto de 0), 130.
 
@@ -137,8 +140,8 @@ Cinco piezas, de la más abstracta a la más concreta (la cuarta, el instalador,
    (modo `readonly --allow-temp`). Hay un tercer modo, `bounded-waits` (sólo Bash; bloquea bucles `until`/`while`
    con `sleep` o infinitos sin tope duro), que ningún agente trae enlazado: se cablea a mano en `~/.claude/settings.json`.
 
-4. El instalador: `install.ps1` (Windows PowerShell 5.1), `install-manifest.json` (los 27
-   archivos gestionados con su hash canónico: los doce de antes, las 14 skills y el lanzador) y `tools/build_manifest.py` (lo genera y lo
+4. El instalador: `install.ps1` (Windows PowerShell 5.1), `install-manifest.json` (los 29
+   archivos gestionados con su hash canónico: los doce de antes, las dieciséis skills y el lanzador) y `tools/build_manifest.py` (lo genera y lo
    comprueba). Lee además `<Target>/synclayer-config.json` (opcional, a mano o con la UI local, sólo `level`, `aliases` y `plans_dir`; ver «Niveles
    de esfuerzo» y «Alias de agentes» en «Comportamientos no obvios»). En el destino deja el estado `<Target>/synclayer-manifest.json`, con esquema 2 (por
    archivo: hash del origen `sha256`, hash de lo escrito `written` y `level`; con algún alias efectivo, esquema 3, que
@@ -149,7 +152,7 @@ Cinco piezas, de la más abstracta a la más concreta (la cuarta, el instalador,
    ausente y nunca produce `ACTUALIZAR`. Las comparaciones de claves y valores del estado son ordinales. Ni el instalador, ni `tools/`, ni el manifiesto del repo se instalan
    en `~/.claude`.
 
-5. Los comandos `/sl-*` (Fase 8): las plantillas de `tools/commands_src/` y `tools/build_commands.py` generan las catorce skills
+5. Los comandos `/sl-*` (Fase 8): las plantillas de `tools/commands_src/` y `tools/build_commands.py` generan las dieciséis skills
    `skills/(sl|synclayer)-<comando>/SKILL.md`; el instalador las copia, junto con `synclayer/launcher.py`, a `~/.claude/skills/` y
    `~/.claude/synclayer/`, y escribe el puntero `synclayer-source.json`. Cada skill con lanzador ejecuta
    `python -I -B "$HOME/.claude/synclayer/launcher.py" <subcomando>`: el lanzador valida los argumentos, lee el puntero y delega en
@@ -289,7 +292,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   `cwd` del payload. Fuera de `cwd`, o sin `cwd`, una ruta absoluta sólo vale si es temporal.
 - Las sesiones ya abiertas no ven agentes nuevos o modificados: reiniciarlas.
 
-- El manifiesto hay que REGENERAR cada vez que cambie cualquiera de los 27 archivos
+- El manifiesto hay que REGENERAR cada vez que cambie cualquiera de los 29 archivos
   gestionados (`agents/*.md`, `rules/agentes.md`, `hooks/agent_guard.py`,
   `docs/agentes.md`, `skills/*/SKILL.md` y `synclayer/launcher.py`). La prueba de sincronía de `tests/test_manifest.py` falla y su mensaje
   trae el comando de regeneración.
@@ -298,7 +301,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
 - `AllowedPattern` de `install.ps1` y `ALLOWED` de `tools/build_manifest.py` son la misma regex,
   pero el script usa `\z` (en .NET `\Z` y `$` aceptan un salto de línea final). Una prueba las
   compara. Acepta cualquier `agents/<nombre>.md`, no una lista cerrada de nombres; desde la Fase 8 (T2) suma dos alternativas
-  CERRADAS (las `skills/(sl|synclayer)-<comando>/SKILL.md`, catorce desde T11 porque suma `handoff`, y `synclayer/launcher.py`), que el
+  CERRADAS (las `skills/(sl|synclayer)-<comando>/SKILL.md`, catorce desde T11 porque suma `handoff` y dieciséis desde la Fase 10 porque suma `clear`, y `synclayer/launcher.py`), que el
   repositorio instala desde T11 (`_GUARDED_PREFIXES` y `git ls-files` ya incluyen `skills/` y `synclayer/`; un archivo ajeno
   versionado bajo ellas da exit 1; las pruebas de `tests/test_manifest.py` y `SkillsAreManaged` de `tests/test_commands.py` lo fijan). Los conteos de archivos de las pruebas salen de
   `tests/managed_ref.py` (literales a propósito; `ManagedCountLiterals` de `tests/test_manifest.py` los escanea): al cambiar el
@@ -1326,7 +1329,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     Contrato con las pruebas (`tests/test_phase8_readme.py`, casos 44 completo, 46 y 47; en `PARAMETRIZED` de `tests/test_rename.py`, igual que
     `test_phase8_docs.py`, `test_sl_cli.py`, `test_sl_launcher.py` y `test_commands.py`: ningún nombre de agente como literal). Los títulos `## Comandos`
     y `## Límites de los comandos` del README (con `(#comandos)` y `(#límites-de-los-comandos)` en el índice) son exactos y únicos: no los renombres.
-    «Comandos» lleva las tablas de comandos (siete, con los dos prefijos), de subcomandos (los siete de `sl_cli`, con `clear` desde la Fase 10, sin `handoff`) y de códigos de salida de
+    «Comandos» lleva las tablas de comandos (ocho, con los dos prefijos desde la Fase 10, con `/sl-clear`), de subcomandos (los siete de `sl_cli`, con `clear` desde la Fase 10, sin `handoff`) y de códigos de salida de
     `sl_cli` y del lanzador, iguales al conjunto de códigos de salida LITERALES del código (`CodeTruth` de `tests/test_phase8_readme.py`, con `ast`: cubre
     `return <entero>`, `sys.exit(<n>)`, `SystemExit(<n>)` y `EXIT_CODES`; NO cubre los códigos que viajan en variables ni el significado de cada código por
     función; si el conjunto cambia falla la prueba que lo ata y hay que revisar el README, este archivo y las constantes). La línea que precede a cada tabla de códigos nombra `sl_cli` o el lanzador y la fila del 3
@@ -1499,6 +1502,40 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   - Cierre de la Fase 9 (2026-12-07; 5 de 5 unidades, fase cerrada en la rama `feat/nivel-por-proyecto`, falta integrarla en `main`): suite completa 3379 pruebas, 491 saltadas, OK, 106 min 36 s, medida sobre
     el árbol del cierre (con la ronda de correcciones de documentación). `hector` sin Critical, High ni Medium; `salomon` aprobado con observaciones; los Minor y Low se cerraron o están en el backlog. La aritmética del avance
     está en `PLAN.md`. Sin verificar: Claude Code real (V0 y V5 del propietario), las reglas `permissions.ask`, la rama POSIX y PowerShell 7. Al integrar, las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar.
+  - Fase 10, T1 a T3 (comando `/sl-clear`, plan `docs/plans/2026-12-07-fase10-sl-clear.md`, rama `feat/sl-clear`; T1 y T2 commiteadas y T3 hecha en el árbol de trabajo al escribir esto; con T3 cerrada el avance queda en 3 de 4 y falta el cierre).
+    Traspaso de sesión para limpiar el contexto: `/sl-clear` (y su gemela `/synclayer-clear`) escribe `.synclayer/sl-handoff.md` y se detiene; el usuario escribe `/clear`; `/sl-clear resume` lo lee, pregunta si
+    borrarlo, lo borra por el lanzador y propone el siguiente paso. Skill HÍBRIDA: `tools/build_commands.py` separa `LAUNCHER_COMMANDS` (seis), `STANDALONE_COMMANDS` (`handoff`) y `HYBRID_COMMANDS` (`clear`; `COMMANDS` es
+    la suma); la plantilla híbrida (`tools/commands_src/clear.md`) lleva `{{NAME}}`, no lleva `{{COMMON}}`, puede nombrar `launcher.py` pero no `sl_cli` ni `install.ps1`, y trae dos líneas del lanzador, cada una en su bloque
+    cercado y con el subcomando justo tras la ruta del script (`clear` y `clear --confirm <huella>`), con `timeout: 60000` y en primer plano; la forma sin argumento no ejecuta ninguna orden de shell.
+    `sl_cli clear` (T1): borra `<carpeta>/.synclayer/sl-handoff.md` con `--cwd` TAL CUAL, sin subir a la raíz git (`_resolve_folder`: las mismas comprobaciones que `_resolve_project` salvo la subida y las marcas de `.claude`);
+    la inspección exige archivo regular, un solo enlace duro, sin reanálisis, UTF-8 estricto y primera línea exactamente `CLEAR_MARKER` (marcador compartido con la plantilla: el marcador acredita el formato, no quién lo
+    escribió). Dos pasos como `apply` y `level --inherit`: sin `--confirm` imprime `Alcance:`, `Se borraria:` y `Huella del borrado: <12 hex>`; con `--confirm HUELLA` recalcula y sólo borra si coincide. La huella usa el
+    dominio `clear` de `_digest` (cuarto dominio: una huella de `plan`, `plan-project` o `inherit` no la confirma). El borrado sigue pasando por UNA sola llamada a `os.unlink`, dentro de `_delete_owned`, que ahora
+    recibe un AREA explícita de la tabla cerrada `_DELETE_RULES` (`.claude` y `.synclayer`; el área nunca se deduce del nombre de una ruta) y vuelve a validar la cadena de carpetas justo antes de borrar (ventana residual
+    sin verificar). Sin el archivo: exit 0; con cualquier otra cosa: exit 1 sin borrar; `--global` o `--inherit` dan exit 2; no lanza procesos y nunca imprime el contenido. Los códigos literales de `sl_cli` no cambian.
+    Orden de `resume` (enmienda de T2): primero valida los argumentos y la carpeta, luego corre la vista previa (`launcher.py clear`, que sólo lee), compara la ruta de `Alcance:` con la carpeta del proyecto y SÓLO si hay huella
+    y las rutas coinciden lee el archivo: `resume` valida con la vista previa antes de leer (un hallazgo de revisión: antes se leía primero); la lectura posterior la hace el modelo con su herramienta de archivo, sigue enlaces y no queda atada a la huella (ventana residual, sin verificar; el borrado sigue protegido por el hash). Un código de salida distinto de 0 en ese primer paso detiene `resume` sin leer, sin preguntar y
+    sin caer a las herramientas de archivo. Después: resumen, intentos `DESCARTADO`, pregunta de borrado (Conservar va primero y ninguna opción va marcada como recomendada), borrado con la huella exacta de esa invocación y
+    pregunta del siguiente paso (no empezar va primero). El archivo se escribe con seis secciones de título fijo, cada intento fallido SÓLO en la sección 5 con cinco campos obligatorios y un segundo pase obligatorio
+    antes de la última línea; el segundo pase es una instrucción de la skill, no un control.
+    Conteos: el repositorio instala 29 gestionados y un árbol instalado de 31 (29 más el estado y el puntero), con dieciséis skills; `tests/managed_ref.py` es el único sitio (`MANAGED_FILES`, `INSTALLED_TREE`, `SKILL_PATHS`).
+    El alta en la lista permitida (`$AllowedPattern` de `install.ps1`, `ALLOWED` de `tools/build_manifest.py`, con `clear` junto a `handoff`; sigue siendo la misma regex salvo `\z` y `\Z`) se adelantó a T2 por la prueba de
+    sincronía; `NOT_ALLOWED_PATHS` suma `skills/sl-clears/SKILL.md` y `skills/sl-Clear/SKILL.md`. Las skills no se transforman (`dest` = `path`). Quien reinstala desde la Fase 9 ve 2 `NUEVO` y `ACTUALIZAR` en el lanzador,
+    `rules/agentes.md` y `docs/agentes.md`. Las expectativas con origen sintético cuentan `len(origen)`, nunca `mr.MANAGED_FILES`.
+    Contrato con las pruebas: `tests/test_sl_clear.py` (casos Q1 a Q9, `sl_cli clear` y el lanzador; verificadores AST con mutantes ejecutados, defensa en profundidad: la garantía es el hook de eventos del intérprete) y
+    `tests/test_phase10_docs.py` (documentación de T3: README «Comandos», «Límites de los comandos», «Estructura», «Instalación», «Pruebas» y «Mantenimiento», la guía, este archivo, `HISTORY.md` y el backlog; sólo exige
+    texto, no lo escribe) están en `PARAMETRIZED` de `tests/test_rename.py`: sin nombres de agente como literal. Q17, de punta a punta, vive en `Case41InstalledEndToEnd` de `tests/test_sl_launcher.py` (`NUEVO=29`, árbol de
+    31, reinstalar no escribe nada, la actualización desde 27 suma las dos skills y el lanzador instalado corre la vista previa y el borrado). La prueba de no transformación del caso 8 vale para todas las skills: no es evidencia específica de `clear`. La documentación fija la tabla de ocho comandos y de siete subcomandos con los
+    códigos de `tests/test_phase8_readme.py` (`ALL_COMMANDS` y `SUBCOMMANDS` salen del código) y los conteos viejos («27 archivos», «catorce skills», «Las catorce», «doce de las catorce») no pueden quedar en el README
+    fuera de la línea de tiempo, que los conserva como historia. `docs/agentes.md` (gestionado y transformado: `<nombre>` y `<alias>`, sin roles ni la carpeta de planes por defecto) nombra ocho comandos y `/sl-clear
+    resume`, y su cambio regenera el manifiesto.
+    H1 del borrado: la regla `*--confirm*` de `permissions.ask` (sin verificar, G1) cubre también `clear --confirm`: el modelo podría encadenar `clear` y `clear --confirm HUELLA` solo; la huella no es una confirmación del
+    usuario y que el borrado espere su respuesta es texto de la skill. El impacto está acotado a un archivo de traspaso con marcador válido. ADVERTENCIA VIVA: el lanzador instalado rechaza `clear` hasta reinstalar con
+    `install.ps1`, y las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar: no integrar T1 y T2 sin T3.
+    Sin verificar (plan, sección 7; no lo documentes como probado): que `/clear` reinicie el Agent map y qué pasa con las tareas en segundo plano; que una skill con `disable-model-invocation: true` se invoque justo después de
+    `/clear` y que las reglas sigan cargadas; el formato real de las skills y `AskUserQuestion` en `-p`, en el SDK y en subagentes; que el directorio de trabajo del shell sea la carpeta con la que arrancó la sesión; el aviso de
+    permiso del lanzador en esta skill; que el segundo pase detecte un descartado disfrazado de siguiente paso (sólo V6 del propietario lo observa); que `save` entre en 64 KB en una sesión larga; enlaces simbólicos reales,
+    la rama POSIX, PowerShell 7 y la suite completa sobre el estado final. El efecto en Claude Code real NO está verificado (G1/V6). Pendientes, en el backlog («Pendientes de la Fase 10»).
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con
@@ -1547,6 +1584,6 @@ commit el avance en dos sitios: `PLAN.md` (detalle: «Hecho» por frente, línea
 «Avance global») y el resumen de la sección «Línea de tiempo y avance» al final de `README.md`
 (fecha, frase del global, tabla por fase y «Ahora»). Suma la unidad a «Hecho», recalcula frente,
 fase y global (un cuadro = 10 %, redondeando al más cercano), mueve el 🔄 y cambia la fecha. La Fase 7 (UI local, rama
-`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas mas el cierre: 11 de 11 unidades; fase cerrada en la rama el 2026-12-01) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». La Fase 8 (comandos `/sl-*`, rama `feat/comandos-sl`, plan `docs/plans/2026-12-01-fase8-comandos-sl.md`) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos están en los bullets «Fase 8» de «Comportamientos no obvios». La Fase 9 (nivel por proyecto, rama `feat/nivel-por-proyecto`, plan `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`, 5 de 5, fase cerrada en la rama el 2026-12-07) usa la tabla de la sección 4.6 de su plan; sus contratos están en los bullets «Fase 9» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
+`feat/ui-local`, plan `docs/plans/2026-11-30-fase7-ui-local.md`, aprobado el 2026-11-30, T1 a T10 hechas mas el cierre: 11 de 11 unidades; fase cerrada en la rama el 2026-12-01) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos con las pruebas están en el bullet «UI local» de «Comportamientos no obvios». La Fase 8 (comandos `/sl-*`, rama `feat/comandos-sl`, plan `docs/plans/2026-12-01-fase8-comandos-sl.md`) usa la tabla de unidades de la sección 4.6 de ese plan; sus contratos están en los bullets «Fase 8» de «Comportamientos no obvios». La Fase 9 (nivel por proyecto, rama `feat/nivel-por-proyecto`, plan `docs/plans/2026-12-01-fase9-nivel-por-proyecto.md`, 5 de 5, fase cerrada en la rama el 2026-12-07) usa la tabla de la sección 4.6 de su plan; sus contratos están en los bullets «Fase 9» de «Comportamientos no obvios». La Fase 10 (comando `/sl-clear`, rama `feat/sl-clear`, plan `docs/plans/2026-12-07-fase10-sl-clear.md`, 2 de 4 unidades con T1 y T2 cerradas; T3 se cierra con su commit) usa la tabla de la sección 4.6 de su plan; sus contratos están en el bullet «Fase 10, T1 a T3» de «Comportamientos no obvios». Muestra la aritmética en el resumen del cierre. «Cerrada»
 aquí = commiteada en la rama de la fase con la suite verde y `salomon` sin Critical ni
 Important. Al desglosar una fase del backlog, «sin desglosar» pasa a sus unidades.

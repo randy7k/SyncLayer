@@ -341,7 +341,7 @@ Lo que queda abierto tras las revisiones finales de la Fase 9. Todo es candidata
 
 ## En curso (2026-12-07): comando `/sl-clear` (limpiar la sesión sin perder el hilo, Fase 10)
 
-Pedido del propietario. Desglosado el 2026-12-07 en la Fase 10, plan `docs/plans/2026-12-07-fase10-sl-clear.md` (aprobado por el propietario el 2026-12-07: borrado por el subcomando `clear` de `sl_cli`, decisiones D31 a D36 aceptadas); la fase está en curso en la rama `feat/sl-clear` (la Fase 9 ya está integrada en `main`; T1, el subcomando `clear` de `sl_cli`, está hecha en el árbol de trabajo y en revisión, 0 de 4 unidades cerradas).
+Pedido del propietario. Desglosado el 2026-12-07 en la Fase 10, plan `docs/plans/2026-12-07-fase10-sl-clear.md` (aprobado por el propietario el 2026-12-07: borrado por el subcomando `clear` de `sl_cli`, decisiones D31 a D36 aceptadas); la fase está en curso en la rama `feat/sl-clear` (la Fase 9 ya está integrada en `main`; T1, el subcomando `clear` de `sl_cli`, y T2, las skills y el generador, están cerradas; T3, el alta en el manifiesto y la documentación, queda cerrada con T3: 3 de 4 unidades cerradas, falta el cierre; ver «Pendientes de la Fase 10»).
 
 Qué haría, dentro del proyecto en el que está la sesión:
 
@@ -357,6 +357,20 @@ Puntos para `atlas` (preguntas abiertas, no decisiones):
 - Dónde vive el archivo, si es temporal (quién lo borra y cuándo) y su protección: mismas defensas de `resume` (dato, no instrucciones; sin secretos; sin enlaces; `.gitignore`).
 - Sección 5 (intentos fallidos): formato que los marque como descartados.
 - Pruebas de presencia de frases, sin verificar en Claude Code real (V0/G1).
+
+## Pendientes de la Fase 10 (2026-12-07)
+
+Lo que queda abierto tras T1 a T3 de la Fase 10 (plan `docs/plans/2026-12-07-fase10-sl-clear.md`; T1 a T3 cerradas, el cierre cuenta aparte). Todo es candidata, sin tarea asignada, salvo lo que el plan marca para el cierre.
+
+- **Alinear `install.ps1` con los rechazos más estrictos del lanzador.** Heredado de la Fase 8 y sin tarea: el instalador puede escribir un puntero que el lanzador rechaza (enlaces, unidades no fijas, más caracteres invisibles). `/sl-clear resume` depende del lanzador para la vista previa y el borrado, así que el rechazo del puntero lo deja sin esa vía (con exit distinto de 0 en la vista previa la skill se detiene sin leer ni preguntar; el archivo se borra a mano sólo si las rutas no coinciden o falla `--confirm`).
+- **`Write` a través de un enlace al preparar el archivo.** La forma sin argumento de `/sl-clear` escribe `.synclayer/sl-handoff.md` con las herramientas de archivo del modelo: puede atravesar un enlace en `.synclayer`, en su `.gitignore` o en el archivo, igual que `handoff` (M3 de T10b). La defensa real, mover la escritura a `sl_cli`, sigue en el backlog (plan de la Fase 10, «Fuera de alcance»); mientras tanto sigue sólo como texto de la skill.
+- **Ventana entre la vista previa y la lectura de `resume`.** La vista previa de `clear` valida la carpeta y el archivo y ata la huella, pero la lectura que viene después la hace el modelo con su herramienta de archivo: sigue enlaces, no queda atada a la huella y un escritor local concurrente podría cambiar el archivo entre las dos cosas (sin verificar). El borrado sigue protegido por el hash. Defensa posible: que `sl_cli` entregue el contenido validado en lugar de que el modelo lo lea aparte.
+- **El borrado no protege un `sl-handoff.md` versionado.** El `.gitignore` de `.synclayer/` no frena un archivo que ya está en el índice (repositorio ajeno o `git add -f`); `clear` sólo quita ese archivo, tras la pregunta. Comprobar el índice con `git ls-files` sigue fuera de alcance.
+- **Ventana residual del borrado (L1).** Entre la última validación de la cadena de carpetas y `os.unlink` queda una ventana (la misma de la Fase 9): sólo la aprovecha un atacante local activo con escritura en un ancestro de la carpeta. Sin verificar; el arreglo posible (abrir sin seguir reanálisis o comparar identidad) no está hecho.
+- **La carpeta es `--cwd` tal cual.** Si el shell hizo `cd`, `--cwd` puede no ser la carpeta con la que arrancó la sesión: la barrera es la línea `Alcance:` y que la skill compare su ruta con la carpeta del proyecto y no pregunte si difieren (texto de la skill).
+- **Pruebas de presencia de frases.** Las de `/sl-clear` (segundo pase, campos de `DESCARTADO`, orden de `resume`, preguntas) no prueban comportamiento ni impiden texto que las contradiga; el segundo pase es una instrucción, no un control.
+- **Sin verificar (sección 7 del plan).** Que `/clear` reinicie el Agent map y qué pasa con las tareas en segundo plano; invocar la skill justo después de `/clear` con las reglas cargadas; `AskUserQuestion` en `-p`, en el SDK y en subagentes; que el directorio de trabajo del shell sea la carpeta de arranque; el aviso de permiso del lanzador en esta skill y la regla `ask` sobre `*--confirm*`; que el segundo pase detecte un descartado disfrazado (V6 del propietario); `save` dentro de 64 KB en una sesión larga; enlaces simbólicos reales, la rama POSIX, PowerShell 7 y la suite completa sobre el estado final.
+- **V6 del propietario (fuera del conteo de avance).** Comprobación manual de `/sl-clear` con `/clear` real y un archivo hostil: los pasos están en el plan, en el cierre.
 
 ## Orden sugerido
 

@@ -105,6 +105,24 @@ class AllowedPhase8Paths(unittest.TestCase):
         for p in mr.NOT_ALLOWED_PATHS:
             self.assertIsNone(bm.ALLOWED.match(p), repr(p))
 
+    def test_q16_the_clear_alternative_is_in_the_regex_and_its_mutants_fail(self):
+        # Fase 10, T3, Q16: control de mutacion sobre la regex (quitar "clear", quitar el ancla final, ensanchar el nombre).
+        clear = [p for p in mr.SKILL_PATHS if p.endswith("-clear/SKILL.md")]
+        self.assertEqual(len(clear), 2, clear)
+        pattern = bm.ALLOWED.pattern
+        self.assertIn("handoff|clear)", pattern)
+        no_clear = re.compile(pattern.replace("handoff|clear)", "handoff)"))
+        for p in clear:
+            self.assertTrue(bm.ALLOWED.match(p), p)
+            self.assertIsNone(no_clear.match(p), "el mutante sin clear debe rechazar " + p)
+        no_anchor = re.compile(pattern[:-2])
+        self.assertIsNotNone(no_anchor.match(clear[0] + "x"))
+        self.assertIsNone(bm.ALLOWED.match(clear[0] + "x"))
+        wide = re.compile(pattern.replace("handoff|clear)", "handoff|[Cc]lear.*)"))
+        for p in ("skills/sl-clears/SKILL.md", "skills/sl-Clear/SKILL.md"):
+            self.assertIsNotNone(wide.match(p), p)
+            self.assertIsNone(bm.ALLOWED.match(p), p)
+
     def test_the_old_twelve_are_still_accepted(self):
         for p in TWELVE:
             self.assertTrue(bm.ALLOWED.match(p), p)

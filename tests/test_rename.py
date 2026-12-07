@@ -476,7 +476,7 @@ PARAMETRIZED = ("test_aliases.py", "aliases_ref.py", "test_levels.py", "levels_r
                 "test_install.py", "test_ui_config.py", "test_ui_jobs.py",
                 "test_ui_server.py", "test_ui_api.py", "test_ui_jobs_dynamic.py", "test_ui_static.py",
                 "test_phase7_docs.py", "test_phase8_docs.py", "test_phase8_readme.py", "test_sl_cli.py", "test_sl_launcher.py", "test_commands.py",
-                "test_sl_project.py", "test_phase9_docs.py", "test_sl_clear.py")
+                "test_sl_project.py", "test_phase9_docs.py", "test_sl_clear.py", "test_phase10_docs.py")
 # Se buscan como subcadena, sin distinguir mayusculas: los nombres anteriores (en todos los archivos) y los nombres
 # vigentes (en todos salvo test_rename.py, que los lista a proposito: NEW_NAMES, MUTATED, el caso 17).
 # Lista cerrada de excepciones: identificadores de Python que llevan un nombre anterior dentro. Se quitan antes de
