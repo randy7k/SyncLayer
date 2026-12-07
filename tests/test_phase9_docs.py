@@ -55,8 +55,8 @@ GREEN, WHITE, DIV, TIMES = "\U0001F7E9", "\u2B1C", "\u00f7", "\u00d7"
 # Unidades cerradas de la Fase 9: 5 de 5 al cerrar la fase (2026-12-07).
 PHASE9_DONE = 5
 PHASE9_UNITS = 5
-# Fase 10 (alta, 2026-12-07): 0 de 4 unidades; el global pasa a diez fases con el mismo peso.
-PHASE10_DONE = 0
+# Fase 10 (T1 cerrada, 2026-12-07): 1 de 4 unidades; el global pasa a diez fases con el mismo peso.
+PHASE10_DONE = 1
 PHASE10_UNITS = 4
 
 
@@ -234,7 +234,7 @@ def fmt_pct(x):
 
 
 def progress_problems(md, label, global_row, phase_row, phase10_row):
-    """El avance de la fase 9, el de la fase 10 (alta, 0 de 4) y el global de diez fases, con la aritmetica, en README o
+    """El avance de la fase 9, el de la fase 10 (T1 cerrada, 1 de 4) y el global de diez fases, con la aritmetica, en README o
     PLAN.md (`md`: el texto de la seccion)."""
     problems = []
     m = re.search(phase_row + r"\s*\|\s*((?:" + GREEN + "|" + WHITE + r")+)\s*\|\s*\*\*(\d+)%\*\*\s*\|\s*(\d+) de (\d+)", md)
@@ -558,14 +558,14 @@ class Progress(unittest.TestCase):
         self.assertEqual(progress_all(self.readme, self.plan), [])
 
     def test_the_numbers_are_the_ones_of_the_task(self):
-        # fase 9: 5 de 5 = 100 % (10 cuadros); fase 10: 0 de 4 = 0 % (0 cuadros); global (900 + 0) / 10 = 90 % (9 cuadros)
+        # fase 9: 5 de 5 = 100 % (10 cuadros); fase 10: 1 de 4 = 25 % (3 cuadros); global (900 + 25) / 10 = 92,50 % (93 %, 9 cuadros)
         self.assertEqual((PHASE9_DONE, PHASE9_UNITS), (5, 5))
-        self.assertEqual((PHASE10_DONE, PHASE10_UNITS), (0, 4))
+        self.assertEqual((PHASE10_DONE, PHASE10_UNITS), (1, 4))
         for text in (section(self.readme, TIMELINE), self.plan):
-            self.assertIn("900 " + DIV + " 10 = 90 %", text)
+            self.assertIn("925 " + DIV + " 10 = 92,50 %", text)
             self.assertIn(GREEN * 10 + " | **100%** | 5 de 5", text)
-            self.assertIn(WHITE * 10 + " | **0%** | 0 de 4", text)
-            self.assertIn(GREEN * 9 + WHITE + " | **90%** | 10 fases", text)
+            self.assertIn(GREEN * 3 + WHITE * 7 + " | **25%** | 1 de 4", text)
+            self.assertIn(GREEN * 9 + WHITE + " | **93%** | 10 fases", text)
 
     def test_each_mutation_is_caught(self):
         sec = section(self.readme, TIMELINE)
@@ -573,17 +573,20 @@ class Progress(unittest.TestCase):
         mutants = {
             "README: 4 de 5": (self.readme.replace(sec, sec.replace(row, GREEN * 10 + " | **100%** | 4 de 5", 1), 1), self.plan),
             "README: 7 cuadros": (self.readme.replace(sec, sec.replace(row, GREEN * 7 + WHITE * 3 + " | **100%** | 5 de 5", 1), 1), self.plan),
-            "README: 90 a 99": (self.readme.replace(sec, sec.replace("**90%** | 10 fases", "**99%** | 10 fases", 1), 1), self.plan),
-            "README: global de nueve fases": (self.readme.replace(sec, sec.replace(GREEN * 9 + WHITE + " | **90%** | 10 fases", GREEN * 10 + " | **100%** | 10 fases", 1), 1), self.plan),
-            "README: fase 10 en 1 de 4": (self.readme.replace(sec, sec.replace(WHITE * 10 + " | **0%** | 0 de 4", GREEN * 3 + WHITE * 7 + " | **25%** | 1 de 4", 1), 1), self.plan),
+            "README: 93 a 99": (self.readme.replace(sec, sec.replace("**93%** | 10 fases", "**99%** | 10 fases", 1), 1), self.plan),
+            "README: global de nueve fases": (self.readme.replace(sec, sec.replace(GREEN * 9 + WHITE + " | **93%** | 10 fases", GREEN * 10 + " | **100%** | 10 fases", 1), 1), self.plan),
+            "README: fase 10 en 0 de 4": (self.readme.replace(sec, sec.replace(GREEN * 3 + WHITE * 7 + " | **25%** | 1 de 4", WHITE * 10 + " | **0%** | 0 de 4", 1), 1), self.plan),
+            "README: fase 10 en 2 cuadros": (self.readme.replace(sec, sec.replace(GREEN * 3 + WHITE * 7 + " | **25%** | 1 de 4", GREEN * 2 + WHITE * 8 + " | **25%** | 1 de 4", 1), 1), self.plan),
+            "README: fase 10 en 2 de 4": (self.readme.replace(sec, sec.replace(GREEN * 3 + WHITE * 7 + " | **25%** | 1 de 4", GREEN * 5 + WHITE * 5 + " | **50%** | 2 de 4", 1), 1), self.plan),
             "README: sin fila de la fase 10": (self.readme.replace(sec, sec.replace("| 10. Comando", "| 10. Otra", 1), 1), self.plan),
-            "README: sin aritmetica": (self.readme.replace(sec, sec.replace("900 " + DIV + " 10 = 90 %", "900 " + DIV + " 10", 1), 1), self.plan),
+            "README: sin aritmetica": (self.readme.replace(sec, sec.replace("925 " + DIV + " 10 = 92,50 %", "925 " + DIV + " 10", 1), 1), self.plan),
             "PLAN: 4 de 5": (self.readme, self.plan.replace("| 5 de 5 (T1 a T4 y el cierre) |", "| 4 de 5 (T1 a T4) |", 1)),
             "PLAN: 80 %": (self.readme, self.plan.replace("**100%** | 5 de 5 (T1", "**80%** | 5 de 5 (T1", 1)),
-            "PLAN: global 96": (self.readme, self.plan.replace("**90%** | 10 fases", "**96%** | 10 fases", 1)),
-            "PLAN: fase 10 en 1 de 4": (self.readme, self.plan.replace("**0%** | 0 de 4 (T1", "**25%** | 1 de 4 (T1", 1)),
+            "PLAN: global 96": (self.readme, self.plan.replace("**93%** | 10 fases", "**96%** | 10 fases", 1)),
+            "PLAN: fase 10 en 0 de 4": (self.readme, self.plan.replace("**25%** | 1 de 4 (T1", "**0%** | 0 de 4 (T1", 1)),
+            "PLAN: fase 10 en 2 cuadros": (self.readme, self.plan.replace(GREEN * 3 + WHITE * 7 + " | **25%** | 1 de 4 (T1", GREEN * 2 + WHITE * 8 + " | **25%** | 1 de 4 (T1", 1)),
             "PLAN: sin fila de la fase 10": (self.readme, self.plan.replace("**10. Comando", "**10. Otra", 1)),
-            "PLAN: sin aritmetica": (self.readme, self.plan.replace("900 " + DIV + " 10 = 90 %", "900", 1)),
+            "PLAN: sin aritmetica": (self.readme, self.plan.replace("925 " + DIV + " 10 = 92,50 %", "925", 1)),
             "PLAN: sin fila": (self.readme, self.plan.replace("9. Nivel por proyecto", "9. Otra", 1)),
         }
         for label, (readme, plan) in mutants.items():
