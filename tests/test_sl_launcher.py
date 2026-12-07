@@ -1257,6 +1257,10 @@ class Case41InstalledEndToEnd(unittest.TestCase):
 
     def test_q17_update_from_an_install_of_twentyseven_adds_the_two_clear_skills(self):
         # Fase 10, T3: origen previo SINTETICO = el repositorio sin las dos skills de clear (27 archivos). Se cuenta len(origen).
+        # NO cubre la actualizacion real desde la Fase 9: el lanzador, rules/agentes.md y docs/agentes.md del origen previo son
+        # los del repositorio actual (no los de `main`, que dejaria de servir al integrar la rama), asi que el resultado es
+        # NUEVO=2 con ACTUALIZAR=0 y no el NUEVO=2 con ACTUALIZAR=3 que ve quien reinstala desde la Fase 9 (documentado en el
+        # README). Solo prueba que las dos skills nuevas se agregan sin tocar el resto.
         clear_paths = [p for p in mr.NEW_PATHS if p.endswith("-clear/SKILL.md")]
         self.assertEqual(len(clear_paths), 2, clear_paths)
         old = os.path.join(self.tmp, "old-source")

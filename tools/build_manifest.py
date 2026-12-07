@@ -22,9 +22,9 @@ import sys
 MANIFEST_NAME = "install-manifest.json"
 
 # Lista permitida: tres rutas fijas (rules/agentes.md, hooks/agent_guard.py, docs/agentes.md)
-# y cualquier agents/<nombre>.md con nombre [a-z0-9_-]+. NO es una lista cerrada de doce
-# nombres: hoy se instalan 27 archivos, pero el patron acepta cualquier agente nuevo.
-# Desde la Fase 8 (T2) suma dos alternativas cerradas: las catorce skills
+# y cualquier agents/<nombre>.md con nombre [a-z0-9_-]+. NO es una lista cerrada de
+# nombres: hoy se instalan 29 archivos, pero el patron acepta cualquier agente nuevo.
+# Desde la Fase 8 (T2) suma dos alternativas cerradas: las dieciseis skills
 # skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply|handoff|clear)/SKILL.md y synclayer/launcher.py
 # (T11: git ls-files las lista y _GUARDED_PREFIXES las vigila).
 # Las mayusculas de cada caracter estan fijas: las tablas @{} de Read-State y Get-ManifestEntries no distinguen

@@ -2,6 +2,16 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 10, cierre)
+
+- Cierre de la Fase 10 (`/sl-clear`): 4 de 4 unidades, fase cerrada en la rama `feat/sl-clear`; falta integrarla en `main`. Avance: 4 de 4 unidades de la Fase 10 (aritmética en `PLAN.md`:
+  (900 + 100 × 4 ÷ 4) ÷ 10 = 1000 ÷ 10, el proyecto completo con las diez fases cerradas).
+- Suite completa medida en el cierre (2026-12-07, sobre el HEAD c95771d, 112 min 34 s): 3475 pruebas, 492 saltadas, OK, sin errores ni fallos; el recuento de la Fase 9 (3379 pruebas, 491 saltadas) quedó superado. La ronda de
+  correcciones posterior (vista previa tras el segundo pase y `lstat` de las carpetas del área) se verificó por módulos (682 y 487 pruebas, OK), no con otra suite completa.
+- Revisión de cierre: `hector` sin Critical, High ni Medium (los Low se cerraron o están documentados); `salomon` aprobado con observaciones, con 1 Important de diseño corregido por decisión del propietario.
+- `tests/test_phase9_docs.py`: el avance esperado pasa a 4 de 4 en la Fase 10 (`PHASE10_DONE = 4`), con la aritmética exacta en README y `PLAN.md`. Backlog: la candidata `/sl-clear` pasa a «Hecha en la Fase 10».
+- Sin verificar: Claude Code real (V6 del propietario), las reglas `permissions.ask`, G1, la rama POSIX y PowerShell 7.
+
 ### Añadido (Fase 10, T1 a T3)
 
 - Comando `/sl-clear` (y `/synclayer-clear`), traspaso de sesión para limpiar el contexto sin perder el hilo. Sin argumento escribe `.synclayer/sl-handoff.md` (marcador en la primera línea, `Rama:`, `Ultimo commit:`,

@@ -1256,6 +1256,16 @@ def _strict_state(claude, roles, paths, copy_roles):
     return "valido", out
 
 
+def _owned_folders(root, area, rel):
+    """Lista de carpetas que _inspect_owned y _delete_owned comprueban (carpeta, sin reanalisis): <root>/<area> y, para una
+    ruta `agents/...`, tambien <root>/<area>/agents."""
+    base = os.path.join(root, area)
+    folders = [base]
+    if rel.startswith("agents/"):
+        folders.append(os.path.join(base, "agents"))
+    return folders
+
+
 def _inspect_owned(root, area, rel):
     """(clase, hash): clase `missing` (no existe), `ok` (archivo regular con UN solo enlace, sin enlaces ni reanalisis en
     sus carpetas, de a lo mas CONFIG_MAX_BYTES) o `bad` (cualquier otra cosa o ruta fuera de la lista cerrada); hash es el
@@ -1268,10 +1278,7 @@ def _inspect_owned(root, area, rel):
     if rule is None or rule.match(rel) is None:
         return "bad", None
     base = os.path.join(root, area)
-    folders = [base]
-    if rel.startswith("agents/"):
-        folders.append(os.path.join(base, "agents"))
-    for folder in folders:
+    for folder in _owned_folders(root, area, rel):
         st = _lstat(folder)
         if st is None:
             return "missing", None
@@ -1307,8 +1314,10 @@ def _delete_owned(root, area, rel, expected):
     regular, con enlaces, o la cadena de carpetas ya no es valida) o `failed` (el sistema no dejo). Una sola llamada a
     os.unlink, sobre una ruta armada con la raiz, el area y un nombre de la lista cerrada; nunca borra carpetas. Justo antes
     del borrado vuelve a validar la cadena de carpetas de `root` (_folder_chain: sin enlaces ni reanalisis hasta la raiz de
-    la unidad). Limite aceptado (sin verificar): queda una ventana residual entre esa ultima comprobacion y el os.unlink que
-    solo aprovecha un atacante local activo con escritura en un ancestro de la carpeta."""
+    la unidad) y repite el lstat de la misma lista de carpetas que _inspect_owned (_owned_folders: <root>/<area> y, para agents/, tambien
+    <root>/<area>/agents; carpeta, sin reanalisis). Limite aceptado (sin verificar): queda una ventana
+    residual entre esa ultima comprobacion y el os.unlink que solo aprovecha un atacante local activo con escritura en un
+    ancestro de la carpeta, en la carpeta del proyecto o en las carpetas del area."""
     kind, digest = _inspect_owned(root, area, rel)
     if kind == "missing":
         return "missing"
@@ -1317,6 +1326,10 @@ def _delete_owned(root, area, rel, expected):
     chain, _reason = _folder_chain(root)
     if chain is None:
         return "kept"
+    for folder in _owned_folders(root, area, rel):
+        folder_st = _lstat(folder)
+        if folder_st is None or _reparse(folder_st) or not stat.S_ISDIR(folder_st.st_mode):
+            return "kept"
     path = os.path.join(root, area, *rel.split("/"))
     try:
         os.unlink(path)

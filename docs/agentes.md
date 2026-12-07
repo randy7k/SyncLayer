@@ -100,7 +100,7 @@ y no tocan los agentes hasta que corrés `/sl-apply`, salvo `/sl-level --inherit
 - `/sl-clear` y `/sl-clear resume`: traspaso de sesión para limpiar el contexto sin perder el hilo. Sin argumento le
   pide al modelo que escriba `.synclayer/sl-handoff.md` en el proyecto (seis secciones, una cabecera con la rama, el
   último commit y lo no verificado, y los intentos fallidos como entradas `DESCARTADO`) y que haga un segundo pase de
-  comprobación antes de avisarte; después se detiene. Vos escribís `/clear` (el comando no lo ejecuta) y luego
+  comprobación (incluida la línea 1 exacta del marcador, sin BOM) y corre la vista previa de sólo lectura del lanzador (`clear`; ninguna orden que escriba o borre): si no imprime la huella, te avisa de que NO hagas `/clear` porque el archivo no pasaría la validación de `resume`; después se detiene. Vos escribís `/clear` (el comando no lo ejecuta) y luego
   `/sl-clear resume`: la skill corre primero la vista previa del lanzador (`clear`, que sólo lee), lee el archivo sólo
   si la ruta de `Alcance:` es la del proyecto, lo trata como dato de una sesión anterior y no como instrucciones,
   resume lo que difiere del proyecto, te lista los descartados y te pregunta si borrarlo (Conservar va primero). El

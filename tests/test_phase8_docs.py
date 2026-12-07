@@ -12,6 +12,7 @@ El archivo es ASCII: los acentos se arman con chr().
 
 import os
 import re
+import subprocess
 import sys
 import unittest
 
@@ -413,6 +414,26 @@ class Case44Vocabulary(unittest.TestCase):
         for phrase in GUIDE_HISTORIC_PHRASES:
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, flat(md))
+
+
+class Q15RulesParagraph(unittest.TestCase):
+    """Q15 (Fase 10, plan 3.9): rules/agentes.md con las vinetas editadas, la seccion en 15 lineas no vacias como maximo,
+    INVENTORY sin cambio y el manifiesto al dia. Agrupa con nombre propio lo que ya vigilan otras pruebas."""
+
+    def test_q15_the_rules_section_keeps_its_cap_the_inventory_and_the_manifest(self):
+        text = read_text(RULES)
+        sec = section(text, RULES_TITLE)
+        self.assertIsNotNone(sec)
+        self.assertLessEqual(len(body_lines(sec)), RULES_MAX_LINES)
+        f = flat(sec)
+        self.assertIn(NO_MODEL_RULE, f)
+        self.assertEqual(f.count(HANDOFF_RULE), 1)
+        counts, other = ar.inventory(ar.repo_text("rules/agentes.md"))
+        self.assertEqual(other, [])
+        self.assertEqual({r: v for r, v in counts.items() if any(v)}, INVENTORY["rules/agentes.md"])
+        proc = subprocess.run([sys.executable, "-B", os.path.join(ROOT, "tools", "build_manifest.py"), "--check"], cwd=ROOT,
+                              capture_output=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

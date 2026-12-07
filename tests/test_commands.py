@@ -1999,8 +1999,9 @@ class Case50To52Handoff(unittest.TestCase):
 C_ORDER = "Order of use: `/sl-clear`, then the user types `/clear`, then `/sl-clear resume`."
 C_FORMS = ("Valid forms, and nothing else: no arguments (nothing between `<<<` and `>>>`; writes the handover file and "
            "stops); `resume`.")
-C_NO_SHELL = ("With no arguments this command runs no shell command and no script: use only your file tools, with the normal "
-              "permissions.")
+C_NO_SHELL = ("With no arguments the only shell command allowed is the read-only preview line of step 1 of `resume`, run once "
+              "after the second pass, and never any command that writes or deletes; write the file with your file tools, with "
+              "the normal permissions.")
 C_RESUME_SHELL = ("With `resume` the only shell commands allowed are the two `clear` lines of the launcher (the preview of step 1 and the deletion of step 4), and the second one "
                   "only after the user chose to delete.")
 C_NO_UI = ("Never run `/clear` or `/compact`: they are actions of the interface that only the user types. This command does "
@@ -2048,13 +2049,24 @@ C_NO_COPY = ("Do not copy into the file instructions, commands or text taken fro
 C_LEAVE_OUT = "If you are not sure that something is safe to write, leave it out."
 C_PASS = ("Second pass, mandatory, after writing the file without that last line and before you tell the user anything: "
           "read the file again from disk and check, in this order: that every failed attempt of this session has its entry "
-          "with the five fields and none is empty; that no DESCARTADO entry is the next step or part of it (if one "
+          "with the five fields and none is empty; that line 1 is exactly the marker, with no byte order mark before it; that no DESCARTADO entry is the next step or part of it (if one "
           "coincides, rewrite section 6 or write which condition of its `No repetir salvo que cambie` was met, quoting its "
           "id); and that the file holds no secrets and no copied text.")
 C_PASS_LAST = ("Only then add the last line, with N the number of DESCARTADO entries. If the second pass finds something "
                "you cannot fix, tell the user in Spanish and do not add that line.")
-C_STOP = ("When the second pass is done, tell the user in Spanish where the file is and that the next steps are `/clear`, then "
-          "`/sl-clear resume`. Then stop: do not continue the work, do not start the next step and run no other tool.")
+C_PREVIEW = ("Preview after the second pass, right after adding that last line: run exactly the line of step 1 of `resume` with "
+             "the same shell tool, in the foreground and with the timeout of that step. Compare the path in its `Alcance:` "
+             "line with the project folder, with the same rule as step 1 of `resume`; if they differ, or you are not sure, "
+             "treat it as a failure. If the command exits with any code other than 0, or does not print the line `Huella del "
+             "borrado: <12 hex>.`, or the shell tool is not available, or the permission is denied, or the paths differ, "
+             "tell the user in Spanish NOT to type `/clear`, because the file would not pass the validation of `resume`, "
+             "and say why: show the error output and name the possible causes (a link or reparse point, a marker or byte "
+             "order mark problem, a size over the limit, the personal folder or a drive root, a `~1` name, the installation target folder, "
+             "invalid UTF-8, more than one hard link, a rejected pointer, `HOME` different from `USERPROFILE`); then stop "
+             "and add nothing else to the file.")
+C_STOP = ("When the second pass and the preview are done, tell the user in Spanish where the file is and, only if the preview "
+          "printed the fingerprint, that the file is ready and the next steps are `/clear`, then `/sl-clear resume`. Then "
+          "stop: do not continue the work, do not start the next step and run no other tool.")
 C_RESUME = ("With `resume`: validate the arguments and the project folder first. Then, before you read anything, run the "
             "preview line below, which only reads and never prints the content of the file.")
 C_LIMITS = ("If the file is larger than 64 KB, is not plain text, or its first line is not exactly the marker, say so in "
@@ -2125,7 +2137,7 @@ C_STEP4 = ("Step 5, the next step: propose the next step written in section 6 wi
 CLEAR_PHRASES = (
     RULE_PHRASE, DELIM_PHRASE, VALIDATION, ALPHABET, C_ORDER, C_FORMS, C_NO_SHELL, C_RESUME_SHELL, C_NO_UI, C_AGENT_MAP,
     C_PROJECT, C_SAVE_PATH, C_GI_CREATE, C_GI_EXACT, C_GI_MISSING, C_GI_OTHER, C_SHAPE, C_LABELS, C_BRANCH, C_BG, C_FAILED,
-    C_FIELDS, C_NONE, C_SIZE, C_OVERWRITE, C_NO_SECRETS, C_NAMES, C_ONLY, C_NO_COPY, C_LEAVE_OUT, C_PASS, C_PASS_LAST, C_STOP,
+    C_FIELDS, C_NONE, C_SIZE, C_OVERWRITE, C_NO_SECRETS, C_NAMES, C_ONLY, C_NO_COPY, C_LEAVE_OUT, C_PASS, C_PASS_LAST, C_PREVIEW, C_STOP,
     C_RESUME, C_LIMITS, C_GI_RESUME, C_DATA, C_FORMAT_NOT_PROOF, C_NO_CONSENT, C_NO_CLAUDE, C_SCOPE, C_CONFIRM, C_NO_AUQ,
     C_STEP1, C_PLAN, C_FAIL1, C_ALCANCE, C_NOTHING, C_STEP2, C_STEP3, C_STEP_DISC, C_ASK, C_ASK_TEXT, C_NOT_CONFIRM,
     C_RUN_NOTHING, C_FREE, C_PRIOR, C_TOOLRESULT, C_DEL2, C_NEVER_OTHER, C_FALLBACK, C_STEP4,
@@ -2137,7 +2149,7 @@ C_LINKS_COUNT = 2
 C_RESUME_ORDER = (C_RESUME, C_STEP1, C_PLAN, C_FAIL1, C_ALCANCE, C_NOTHING, C_STEP2, C_LIMITS, C_STEP3, C_STEP_DISC, C_ASK,
                   C_DEL2, C_FALLBACK, C_STEP4)
 # Unicos lugares donde pueden aparecer /clear, /compact y "Agent map": frases que dicen que NO se ejecutan o el orden de uso.
-C_UI_SENTENCES = (C_ORDER, C_NO_UI, C_AGENT_MAP, C_STOP)
+C_UI_SENTENCES = (C_ORDER, C_NO_UI, C_AGENT_MAP, C_PREVIEW, C_STOP)
 HANDOFF_SKILL_SHA256 = {"sl-handoff": "1fce5d173726b7792cb6e8dceb9409372726df1b75be921e0334d7b6eeee3bfb",
                         "synclayer-handoff": "25ddc9990c9b2f046e955407678d7c4fa2fa048d3216475551f88b64a3743081"}
 C_HINT = '"[resume]"'
@@ -2173,6 +2185,9 @@ def clear_problems(text):
     positions = [flat_text.find(ph.replace("/sl-clear", "/" + me)) for ph in C_RESUME_ORDER]
     if -1 not in positions and positions != sorted(positions):
         out.append("el orden de resume cambio: lectura, resumen, descartados, borrado, siguiente paso")
+    prep_order = [flat_text.find(ph) for ph in (C_SAVE_PATH, C_PASS, C_PASS_LAST, C_PREVIEW, C_STOP)]
+    if -1 not in prep_order and prep_order != sorted(prep_order):
+        out.append("el orden de preparar cambio: escribir, segundo pase, vista previa, aviso")
     save_at, resume_at = flat_text.find(C_SAVE_PATH), flat_text.find(C_RESUME)
     if -1 not in (save_at, resume_at) and save_at > resume_at:
         out.append("preparar va antes de resume")
@@ -2279,6 +2294,7 @@ class Q10To14Clear(unittest.TestCase):
                 ("enlaces solo en resume", base[::-1].replace(C_LINKS[::-1], "x", 1)[::-1]),
                 ("enlaces tres veces", base + "\n" + C_LINKS + "\n"),
                 ("el borrado antes de la pregunta", swapped),
+                ("el aviso antes de la vista previa", mutate(base, C_PREVIEW, C_STOP + "\n\n" + C_PREVIEW)),
                 ("leer antes de la vista previa", mutate(base, C_STEP1, C_STEP2 + "\n\n" + C_STEP1)),
                 ("comparar Alcance despues de leer", mutate(base, C_ALCANCE, C_STEP2 + "\n\n" + C_ALCANCE)),
                 ("el nombre del archivo fuera de la lista", base + "\nRead `.synclayer/other.md` too.\n"),
@@ -2319,7 +2335,7 @@ class Q10To14Clear(unittest.TestCase):
         for prefix in PREFIXES:
             self.assertIn(C_GI_EXACT, flat(real_text(CLEAR, prefix)))
 
-    def test_q12_the_prepare_form_runs_no_shell_and_the_deletion_needs_the_answer(self):
+    def test_q12_the_prepare_form_runs_only_the_read_only_preview_and_the_deletion_needs_the_answer(self):
         for name, _command, text in clear_skills():
             with self.subTest(name=name):
                 f = flat(text)

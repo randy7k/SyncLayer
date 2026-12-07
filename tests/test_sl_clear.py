@@ -200,7 +200,9 @@ class Q2Confirm(Base):
     def test_clear_launches_no_process_and_writes_nothing(self):
         self.put()
         _code, out, _events = self.audit([])
-        _code, _out, events = self.audit(["--confirm", TOKEN_RE.findall(out)[0]])
+        code, out, events = self.audit(["--confirm", TOKEN_RE.findall(out)[0]])
+        self.assertEqual(code, 0, out)
+        self.assertNotEqual(events, [])
         for event in events:
             self.assertEqual(event[0], "os.remove", event)
 
@@ -517,6 +519,55 @@ class Q7Closed(Base):
         self.assertTrue(os.path.exists(self.file))
         self.assertEqual(sl_cli._delete_owned(self.proj, ".synclayer", "sl-handoff.md", digest), "deleted")
         self.assertFalse(os.path.exists(self.file))
+
+    def test_the_area_folder_is_checked_again_right_before_the_delete(self):
+        # L-A de la revision de seguridad: justo antes del unlink se repite el lstat de <root>/<area> (carpeta, sin reanalisis)
+        from unittest import mock
+        self.put()
+        digest = canon_hash((MARKER + "\n" + BODY).encode("utf-8"))
+        area = os.path.join(self.proj, ".synclayer")
+        real = os.lstat
+        calls = []
+
+        def fake(path, *a, **k):
+            if os.path.normcase(os.path.normpath(path)) == os.path.normcase(os.path.normpath(area)) and calls == ["go"]:
+                raise OSError("gone")
+            return real(path, *a, **k)
+
+        def chain(root):
+            calls.append("go")
+            return ([root], None)
+
+        with mock.patch.object(sl_cli, "_folder_chain", side_effect=chain), mock.patch.object(sl_cli.os, "lstat", side_effect=fake):
+            self.assertEqual(sl_cli._delete_owned(self.proj, ".synclayer", "sl-handoff.md", digest), "kept")
+        self.assertTrue(os.path.exists(self.file))
+        self.assertEqual(sl_cli._delete_owned(self.proj, ".synclayer", "sl-handoff.md", digest), "deleted")
+
+    def test_the_agents_folder_is_checked_again_right_before_the_delete(self):
+        # L de la ronda de cierre: el lstat repetido cubre la misma lista de carpetas que _inspect_owned (.claude/agents)
+        from unittest import mock
+        claude = os.path.join(self.proj, ".claude")
+        body = '{"x": 1}\n'
+        name = os.path.join(claude, "agents", "x.md")
+        tc.write(name, body)
+        digest = canon_hash(body.encode("utf-8"))
+        agents = os.path.join(claude, "agents")
+        real = os.lstat
+        calls = []
+
+        def fake(path, *a, **k):
+            if os.path.normcase(os.path.normpath(path)) == os.path.normcase(os.path.normpath(agents)) and calls == ["go"]:
+                raise OSError("gone")
+            return real(path, *a, **k)
+
+        def chain(root):
+            calls.append("go")
+            return ([root], None)
+
+        with mock.patch.object(sl_cli, "_folder_chain", side_effect=chain), mock.patch.object(sl_cli.os, "lstat", side_effect=fake):
+            self.assertEqual(sl_cli._delete_owned(self.proj, ".claude", "agents/x.md", digest), "kept")
+        self.assertTrue(os.path.exists(name))
+        self.assertEqual(sl_cli._delete_owned(self.proj, ".claude", "agents/x.md", digest), "deleted")
 
     def test_the_delete_function_validates_the_chain_before_the_unlink(self):
         text = tc.source_text()

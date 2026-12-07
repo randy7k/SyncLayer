@@ -241,7 +241,7 @@ def first_ints(cell):
 
 
 def table_problems(sec):
-    """Las cuatro tablas de la seccion "Comandos": los siete comandos con los dos prefijos, los siete subcomandos de
+    """Las cuatro tablas de la seccion "Comandos": los ocho comandos con los dos prefijos, los siete subcomandos de
     sl_cli y los codigos de salida de sl_cli y del lanzador (iguales a los del codigo)."""
     problems = []
     tables = md_tables(sec)

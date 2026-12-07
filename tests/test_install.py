@@ -10695,5 +10695,36 @@ InstallWindowsPowerShell = _make_class(
 InstallPwsh = _make_class(
     "Pwsh", PWSH, NO_SHELL if _none else PWSH_SKIP)
 
+class StaleCountComments(unittest.TestCase):
+    """Cierre de la Fase 10: los comentarios y el .SYNOPSIS de install.ps1 y los comentarios de tools/build_manifest.py no
+    conservan conteos viejos (27 archivos, catorce o 14 skills, doce nombres). Estatica: lee los dos archivos como texto."""
+
+    STALE = (
+        (r"(?<![\d.,])27(?![\d.,])", "27"),
+        (r"\bcatorce\b", "catorce"),
+        (r"\b14 skills\b", "14 skills"),
+        (r"\bdoce\b", "doce"),
+    )
+
+    @staticmethod
+    def problems(text):
+        return [label for rx, label in StaleCountComments.STALE if re.search(rx, text, re.I)]
+
+    def test_install_ps1_and_build_manifest_carry_no_old_counts(self):
+        for rel in ("install.ps1", os.path.join("tools", "build_manifest.py")):
+            with self.subTest(file=rel):
+                with open(os.path.join(ROOT, rel), "rb") as f:
+                    text = f.read().decode("ascii").replace("\r\n", "\n")
+                self.assertEqual(self.problems(text), [], rel)
+
+    def test_the_scan_catches_mutants_and_skips_current_numbers(self):
+        for src in ("# hoy se instalan 27 archivos", "# las catorce skills", "las 14 skills y el lanzador", "lista cerrada de doce"):
+            with self.subTest(mutant=src):
+                self.assertNotEqual(self.problems(src), [])
+        for src in ("# hoy se instalan %d archivos" % mr.MANAGED_FILES, "chr(127) y 270 y 1.27", "las dieciseis skills"):
+            with self.subTest(clean=src):
+                self.assertEqual(self.problems(src), [])
+
+
 if __name__ == "__main__":
     unittest.main()

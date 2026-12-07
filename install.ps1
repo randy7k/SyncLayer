@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Instala en ~/.claude los archivos de SyncLayer (27: agentes, reglas, hook, guia, skills y lanzador), guiado por install-manifest.json.
+Instala en ~/.claude los archivos de SyncLayer (29: agentes, reglas, hook, guia, skills y lanzador), guiado por install-manifest.json.
 
 .DESCRIPTION
 Valida el manifiesto, verifica el origen (hash canonico), lee el estado previo, clasifica cada
@@ -20,7 +20,7 @@ se cambia por <carpeta>/; sin la clave, o igual a docs/plans, no cambia nada). U
 nombre, detiene la instalacion con exit 1 antes de escribir nada (tambien con -DryRun). Con el nivel 1 a 4, el
 instalador reescribe model: y effort: del frontmatter de los seis agentes modificables (atlas, sindri, anubis,
 shakespeare, hermes, heimdall) con los valores de la tabla de niveles; salomon, hector, sherlock y el resto quedan como
-el origen, o con alias si hay tabla efectiva; el hook, las 14 skills y el lanzador quedan siempre como el origen. El nivel 5 es el repositorio tal cual. El instalador nunca escribe, respalda ni borra
+el origen, o con alias si hay tabla efectiva; el hook, las dieciseis skills y el lanzador quedan siempre como el origen. El nivel 5 es el repositorio tal cual. El instalador nunca escribe, respalda ni borra
 el archivo de configuracion.
 
 Estado: esquema 2 (esquema 3, con dest por archivo, si algun archivo se escribe en una ruta distinta de la de su
@@ -72,7 +72,7 @@ $ErrorActionPreference = 'Stop'
 
 # Lista permitida: tres rutas fijas (rules/agentes.md, hooks/agent_guard.py, docs/agentes.md) y
 # cualquier agents/<nombre>.md con nombre [a-z0-9_-]+. NO es una lista cerrada de nombres:
-# hoy el repositorio instala 27 archivos, pero el patron acepta cualquier agente nuevo. Misma
+# hoy el repositorio instala 29 archivos, pero el patron acepta cualquier agente nuevo. Misma
 # regex que ALLOWED de tools/build_manifest.py, pero con \z: en .NET \Z y $ aceptan un salto de
 # linea final. El lookahead excluye los nombres reservados de Windows (con, prn, aux, nul,
 # com0-9, lpt0-9). Desde la Fase 8 (T2) suma dos alternativas cerradas: las dieciseis skills
@@ -89,7 +89,7 @@ $StateName = 'synclayer-manifest.json'
 # Puntero al clon (Fase 8, T3): <Target>/synclayer-source.json. Lo escribe el instalador, no es un archivo gestionado.
 $SourceName = 'synclayer-source.json'
 $ManifestName = 'install-manifest.json'
-# Tamano maximo del estado previo que se interpreta (entrada no confiable): el de 27 archivos son
+# Tamano maximo del estado previo que se interpreta (entrada no confiable): el de 29 archivos son
 # unos 7 KB; un estado mayor se trata como no valido.
 $StateMaxBytes = 1048576
 # Modo proyecto (Fase 9, T1): $true hace que Read-State trate el estado como entrada no confiable de un proyecto (solo agents/<nombre>.md, 12 como mucho).
@@ -1867,7 +1867,7 @@ try {
     # escritura pasa a <Project>\.claude; el respaldo sigue junto a -Target y nunca puede quedar dentro del proyecto.
     # Decisiones propias de la T1, documentadas aqui: (a) una configuracion de proyecto {} da exit 1 (falta level), no el nivel 5; (b) la
     # carpeta personal no es un proyecto (exit 1); (c) -BackupDir dentro del proyecto da exit 1 (el respaldo va junto a -Target); (d) el
-    # origen se verifica ENTERO (los 27 archivos del manifiesto, Paso 2) aunque solo se copien cinco agentes; (e) las carpetas se comparan
+    # origen se verifica ENTERO (los 29 archivos del manifiesto, Paso 2) aunque solo se copien cinco agentes; (e) las carpetas se comparan
     # por identidad (volumen e indice de archivo), no por texto, y ninguna carpeta superior del proyecto puede ser un enlace.
     if ($ProjectMode) {
         if ([string]::IsNullOrWhiteSpace($Project)) { Stop-Install 1 'error: -Project no puede estar vacio.' }

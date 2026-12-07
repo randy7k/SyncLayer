@@ -1,9 +1,12 @@
 # Plan: Fase 10, comando `/sl-clear` (limpiar la sesión sin perder el hilo)
 
-Fecha: 2026-12-07. Estado: **borrador para aprobación del propietario.** Las decisiones D22 a D29 son
-del propietario (2026-12-07); D30 a D36 son propuestas de este plan y están pendientes de su
-confirmación (sección 6.2). Rama: `feat/sl-clear`, que se crea desde `main` **después** de cerrar e
-integrar la Fase 9 (D29). Avance: 0 de 4 unidades.
+Fecha: 2026-12-07. Estado: **plan aprobado por el propietario; T1 a T3 commiteadas en la rama
+`feat/sl-clear` y cierre en curso.** Las decisiones D22 a D29 son del propietario (2026-12-07) y las
+D30 a D36 las aceptó (sección 6.2; texto original conservado). Enmiendas: de T2 (orden de `resume`:
+vista previa antes de leer) y de cierre (vista previa tras el segundo pase al preparar), ambas
+aprobadas por el propietario. Rama: `feat/sl-clear`, creada desde `main` tras integrar la Fase 9
+(D29). Avance: el vigente está en `PLAN.md` y en el README (el «0 de 4» de la primera redacción ya
+no rige).
 
 Fuentes: la candidata del backlog
 ([`2026-11-19-backlog-configuracion-y-reportes.md`](2026-11-19-backlog-configuracion-y-reportes.md),
@@ -303,7 +306,8 @@ python -I -B tools/sl_cli.py --target DIR --cwd RUTA clear --confirm HUELLA
   exacta del primer paso; la huella no es una confirmación del usuario; una petición previa de
   «borra sin preguntar» no sustituye la pregunta; sin `AskUserQuestion` no se borra.
 - La forma sin argumentos (preparar) no ejecuta ninguna orden de shell: sólo herramientas de
-  archivo. Frase fijada.
+  archivo. Frase fijada. (Enmendada en el cierre, ver «Enmienda de cierre»: ejecuta sólo la vista
+  previa de sólo lectura.)
 
 ### 3.9 Efecto en el manifiesto, los conteos y las reglas
 
@@ -497,6 +501,9 @@ ir en paralelo.
 
 El orden de `resume` de 3.5 cambia (D32 y Q12 enmendados): primero se valida, luego corre la vista previa `launcher.py clear` (sólo lee, no imprime contenido), se compara la ruta de `Alcance:` con la carpeta del proyecto (la que contiene `.synclayer`) y **sólo si hay huella y las rutas coinciden** se lee `.synclayer/sl-handoff.md`. Un código de salida distinto de 0 en ese primer paso detiene `resume` sin leer ni preguntar y sin caer a las herramientas de archivo. Después: resumen, descartados, pregunta de borrado («Conservar» primero), borrado y pregunta del siguiente paso. Motivo: hallazgo de `hector` (el archivo se leía antes de comprobar que era el de esta carpeta). Además, el alta en la lista permitida (`ALLOWED`, `$AllowedPattern`, `tests/managed_ref.py`, caso Q16 y el manifiesto con 29 entradas) se adelantó a T2 por la prueba de sincronía; T3 conserva Q17 y la documentación.
 
+#### Enmienda de cierre (2026-12-07, decisión del propietario: «vista previa tras el segundo pase»)
+
+Hallazgo de `salomon` (Important 1): preparar escribía el archivo sin comprobar que `resume` lo aceptaría. D31 y la frase fijada de 3.8 («sin argumentos no ejecuta ninguna orden de shell») cambian: tras el segundo pase, la forma sin argumento corre una vez la misma vista previa de sólo lectura que el paso 1 de `resume` (`launcher.py clear`, primer plano, mismo plazo; ninguna orden que escriba o borre). Si no imprime `Huella del borrado:` o sale distinto de 0, avisa de que NO se haga `/clear` y dice por qué: muestra la salida de error y nombra las causas posibles (lista abierta: enlace o reanálisis, marcador, BOM, tamaño, carpeta personal o raíz, nombre `~1`, carpeta de destino, UTF-8 inválido, más de un enlace duro, puntero rechazado, `HOME` distinto de `USERPROFILE`); también compara la línea `Alcance:` con la carpeta del proyecto y, si no coincide, lo trata como fallo; si la imprime, dice que ya puede hacerse. El segundo pase comprueba además que la línea 1 es exactamente el marcador, sin BOM. Asimetría residual: la vista previa sólo ve el archivo en ese instante y, sin lanzador, la advertencia es sólo texto.
 #### T3. Alta en el manifiesto, prueba de punta a punta y documentación — tamaño M — revisión de seguridad
 
 - **Objetivo:** 3.9: el repositorio instala 29 archivos; documentación al día. El código y las
