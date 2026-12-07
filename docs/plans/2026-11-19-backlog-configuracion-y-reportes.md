@@ -331,7 +331,7 @@ Lo que queda abierto tras T4 (skills con alcance y documentación). Todo es cand
 
 ## Candidata (2026-12-07): comando `/sl-clear` (limpiar la sesión sin perder el hilo)
 
-Pedido del propietario. Sin desglosar: lo desarrolla `atlas`, que hace antes las preguntas necesarias.
+Pedido del propietario. Desglosado el 2026-12-07 en la Fase 10, plan `docs/plans/2026-12-07-fase10-sl-clear.md` (aprobado por el propietario el 2026-12-07: borrado por el subcomando `clear` de `sl_cli`, decisiones D31 a D36 aceptadas); se ejecuta en rama propia tras cerrar e integrar la Fase 9.
 
 Qué haría, dentro del proyecto en el que está la sesión:
 
