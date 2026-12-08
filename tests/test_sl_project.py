@@ -2388,6 +2388,8 @@ class InheritAudited(InheritBase):
         token = self.token_of(out)
         code, out, events = self.audit(["level", "--inherit", "--confirm", token])
         self.assertEqual(code, 0, out)
+        events, native = tc.split_native(events)
+        self.assertIsNone(tc.native_problem(native, True), native)
         expected = {self.norm(p) for p in self.copy_paths.values()}
         expected |= {self.norm(os.path.join(self.claude, STATE_NAME)), self.norm(os.path.join(self.claude, CONFIG))}
         self.assertEqual([e[0] for e in events], ["os.remove"] * len(expected), events)
@@ -2410,6 +2412,8 @@ class InheritAudited(InheritBase):
         self.assertEqual((code, events), (0, []))
         code, out, events = self.audit(["level", "--inherit", "--confirm", self.token_of(out)])
         self.assertEqual(code, 0, out)
+        events, native = tc.split_native(events)
+        self.assertIsNone(tc.native_problem(native, True), native)
         self.assertEqual([e[0] for e in events], ["os.remove"], events)
         self.assertEqual(self.norm(events[0][1]), self.norm(os.path.join(self.claude, CONFIG)))
 
@@ -2418,8 +2422,22 @@ class InheritAudited(InheritBase):
         _code, out, _events = self.audit(["level", "--inherit"])
         token = self.token_of(out)
         _code, _out, events = self.audit(["level", "--inherit", "--confirm", token])
+        events, native = tc.split_native(events)
+        self.assertIsNone(tc.native_problem(native, True), native)
         for event in events:
             self.assertEqual(event[0], "os.remove", event)
+
+    def test_native_events_only_on_the_deleting_confirmation(self):
+        """R26: kernel32 con CreateFileW y CloseHandle solo al borrar; la vista previa y los rechazos no cargan nada."""
+        self.make_applied()
+        code, out, events = self.audit(["level", "--inherit"])
+        self.assertEqual((code, events), (0, []))
+        code, _out, events = self.audit(["level", "--inherit", "--confirm", "0123456789ab"])
+        self.assertEqual((code, events), (1, []))
+        _code, _out, events = self.audit(["level", "--inherit", "--confirm", self.token_of(out)])
+        _others, native = tc.split_native(events)
+        self.assertIsNone(tc.native_problem(native, True), native)
+        self.assertIsNotNone(tc.native_problem(native + [["ctypes.dlsym", "DeleteFileW"]], True))
 
 
 class InheritMutation(InheritBase):

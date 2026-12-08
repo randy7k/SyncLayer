@@ -62,7 +62,7 @@ PHASE10_DONE = 4
 PHASE10_UNITS = 4
 # Fase 11 (depuracion del backlog, alta el 2026-12-08): PHASE11_DONE sube en cada cierre de unidad (0 a 8). El global son
 # GLOBAL_PHASES fases con el mismo peso: GLOBAL_DONE son las diez cerradas (10 x 100).
-PHASE11_DONE = 6
+PHASE11_DONE = 7
 PHASE11_UNITS = 8
 GLOBAL_PHASES = 11
 GLOBAL_DONE = 1000

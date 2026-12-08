@@ -197,17 +197,37 @@ class Q2Confirm(Base):
         token = TOKEN_RE.findall(out)[0]
         code, out, events = self.audit(["--confirm", token])
         self.assertEqual(code, 0, out)
+        events, native = tc.split_native(events)
         self.assertEqual([e[0] for e in events], ["os.remove"], events)
         self.assertEqual(self.norm(events[0][1]), self.norm(self.file))
+        self.assertIsNone(tc.native_problem(native, True), native)
 
     def test_clear_launches_no_process_and_writes_nothing(self):
         self.put()
         _code, out, _events = self.audit([])
         code, out, events = self.audit(["--confirm", TOKEN_RE.findall(out)[0]])
         self.assertEqual(code, 0, out)
+        events, native = tc.split_native(events)
         self.assertNotEqual(events, [])
         for event in events:
             self.assertEqual(event[0], "os.remove", event)
+        self.assertIsNone(tc.native_problem(native, True), native)
+
+    def test_native_events_are_only_kernel32_with_createfilew_and_closehandle(self):
+        """R26: en Windows la confirmacion carga kernel32 una vez y usa solo esos dos simbolos; la vista previa y un rechazo
+        no cargan nada; cualquier otro simbolo o carga haria fallar el control."""
+        self.put()
+        _code, out, events = self.audit([])
+        self.assertEqual(events, [])
+        _code, _out, events = self.audit(["--confirm", "0123456789ab"])
+        self.assertEqual(events, [])
+        _code, _out, events = self.audit(["--confirm", TOKEN_RE.findall(out)[0]])
+        _others, native = tc.split_native(events)
+        self.assertIsNone(tc.native_problem(native, True), native)
+        for extra in ([["ctypes.dlsym", "DeleteFileW"]], [["ctypes.dlopen", "user32"]]):
+            self.assertIsNotNone(tc.native_problem(native + extra, True), extra)
+        self.assertIsNotNone(tc.native_problem(native[:2], True) if os.name == "nt" else "x")
+        self.assertIsNotNone(tc.native_problem(native, False) if os.name == "nt" else "x")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -579,8 +599,13 @@ class Q7Closed(Base):
         for node in ast.walk(fn):
             if isinstance(node, ast.Call):
                 lines.setdefault(tc._dotted(node.func), []).append(node.lineno)
-        self.assertEqual(len(lines.get("_folder_chain", [])), 1)
-        self.assertLess(lines["_folder_chain"][0], lines["os.unlink"][0])
+        # Fase 11, T7 (L1): una cadena antes del fijado y OTRA con las carpetas fijadas, las dos antes del unlink.
+        chains = sorted(lines.get("_folder_chain", []))
+        self.assertEqual(len(chains), 2, chains)
+        self.assertEqual(len(lines.get("_pin_folders", [])), 1)
+        self.assertLess(chains[0], lines["_pin_folders"][0])
+        self.assertLess(lines["_pin_folders"][0], chains[1])
+        self.assertLess(chains[1], lines["os.unlink"][0])
 
     def test_the_verifier_catches_mutants_of_the_clear_path(self):
         base = tc.source_text()
@@ -1354,6 +1379,416 @@ class Q10Identity(ShowBase):
         self.put()
         with mock.patch.object(ui_config.os, "fstat", self.patched_fstat(st_ino=0, st_nlink=2)):
             self.assertIsNone(ui_config.read_bounded_file(self.file)[0])
+
+
+def junction(link, target):
+    """Crea una junction de Windows (sin privilegios); devuelve si lo logro."""
+    proc = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    return proc.returncode == 0
+
+
+class Q11Window(Base):
+    """Fase 11, T7 (L1): identidad (opcion A) y fijado de carpetas con handle (opcion B, solo Windows) entre la inspeccion y el
+    os.unlink de _delete_owned. Resultado medido en R23 (ver Q11Characterization): con un handle de carpeta abierto sin
+    FILE_SHARE_DELETE no se puede renombrar ni la carpeta fijada ni ninguno de sus ancestros, ni cambiarla por una junction,
+    y os.unlink de un archivo de dentro sigue funcionando."""
+
+    def digest(self):
+        return canon_hash((MARKER + "\n" + BODY).encode("utf-8"))
+
+    def delete(self):
+        return sl_cli._delete_owned(self.proj, ".synclayer", "sl-handoff.md", self.digest())
+
+    def with_hook(self, action, when=(1,)):
+        """Ejecuta `action()` justo despues de la validacion de la cadena (entre la inspeccion y el borrado). `when` son los
+        numeros de llamada a _folder_chain en que corre: la 1 es la previa al fijado; la 2, la repetida con las carpetas fijadas."""
+        real = sl_cli._folder_chain
+        calls = []
+
+        def chain(root):
+            result = real(root)
+            calls.append(root)
+            if len(calls) in when:
+                action()
+            return result
+
+        return mock.patch.object(sl_cli, "_folder_chain", side_effect=chain)
+
+    def copy_tree_to(self, other_root):
+        """Copia identica del area (misma ruta relativa y mismo contenido) bajo otra raiz."""
+        os.makedirs(os.path.join(other_root, ".synclayer"))
+        with open(os.path.join(other_root, ".synclayer", "sl-handoff.md"), "wb") as f:
+            f.write((MARKER + "\n" + BODY).encode("utf-8"))
+
+    # R24: identidad, sin pin
+    def test_the_file_replaced_by_another_object_with_the_same_content_is_kept(self):
+        self.put()
+
+        def swap():
+            other = self.file + ".nuevo"
+            with open(other, "wb") as f:
+                f.write((MARKER + "\n" + BODY).encode("utf-8"))
+            os.replace(other, self.file)
+
+        with self.with_hook(swap):
+            self.assertEqual(self.delete(), "kept")
+        self.assertTrue(os.path.exists(self.file))
+
+    def test_the_area_folder_replaced_by_another_folder_is_kept(self):
+        self.put()
+        moved = self.dir + ".viejo"
+
+        def swap():
+            os.rename(self.dir, moved)
+            os.makedirs(self.dir)
+            with open(self.file, "wb") as f:
+                f.write((MARKER + "\n" + BODY).encode("utf-8"))
+
+        with self.with_hook(swap):
+            self.assertEqual(self.delete(), "kept")
+        self.assertTrue(os.path.exists(self.file))
+        self.assertTrue(os.path.exists(os.path.join(moved, "sl-handoff.md")))
+
+    def test_the_root_folder_replaced_by_another_folder_is_kept(self):
+        self.put()
+        moved = self.proj + ".viejo"
+
+        def swap():
+            os.rename(self.proj, moved)
+            os.makedirs(self.proj)
+            self.copy_tree_to(self.proj)
+
+        with self.with_hook(swap):
+            self.assertEqual(self.delete(), "kept")
+        self.assertTrue(os.path.exists(self.file))
+        self.assertTrue(os.path.exists(os.path.join(moved, ".synclayer", "sl-handoff.md")))
+
+    def test_the_agents_folder_replaced_by_another_folder_is_kept(self):
+        claude = os.path.join(self.proj, ".claude")
+        agents = os.path.join(claude, "agents")
+        body = '{"x": 1}\n'
+        name = os.path.join(agents, "x.md")
+        tc.write(name, body)
+        digest = canon_hash(body.encode("utf-8"))
+
+        def swap():
+            os.rename(agents, agents + ".viejo")
+            tc.write(name, body)
+
+        with self.with_hook(swap):
+            self.assertEqual(sl_cli._delete_owned(self.proj, ".claude", "agents/x.md", digest), "kept")
+        self.assertTrue(os.path.exists(name))
+
+    def test_without_an_attack_the_delete_still_works_in_both_areas(self):
+        self.put()
+        self.assertEqual(self.delete(), "deleted")
+        body = '{"x": 1}\n'
+        name = os.path.join(self.proj, ".claude", "agents", "x.md")
+        tc.write(name, body)
+        self.assertEqual(sl_cli._delete_owned(self.proj, ".claude", "agents/x.md", canon_hash(body.encode("utf-8"))), "deleted")
+        self.assertFalse(os.path.exists(name))
+
+    def test_a_missing_identity_fails_closed(self):
+        self.put()
+        real = os.lstat
+
+        class Zero:
+            def __init__(self, st):
+                self._st = st
+                self.st_ino = 0
+
+            def __getattr__(self, name):
+                return getattr(self._st, name)
+
+        with mock.patch.object(sl_cli.os, "lstat", side_effect=lambda p, *a, **k: Zero(real(p, *a, **k))):
+            self.assertEqual(self.delete(), "kept")
+        self.assertTrue(os.path.exists(self.file))
+
+    # R25: fijado de carpetas (solo Windows)
+    @unittest.skipUnless(os.name == "nt", "el fijado con handles es de Windows")
+    def test_the_pinned_folders_cannot_be_renamed_and_the_unlink_still_works(self):
+        self.put()
+        real_unlink = os.unlink
+        attempts = []
+
+        def unlink(path):
+            for folder in (self.dir, self.proj, os.path.dirname(self.proj)):
+                try:
+                    os.rename(folder, folder + ".x")
+                except OSError:
+                    attempts.append("blocked")
+                else:
+                    attempts.append("renamed")
+                    os.rename(folder + ".x", folder)
+            real_unlink(path)
+
+        with mock.patch.object(sl_cli.os, "unlink", side_effect=unlink):
+            self.assertEqual(self.delete(), "deleted")
+        self.assertEqual(attempts, ["blocked", "blocked", "blocked"])
+        self.assertFalse(os.path.exists(self.file))
+
+    @unittest.skipUnless(os.name == "nt", "el fijado con handles es de Windows")
+    def test_the_handles_are_closed_after_every_outcome(self):
+        self.put()
+
+        def free():
+            moved = self.dir + ".x"
+            os.rename(self.dir, moved)
+            os.rename(moved, self.dir)
+
+        self.assertEqual(self.delete(), "deleted")
+        free()
+        self.put()
+        with mock.patch.object(sl_cli.os, "unlink", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                self.delete()
+        free()
+        with mock.patch.object(sl_cli.os, "unlink", side_effect=PermissionError("no")):
+            self.assertEqual(self.delete(), "failed")
+        free()
+        self.assertEqual(self.delete(), "deleted")
+
+    @unittest.skipUnless(os.name == "nt", "el fijado con handles es de Windows")
+    def test_when_the_folders_cannot_be_pinned_nothing_is_deleted(self):
+        self.put()
+        with mock.patch.object(sl_cli, "_pin_folders", return_value=None):
+            self.assertEqual(self.delete(), "failed")
+        self.assertTrue(os.path.exists(self.file))
+
+    @unittest.skipUnless(os.name == "nt", "el fijado con handles es de Windows")
+    def test_when_ctypes_cannot_be_imported_nothing_is_deleted_and_status_still_works(self):
+        """ctypes se importa de forma perezosa en _kernel32: un ImportError o OSError al cargar es fallo cerrado (`failed`)."""
+        import builtins
+        real_import = builtins.__import__
+
+        def no_ctypes(name, *args, **kwargs):
+            if name.split(".")[0] == "ctypes":
+                raise ImportError("sin ctypes")
+            return real_import(name, *args, **kwargs)
+
+        for error in (ImportError("x"), OSError("x")):
+            with self.subTest(error=type(error).__name__):
+                self.put()
+                with mock.patch.object(sl_cli, "_KERNEL", None):
+                    if isinstance(error, ImportError):
+                        with mock.patch.object(builtins, "__import__", side_effect=no_ctypes):
+                            result = self.delete()
+                    else:
+                        fake = types.ModuleType("ctypes")
+                        fake.WinDLL = mock.Mock(side_effect=error)
+                        with mock.patch.dict(sys.modules, {"ctypes": fake}):
+                            result = self.delete()
+                self.assertEqual(result, "failed")
+                self.assertTrue(os.path.exists(self.file))
+        code, out, err = tc.run(["--target", self.target, "--cwd", self.folder, "status"], cwd=self.work, home=self.home)
+        self.assertEqual(code, 0, err)
+
+    @unittest.skipUnless(os.name == "nt", "las junctions son de Windows")
+    def test_a_junction_in_place_of_the_area_deletes_nothing_in_its_target(self):
+        self.put()
+        decoy = os.path.join(self.tmp, "decoy")
+        self.copy_tree_to(decoy)
+        moved = self.dir + ".viejo"
+        made = []
+
+        def swap():
+            os.rename(self.dir, moved)
+            made.append(junction(self.dir, os.path.join(decoy, ".synclayer")))
+
+        with self.with_hook(swap):
+            self.assertEqual(self.delete(), "kept")
+        if not made or not made[0]:
+            self.skipTest("no se pudo crear la junction")
+        self.assertTrue(os.path.exists(os.path.join(decoy, ".synclayer", "sl-handoff.md")))
+
+    @unittest.skipUnless(os.name == "nt", "las junctions son de Windows")
+    def test_a_junction_cannot_replace_a_pinned_folder_after_the_pin(self):
+        self.put()
+        decoy = os.path.join(self.tmp, "decoy")
+        self.copy_tree_to(decoy)
+        real_pin = sl_cli._pin_folders
+        outcome = []
+
+        def pin(paths):
+            handles = real_pin(paths)
+            try:
+                os.rename(self.dir, self.dir + ".viejo")
+            except OSError:
+                outcome.append("blocked")
+            else:
+                outcome.append("renamed")
+            return handles
+
+        with mock.patch.object(sl_cli, "_pin_folders", side_effect=pin):
+            self.assertEqual(self.delete(), "deleted")
+        self.assertEqual(outcome, ["blocked"])
+        self.assertTrue(os.path.exists(os.path.join(decoy, ".synclayer", "sl-handoff.md")))
+
+    def nested(self):
+        """Proyecto bajo un ancestro propio (anc/proj) y un decoy con la misma forma (decoy/proj); devuelve (anc, proj, decoy)."""
+        anc = os.path.join(self.tmp, "anc")
+        proj = os.path.join(anc, "proj")
+        decoy = os.path.join(self.tmp, "decoyanc")
+        self.copy_tree_to(proj)
+        self.copy_tree_to(os.path.join(decoy, "proj"))
+        self.addCleanup(self.remove_link, anc)
+        return anc, proj, decoy
+
+    @unittest.skipUnless(os.name == "nt", "las junctions son de Windows")
+    def test_an_ancestor_turned_into_a_junction_before_the_pin_deletes_nothing_anywhere(self):
+        """L1 (PoC de la revision): entre la cadena previa y el fijado un ancestro pasa a ser una junction a su propia copia
+        movida; justo antes del unlink se la redirige a otro arbol. La cadena repetida con las carpetas fijadas lo detecta."""
+        anc, proj, decoy = self.nested()
+        anc2 = anc + "2"
+        made = []
+        reached = []
+        real_unlink = os.unlink
+
+        def swap():
+            os.rename(anc, anc2)
+            made.append(junction(anc, anc2))
+
+        def unlink(path):
+            reached.append(path)
+            os.rmdir(anc)
+            junction(anc, decoy)
+            real_unlink(path)
+
+        with self.with_hook(swap), mock.patch.object(sl_cli.os, "unlink", side_effect=unlink):
+            result = sl_cli._delete_owned(proj, ".synclayer", "sl-handoff.md", self.digest())
+        if not made or not made[0]:
+            self.skipTest("no se pudo crear la junction")
+        self.assertIn(result, ("kept", "failed"))
+        self.assertEqual(reached, [], "no debia llegar al unlink")
+        self.assertTrue(os.path.exists(os.path.join(decoy, "proj", ".synclayer", "sl-handoff.md")))
+        self.assertTrue(os.path.exists(os.path.join(anc2, "proj", ".synclayer", "sl-handoff.md")))
+
+    @unittest.skipUnless(os.name == "nt", "el fijado con handles es de Windows")
+    def test_an_ancestor_cannot_be_renamed_after_the_repeated_chain_check(self):
+        anc, proj, _decoy = self.nested()
+        outcome = []
+
+        def attempt():
+            try:
+                os.rename(anc, anc + "2")
+            except OSError:
+                outcome.append("blocked")
+            else:
+                outcome.append("renamed")
+                os.rename(anc + "2", anc)
+
+        with self.with_hook(attempt, when=(2,)):
+            self.assertEqual(sl_cli._delete_owned(proj, ".synclayer", "sl-handoff.md", self.digest()), "deleted")
+        self.assertEqual(outcome, ["blocked"])
+
+    def test_the_chain_is_validated_again_after_the_pin(self):
+        self.put()
+        calls = []
+        real = sl_cli._folder_chain
+        with mock.patch.object(sl_cli, "_folder_chain", side_effect=lambda r: calls.append(r) or real(r)):
+            self.assertEqual(self.delete(), "deleted")
+        self.assertEqual(len(calls), 2, calls)
+
+    @unittest.skipUnless(os.name == "nt", "el fijado con handles es de Windows")
+    def test_an_exception_in_the_middle_of_the_pin_closes_the_handles_already_open(self):
+        agents = os.path.join(self.proj, ".claude", "agents")
+        tc.write(os.path.join(agents, "x.md"), "x")
+        real = sl_cli._kernel32()
+        opened = []
+
+        class Proxy:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            @property
+            def CreateFileW(self):
+                def create(*args):
+                    if len(opened) == 2:
+                        raise RuntimeError("boom")
+                    handle = real.CreateFileW(*args)
+                    opened.append(handle)
+                    return handle
+                return create
+
+        with mock.patch.object(sl_cli, "_kernel32", return_value=Proxy()):
+            with self.assertRaises(RuntimeError):
+                sl_cli._pin_folders([self.proj, os.path.join(self.proj, ".claude"), agents])
+        self.assertEqual(len(opened), 2)
+        for folder in (self.proj, os.path.join(self.proj, ".claude")):
+            os.rename(folder, folder + ".x")
+            os.rename(folder + ".x", folder)
+
+
+@unittest.skipUnless(os.name == "nt", "caracterizacion de Windows")
+class Q11Characterization(unittest.TestCase):
+    """R23: las tres mediciones de 3.5 con ctypes y handles abiertos SIN FILE_SHARE_DELETE (solo lectura y escritura
+    compartidas). Medido en Windows 11 (2026-12-08): con el handle puesto (1) renombrar la carpeta fijada falla (winerror 32)
+    y renombrar el proyecto y un ancestro tambien falla (winerror 32 con toda la cadena fijada, 5 si solo se fija la
+    ultima), (2) os.unlink de un archivo de dentro funciona, (3) no se puede crear una junction con ese nombre porque la
+    carpeta no se deja mover. Con FILE_SHARE_DELETE (control) la carpeta fijada si se deja renombrar y sustituir."""
+
+    def build(self):
+        base = os.path.realpath(tempfile.mkdtemp(prefix="sl-l1-char-"))
+        self.addCleanup(shutil.rmtree, base, True)
+        agents = os.path.join(base, "anc", "proj", ".claude", "agents")
+        os.makedirs(agents)
+        with open(os.path.join(agents, "x.md"), "w") as f:
+            f.write("x")
+        return base, agents
+
+    def test_the_three_measurements(self):
+        base, agents = self.build()
+        proj = os.path.join(base, "anc", "proj")
+        anc = os.path.join(base, "anc")
+        handles = sl_cli._pin_folders([agents])
+        self.assertTrue(handles)
+        try:
+            for folder in (agents, proj, anc):
+                with self.assertRaises(OSError, msg="renombrar %s con el handle abierto debia fallar" % folder):
+                    os.rename(folder, folder + ".x")
+            os.unlink(os.path.join(agents, "x.md"))
+        finally:
+            sl_cli._unpin(handles)
+        os.rename(agents, agents + ".x")
+
+    def test_measurement_3_a_junction_cannot_take_the_place_of_a_pinned_folder(self):
+        base, agents = self.build()
+        os.unlink(os.path.join(agents, "x.md"))
+        decoy = os.path.join(base, "decoy")
+        os.makedirs(decoy)
+        handles = sl_cli._pin_folders([agents])
+        self.assertTrue(handles)
+        made = None
+        try:
+            # Para poner una junction en su lugar hay que vaciar el nombre: ni mover ni borrar la carpeta fijada se puede.
+            for action, label in ((lambda: os.rename(agents, agents + ".x"), "rename"), (lambda: os.rmdir(agents), "rmdir")):
+                with self.assertRaises(OSError, msg="%s de la carpeta fijada debia fallar" % label):
+                    action()
+            made = junction(agents, decoy)
+        finally:
+            sl_cli._unpin(handles)
+        self.assertFalse(made, "mklink /J sobre la carpeta fijada debia fallar (el nombre sigue ocupado)")
+        self.assertTrue(os.path.isdir(agents) and not sl_cli._reparse(os.lstat(agents)))
+
+    def test_control_with_file_share_delete_the_folder_can_be_moved_and_replaced(self):
+        """Control de la medicion: con FILE_SHARE_DELETE (0x4) el mismo handle ya no protege (por eso _PIN_SHARE no lo lleva)."""
+        base, agents = self.build()
+        decoy = os.path.join(base, "decoy")
+        os.makedirs(decoy)
+        kernel = sl_cli._kernel32()
+        handle = kernel.CreateFileW(agents, sl_cli._PIN_ACCESS, sl_cli._PIN_SHARE | 0x4, None, sl_cli._PIN_OPEN_EXISTING,
+                                    sl_cli._PIN_FLAGS, None)
+        self.assertTrue(handle)
+        try:
+            os.rename(agents, agents + ".x")
+            made = junction(agents, decoy)
+            self.assertTrue(made, "con FILE_SHARE_DELETE la carpeta se sustituye por una junction")
+        finally:
+            kernel.CloseHandle(handle)
+            if os.path.isdir(agents):
+                os.rmdir(agents)
+        self.assertEqual(sl_cli._PIN_SHARE & 0x4, 0)
 
 
 if __name__ == "__main__":

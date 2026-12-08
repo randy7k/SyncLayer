@@ -568,6 +568,39 @@ cierre; ningún agente termina con tareas de fondo vivas. **Todo secuencial**: T
     está.
 - **Dependencias:** T5 (misma función de inspección). **Revisa:** `salomon` y `hector` (borrado,
   rutas, enlaces, llamadas nativas).
+- **Notas de T7 (hechas por `sindri`, 2026-12-08, sin commitear):**
+  - Experimento R23 (Windows 11, `ctypes` + `CreateFileW` con `FILE_LIST_DIRECTORY`, compartir `READ|WRITE` sin
+    `DELETE`, `BACKUP_SEMANTICS|OPEN_REPARSE_POINT`; script en el scratchpad, no versionado): **resultado el esperado**.
+    Con el handle abierto: (1) renombrar la carpeta fijada falla (winerror 32); renombrar proyecto, `.claude` y un
+    ancestro también falla (winerror 32 si se fija toda la cadena; winerror 5 si sólo se fija la más profunda, es
+    decir, basta fijar la última para bloquear a todos los ancestros); (2) `os.unlink` de un archivo de dentro
+    funciona; (3) con la carpeta sin poder moverse no se puede poner una junction en su lugar (`rmdir` también falla).
+    Control con `FILE_SHARE_DELETE`: la carpeta fijada sí se renombra, se sustituye por una junction y el archivo
+    desaparece de su ruta. Tras cerrar el handle todo vuelve a ser posible.
+  - Implementado: A (identidad `st_dev`/`st_ino` de la raíz, de las carpetas de `_owned_folders` y del archivo, tomada
+    ANTES de inspeccionar y comparada tras fijar; sin identidad, falla cerrado) y B (`_pin_folders`/`_unpin`, `ctypes`
+    sólo en `_kernel32`, `_pin_folders` y `_unpin`; fija la raíz y las carpetas del área; si no puede fijar, `failed` y
+    no se borra; handles cerrados en `finally`). Fuera de Windows sólo A. `import ctypes` sale de `PROCESS_IMPORTS`;
+    lo vigila `ctypes_problems` (lista cerrada, con mutantes ejecutados). Pruebas: `Q11Window` y `Q11Characterization`
+    en `tests/test_sl_clear.py`, `CtypesVerifier` en `tests/test_sl_cli.py`.
+  - Límite que queda (para el docstring y el README): entre el último `lstat` y `os.unlink`, dentro de la carpeta
+    fijada, el archivo aún puede cambiarse (enlace, enlace duro, otro contenido): se pierde a lo sumo un archivo con ese
+    nombre de la lista cerrada, nunca algo fuera. No se cierra del todo (opción C, backlog). Rama POSIX sin verificar.
+  - Corrección tras la revisión (`salomon` Important y `hector` Medium, mismo hallazgo): la cadena de ancestros se
+    validaba ANTES del fijado y no se repetía; un ancestro cambiado por una junction entre las dos dejaba pasar el
+    `unlink` por la junction. Ahora, con las carpetas fijadas y dentro del `try`, `_delete_owned` repite `_folder_chain`,
+    el `lstat` de `_owned_folders` y la comparación de identidad antes del `unlink`. Queda ABIERTO, y así lo dicen los
+    docstrings: la rama POSIX y los sistemas de archivos sin identidad (sin verificar), un doble intercambio de un
+    ancestro, ida y vuelta, entre la primera cadena y el fijado, y la escritura dentro de la carpeta fijada entre el
+    último `lstat` y `os.unlink`. Además: `_kernel32` carga una sola vez (caché) y solo la llaman `_pin_folders` y
+    `_unpin`; `_pin_folders` cierra lo abierto si algo lanza a mitad; `ctypes_problems` prohíbe llamar a `_kernel32`
+    fuera de esas dos funciones; el hook de eventos vigila `ctypes.dlopen` y `ctypes.dlsym` (R26).
+  - Revisión (2026-12-08): `salomon` ronda 1 CAMBIOS REQUERIDOS (1 Important, el ancestro cambiado por una junction
+    entre la validación y el fijado, y R26), corregidos; ronda 2 aprobado con observaciones. `hector` ronda 1: 1 Medium
+    corregido (el mismo hallazgo) y 4 Low; ronda 2 sin Critical, High ni Medium. Lo que queda abierto está en el
+    backlog, «Pendientes de la Fase 10», entradas de T7 (a) a (f).
+  - Cierre de T7 (2026-12-08): 7 de 8; fase 11 = 7 ÷ 8 = 87,5 %; global = (1000 + 100 × 7 ÷ 8) ÷ 11 = 1087,5 ÷ 11 =
+    98,86 % (99 %); coincide con la fila k = 7 de la sección 4.6.
 
 ### Cierre (lo coordina la sesión principal; cuenta como una unidad)
 

@@ -1580,6 +1580,7 @@ class ModuleContract(unittest.TestCase):
         self.assertEqual(mkdir_problems(text), [])
         self.assertEqual(scandir_problems(text), [])
         self.assertEqual(unlink_problems(text), [])
+        self.assertEqual(ctypes_problems(text), [])
         self.assertEqual(len(re.findall(r"\bos\.unlink\(", text)), 1)
         for forbidden in (r"\bos\.open\b", r"\bos\.replace\b", r"\bos\.remove\b", r"\bos\.rmdir\b",
                           r"\bos\.removedirs\b", r"\brmtree\b", r"\bos\.makedirs\b", r"\bos\.rename\b", r"\bos\.system\b", r"\bsubprocess\b", r"\bshutil\b",
@@ -1831,7 +1832,72 @@ UI_JOBS_ALLOWED = ("run_job", "build_dryrun_argv", "DRYRUN_TIMEOUT", "MAX_STREAM
 UI_SERVER_ALLOWED = ("resolve_powershell", "job_env")
 RUN_FUNCTIONS = {"_run_ensayo": ("ui_jobs.build_dryrun_argv", "build_apply_argv"),
                  "_run_install": ("build_apply_argv", "ui_jobs.build_dryrun_argv")}
-PROCESS_IMPORTS = ("subprocess", "multiprocessing", "ctypes", "pty", "asyncio", "shlex", "signal", "socket")
+# Fase 11, T7: ctypes sale de esta lista y lo vigila ctypes_problems (lista cerrada de funciones).
+PROCESS_IMPORTS = ("subprocess", "multiprocessing", "pty", "asyncio", "shlex", "signal", "socket")
+CTYPES_ALLOWED_ATTRS = ("WinDLL", "c_void_p", "c_wchar_p", "c_uint32", "c_int", "sizeof")
+CTYPES_FUNCTIONS = ("_kernel32", "_pin_folders", "_unpin")
+KERNEL32_ALLOWED = ("CreateFileW", "CloseHandle")
+
+
+def ctypes_problems(text):
+    """Fase 11, T7 (R26): `import ctypes` exactamente una vez y plano; ningun `from ctypes`, `ctypes.wintypes` ni alias; de
+    `ctypes` solo los atributos de CTYPES_ALLOWED_ATTRS, y el nombre `ctypes` solo dentro de CTYPES_FUNCTIONS (nunca suelto);
+    `ctypes.WinDLL` solo con "kernel32" (un argumento posicional y use_last_error); dentro de esas funciones los atributos
+    con mayuscula inicial (funciones de la biblioteca) son solo los de KERNEL32_ALLOWED. Defensa en profundidad (se esquiva
+    con getattr, que otros verificadores no prohiben aqui): la garantia es el hook de eventos. Cada problema es (clase,
+    detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    imports = 0
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", None)
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.split(".")[0] == "ctypes":
+                    imports += 1
+                    if a.name != "ctypes" or a.asname:
+                        problems.append(("import-form", a.name, line))
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "ctypes":
+            problems.append(("import-from", node.module, line))
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "ctypes":
+            if node.attr not in CTYPES_ALLOWED_ATTRS:
+                problems.append(("ctypes-attr", node.attr, line))
+            if _enclosing_function(node, parents) not in CTYPES_FUNCTIONS:
+                problems.append(("ctypes-where", node.attr, line))
+        elif isinstance(node, ast.Name) and node.id == "ctypes":
+            parent = parents.get(id(node))
+            if not (isinstance(parent, ast.Attribute) and parent.value is node):
+                problems.append(("ctypes-bare", None, line))
+        elif isinstance(node, ast.Name) and node.id in ("_kernel32", "_KERNEL"):
+            # El objeto kernel32 (y su cache) solo se tocan en _kernel32, _pin_folders y _unpin: nada de llamar a otra
+            # funcion nativa por un camino distinto (ni de pasarlo a otra parte).
+            where = _enclosing_function(node, parents)
+            module_init = where is None and node.id == "_KERNEL" and isinstance(node.ctx, ast.Store)
+            if where not in CTYPES_FUNCTIONS and not module_init:
+                problems.append(("kernel32-where", node.id, line))
+        elif isinstance(node, ast.Attribute) and _enclosing_function(node, parents) in CTYPES_FUNCTIONS:
+            # Sin depender de la mayuscula inicial: un atributo sobre el objeto kernel es solo una funcion de KERNEL32_ALLOWED; un
+            # atributo sobre esa funcion es solo restype o argtypes.
+            value = node.value
+            on_kernel = (isinstance(value, ast.Name) and value.id == "kernel") or (
+                isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "_kernel32")
+            if on_kernel and node.attr not in KERNEL32_ALLOWED:
+                problems.append(("native-function", node.attr, line))
+            elif (isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name) and value.value.id == "kernel"
+                  and node.attr not in ("restype", "argtypes")):
+                problems.append(("native-function", node.attr, line))
+        if isinstance(node, ast.Call) and _dotted(node.func) == "ctypes.WinDLL":
+            first = node.args[0] if node.args else None
+            if not (len(node.args) == 1 and isinstance(first, ast.Constant) and first.value == "kernel32"
+                    and [k.arg for k in node.keywords] == ["use_last_error"]):
+                problems.append(("windll-args", None, line))
+    if imports != 1:
+        problems.append(("import-count", imports, None))
+    return problems
 PROCESS_ATTRS = ("Popen", "check_output", "check_call", "getoutput", "getstatusoutput", "popen", "startfile", "system",
                  "spawnl", "spawnle", "spawnlp", "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe", "execl", "execle",
                  "execlp", "execlpe", "execv", "execve", "execvp", "execvpe", "posix_spawn", "posix_spawnp")
@@ -2032,7 +2098,6 @@ class ProcessVerifier(unittest.TestCase):
             "server-other": base + "\n_x = ui_server.make_server\n",
             "bare-module": base + "\n_x = ui_jobs\n",
             "import-alias": base + "\nimport ui_jobs as j\n",
-            "ctypes": base + "\nimport ctypes\n",
             "startfile": base + "\nstartfile('x')\n",
             "spawnv-through-os-path": base + "\nos.path.os.spawnv(0, 'x', [])\n",
             "spawnl-name": base + "\nspawnl(0, 'x')\n",
@@ -2052,15 +2117,79 @@ class ProcessVerifier(unittest.TestCase):
         self.assertEqual(process_problems(base), [])
 
 
+class CtypesVerifier(unittest.TestCase):
+    """Fase 11, T7 (R26): ctypes solo con la lista cerrada de funciones; el verificador se prueba con mutantes EJECUTADOS."""
+
+    def test_the_real_module_is_clean_and_uses_ctypes_once(self):
+        text = source_text()
+        self.assertEqual(ctypes_problems(text), [])
+        self.assertEqual(len(re.findall(r"^\s+import ctypes\b", text, re.M)), 1)
+        self.assertEqual(len(re.findall(r"^import ctypes\b", text, re.M)), 0)  # perezoso: ninguno de nivel de modulo
+
+    def test_mutants_are_caught(self):
+        base = source_text()
+
+        def swap(old, new):
+            self.assertIn(old, base)
+            return base.replace(old, new, 1)
+
+        mutants = {
+            "import-removed": swap("import ctypes  # perezoso", "pass  # perezoso"),
+            "import-alias": swap("import ctypes  # perezoso", "import ctypes as c  # perezoso"),
+            "import-wintypes": swap("import ctypes  # perezoso", "import ctypes, ctypes.wintypes  # perezoso"),
+            "native-lowercase": swap("kernel.CloseHandle(handle)", 'kernel._lcreat("x", 0)'),
+            "native-unpin-lcreat": swap("    for handle in reversed(handles):\n        kernel.CloseHandle(handle)",
+                                        '    for handle in reversed(handles):\n        kernel._lcreat("x", 0)\n        kernel.CloseHandle(handle)'),
+            "native-unpin-lstrcpy": swap("    for handle in reversed(handles):\n        kernel.CloseHandle(handle)",
+                                         "    for handle in reversed(handles):\n        kernel.lstrcpyW(handle, handle)\n        kernel.CloseHandle(handle)"),
+            "native-restype-other": swap("kernel.CloseHandle.restype", "kernel.CloseHandle.errcheck"),
+            "from-import": base + "\nfrom ctypes import windll\n",
+            "double-import": base + "\nimport ctypes\n",
+            "bare-name": base + "\n_c = ctypes\n",
+            "other-attr": base + "\ndef _x():\n    return ctypes.windll\n",
+            "cdll": swap("ctypes.WinDLL(", "ctypes.CDLL("),
+            "ctypes-outside": base + "\ndef _other():\n    return ctypes.sizeof(ctypes.c_int)\n",
+            "other-library": swap('"kernel32"', '"user32"'),
+            "no-last-error": swap('"kernel32", use_last_error=True', '"kernel32"'),
+            "native-function": swap("kernel.CloseHandle(handle)", "kernel.TerminateProcess(handle)"),
+            "native-in-kernel32": swap("kernel.CloseHandle.restype", "kernel.DeleteFileW.restype"),
+            "kernel32-called-elsewhere": base + '\ndef _evil():\n    return _kernel32().WinExec("calc", 1)\n',
+            "kernel32-object-kept-elsewhere": base + '\nk = _kernel32()\nk.DeleteFileW("x")\n',
+            "kernel32-in-a-normal-function": swap("def _delete_owned(root, area, rel, expected):\n",
+                                                  "def _delete_owned(root, area, rel, expected):\n    _kernel32().DeleteFileW(root)\n"),
+            "cache-read-elsewhere": base + "\ndef _evil2():\n    return _KERNEL.DeleteFileW('x')\n",
+        }
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(ctypes_problems(body), [])
+                self.assertTrue(all(len(p) == 3 for p in ctypes_problems(body)))
+
+
 AUDIT_MARK = "AUDIT:"
+# Fase 11, T7 (R26): lo unico nativo que admite una corrida que BORRA (clear --confirm, level --inherit --confirm), en Windows:
+# kernel32 una vez y los dos simbolos de la lista cerrada. Las formas de solo lectura y los rechazos no producen ninguno.
+KERNEL32_EVENTS = [["ctypes.dlopen", "kernel32"], ["ctypes.dlsym", "CreateFileW"], ["ctypes.dlsym", "CloseHandle"]]
+
+
+def split_native(events):
+    """(eventos no nativos, eventos de ctypes) de una corrida con el hook de AUDIT_WRAPPER."""
+    return ([e for e in events if not e[0].startswith("ctypes.")], [e for e in events if e[0].startswith("ctypes.")])
+
+
+def native_problem(native, deleting):
+    """Texto del problema, o None: con borrado en Windows, exactamente KERNEL32_EVENTS; si no, ningun evento de ctypes."""
+    expected = KERNEL32_EVENTS if (deleting and os.name == "nt") else []
+    return None if native == expected else "eventos de ctypes %r, se esperaba %r" % (native, expected)
 AUDIT_WRAPPER = '''
 import json, os, runpy, sys
+import ctypes  # antes del hook: el propio import carga kernel32 en Windows; el hook solo debe ver lo que hace sl_cli
 script = sys.argv[1]
 events = []
 live = [True]
 WATCH = {"os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.chown", "os.truncate", "os.link",
          "os.symlink", "os.utime", "subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.startfile",
-         "os.posix_spawn", "shutil.rmtree", "shutil.move", "shutil.copyfile", "shutil.copytree", "shutil.chown"}
+         "os.posix_spawn", "shutil.rmtree", "shutil.move", "shutil.copyfile", "shutil.copytree", "shutil.chown",
+         "ctypes.dlopen", "ctypes.dlsym"}
 MASK = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
 
 
@@ -2074,6 +2203,10 @@ def hook(event, args):
     elif event == "subprocess.Popen":
         events.append([event, None if args[0] is None else str(args[0]),
                        args[1] if isinstance(args[1], str) else [str(a) for a in args[1]]])
+    elif event == "ctypes.dlopen":
+        events.append([event, str(args[0])])
+    elif event == "ctypes.dlsym":
+        events.append([event, str(args[-1])])
     elif event in WATCH:
         events.append([event] + [str(a) for a in args[:2]])
 
@@ -2178,6 +2311,11 @@ class AuditedBehavior(WriteBase):
         out = []
         for event in events:
             if event[0] == "open" and os.path.normcase(event[1]) == devnull:
+                continue
+            if event[0].startswith("ctypes."):
+                # El Job Object de ui_jobs.run_job (Windows): kernel32 y solo sus simbolos de la lista cerrada.
+                self.assertIn(event[1], ("kernel32", "CreateJobObjectW", "SetInformationJobObject", "AssignProcessToJobObject",
+                                         "TerminateJobObject", "CloseHandle"), events)
                 continue
             self.assertEqual(event[0], "subprocess.Popen", events)
             line = event[2] if isinstance(event[2], str) else subprocess.list2cmdline(event[2])

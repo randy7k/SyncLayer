@@ -85,7 +85,7 @@ enlaces y no llama a git.
 subir a la raiz git (_resolve_folder: las mismas comprobaciones de _resolve_project salvo la subida y las marcas de .claude).
 _inspect_owned y _delete_owned reciben la carpeta y un AREA explicita de una tabla cerrada de dos (_DELETE_RULES: `.claude` y
 `.synclayer`; nunca se deduce del nombre de una ruta) y _delete_owned vuelve a validar la cadena de carpetas justo antes del
-os.unlink (ventana residual: atacante local activo con escritura en un ancestro; sin verificar); el area
+os.unlink (con comparacion de identidad y, en Windows, carpetas fijadas con handles y la cadena repetida con ellos puestos: ver _delete_owned; queda abierto, sin verificar: POSIX, sistemas de archivos sin identidad, un doble intercambio de ancestro ida y vuelta y la escritura dentro de la carpeta fijada); el area
 `.synclayer` solo admite sl-handoff.md y exige UTF-8 estricto y que la primera linea sea exactamente CLEAR_MARKER. Sin --confirm
 muestra `Alcance:`, `Se borraria:` y la huella; con --confirm HUELLA recalcula, y solo si coincide borra. Sin el archivo: exit 0
 (`missing`); con algo que no es un archivo regular de un solo enlace con el marcador: exit 1. No admite --global ni --inherit
@@ -105,6 +105,12 @@ carpeta de planes), nunca un valor sin validar ni una ruta; sin --show-paths no 
 Con `-I` Python no pone la carpeta del script en sys.path: se AGREGA al final la de este archivo (de __file__, nunca
 el cwd) antes de importar ui_config. Al final y no al principio: la biblioteca estandar gana a cualquier modulo de tools/.
 `--show-paths` vale antes o despues del subcomando (el lanzador pone los argumentos del usuario al final).
+Borrado y fijado de carpetas (Fase 11, T7): ctypes se importa de forma perezosa en _kernel32 (solo Windows). Riesgo residual
+POSIBLE, sin ejecutar: el doble intercambio (ida y vuelta) de un ancestro estricto de la raiz, en las tres ventanas dentro de
+una confirmacion (antes del primer snapshot, entre la primera cadena y el fijado, y entre el ultimo lstat y os.unlink), podria
+dejar el fijado sobre el arbol equivocado y borrar un archivo con nombre de la lista cerrada en OTRO arbol. Mitigaciones
+futuras (backlog, no implementadas): comparar la identidad por handle con FileIdInfo, o fijar la cadena entera desde la raiz
+de la unidad.
 """
 
 import argparse
@@ -1357,20 +1363,129 @@ def _read_owned(root, area, rel):
     return "ok", hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest(), raw
 
 
+def _identity(st):
+    """(dispositivo, indice de archivo) de un lstat, o None si el sistema no da identidad (indice 0): se falla cerrado."""
+    try:
+        ino = st.st_ino
+    except AttributeError:
+        return None
+    return (st.st_dev, ino) if ino else None
+
+
+def _snapshot(root, area, rel):
+    """Identidades de <root>, de las carpetas de _owned_folders y del archivo, en ese orden; None si falta alguna o
+    el sistema no da identidad (Fase 11, T7, opcion A de 3.5)."""
+    paths = [root] + _owned_folders(root, area, rel) + [os.path.join(root, area, *rel.split("/"))]
+    out = []
+    for path in paths:
+        st = _lstat(path)
+        ident = None if st is None else _identity(st)
+        if ident is None:
+            return None
+        out.append(ident)
+    return out
+
+
+# Fijado de carpetas (Fase 11, T7, opcion B de 3.5; solo Windows). El uso de ctypes se limita a estas funciones y a esta
+# lista cerrada: ctypes.WinDLL, c_void_p, c_wchar_p, c_uint32, c_int y sizeof; de kernel32 solo CreateFileW y CloseHandle.
+# _kernel32 solo se llama desde _pin_folders y _unpin (lo vigila ctypes_problems).
+_PIN_ACCESS = 0x1          # FILE_LIST_DIRECTORY
+_PIN_SHARE = 0x3           # FILE_SHARE_READ | FILE_SHARE_WRITE: sin FILE_SHARE_DELETE
+_PIN_OPEN_EXISTING = 3
+_PIN_FLAGS = 0x02200000    # FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+
+
+_KERNEL = None
+_INVALID_HANDLE = None
+
+
+def _kernel32():
+    """El objeto kernel32 (CreateFileW y CloseHandle con sus tipos), cargado una sola vez y reutilizado: solo lo llaman
+    _pin_folders y _unpin. Asi _unpin (el finally de _delete_owned) nunca carga la biblioteca."""
+    global _KERNEL, _INVALID_HANDLE
+    if _KERNEL is None:
+        import ctypes  # perezoso: solo Windows y solo aqui; un fallo al importar o cargar lo trata _pin_folders como fallo cerrado
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        _INVALID_HANDLE = (1 << (8 * ctypes.sizeof(ctypes.c_void_p))) - 1
+        kernel.CreateFileW.restype = ctypes.c_void_p
+        kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+                                       ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+        kernel.CloseHandle.restype = ctypes.c_int
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        _KERNEL = kernel
+    return _KERNEL
+
+
+def _pin_folders(paths):
+    """Abre cada carpeta de `paths` (sin seguir el reanalisis final y SIN compartir borrado) y devuelve la lista de handles, o
+    None si alguna no se pudo abrir (se cierran las ya abiertas). Mientras estan abiertos no se puede renombrar ni sustituir
+    por una junction ninguna de esas carpetas ni sus ancestros (medido en Windows 11, R23). Fuera de Windows no fija nada y
+    devuelve una lista vacia."""
+    if os.name != "nt":
+        return []
+    try:
+        kernel = _kernel32()
+    except (ImportError, OSError, AttributeError):
+        return None
+    invalid = _INVALID_HANDLE
+    handles = []
+    failed = False
+    try:
+        for path in paths:
+            handle = kernel.CreateFileW(path, _PIN_ACCESS, _PIN_SHARE, None, _PIN_OPEN_EXISTING, _PIN_FLAGS, None)
+            if handle is None or handle == invalid:
+                failed = True
+                break
+            handles.append(handle)
+    except BaseException:
+        _unpin(handles)
+        raise
+    if failed:
+        _unpin(handles)
+        return None
+    return handles
+
+
+def _unpin(handles):
+    """Cierra los handles de _pin_folders, del ultimo al primero (con el kernel32 ya cargado por _pin_folders: no carga nada)."""
+    if not handles:
+        return
+    kernel = _kernel32()
+    for handle in reversed(handles):
+        kernel.CloseHandle(handle)
+
+
 def _delete_owned(root, area, rel, expected):
     """El UNICO borrado del modulo: quita <root>/<area>/<rel> solo si _inspect_owned lo da por `ok` y su hash canonico es IGUAL
     a `expected`. `area` es de la lista cerrada _DELETE_RULES. Devuelve `deleted`, `missing`, `kept` (otra cosa: editado, no
-    regular, con enlaces, o la cadena de carpetas ya no es valida) o `failed` (el sistema no dejo). Una sola llamada a
-    os.unlink, sobre una ruta armada con la raiz, el area y un nombre de la lista cerrada; nunca borra carpetas. Justo antes
-    del borrado vuelve a validar la cadena de carpetas de `root` (_folder_chain: sin enlaces ni reanalisis hasta la raiz de
-    la unidad) y repite el lstat de la misma lista de carpetas que _inspect_owned (_owned_folders: <root>/<area> y, para agents/, tambien
-    <root>/<area>/agents; carpeta, sin reanalisis). Limite aceptado (sin verificar): queda una ventana
-    residual entre esa ultima comprobacion y el os.unlink que solo aprovecha un atacante local activo con escritura en un
-    ancestro de la carpeta, en la carpeta del proyecto o en las carpetas del area."""
+    regular, con enlaces, o la cadena de carpetas ya no es valida) o `failed` (el sistema no dejo o no se pudieron fijar las
+    carpetas). Una sola llamada a os.unlink, sobre una ruta armada con la raiz, el area y un nombre de la lista cerrada;
+    nunca borra carpetas. Antes de inspeccionar toma la identidad (_snapshot: dispositivo e indice) de la raiz, de las carpetas
+    de _owned_folders y del archivo. Antes de fijar valida la cadena de carpetas de `root` (_folder_chain: sin enlaces ni
+    reanalisis hasta la raiz de la unidad) y el lstat de _owned_folders (<root>/<area> y, para agents/, tambien
+    <root>/<area>/agents; carpeta, sin reanalisis). Despues, en Windows, fija la raiz y esas carpetas con handles sin
+    FILE_SHARE_DELETE (_pin_folders) y, DENTRO del try (los handles se cierran siempre), REPITE _folder_chain y el lstat de
+    _owned_folders y compara otra vez las identidades y el archivo (regular, sin reanalisis): un ancestro que entre la primera
+    cadena y el fijado se haya vuelto una junction lo ve la cadena repetida, y desde el fijado un ancestro real no se puede
+    renombrar (medido, R23). Lo que queda ABIERTO: la rama POSIX y los sistemas de archivos sin identidad (sin verificar); un
+    doble intercambio de un ancestro, ida y vuelta, entre la primera cadena y el fijado (la identidad coincide al volver); en
+    concreto, el doble intercambio de un ancestro estricto de la raiz (tres ventanas dentro de una confirmacion, POSIBLE, sin
+    ejecutar) podria dejar el fijado sobre el arbol equivocado y borrar un archivo de nombre de la lista cerrada en otro arbol
+    (mitigaciones futuras, al backlog y no implementadas: comparar la identidad por handle con FileIdInfo, o fijar la cadena
+    entera desde la raiz de la unidad); una
+    escritura DENTRO de la carpeta fijada entre el ultimo lstat y os.unlink (cambiar el archivo por un enlace, un enlace duro u
+    otro contenido: se pierde, a lo mas, un archivo con ese nombre de la lista cerrada, nunca algo fuera); y el fijado no es
+    atomico con el borrado (borrar por handle, opcion C, esta en el backlog)."""
+    rule = _DELETE_RULES.get(area) if type(area) is str else None
+    if rule is None or rule.match(rel) is None:
+        return "kept"
+    before = _snapshot(root, area, rel)
     kind, digest = _inspect_owned(root, area, rel)
     if kind == "missing":
         return "missing"
     if kind != "ok" or digest != expected:
+        return "kept"
+    if before is None:
         return "kept"
     chain, _reason = _folder_chain(root)
     if chain is None:
@@ -1380,13 +1495,31 @@ def _delete_owned(root, area, rel, expected):
         if folder_st is None or _reparse(folder_st) or not stat.S_ISDIR(folder_st.st_mode):
             return "kept"
     path = os.path.join(root, area, *rel.split("/"))
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        return "missing"
-    except OSError:
+    handles = _pin_folders([root] + _owned_folders(root, area, rel))
+    if handles is None:
         return "failed"
-    return "deleted"
+    try:
+        chain, _reason = _folder_chain(root)
+        if chain is None:
+            return "kept"
+        for folder in _owned_folders(root, area, rel):
+            folder_st = _lstat(folder)
+            if folder_st is None or _reparse(folder_st) or not stat.S_ISDIR(folder_st.st_mode):
+                return "kept"
+        if _snapshot(root, area, rel) != before:
+            return "kept"
+        file_st = _lstat(path)
+        if file_st is None or _reparse(file_st) or not stat.S_ISREG(file_st.st_mode):
+            return "kept"
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            return "missing"
+        except OSError:
+            return "failed"
+        return "deleted"
+    finally:
+        _unpin(handles)
 
 
 def _vigent_names(target, roles):
