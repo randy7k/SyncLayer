@@ -89,7 +89,8 @@ os.unlink (ventana residual: atacante local activo con escritura en un ancestro;
 `.synclayer` solo admite sl-handoff.md y exige UTF-8 estricto y que la primera linea sea exactamente CLEAR_MARKER. Sin --confirm
 muestra `Alcance:`, `Se borraria:` y la huella; con --confirm HUELLA recalcula, y solo si coincide borra. Sin el archivo: exit 0
 (`missing`); con algo que no es un archivo regular de un solo enlace con el marcador: exit 1. No admite --global ni --inherit
-(exit 2), no lanza procesos, no escribe ni crea nada y nunca imprime el contenido del archivo.
+(exit 2), no lanza procesos y no escribe ni crea nada. Solo la forma `clear show` imprime el contenido del archivo (cada linea con
+prefijo y escapada, con su cierre y un tope en unidades UTF-16); `clear` y `clear --confirm` nunca lo imprimen.
 
 Fijar el valor que el archivo valido ya tiene no escribe (`Sin cambios: ...`, exit 0); no canonicaliza un archivo ya
 valido. `Sin cambios` tampoco mira el tipo de archivo (limite aceptado): con enlace duro, quitar lo que no esta o fijar
@@ -207,6 +208,16 @@ MSG_CLEAR_CHANGED = ("el borrado cambio desde que se mostro: no se borro nada. P
                      "a pedir el borrado")
 MSG_CLEAR_FAILED = "no se pudo borrar el archivo; el usuario lo borra a mano"
 MSG_CLEAR_DONE = "Archivo de traspaso borrado"
+# `clear show` (Fase 11, T5): entrega el contenido del archivo de traspaso, de la MISMA lectura que la huella. Toda linea del
+# archivo sale con CLEAR_SHOW_PREFIX y escapada con visible_escapes; ninguna linea de sl_cli lleva ese prefijo. Tope sobre el
+# texto ya renderizado (prefijos, escapes y saltos de linea): CLEAR_SHOW_MAX_CHARS.
+CLEAR_SHOW_PREFIX = "| "
+CLEAR_SHOW_MAX_CHARS = 24000
+MSG_CLEAR_SHOW_END = "Fin del contenido: %d lineas"
+MSG_CLEAR_SHOW_BIG = ("el archivo de traspaso es demasiado grande para entregarse (mas de 24000 caracteres ya renderizado): no "
+                      "se entrega contenido ni huella; el usuario lo revisa o lo borra a mano")
+MSG_CLEAR_PREVIEW_BIG = ("Aviso: el archivo de traspaso es demasiado grande para entregarse (mas de 24000 caracteres ya "
+                         "renderizado): /sl-clear resume no podria leerlo; no hagas /clear")
 # Motivos fijos (sin ruta ni eco) por los que no hay proyecto actual.
 PROJECT_MESSAGES = {
     "no_dir": "no se indico el directorio de trabajo: no hay proyecto aqui",
@@ -392,6 +403,12 @@ def _level_arg(value):
     raise argparse.ArgumentTypeError(MSG_LEVEL)
 
 
+def _clear_mode_arg(value):
+    if value == "show":
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
 def _token_arg(value):
     if isinstance(value, str) and _TOKEN_RE.match(value):
         return value
@@ -463,7 +480,10 @@ def build_parser():
     p.add_argument("--global", dest="is_global", action="store_true")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     # `clear` (Fase 10): sin --global ni --inherit; --confirm se acepta pero no sale en el uso (el modelo lee stderr).
+    # `clear show` (Fase 11, T5): unico valor posicional admitido; sin --confirm.
     p = sub.add_parser("clear", allow_abbrev=False, parents=[common], help="borra el archivo de traspaso de /sl-clear")
+    p.add_argument("mode", nargs="?", default=None, type=_clear_mode_arg, metavar="show",
+                   help="show: entrega el contenido validado del archivo de traspaso")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
 
@@ -1288,45 +1308,53 @@ def _owned_folders(root, area, rel):
 
 
 def _inspect_owned(root, area, rel):
-    """(clase, hash): clase `missing` (no existe), `ok` (archivo regular con UN solo enlace, sin enlaces ni reanalisis en
+    """(clase, hash) de _read_owned: lo mismo sin los bytes. Ver _read_owned."""
+    kind, digest, _raw = _read_owned(root, area, rel)
+    return kind, digest
+
+
+def _read_owned(root, area, rel):
+    """(clase, hash, bytes): clase `missing` (no existe), `ok` (archivo regular con UN solo enlace, sin enlaces ni reanalisis en
     sus carpetas, de a lo mas CONFIG_MAX_BYTES) o `bad` (cualquier otra cosa o ruta fuera de la lista cerrada); hash es el
     SHA-256 canonico (CRLF a LF) del contenido cuando es `ok`. `root` es la carpeta (raiz del proyecto o --cwd) y `area` es
     un parametro EXPLICITO de la lista cerrada _DELETE_RULES (PROJECT_DIR o HANDOFF_DIR; la base se arma aqui como
     <root>/<area>) que elige la regla: `.claude` admite agents/<nombre>.md, synclayer-config.json y synclayer-manifest.json;
     `.synclayer` admite solo sl-handoff.md y ademas exige UTF-8 estricto y que la primera linea (sin el CR final) sea
-    exactamente CLEAR_MARKER. Un area o una ruta fuera de la tabla es `bad`. No escribe nada ni sigue enlaces."""
+    exactamente CLEAR_MARKER. Un area o una ruta fuera de la tabla es `bad`. No escribe nada ni sigue enlaces.
+    Una SOLA lectura: el hash y, con `ok`, los bytes (los mismos que se validaron; `None` si no es `ok`) salen de ella, y la
+    identidad del archivo abierto debe ser la del lstat previo (si se sustituyo entre los dos, `bad`)."""
     rule = _DELETE_RULES.get(area) if type(area) is str else None
     if rule is None or rule.match(rel) is None:
-        return "bad", None
+        return "bad", None, None
     base = os.path.join(root, area)
     for folder in _owned_folders(root, area, rel):
         st = _lstat(folder)
         if st is None:
-            return "missing", None
+            return "missing", None, None
         if _reparse(st) or not stat.S_ISDIR(st.st_mode):
-            return "bad", None
+            return "bad", None, None
     path = os.path.join(base, *rel.split("/"))
     st = _lstat(path)
     if st is None:
-        return "missing", None
+        return "missing", None, None
     if _reparse(st) or not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-        return "bad", None
-    status, raw, _stamp = ui_config.read_bounded_file(path)
+        return "bad", None, None
+    status, raw, _stamp = ui_config.read_bounded_file(path, expect=st)
     if status == "ausente":
-        return "missing", None
+        return "missing", None, None
     if status is not None or len(raw) > ui_config.CONFIG_MAX_BYTES:
-        return "bad", None
+        return "bad", None, None
     if area == HANDOFF_DIR:
         try:
             raw.decode("utf-8")
         except UnicodeDecodeError:
-            return "bad", None
+            return "bad", None, None
         first = raw.split(b"\n", 1)[0]
         if first[-1:] == b"\r":
             first = first[:-1]
         if first != CLEAR_MARKER.encode("ascii"):
-            return "bad", None
-    return "ok", hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest()
+            return "bad", None, None
+    return "ok", hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest(), raw
 
 
 def _delete_owned(root, area, rel, expected):
@@ -2126,17 +2154,46 @@ def _clear_run(folder, digest):
     return 1
 
 
+def _clear_render(raw):
+    """Las lineas que `clear show` imprime para los bytes `raw` ya validados (UTF-8 estricto), cada una con CLEAR_SHOW_PREFIX y
+    escapada con visible_escapes (CRLF a LF; el retorno suelto, los controles, bidi y los invisibles salen como <U+XXXX>; U+2028 y
+    U+2029 tambien, asi que el unico separador de linea es \\n). Devuelve None si el texto renderizado (prefijos, escapes y un
+    salto por linea), medido en unidades UTF-16, pasa de CLEAR_SHOW_MAX_CHARS: no hay entrega parcial."""
+    text = visible_escapes(raw.replace(b"\r\n", b"\n").decode("utf-8"))
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    out = [CLEAR_SHOW_PREFIX + line for line in lines]
+    # Unidades UTF-16 (como cuenta la herramienta de shell), no puntos de codigo: un caracter fuera del BMP vale 2.
+    if sum(len(line.encode("utf-16-le", "surrogatepass")) // 2 + 1 for line in out) > CLEAR_SHOW_MAX_CHARS:
+        return None
+    return out
+
+
+def _clear_show(raw, token):
+    """`clear show`: tras `Alcance:` (ya impreso), las lineas con prefijo, el cierre con su numero y la huella (la de `clear`,
+    de la MISMA lectura), en UNA sola escritura y con exit 0; si no cabe en el tope, mensaje fijo, sin contenido ni huella
+    y exit 1. No borra nada ni lanza procesos."""
+    lines = _clear_render(raw)
+    if lines is None:
+        _say(MSG_CLEAR_SHOW_BIG, sys.stderr)
+        return 1
+    _say("\n".join(lines + [MSG_CLEAR_SHOW_END % len(lines), MSG_CLEAR_TOKEN % token]))
+    return 0
+
+
 def cmd_clear(args, target):
     """`clear [--confirm HUELLA]`: borra <carpeta>/.synclayer/sl-handoff.md, donde la carpeta es --cwd TAL CUAL (sin subir a la
     raiz git). Sin --confirm: `Alcance:`, lo que se borraria y la huella, sin tocar nada. Con --confirm: recalcula y, si la
-    huella no es la vigente, no borra nada (exit 1); si coincide, la recalcula otra vez y borra. Nunca imprime el contenido del
-    archivo, no lanza procesos, no escribe ni crea nada y nunca borra carpetas."""
+    huella no es la vigente, no borra nada (exit 1); si coincide, la recalcula otra vez y borra. `clear show` (Fase 11, T5) es la
+    UNICA forma que imprime el contenido (con prefijo y escapado; ver _clear_show). Ninguna lanza procesos, escribe ni crea nada,
+    y nunca se borran carpetas."""
     folder, reason = _resolve_folder(args.cwd, target)
     if folder is None:
         _say(PROJECT_MESSAGES[reason], sys.stderr)
         return 1
     _say("Alcance: proyecto %s" % visible_escapes(folder))
-    kind, digest = _inspect_owned(folder, HANDOFF_DIR, HANDOFF_FILE)
+    kind, digest, raw = _read_owned(folder, HANDOFF_DIR, HANDOFF_FILE)
     if kind == "missing":
         _say(MSG_CLEAR_NOTHING)
         return 0
@@ -2144,9 +2201,13 @@ def cmd_clear(args, target):
         _say(MSG_CLEAR_BAD, sys.stderr)
         return 1
     token = _clear_fingerprint(folder, digest)
+    if args.mode is not None:
+        return _clear_show(raw, token)
     if args.confirm is None:
         _say("Se borraria: %s/%s" % (HANDOFF_DIR, HANDOFF_FILE))
         _say(MSG_CLEAR_TOKEN % token)
+        if _clear_render(raw) is None:
+            _say(MSG_CLEAR_PREVIEW_BIG)
         return 0
     if args.confirm != token:
         _say(MSG_CLEAR_CHANGED, sys.stderr)
@@ -2176,6 +2237,8 @@ def main(argv=None):
                 parser.error(MSG_USAGE)
             if args.confirm is not None and not args.inherit:
                 parser.error(MSG_USAGE)
+        if args.command == "clear" and args.mode is not None and args.confirm is not None:
+            parser.error(MSG_USAGE)   # `clear show` no lleva --confirm
         try:
             target = ui_config.check_target(args.target, allow_user_dir=True)
         except ui_config.TargetError as exc:

@@ -1319,7 +1319,7 @@ def mkdir_problems(text):
 def unlink_problems(text):
     """Fase 9, T3 (P15): UNICA llamada a os.unlink del modulo, dentro de `_delete_owned`, con un argumento posicional (`path`) y
     sin palabras clave; `_delete_owned` solo la llaman `_inherit_run` y `_clear_run` (Fase 10), `_inherit_run` solo
-    `_level_inherit` y `_clear_run` solo `cmd_clear`. Toda llamada a `_inspect_owned` o `_delete_owned` pasa como area (segundo
+    `_level_inherit` y `_clear_run` solo `cmd_clear`. Toda llamada a `_inspect_owned`, `_delete_owned` o `_read_owned` pasa como area (segundo
     argumento) una de las dos constantes cerradas PROJECT_DIR o HANDOFF_DIR, nunca una expresion. Ni os.remove, os.rmdir,
     os.removedirs ni shutil (os_problems y el texto lo vigilan). Cada problema es (clase, detalle, linea)."""
     problems = []
@@ -1338,11 +1338,15 @@ def unlink_problems(text):
                                                          call.args[0].id == "path"):
             problems.append(("unlink-args", None, call.lineno))
     for call in ast.walk(tree):
-        if isinstance(call, ast.Call) and _dotted(call.func) in ("_inspect_owned", "_delete_owned"):
+        if isinstance(call, ast.Call) and _dotted(call.func) in ("_inspect_owned", "_delete_owned", "_read_owned"):
             area = call.args[1] if len(call.args) > 1 else None
-            # la unica excepcion: _delete_owned reenvia su propio parametro `area` (ya validado por sus llamadores)
+            # las unicas excepciones: _delete_owned reenvia su propio parametro `area` a _inspect_owned y _inspect_owned a
+            # _read_owned (Fase 11, T5; ya validado por sus llamadores)
             forwarded = (isinstance(area, ast.Name) and area.id == "area" and
-                         _enclosing_function(call, parents) == "_delete_owned" and _dotted(call.func) == "_inspect_owned")
+                         ((_enclosing_function(call, parents) == "_delete_owned" and
+                           _dotted(call.func) == "_inspect_owned") or
+                          (_enclosing_function(call, parents) == "_inspect_owned" and
+                           _dotted(call.func) == "_read_owned")))
             if not (forwarded or (isinstance(area, ast.Name) and area.id in ("PROJECT_DIR", "HANDOFF_DIR"))):
                 problems.append(("owned-area", _dotted(call.func), call.lineno))
     for name, allowed in (("_delete_owned", ("_inherit_run", "_clear_run")), ("_inherit_run", ("_level_inherit",)),
@@ -1710,6 +1714,11 @@ class ModuleContract(unittest.TestCase):
                 "_delete_owned(root, PROJECT_DIR, rel, expected)", "_delete_other(root, PROJECT_DIR, rel, expected)"),
             "area-from-the-folder-name": base.replace("_delete_owned(folder, HANDOFF_DIR,", "_delete_owned(folder, os.path.basename(folder),"),
             "area-as-a-literal": base.replace("_inspect_owned(folder, HANDOFF_DIR,", "_inspect_owned(folder, '.synclayer',"),
+            "read-owned-area-as-a-literal": base.replace("_read_owned(folder, HANDOFF_DIR,", "_read_owned(folder, '.synclayer',"),
+            "read-owned-area-computed": base.replace("_read_owned(folder, HANDOFF_DIR,",
+                                                      "_read_owned(folder, os.path.basename(folder),"),
+            "read-owned-forward-computed": base.replace("= _read_owned(root, area, rel)",
+                                                         "= _read_owned(root, os.path.basename(root), rel)"),
             "inspect-without-area": base + "\ndef _sneaky(root):\n    return _inspect_owned(root)\n",
             "new-caller-of-the-delete": base + "\ndef _sneaky(claude):\n    return _delete_owned(claude, PROJECT_DIR, 'x', 'y')\n",
             "new-caller-of-the-run": base + "\ndef _sneaky(root, plan):\n    return _inherit_run(root, plan)\n",

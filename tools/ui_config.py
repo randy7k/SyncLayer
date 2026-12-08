@@ -344,11 +344,21 @@ def _same_identity(a, b):
     return (a.st_ino, a.st_dev) == (b.st_ino, b.st_dev)
 
 
-def _read_file(path):
+def _strict_same_file(expect, now):
+    """Para el modo `expect` de _read_file: exige identidad REAL (st_ino distinto de 0 en ambos, y mismo (st_ino, st_dev)) y que el
+    archivo abierto tenga un solo enlace duro. Sin identidad (algunas unidades de red), falla cerrado."""
+    if expect.st_ino == 0 or now.st_ino == 0:
+        return False
+    return (expect.st_ino, expect.st_dev) == (now.st_ino, now.st_dev) and now.st_nlink == 1
+
+
+def _read_file(path, expect=None):
     """(estado, bytes, huella): estado None si se leyo; si no 'ausente', 'link', 'not_file' o 'unreadable'. La
     huella es (st_size, st_mtime_ns) del fstat tras leer. Una sola apertura de solo lectura (sin seguir enlaces
     donde el sistema lo permite) y como maximo CONFIG_MAX_BYTES + 1 bytes: el tope vale sobre lo leido, no sobre
-    una medida previa."""
+    una medida previa. Con `expect` (un os.stat_result tomado antes por quien llama), la identidad del archivo
+    ABIERTO debe ser la de `expect`: si el archivo se sustituyo entre aquel lstat y la apertura, da 'unreadable'. En ese modo la
+    identidad debe existir (st_ino distinto de 0; si no, 'unreadable') y el fstat del archivo abierto debe tener st_nlink == 1."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -368,7 +378,8 @@ def _read_file(path):
     try:
         try:
             now = os.fstat(fd)
-            if stat.S_ISREG(now.st_mode) and _same_identity(st, now):
+            if (stat.S_ISREG(now.st_mode) and _same_identity(st, now)
+                    and (expect is None or _strict_same_file(expect, now))):
                 chunks = []
                 total = 0
                 limit = CONFIG_MAX_BYTES + 1

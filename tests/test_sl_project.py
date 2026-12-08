@@ -2549,7 +2549,12 @@ class InheritMutation(InheritBase):
         for name, (old, new, count) in mutants.items():
             with self.subTest(mutant=name):
                 module = tc.load_variant(old, new, count)
-                self.assertNotEqual(self.problems(module), [], name)
+                if name == "delete-ignores-links":
+                    # el enlace duro unico tambien lo exige el lector (fstat del archivo abierto): se quita esa segunda barrera
+                    with mock.patch.object(tc.ui_config, "_strict_same_file", lambda expect, now: True):
+                        self.assertNotEqual(self.problems(module), [], name)
+                else:
+                    self.assertNotEqual(self.problems(module), [], name)
 
 
 # ---------------------------------------------------------------------------------------------------------------
