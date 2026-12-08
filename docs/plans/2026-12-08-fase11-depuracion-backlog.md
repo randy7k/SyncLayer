@@ -533,6 +533,14 @@ cierre; ningún agente termina con tareas de fondo vivas. **Todo secuencial**: T
   herramientas de archivo).
 - **Aviso:** las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar; T5 y T6 se integran
   juntas.
+- **Notas de T6 (hecha, 2026-12-08).**
+  - Desviación: `resume` mantiene la vista previa `clear` como paso 1 y añade `clear show` como
+    paso 2, en lugar de sustituirla. La vista previa sigue dando `Alcance:` y la huella; `clear show`
+    entrega el contenido validado.
+  - El `Aviso:` de tamaño tras el segundo pase lo pide la sección 3.2.
+  - La línea `|` sola (prefijo sin texto) cuenta como línea vacía con prefijo.
+  - Revisión: `salomon` aprobado con observaciones, sin Critical ni Important; `hector` sin
+    Critical, High ni Medium (2 Low corregidos).
 
 #### T7. Ventana del borrado (L1) — tamaño M — revisión de seguridad
 

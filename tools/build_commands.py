@@ -10,7 +10,7 @@ fragmento comun). Cada plantilla se genera dos veces, para los prefijos sl y syn
 el nombre. Marcadores: {{NAME}} (nombre completo, p. ej. sl-status) y {{COMMON}} (el fragmento comun); no hay mas, y
 cualquier {{ sobrante en la salida es un error. Salida ASCII, LF y un salto final. Los comandos de STANDALONE_COMMANDS
 (handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador. Los de HYBRID_COMMANDS (clear, Fase 10) tampoco usan
-{{COMMON}}, pero SI nombran el lanzador (solo sus dos lineas de invocacion, para el borrado); no pueden nombrar sl_cli ni
+{{COMMON}}, pero SI nombran el lanzador (solo sus tres lineas de invocacion: vista previa, lectura y borrado); no pueden nombrar sl_cli ni
 install.ps1.
 `--check` compara con CRLF normalizado a LF (con core.autocrlf un checkout deja los archivos en CRLF; mismo criterio
 que el hash canonico de tools/build_manifest.py). Las fuentes no admiten bytes de control salvo LF (ni CR suelta).
@@ -32,7 +32,7 @@ import sys
 PREFIXES = ("sl", "synclayer")
 # Comandos con lanzador (T10), comandos sin el (T10b: handoff) y comandos hibridos (Fase 10: clear). La plantilla de un comando
 # sin lanzador no lleva el fragmento comun (que habla de lo que imprime el comando) ni la linea de invocacion, ni nombra el
-# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus dos lineas de invocacion).
+# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus tres lineas de invocacion).
 LAUNCHER_COMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
 STANDALONE_COMMANDS = ("handoff",)
 HYBRID_COMMANDS = ("clear",)
