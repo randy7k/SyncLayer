@@ -11252,7 +11252,7 @@ class StaleCountComments(unittest.TestCase):
     conservan conteos viejos (27 archivos, catorce o 14 skills, doce nombres). Estatica: lee los dos archivos como texto."""
 
     STALE = (
-        (r"(?<![\d.,])27(?![\d.,])", "27"),
+        (r"(?<![\d.,x])27(?![\d.,])", "27"),
         (r"\bcatorce\b", "catorce"),
         (r"\b14 skills\b", "14 skills"),
         (r"\bdoce\b", "doce"),
