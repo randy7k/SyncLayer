@@ -7155,6 +7155,179 @@ class InstallCases:
         got = proc.stdout.decode("ascii").split()
         self.assertEqual(got, ["OK"] * len(good) + ["PROBLEM"] * len(bad))
 
+    # --- Fase 11, T1: Get-SourceProblem rechaza todo texto que rechaza _text_reason del lanzador (R1 a R4, parte de R7) ---
+
+    F11_PREFIX = "C:" + chr(92) + "x"
+    F11_STRICT_CF = [0x890, 0x891, 0x8E2, 0x110CD] + list(range(0x13430, 0x13440))
+
+    def f11t1_function_text(self):
+        with open(SCRIPT, "rb") as f:
+            text = f.read().decode("ascii").replace("\r\n", "\n")
+        start = text.index("function Get-SourceProblem(")
+        return text[start:text.index("\n}\n", start) + 3]
+
+    def f11t1_verdicts(self, texts, fn=None):
+        """Veredicto de Get-SourceProblem (o de la version `fn`) por texto: 'OK', 'PROBLEM' o 'LEAK' (el mensaje trae la ruta)."""
+        lines = []
+        for s in texts:
+            raw = s.encode("utf-16-le", "surrogatepass")
+            lines.append(",".join("%04x" % (raw[i] | raw[i + 1] << 8) for i in range(0, len(raw), 2)))
+        # Set-StrictMode: una variable no definida (p. ej. de nivel de script del archivo) falla en lugar de pasar en silencio
+        harness = ("$ErrorActionPreference = 'Stop'\nSet-StrictMode -Version Latest\n" + (fn or self.f11t1_function_text()) +
+                   "foreach ($line in [System.IO.File]::ReadAllLines($args[0])) {\n"
+                   "    $sb = New-Object System.Text.StringBuilder\n"
+                   "    foreach ($h in $line.Split(',')) { [void]$sb.Append([char][System.Convert]::ToInt32($h, 16)) }\n"
+                   "    $s = $sb.ToString()\n"
+                   "    $p = Get-SourceProblem $s\n"
+                   "    if ($null -eq $p) { [System.Console]::Out.WriteLine('OK') }\n"
+                   "    elseif ($p.Contains($s) -and $s.Length -gt 3) { [System.Console]::Out.WriteLine('LEAK') }\n"
+                   "    else { [System.Console]::Out.WriteLine('PROBLEM') }\n"
+                   "}\n")
+        script = os.path.join(self.tmp, "src11.ps1")
+        data = os.path.join(self.tmp, "origenes11.txt")
+        with open(script, "wb") as f:
+            f.write(harness.encode("ascii"))
+        with open(data, "wb") as f:
+            f.write("\n".join(lines).encode("ascii") + b"\n")
+        cmd = [self.exe, "-NoProfile", "-NonInteractive"]
+        if os.name == "nt":
+            cmd += ["-ExecutionPolicy", "Bypass"]
+        proc = subprocess.run(cmd + ["-File", script, data], cwd=self.tmp, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        got = proc.stdout.decode("ascii").split()
+        self.assertEqual(len(got), len(texts))
+        return got
+
+    def f11t1_strict_texts(self):
+        p = self.F11_PREFIX
+        chars = [0x2028, 0x2029, 0xE000, 0xF0000, 0x10FFFD, 0x0378, 0x0380, 0xFDD0, 0xFFFE, 0x10FFFF, 0xFE00, 0xFE0F,
+                 0xE0100, 0xE01EF, 0x034F, 0x180B, 0x180C, 0x180D, 0x180F] + self.F11_STRICT_CF
+        texts = [p + chr(c) for c in chars]
+        texts += [p + chr(0xD800), p + chr(0xDC00), p + chr(0xD800) + "x", "C:" + chr(92) + chr(0xDFFF) + "x",
+                  p + chr(0xDC00) + chr(0xD800), p + chr(0x1F600) + chr(0xD800), p + chr(0xD800) + chr(0x1F600)]
+        texts += [p + c for c in '<>"|?*'] + [p + ":s", "C:" + chr(92) + "a" + chr(92) + "b:c"]
+        return texts
+
+    @unittest.skipUnless(os.name == "nt", "Get-SourceProblem es de rutas de Windows")
+    def test_f11t1_r1_every_strict_text_class_is_rejected_with_a_fixed_message(self):
+        texts = self.f11t1_strict_texts()
+        got = self.f11t1_verdicts(texts)
+        for s, verdict in zip(texts, got):
+            with self.subTest(text=ascii(s)):
+                self.assertEqual(verdict, "PROBLEM")
+
+    @unittest.skipUnless(os.name == "nt", "Get-SourceProblem es de rutas de Windows")
+    def test_f11t1_r1_through_the_script_it_is_exit1_in_both_modes_and_writes_nothing(self):
+        self.make_source()
+        cases = (("u2028", "$Source + [string][char]0x2028"),
+                 ("uso privado", "$Source + [string][char]0xE000"),
+                 ("uso privado fuera del BMP", "$Source + '' + [char]::ConvertFromUtf32(0xF0000)"),
+                 ("no asignado", "$Source + [string][char]0x0378"),
+                 ("sustituto suelto", "$Source + [string][char]0xD800"),
+                 ("selector de variante", "$Source + [string][char]0xFE0F"),
+                 ("u034f", "$Source + [string][char]0x034F"),
+                 ("cf de la lista cerrada", "$Source + [string][char]0x890"),
+                 ("cf fuera del BMP", "$Source + [char]::ConvertFromUtf32(0x110CD)"),
+                 ("cf 1343f", "$Source + [char]::ConvertFromUtf32(0x1343F)"),
+                 ("asterisco", "$Source + '*'"),
+                 ("dos puntos", "$Source + ':s'"))
+        for label, expr in cases:
+            with self.subTest(label=label):
+                try:
+                    self.patch_script("$Source = $PSScriptRoot", "$Source = " + expr)
+                    for args in ((), ("-DryRun",)):
+                        code, out, err = self.run_install(*args)
+                        self.assertEqual(code, 1, out + err)
+                        self.assertIn("no es una ruta local valida", err)
+                        self.assertIn("ruta real del clon", err)
+                        self.assertNotIn(self.src, err)
+                        self.assertFalse(os.path.exists(self.target))
+                finally:
+                    shutil.copyfile(SCRIPT, os.path.join(self.src, "install.ps1"))
+
+    @unittest.skipUnless(os.name == "nt", "Get-SourceProblem es de rutas de Windows")
+    def test_f11t1_r2_valid_paths_including_non_bmp_characters_are_still_accepted(self):
+        bs = chr(92)
+        good = ["C:" + bs + "Users" + bs + "a b" + bs + "o'k", "D:" + bs + "x", "C:" + bs, "z:" + bs + "a" + bs + "b" + bs,
+                "C:" + bs + "caf" + chr(0xE9) + bs + chr(0x4E2D), "C:" + bs + "x" + chr(0x1F600),
+                "C:" + bs + chr(0x1F600) + chr(0x1F600) + bs + "y", "C:" + bs + "a" + chr(0x1F600) + "b" + chr(0x1F600)]
+        got = self.f11t1_verdicts(good)
+        self.assertEqual(got, ["OK"] * len(good))
+
+    @unittest.skipUnless(os.name == "nt", "Get-SourceProblem es de rutas de Windows")
+    def test_f11t1_r2_a_valid_pair_does_not_hide_a_lone_surrogate_next_to_it(self):
+        p = "C:" + chr(92)
+        texts = [p + chr(0x1F600) + chr(0xD800), p + chr(0xDC00) + chr(0x1F600), p + chr(0xD83D) + chr(0xD83D) + chr(0xDE00),
+                 p + chr(0x1F600) + chr(0xDE00)]
+        self.assertEqual(self.f11t1_verdicts(texts), ["PROBLEM"] * len(texts))
+
+    @unittest.skipUnless(os.name == "nt", "Get-SourceProblem es de rutas de Windows")
+    def test_f11t1_r4_python_unassigned_code_points_are_rejected(self):
+        import unicodedata
+        runs = []
+        start = None
+        for c in range(0x110000):
+            is_cn = unicodedata.category(chr(c)) == "Cn" and not 0xD800 <= c <= 0xDFFF
+            if is_cn and start is None:
+                start = c
+            elif not is_cn and start is not None:
+                runs.append((start, c - 1))
+                start = None
+        if start is not None:
+            runs.append((start, 0x10FFFF))
+        self.assertGreater(len(runs), 100)
+        points = sorted({c for a, b in runs for c in (a, b, (a + b) // 2)})
+        texts = ["C:" + chr(92) + "x" + chr(c) for c in points]
+        got = self.f11t1_verdicts(texts)
+        bad = [hex(c) for c, v in zip(points, got) if v != "PROBLEM"]
+        self.assertEqual(bad, [])
+
+    @unittest.skipUnless(os.name == "nt", "Get-SourceProblem es de rutas de Windows")
+    def test_f11t1_each_text_rule_is_needed_mutation_control(self):
+        fn = self.f11t1_function_text()
+        texts = self.f11t1_strict_texts()
+        # La lista explicita $strictCf es redundante con .NET (OtherNotAssigned / Format) a proposito: por eso se
+        # prueba junto con 'cf' y 'no asignado' en el subtest de categorias solapadas.
+        rules = {"cf": "$cat -eq [System.Globalization.UnicodeCategory]::Format",
+                 "lista cf": "$strictCf -contains $cp",
+                 "sustituto": "$cat -eq [System.Globalization.UnicodeCategory]::Surrogate",
+                 "uso privado": "$cat -eq [System.Globalization.UnicodeCategory]::PrivateUse",
+                 "no asignado": "$cat -eq [System.Globalization.UnicodeCategory]::OtherNotAssigned",
+                 "separadores": "$cat -eq [System.Globalization.UnicodeCategory]::LineSeparator",
+                 "u034f": "$cp -eq 0x34F",
+                 "selectores": "($cp -ge 0xFE00 -and $cp -le 0xFE0F)",
+                 "caracteres de nombre": "$badChars -contains $cp",
+                 "dos puntos": "$cp -eq 58"}
+        for label, cond in rules.items():
+            if label in ("cf", "lista cf", "no asignado"):
+                continue  # estas tres se solapan entre si: se prueban juntas abajo
+            with self.subTest(rule=label):
+                self.assertEqual(fn.count(cond), 1, cond)
+                got = self.f11t1_verdicts(texts, fn.replace(cond, "$false"))
+                self.assertIn("OK", got, "quitar la regla '%s' no cambia ningun veredicto" % label)
+        with self.subTest(rule="categorias solapadas"):
+            mutant = fn
+            for label in ("cf", "lista cf", "no asignado"):
+                self.assertEqual(fn.count(rules[label]), 1)
+                mutant = mutant.replace(rules[label], "$false")
+            self.assertIn("OK", self.f11t1_verdicts(self.f11t1_strict_texts(), mutant))
+
+    def test_f11t1_r7_the_function_keeps_its_place_and_is_self_contained(self):
+        with open(SCRIPT, "rb") as f:
+            raw = f.read()
+        self.assertTrue(raw.isascii())
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+        text = raw.decode("ascii").replace("\r\n", "\n")
+        fn = self.f11t1_function_text()
+        # la funcion ya vivia despues de "# Canales de salida" (junto a ConvertTo-SourceBytes): no se mueve
+        self.assertLess(text.index("function Get-SourceProblem("), text.index("function ConvertTo-SourceBytes("))
+        self.assertEqual(len(re.findall(r"^[ ]*# Origen:", text, re.M)), 1)
+        self.assertNotIn("$script:", fn)
+        others = set(re.findall(r"^function ([A-Za-z]+-[A-Za-z]+)", text, re.M)) - {"Get-SourceProblem"}
+        for name in others:
+            self.assertNotIn(name, fn)
+
     # --- Fase 4, T7: cambios de alias, ediciones a mano, -Force y huerfanos (casos 47 a 53 del plan) ---
 
     F4T7_NOTE = "ya no estan en el manifiesto"

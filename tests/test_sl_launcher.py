@@ -551,7 +551,7 @@ class Case39PointerAndClone(Base):
 
     @unittest.skipUnless(os.name == "nt", "la definicion es de rutas de Windows")
     def test_text_reasons_split_the_installer_group_from_the_launcher_only_group(self):
-        for s in STRICT_ONLY_TEXTS:
+        for s in LAUNCHER_STRICT_TEXTS:
             with self.subTest(strict=s):
                 self.assertEqual(L._text_reason(s), "source_strict")
                 self.assertTrue(L.source_text_problem(s))
@@ -1373,19 +1373,19 @@ SOURCE_BAD = ["", "-", "//srv/share", BS + BS + "srv" + BS + "share", BS + BS + 
 # Cf que el instalador TAMBIEN rechaza (dan "source", no "source_strict"): ZWNJ, ZWJ, U+E0001 y U+1D173.
 INSTALLER_CF_TEXTS = ["C:" + BS + "x" + chr(0x200C), "C:" + BS + "x" + chr(0x200D), "C:" + BS + "x" + chr(0xE0001),
                       "C:" + BS + "x" + chr(0x1D173)]
-# Los veinte Cf que Get-SourceProblem en PowerShell 5.1 NO rechaza (tablas Unicode de .NET mas viejas): el lanzador los
-# rechaza con el mensaje estricto, no con "reinstala" (que no lo arreglaria: bucle).
+# Los veinte Cf que las tablas Unicode de .NET (5.1) no clasificaban como Format: hasta la Fase 11 (T1) el instalador los
+# aceptaba; ahora los rechaza por punto de codigo (lista cerrada) y por Cn.
 INSTALLER_BLIND_CF = [0x890, 0x891, 0x8E2, 0x110CD] + list(range(0x13430, 0x13440))
-# Lo que el instalador escribe (su definicion lo acepta) y el lanzador rechaza siempre: el mensaje manda a mover el clon
-# (decision de T9: otras categorias, selectores de variante, ':' y caracteres reservados, mas los Cf de arriba).
-STRICT_ONLY_TEXTS = (["C:" + BS + "x" + chr(c) for c in (0x2028, 0x2029, 0xE000, 0x0378, 0xD800, 0xFE0F, 0x034F, 0xE0100,
+# Lo que el lanzador rechaza con el mensaje estricto (decision de T9): otras categorias, selectores de variante, ':' y
+# caracteres reservados, mas los Cf de arriba. Desde la Fase 11 (T1) el instalador lo rechaza tambien.
+LAUNCHER_STRICT_TEXTS = (["C:" + BS + "x" + chr(c) for c in (0x2028, 0x2029, 0xE000, 0x0378, 0xD800, 0xFE0F, 0x034F, 0xE0100,
                                                           0xF0000)] +
                      ["C:" + BS + "x" + chr(c) for c in INSTALLER_BLIND_CF] +
                      ["C:" + BS + "x:s", "C:" + BS + "x*", "C:" + BS + "x?", "C:" + BS + "x<", "C:" + BS + 'x"',
                       "C:" + BS + "x|", "C:" + BS + "x>"])
 
 
-def powershell_verdicts(tmp, sources):
+def powershell_verdicts(tmp, sources, fn_text=None):
     """Veredicto de Get-SourceProblem de install.ps1 (Windows PowerShell 5.1) por cada texto: 'OK' o 'PROBLEM'."""
     lines = []
     for s in sources:
@@ -1396,7 +1396,7 @@ def powershell_verdicts(tmp, sources):
         lines.append(",".join("%04x" % (raw[i] | raw[i + 1] << 8) for i in range(0, len(raw), 2)))
     text = read(INSTALL).decode("ascii").replace("\r\n", "\n")
     start = text.index("function Get-SourceProblem(")
-    fn = text[start:text.index("\n}\n", start) + 3]
+    fn = fn_text or text[start:text.index("\n}\n", start) + 3]
     harness = ("$ErrorActionPreference = 'Stop'\n" + fn +
                "foreach ($line in [System.IO.File]::ReadAllLines($args[0])) {\n"
                "    $s = ''\n"
@@ -1434,47 +1434,61 @@ class SourceDefinition(unittest.TestCase):
             self.assertEqual(unicodedata.category(chr(c)), "Cf", hex(c))
 
     @unittest.skipUnless(os.name == "nt" and POWERSHELL, NO_POWERSHELL)
-    def test_it_agrees_with_get_source_problem_and_is_stricter(self):
-        corpus = SOURCE_GOOD + SOURCE_BAD + INSTALLER_CF_TEXTS + STRICT_ONLY_TEXTS
+    def test_it_agrees_with_get_source_problem_on_the_whole_corpus(self):
+        corpus = SOURCE_GOOD + SOURCE_BAD + INSTALLER_CF_TEXTS + LAUNCHER_STRICT_TEXTS
         verdicts = powershell_verdicts(self.tmp, corpus)
         self.assertEqual(len(verdicts), len(corpus))
         got = dict(zip(range(len(corpus)), verdicts))
-        n_t3 = len(SOURCE_GOOD) + len(SOURCE_BAD)
         # sobre el corpus de T3 coinciden exactamente
         for i, s in enumerate(SOURCE_GOOD + SOURCE_BAD):
             with self.subTest(t3=s):
                 self.assertEqual(L.source_text_problem(s), got[i] == "PROBLEM")
-        # el lanzador rechaza todo lo que rechaza el instalador y ademas lo suyo
+        # Fase 11, T1: ya no hay texto que solo rechace el lanzador; lo que el instalador rechaza de mas (Cn por las
+        # tablas de .NET, limite D38) no esta en este corpus, que es el del lanzador
         for i, s in enumerate(corpus):
-            with self.subTest(any=s):
-                if got[i] == "PROBLEM":
-                    self.assertTrue(L.source_text_problem(s))
-        for i in range(n_t3 + len(INSTALLER_CF_TEXTS), len(corpus)):
-            self.assertTrue(L.source_text_problem(corpus[i]))
+            with self.subTest(any=ascii(s)):
+                self.assertEqual(L.source_text_problem(s), got[i] == "PROBLEM")
 
     @unittest.skipUnless(os.name == "nt" and POWERSHELL, NO_POWERSHELL)
-    def test_the_message_groups_match_what_the_installer_accepts(self):
-        """Lo que el lanzador reporta como "el instalador tambien lo rechaza" lo rechaza el instalador; lo exclusivo,
-        el instalador lo acepta (por eso reinstalar no lo arregla). El corpus lleva TODOS los Cf de unicodedata: ningun
-        Cf que el instalador acepta puede dar "source" (bucle: "reinstala" no lo arregla)."""
+    def test_the_installer_rejects_everything_the_launcher_rejects(self):
+        """R3 (Fase 11, T1): todo texto que _text_reason rechaza lo rechaza Get-SourceProblem, y ningun Cf de unicodedata
+        queda aceptado por el instalador (si no, reinstalar no arreglaria el rechazo del lanzador: bucle)."""
         all_cf = ["C:" + BS + "x" + chr(c) for c in range(0x110000) if unicodedata.category(chr(c)) == "Cf"]
-        corpus = SOURCE_GOOD + SOURCE_BAD + INSTALLER_CF_TEXTS + STRICT_ONLY_TEXTS + all_cf
+        corpus = SOURCE_GOOD + SOURCE_BAD + INSTALLER_CF_TEXTS + LAUNCHER_STRICT_TEXTS + all_cf
         verdicts = powershell_verdicts(self.tmp, corpus)
         self.assertEqual(len(verdicts), len(corpus))
-        accepted_cf = 0
         for s, verdict in zip(corpus, verdicts):
-            reason = L._text_reason(s)
-            with self.subTest(source=s, reason=reason):
-                if reason == "source":
+            if L._text_reason(s) is not None:
+                with self.subTest(source=ascii(s)):
                     self.assertEqual(verdict, "PROBLEM")
-                elif reason == "source_strict":
-                    self.assertEqual(verdict, "OK")
         for s, verdict in zip(all_cf, verdicts[len(corpus) - len(all_cf):]):
-            if verdict == "OK":
-                accepted_cf += 1
-                with self.subTest(accepted_cf=hex(ord(s[-1]))):
-                    self.assertEqual(L._text_reason(s), "source_strict")
-        self.assertEqual(accepted_cf, len(INSTALLER_BLIND_CF), "la lista cerrada del lanzador no coincide con el instalador")
+            with self.subTest(cf=hex(ord(s[-1]))):
+                self.assertEqual(verdict, "PROBLEM")
+        for s, verdict in zip(SOURCE_GOOD, verdicts):
+            with self.subTest(good=ascii(s)):
+                self.assertEqual(verdict, "OK")
+
+    @unittest.skipUnless(os.name == "nt" and POWERSHELL, NO_POWERSHELL)
+    def test_the_rejection_check_fails_when_a_rule_is_removed(self):
+        """Control de mutacion de R3: quitar una regla de Get-SourceProblem deja pasar algun texto del corpus."""
+        text = read(INSTALL).decode("ascii").replace("\r\n", "\n")
+        start = text.index("function Get-SourceProblem(")
+        fn = text[start:text.index("\n}\n", start) + 3]
+        cat = "$cat -eq [System.Globalization.UnicodeCategory]::"
+        corpus = INSTALLER_CF_TEXTS + LAUNCHER_STRICT_TEXTS
+        mutants = {"formato": cat + "Format", "uso privado": cat + "PrivateUse", "selectores": "($cp -ge 0xFE00 -and $cp -le 0xFE0F)",
+                   "dos puntos": "$cp -eq 58"}
+        for label, cond in mutants.items():
+            with self.subTest(rule=label):
+                self.assertEqual(fn.count(cond), 1)
+                self.assertIn("OK", powershell_verdicts(self.tmp, corpus, fn.replace(cond, "$false")))
+        # los veinte Cf se cubren por tres reglas que se solapan: quitadas juntas, pasan
+        mutant = fn
+        for cond in (cat + "Format", "$strictCf -contains $cp", cat + "OtherNotAssigned"):
+            self.assertEqual(fn.count(cond), 1)
+            mutant = mutant.replace(cond, "$false")
+        blind = ["C:" + BS + "x" + chr(c) for c in INSTALLER_BLIND_CF]
+        self.assertIn("OK", powershell_verdicts(self.tmp, blind, mutant))
 
     def test_the_resolved_real_clone_is_accepted(self):
         if L.source_text_problem(ROOT) or L._walk_problem(ROOT):

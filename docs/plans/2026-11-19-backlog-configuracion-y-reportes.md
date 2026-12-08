@@ -234,6 +234,7 @@ estimación; ninguno es Critical ni Important. Las rutas y los nombres de funci�
   integrar la Fase 8). La gramática reservada (`--cwd`, `--inherit` y `MSG_PROJECT_PHASE9`) ya está en `tools/sl_cli.py` y en el lanzador.
 - **Alinear `install.ps1` con los rechazos más estrictos del lanzador.** Hoy el instalador puede escribir un puntero `synclayer-source.json`
   que el lanzador rechaza (enlaces y reanálisis, unidades no fijas, más caracteres invisibles). Sin tarea asignada desde T9 y T11.
+  Fase 11: T1 hecha (texto); T2 pendiente (unidad fija y reanálisis, y resolver nombres cortos 8.3 antes de revalidar).
 - **Candado entre procesos para `apply --confirm`.** Dos `apply --confirm` a la vez pueden correr dos instaladores. Un candado `O_EXCL` en el
   destino lo evitaría.
 - **Mensajes del instalador con `skills/` y `synclayer/`.** El mensaje de reanálisis no nombra la causa cuando una de esas carpetas es un

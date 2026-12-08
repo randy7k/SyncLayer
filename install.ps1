@@ -1141,19 +1141,46 @@ function ConvertTo-StateBytes($Manifest, [hashtable]$OutHashes, [int]$Level, $De
     return , [System.Text.Encoding]::ASCII.GetBytes($sb.ToString())
 }
 
-# Origen valido del puntero (Fase 8, T3): UNA sola definicion, la de este instalador. El lanzador de T9 (synclayer/launcher.py)
-# debe usar la misma: unidad local con letra y barra invertida (lo que ya deja fuera UNC, \\?\ y //), no de red (si la consulta
+# Origen valido del puntero (Fase 8, T3): la definicion de este instalador. El lanzador (synclayer/launcher.py) es mas
+# estricto (consulta el tipo de unidad antes de tocar el disco, solo acepta unidad fija y recorre cada componente sin
+# reanalisis); alinear ese resto llega en T2 de la Fase 11. Esta funcion exige: unidad local con letra y barra invertida (lo que ya deja fuera UNC, \\?\ y //), no de red (si la consulta
 # del tipo de unidad falla, no se rechaza), sin caracteres de control (C0, DEL y C1) ni de la categoria Unicode Format (bidi,
-# ancho cero, guion blando) y sin componentes que terminen en punto o espacio. Funcion pura de la ruta; devuelve $null si es
-# valida o el mensaje fijo de error (nunca la ruta).
+# ancho cero, guion blando) y sin componentes que terminen en punto o espacio. Desde la Fase 11 (T1) rechaza ademas todo
+# texto que rechaza _text_reason del lanzador: Co, Cn, Zl, Zp, sustitutos sueltos, los veinte Cf de _STRICT_CF, selectores de
+# variante, U+034F, U+180B a U+180D y U+180F, los reservados de nombres de Windows y dos puntos tras la unidad (Cn sale de las tablas de .NET: mas estricto que
+# Python, limite D38). Autocontenida (las pruebas la extraen sola); salvo la consulta de DriveInfo no hace E/S; devuelve $null si es valida o
+# el mensaje fijo de error (nunca la ruta).
 function Get-SourceProblem([string]$Path) {
-    $fixed = 'error: la carpeta de install.ps1 no es una ruta local valida (unidad local con letra, sin caracteres de control ni de formato, sin componentes que terminen en punto o espacio). No se escribio nada.'
+    $fixed = 'error: la carpeta de install.ps1 no es una ruta local valida (unidad local con letra; sin caracteres de control, de formato, de uso privado ni no asignados; sin separadores de linea o parrafo, sustitutos sueltos ni selectores de variante; sin los caracteres reservados de nombres de Windows (menor, mayor, comilla doble, barra vertical, interrogacion, asterisco); sin dos puntos despues de la unidad; sin componentes que terminen en punto o espacio). Ejecuta install.ps1 desde la ruta real del clon, en un disco fijo. No se escribio nada.'
     if ([string]::IsNullOrEmpty($Path)) { return $fixed }
     if (-not [regex]::IsMatch($Path, '^[A-Za-z]:\\')) { return $fixed }
-    for ($i = 0; $i -lt $Path.Length; $i++) {
-        $code = [int]$Path[$i]
-        if ($code -lt 32 -or ($code -ge 127 -and $code -le 159)) { return $fixed }
-        if ([System.Globalization.CharUnicodeInfo]::GetUnicodeCategory($Path, $i) -eq [System.Globalization.UnicodeCategory]::Format) { return $fixed }
+    # Los veinte Cf que las tablas Unicode de .NET (5.1) pueden no clasificar como Format: se rechazan por punto de codigo.
+    # <, >, comilla doble, barra vertical, signo de interrogacion y asterisco (reservados en nombres de Windows).
+    $badChars = @(60, 62, 34, 124, 63, 42)
+    $strictCf = @(0x890, 0x891, 0x8E2, 0x110CD) + @(0x13430..0x1343F)
+    # .NET itera por unidad UTF-16: un par sustituto valido es UN punto de codigo (se mira entero y se avanzan dos unidades);
+    # un sustituto sin pareja da la categoria Surrogate y se rechaza.
+    $i = 0
+    while ($i -lt $Path.Length) {
+        $cp = [int]$Path[$i]
+        $step = 1
+        if ([char]::IsHighSurrogate($Path, $i) -and ($i + 1) -lt $Path.Length -and [char]::IsLowSurrogate($Path, $i + 1)) {
+            $cp = [char]::ConvertToUtf32($Path, $i)
+            $step = 2
+        }
+        $cat = [System.Globalization.CharUnicodeInfo]::GetUnicodeCategory($Path, $i)
+        if ($cp -lt 32 -or ($cp -ge 127 -and $cp -le 159)) { return $fixed }
+        if ($cat -eq [System.Globalization.UnicodeCategory]::Format) { return $fixed }
+        if ($strictCf -contains $cp) { return $fixed }
+        if ($cat -eq [System.Globalization.UnicodeCategory]::Surrogate) { return $fixed }
+        if ($cat -eq [System.Globalization.UnicodeCategory]::PrivateUse) { return $fixed }
+        if ($cat -eq [System.Globalization.UnicodeCategory]::OtherNotAssigned) { return $fixed }
+        if ($cat -eq [System.Globalization.UnicodeCategory]::LineSeparator -or $cat -eq [System.Globalization.UnicodeCategory]::ParagraphSeparator) { return $fixed }
+        if ($cp -eq 0x34F -or ($cp -ge 0x180B -and $cp -le 0x180D) -or $cp -eq 0x180F) { return $fixed }
+        if (($cp -ge 0xFE00 -and $cp -le 0xFE0F) -or ($cp -ge 0xE0100 -and $cp -le 0xE01EF)) { return $fixed }
+        if ($badChars -contains $cp) { return $fixed }
+        if ($i -ge 2 -and $cp -eq 58) { return $fixed }
+        $i += $step
     }
     foreach ($part in $Path.Split(@([char]92, [char]47))) {
         if ($part.Length -gt 0 -and ($part.EndsWith('.', [System.StringComparison]::Ordinal) -or $part.EndsWith(' ', [System.StringComparison]::Ordinal))) { return $fixed }
@@ -1816,7 +1843,7 @@ try {
         Stop-Install 1 'error: no se pudo determinar la carpeta del script. Ejecuta install.ps1 con -File.'
     }
     # Origen no local (Fase 8, T3): la ruta va tal cual al puntero y solo se acepta si cumple la definicion unica de
-    # Get-SourceProblem (el lanzador de T9 debe usar la misma). Exit 1 antes de escribir, tambien con -DryRun, con un mensaje
+    # Get-SourceProblem (el lanzador es mas estricto: ver el comentario de la funcion). Exit 1 antes de escribir, tambien con -DryRun, con un mensaje
     # fijo que no repite la ruta.
     $sourceProblem = Get-SourceProblem $Source
     if ($null -ne $sourceProblem) { Stop-Install 1 $sourceProblem }
