@@ -94,8 +94,9 @@ $ManifestName = 'install-manifest.json'
 # Tamano maximo del estado previo que se interpreta (entrada no confiable): el de 29 archivos son
 # unos 7 KB; un estado mayor se trata como no valido.
 $StateMaxBytes = 1048576
-# Modo proyecto (Fase 9, T1): $true hace que Read-State trate el estado como entrada no confiable de un proyecto (solo agents/<nombre>.md, 12 como mucho).
+# Modo proyecto (Fase 9, T1): $true hace que Read-State trate el estado como entrada no confiable de un proyecto (solo agents/<rol>.md de un rol de copia, Fase 11 T3).
 $script:StrictProjectState = $false
+$script:StrictProjectRoles = $null
 # Archivo de configuracion del nivel (Fase 3): <Target>/synclayer-config.json, lo escribe el usuario a mano.
 # Es entrada no confiable: tope de tamano, validacion cerrada y el instalador solo lo lee (una vez).
 $ConfigName = 'synclayer-config.json'
@@ -793,12 +794,22 @@ function Read-State([string]$FilePath, $ManifestPaths) {
         throw 'algorithm debe ser sha256'
     }
     $entries = Get-ManifestEntries $m
-    # Estado de PROYECTO (Fase 9, T1, entrada no confiable): solo entradas agents/<nombre>.md de hasta 74 caracteres (tambien en el
-    # esquema 2) y como mucho 12 (los nueve agentes con margen). Motivo fijo: el llamador no muestra el motivo en este modo.
+    # Estado de PROYECTO (Fase 9, T1; Fase 11, T3, entrada no confiable): cada path debe ser agents/<rol>.md de un ROL DE COPIA
+    # ($script:StrictProjectRoles: las rutas de las copias de este origen, calculadas antes de leer el estado), sin repetidos
+    # (Get-ManifestEntries ya los rechaza). Decision del propietario (sub-decision de D43): un SUBCONJUNTO de los roles de copia vale (un
+    # estado de un origen con menos agentes); un path que no es de copia (rol con guarda, fijo, inventado) hace el estado ausente. Solo
+    # esquemas 2 y 3: el instalador de proyecto nunca escribio el esquema 1, asi que se rechaza. En el esquema 3, un dest distinto del
+    # rol debe ser un alias que pase Get-AliasTableProblem contra TODOS los roles del origen ($ManifestPaths es el manifiesto completo,
+    # no el subconjunto de copias). Motivo fijo: el llamador no muestra el motivo en este modo.
     if ($script:StrictProjectState) {
-        if ($entries.Order.Count -gt 12) { throw 'estado de proyecto no valido' }
+        if ($null -eq $script:StrictProjectRoles) { throw 'estado de proyecto no valido' }
+        if ($schema -eq 1) { throw 'estado de proyecto no valido' }
+        $copyRoleSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+        foreach ($copyRel in $script:StrictProjectRoles) { [void]$copyRoleSet.Add([string]$copyRel) }
+        # Defensa en profundidad: con los repetidos ya rechazados y cada path dentro del conjunto, no se alcanza; se deja por si cambia alguno.
+        if ($entries.Order.Count -gt $copyRoleSet.Count) { throw 'estado de proyecto no valido' }
         foreach ($stateRel in $entries.Order) {
-            if ($stateRel.Length -gt 74 -or $stateRel -cnotmatch '^agents/[a-z0-9_-]+\.md\z') { throw 'estado de proyecto no valido' }
+            if ($stateRel.Length -gt 74 -or $stateRel -cnotmatch '^agents/[a-z0-9_-]+\.md\z' -or -not $copyRoleSet.Contains([string]$stateRel)) { throw 'estado de proyecto no valido' }
         }
     }
     $written = @{}
@@ -888,6 +899,13 @@ function Read-State([string]$FilePath, $ManifestPaths) {
             foreach ($rel in $entries.Order) {
                 $d = $dests[$rel]
                 if (Test-OrdinalEqual $d $rel) { continue }
+                if ($script:StrictProjectState) {
+                    # Entrada no confiable: el dest debe ser un alias valido del rol (reservados, palabras YAML, dispositivos, nombres de
+                    # rol y choque con cualquier ruta del manifiesto completo). Un alias valido de otro rol se tolera (igual que en el estado global).
+                    $roleName = $rel.Substring(7, $rel.Length - 10)
+                    $aliasName = $d.Substring(7, $d.Length - 10)
+                    if ($null -ne (Get-AliasTableProblem @(@{ Key = $roleName; Value = $aliasName }) $ManifestPaths)) { throw 'estado de proyecto no valido' }
+                }
                 if ($entryPaths.Contains($d)) { throw ('dest igual al path de otra entrada: ' + (Format-SafeShort $d)) }
                 if ($manifestSet.Contains($d)) {
                     throw ('el destino ' + (Format-SafeShort $d) + ' de ' + (Format-SafeShort $rel) +
@@ -2061,6 +2079,8 @@ try {
     # Modo proyecto (Fase 9, T1): el nivel sale de <Project>\.claude\synclayer-config.json (obligatorio, solo la clave level; aliases y
     # plans_dir dan exit 1 con un motivo fijo). Los alias y la carpeta de planes son los de la GLOBAL, ya leidos arriba; el nivel de la
     # global se ignora. Lectura unica y defensiva (la misma que la global); la lectura no pisa los pares de alias ni la carpeta de planes.
+    # Manifiesto COMPLETO del origen: en modo proyecto $manifest pasa a ser solo el subconjunto de copias, pero Read-State necesita todas las rutas.
+    $fullManifestOrder = @($manifest.Order)
     if ($ProjectMode) {
         $projectConfigPath = Join-Path $WriteRoot $ConfigName
         $badLink = Find-Reparse $ReparseRoot ($ReparsePre + $ConfigName)
@@ -2394,7 +2414,8 @@ try {
     if ($stateExists) {
         try {
             $script:StrictProjectState = $ProjectMode
-            $prev = Read-State $statePath $manifest.Order
+            if ($ProjectMode) { $script:StrictProjectRoles = @($manifest.Order) }
+            $prev = Read-State $statePath $fullManifestOrder
             $stateDestHash = Get-Sha256Hex (ConvertTo-CanonicalBytes $prev.Bytes)
         }
         catch {

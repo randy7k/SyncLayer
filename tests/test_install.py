@@ -448,7 +448,8 @@ class StaticChecks(unittest.TestCase):
         # Sin valor por defecto: un llamador que olvide $ManifestPaths no desactiva la regla en silencio.
         text = self.raw.decode("ascii").replace(chr(13) + chr(10), chr(10))
         self.assertEqual(re.findall(r"^function Read-State\((.*)\) \{$", text, re.M), [r"[string]$FilePath, $ManifestPaths"])
-        self.assertEqual(text.count("Read-State $statePath $manifest.Order"), 1)
+        # F11 T3: se pasa el manifiesto COMPLETO (en modo proyecto $manifest.Order es solo el subconjunto de copias)
+        self.assertEqual(text.count("Read-State $statePath $fullManifestOrder"), 1)
         self.assertEqual(len(re.findall(r"Read-State \$", text)), 1)
         ordinal = "New-Object 'System.Collections.Generic.Dictionary[string,string]' ([System.StringComparer]::Ordinal)"
         self.assertIn("$dests = " + ordinal, text)
@@ -10987,12 +10988,123 @@ class InstallCases:
                 self.assertNotIn(marker, out + err)
                 self.assertNotIn("ACTUALIZAR", set(self.states(out).values()))
                 self.assertEqual(snapshot(project), before)
-        # doce entradas validas siguen siendo un estado valido (las que sobran son huerfanas)
+        # F11 T3 (H2): doce entradas con nombres arbitrarios ya no son un estado valido: solo vale un rol de copia (ver test_f11t3_*)
         write(claude, "synclayer-manifest.json", (json.dumps(with_entries(["agents/a%02d.md" % i for i in range(7)]), indent=2) + "\n").encode("ascii"))
         code, out, err = self.run_install("-Project", project, "-DryRun")
         self.assertEqual(code, 0, out + err)
-        self.assertNotIn(reason, err)
-        self.assertEqual(len([s for s in self.states(out).values() if s == "HUERFANO"]), 7)
+        self.assertIn(reason, err)
+        self.assertNotIn("HUERFANO", set(self.states(out).values()))
+
+    def f11t3_state_case(self, mutate, aliases=None):
+        """Instala el proyecto con el repositorio real, deja que `mutate(data)` cambie el estado y devuelve (project, code, out, err) de un -DryRun."""
+        self.f9t1_real(aliases=aliases)
+        project = self.f9t1_project(3)
+        self.install_ok("-Project", project)
+        claude = os.path.join(project, ".claude")
+        data = json.loads(read(claude, "synclayer-manifest.json"))
+        mutate(data)
+        write(claude, "synclayer-manifest.json", (json.dumps(data, indent=2) + "\n").encode("ascii"))
+        before = snapshot(project)
+        code, out, err = self.run_install("-Project", project, "-DryRun")
+        self.assertEqual(snapshot(project), before)
+        return project, code, out, err
+
+    F11T3_REASON = "no se pudo leer o no es valido (motivo no mostrado en modo proyecto)"
+
+    def test_f11t3_r9_a_project_state_with_an_entry_that_is_not_a_copy_role_is_absent(self):
+        marker = "zzmarker"
+        guarded = "agents/%s.md" % nm.QA
+        cases = [
+            ("rol con guarda en lugar de uno de copia", lambda d: d["files"][0].update(path=guarded)),
+            ("rol con guarda de mas", lambda d: d["files"].append(dict(d["files"][0], path=guarded))),
+            ("seis entradas", lambda d: d["files"].append(dict(d["files"][0], path="agents/otro.md"))),
+            ("nombre inventado con marcador", lambda d: d["files"][0].update(path="agents/" + marker + ".md")),
+            ("rol fijo (fuera de LevelAgents)", lambda d: d["files"][0].update(path="agents/%s.md" % nm.REVIEWER)),
+            ("rol fijo de mas", lambda d: d["files"].append(dict(d["files"][0], path="agents/%s.md" % nm.REVIEWER))),
+        ]
+        for label, mutate in cases:
+            with self.subTest(case=label):
+                shutil.rmtree(self.target, ignore_errors=True)
+                project, code, out, err = self.f11t3_state_case(mutate)
+                self.assertEqual(code, 0, out + err)
+                self.assertIn(self.F11T3_REASON, err)
+                self.assertNotIn(marker, out + err)
+                self.assertNotIn("ACTUALIZAR", set(self.states(out).values()))
+                self.assertNotIn("HUERFANO", set(self.states(out).values()))
+
+    def test_f11t3_r9_a_repeated_role_is_absent_too(self):
+        """Cobertura, no prueba del codigo de T3: un path repetido ya lo rechaza Get-ManifestEntries antes de la regla del subconjunto."""
+        project, code, out, err = self.f11t3_state_case(lambda d: d["files"].append(dict(d["files"][0])))
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(self.F11T3_REASON, err)
+
+    def test_f11t3_r9_with_aliases_a_not_copy_entry_is_absent_too(self):
+        guarded = "agents/%s.md" % nm.QA
+        project, code, out, err = self.f11t3_state_case(lambda d: d["files"][0].update(path=guarded, dest="agents/" + "zz" + ".md"),
+                                                        aliases={nm.PLANNER: "mapa"})
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(self.F11T3_REASON, err)
+
+    def test_f11t3_r9_a_dest_that_is_not_a_valid_alias_makes_the_state_absent(self):
+        """L1 de la revision de seguridad: con el subconjunto de copias, un dest de esquema 3 que es otro rol del origen o un nombre que ningun alias puede llevar no debe aceptarse."""
+        marker = "zzmarker"
+        cases = [
+            ("dest = rol con guarda", "agents/%s.md" % nm.QA),
+            ("dest = rol fijo", "agents/%s.md" % nm.REVIEWER),
+            ("dest = nombre reservado de Claude Code", "agents/explore.md"),
+            ("dest = palabra YAML", "agents/true.md"),
+            ("dest = dispositivo de Windows", "agents/nul.md"),
+            ("dest con el nombre de un rol dentro", "agents/mi-%s.md" % nm.QA),
+            ("dest con mayusculas y marcador", "agents/" + marker + "X.md"),
+        ]
+        for label, dest in cases:
+            with self.subTest(case=label):
+                shutil.rmtree(self.target, ignore_errors=True)
+                project, code, out, err = self.f11t3_state_case(lambda d: d["files"][0].update(dest=dest), aliases={nm.PLANNER: "mapa"})
+                self.assertEqual(code, 0, out + err)
+                self.assertIn(self.F11T3_REASON, err)
+                self.assertNotIn(marker, out + err)
+                self.assertNotIn("HUERFANO", set(self.states(out).values()))
+                self.assertNotIn("ACTUALIZAR", set(self.states(out).values()))
+
+    def test_f11t3_r9_a_valid_alias_of_the_state_is_tolerated_even_if_it_is_not_the_current_one(self):
+        """Tolerancia mantenida (igual que el estado global): un dest que es un alias valido, aunque ya no sea el vigente, no invalida el estado."""
+        project, code, out, err = self.f11t3_state_case(lambda d: d["files"][0].update(dest="agents/forja.md"), aliases={nm.PLANNER: "mapa"})
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn(self.F11T3_REASON, err)
+
+    def test_f11t3_b_a_schema_1_project_state_is_absent(self):
+        """B: el instalador de proyecto nunca escribe el esquema 1; en la rama estricta se rechaza (motivo fijo, sin eco)."""
+        def to_schema_1(d):
+            d["schema"] = 1
+            d.pop("eol", None)
+            d["files"] = [{"path": f["path"], "sha256": f["sha256"]} for f in d["files"]]
+        project, code, out, err = self.f11t3_state_case(to_schema_1)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(self.F11T3_REASON, err)
+        self.assertNotIn("HUERFANO", set(self.states(out).values()))
+        self.assertNotIn("ACTUALIZAR", set(self.states(out).values()))
+
+    def test_f11t3_r10_a_valid_state_of_the_five_copy_roles_behaves_as_before_with_and_without_alias(self):
+        """Regresion (no prueba del codigo nuevo): un estado intacto de las cinco copias sigue dando todo IGUAL, con y sin alias."""
+        for aliases in (None, {nm.PLANNER: "mapa", nm.DEVELOPER: "forja"}):
+            with self.subTest(aliases=bool(aliases)):
+                shutil.rmtree(self.target, ignore_errors=True)
+                project, code, out, err = self.f11t3_state_case(lambda d: None, aliases=aliases)
+                self.assertEqual(code, 0, out + err)
+                self.assertNotIn(self.F11T3_REASON, err)
+                self.assertEqual(set(self.states(out).values()), {"IGUAL"})
+                self.assertEqual(len(self.states(out)), mr.PROJECT_COPIES)
+
+    def test_f11t3_a_subset_of_the_copy_roles_is_still_a_valid_state(self):
+        # decision: un subconjunto valido (p. ej. de un origen anterior con menos agentes) no es "ausente"; solo lo es lo que NO es un rol de copia
+        project, code, out, err = self.f11t3_state_case(lambda d: d["files"].pop())
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn(self.F11T3_REASON, err)
+        self.assertNotIn(self.F11T3_REASON, out)
+        # las filas siguen siendo las copias del origen; la que no tiene entrada en el estado esta intacta en disco: IGUAL
+        self.assertEqual(len(self.states(out)), mr.PROJECT_COPIES)
+        self.assertEqual(set(self.states(out).values()), {"IGUAL"})
 
     def test_f9t1_p4_the_project_state_schema_3_with_a_dest_outside_agents_is_absent_too(self):
         table = {nm.PLANNER: "mapa"}
