@@ -13,31 +13,34 @@ Reglas:
   lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
 - Todo mensaje es fijo y no lleva rutas ni valores recibidos. Exit 1: entorno o datos (puntero, clon); 2: uso
   incorrecto; 130: Ctrl+C; el resto es el codigo de sl_cli.
-- El origen del puntero se valida con la misma definicion que Get-SourceProblem de install.ps1 (unidad local con letra
-  y barra invertida, no de red, sin controles C0, DEL ni C1, sin la categoria Unicode Format, sin componentes que
-  terminen en punto o espacio) MAS: ruta resuelta con realpath sin UNC ni prefijo de dispositivo, ningun componente
-  que sea enlace o punto de reanalisis (una carpeta de OneDrive con marcadores en la nube tambien lo es) y rechazo de
-  los caracteres invisibles (categorias Cf, Zl, Zp, Cc, Cn, Co y Cs y los selectores de variante). Esto rechaza mas que
-  el instalador a proposito: categorias Zl, Zp, Cc, Cn, Co y Cs, selectores de variante y U+034F, y tampoco se aceptan
-  en la ruta los caracteres <>"|?* ni un ':' despues de la unidad (flujos alternos de NTFS). ZWNJ y ZWJ (Format)
-  los rechaza tambien el instalador, aunque falsean nombres persas o indicos (decision de producto: una ruta con ellos
-  no es un origen valido). Rama POSIX sin verificar.
-- Dos grupos de rechazo, con mensaje distinto: los que el instalador TAMBIEN rechaza (ruta sin unidad local con
-  letra, controles, categoria Format, componente que termina en punto o espacio, unidad de red, componente que no
-  existe) dan el mensaje generico de puntero invalido ("reinstala" lo arregla); los exclusivos del lanzador (clon bajo
-  un enlace o punto de reanalisis, ':' o <>"|?* en la ruta, categorias Zl, Zp, Cs, Co y Cn, selectores de variante y
-  U+034F, unidad que no es de tipo fijo) dan MSG_SOURCE_STRICT: el instalador si los escribe, asi que "reinstala" no
-  los arreglaria y el mensaje manda a mover el clon. Para una junction basta con correr install.ps1 desde la ruta
-  real (la del destino de la junction): el puntero queda sin enlaces y no hace falta mover nada.
-  Los Cf tambien se reparten: el instalador rechaza ZWNJ y ZWJ (U+200C, U+200D), U+E0001 y U+1D173 (dan "source"), pero
-  Get-SourceProblem en Windows PowerShell 5.1 NO rechaza veinte Cf (U+0890, U+0891, U+08E2, U+110CD y U+13430 a
-  U+1343F: sus tablas Unicode de .NET son mas viejas que las de Python). Esos veinte (_STRICT_CF, lista cerrada) dan
-  "source_strict": con el mensaje generico habria un bucle (reinstala, el instalador lo acepta, el lanzador lo rechaza).
-  PENDIENTE sin tarea asignada: alinear install.ps1 con estas reglas (T11 no lo hizo: solo toco en install.ps1 la
-  lista permitida y los comentarios; va al backlog).
+- El origen del puntero se valida con la misma definicion que install.ps1 (Get-SourceProblem para el texto y, desde la
+  Fase 11, T2, Get-SourceDiskProblem para el disco): unidad local con letra y barra invertida, de tipo fijo, sin
+  controles C0, DEL ni C1, sin la categoria Unicode Format, sin componentes que terminen en punto o espacio, sin
+  UNC ni prefijo de dispositivo, ningun componente que sea enlace o punto de reanalisis y rechazo de los caracteres invisibles (categorias Cf, Zl, Zp, Cc, Cn, Co y Cs y
+  los selectores de variante), de U+034F y de los caracteres <>"|?* y de un ':' despues de la unidad (flujos alternos
+  de NTFS). Este lanzador lo aplica ademas dos veces, antes y despues de resolver la ruta con realpath (el instalador
+  lo hace con el nombre largo de cada componente, que es lo que realpath devuelve). ZWNJ y ZWJ (Format) se rechazan
+  aunque falseen nombres persas o indicos (decision de producto: una ruta con ellos no es un origen valido). Un limite
+  que se acepta (D38): Cn sale de las tablas de .NET del instalador, mas viejas que las de Python, asi que el
+  instalador puede rechazar caracteres que el lanzador acepta. El instalador rechaza lo que rechaza el lanzador salvo
+  casos no verificados: unidades de subst, carpetas de OneDrive con marcadores en la nube y rutas largas. Rama POSIX
+  sin verificar.
+- Dos grupos de rechazo, con mensaje distinto: los de "source" (ruta sin unidad local con letra, controles, categoria
+  Format, componente que termina en punto o espacio, unidad de red, componente que no existe) dan el mensaje generico
+  de puntero invalido ("reinstala" lo arregla); los de "source_strict" (clon bajo un enlace o punto de reanalisis,
+  ':' o <>"|?* en la ruta, categorias Zl, Zp, Cs, Co y Cn, selectores de variante y U+034F, unidad que no es de tipo
+  fijo, los veinte Cf de _STRICT_CF) dan MSG_SOURCE_STRICT y mandan a mover el clon. Desde la Fase 11 (T1 y T2) el
+  instalador rechaza todo lo anterior antes de escribir el puntero (D37), asi que un puntero que el lanzador rechaza
+  solo puede venir de un instalador anterior a la Fase 11 o de un clon que paso a estar bajo un enlace o en otra unidad
+  despues de instalar: por eso se conservan los dos grupos de mensaje (D39). Para una junction basta con correr
+  install.ps1 desde la ruta real (la del destino de la junction): el puntero queda sin enlaces y no hace falta mover
+  nada. Con un instalador anterior, el puntero puede traer uno de esos casos: el mensaje estricto lo dice.
+  Los Cf se reparten asi: ZWNJ y ZWJ (U+200C, U+200D), U+E0001 y U+1D173 dan "source"; los veinte de _STRICT_CF
+  (U+0890, U+0891, U+08E2, U+110CD y U+13430 a U+1343F: las tablas Unicode de .NET en Windows PowerShell 5.1 son mas
+  viejas que las de Python) dan "source_strict": el instalador de la Fase 11 los rechaza tambien por punto de codigo.
 - Solo se acepta una unidad de tipo DRIVE_FIXED (3 de GetDriveTypeW). Se rechazan 0 (desconocida), 2 (extraible), 5
   (CD), 6 (disco RAM) y una consulta que falla (falla cerrado) con el mensaje estricto, y 1 (letra inexistente, sin
-  raiz) y 4 (red) con el generico: el instalador tambien los rechaza. T12 lo lleva al README.
+  raiz) y 4 (red) con el generico: el instalador (Get-SourceDiskProblem) rechaza ya todo lo que no sea fijo. T12 lo lleva al README.
 - El interprete es sys.executable (o sys._base_executable dentro de un venv, solo si es absoluto, existe y, en Windows,
   es .exe, igual que _job_python de tools/ui_server.py); debe ser una ruta absoluta y, en Windows, un .exe.
 - El hijo tiene plazo propio (RUN_TIMEOUT, 580 s: mas que APPLY_TIMEOUT de sl_cli y menos que los 600 s de la

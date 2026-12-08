@@ -9,6 +9,8 @@ el hook primero (temporal en la misma carpeta + movimiento), verifica el destino
 estado <Target>/synclayer-manifest.json. Nunca borra. No hace rollback: si falla, informa.
 Tambien escribe <Target>/synclayer-source.json, un puntero a la carpeta de este script (solo si su contenido cambia; con
 -DryRun no se escribe ni se menciona).
+El origen debe estar en un disco fijo y sin enlaces, junctions ni puntos de reanalisis en su ruta (como exige el lanzador):
+si no, exit 1 antes de escribir, tambien con -DryRun.
 
 Configuracion: <Target>/synclayer-config.json es opcional y tiene tres campos, todos opcionales: level (entero
 de 1 a 5; sin archivo, o con un objeto vacio, el nivel es 5), aliases (Fase 4: objeto rol a alias; se lee, se
@@ -393,6 +395,51 @@ function Get-ProjectProblem([string]$ProjectFull, [string]$TargetFull) {
         }
     }
     return $null
+}
+
+# Origen del puntero en el disco (Fase 11, T2): lo que el lanzador comprueba tocando el disco y Get-SourceProblem (texto
+# puro) no puede. Rechaza con un mensaje fijo, sin la ruta (falla cerrado en cada duda): (1) una unidad que no es de tipo
+# Fixed (extraible, CD, disco RAM, red, desconocida, letra inexistente o consulta que falla); (2) un componente de la ruta,
+# desde la raiz de la unidad, que no existe, que no se puede listar o que es un punto de reanalisis (junction, enlace
+# simbolico, marcador de archivos en la nube): se mira el atributo del propio componente, sin seguir el enlace. Nombres
+# cortos 8.3: cada componente se busca por nombre en su carpeta, y la busqueda devuelve el nombre largo real; la ruta
+# resultante (la que el lanzador veria tras realpath) vuelve a pasar por Get-SourceProblem, asi un nombre corto cuyo nombre largo trae un
+# caracter prohibido no se cuela. El tipo de unidad esta en una sola linea ($driveType = ...) para que las pruebas lo
+# falseen con patch_script; no hay parametro ni variable de entorno que lo cambie. Se llama tras Get-SourceProblem.
+function Get-SourceDiskProblem([string]$Path) {
+    $fixed = 'error: la carpeta de install.ps1 no es un origen valido: debe estar en un disco fijo y ninguna carpeta de su ruta puede ser un enlace, una junction ni un punto de reanalisis (por ejemplo una carpeta en la nube). Ejecuta install.ps1 desde la ruta real del clon, en un disco fijo. No se escribio nada.'
+    if ([string]::IsNullOrEmpty($Path) -or $Path.Length -lt 3) { return $fixed }
+    try {
+        $driveType = (New-Object System.IO.DriveInfo $Path.Substring(0, 3)).DriveType
+        $rootAttr = [int][System.IO.File]::GetAttributes($Path.Substring(0, 3))
+    }
+    catch {
+        return $fixed
+    }
+    if ($driveType -ne [System.IO.DriveType]::Fixed) { return $fixed }
+    # La raiz de la unidad tambien se mira (el lanzador hace lstat de ella): un reanalisis en X:\ (unidad de subst sobre una junction) se rechaza.
+    if (($rootAttr -band 1024) -ne 0) { return $fixed }
+    $current = $Path.Substring(0, 3)
+    foreach ($part in $Path.Substring(3).Split(@([char]92, [char]47))) {
+        if ($part.Length -eq 0) { continue }
+        try {
+            $found = @((New-Object System.IO.DirectoryInfo $current).GetFileSystemInfos($part))
+        }
+        catch {
+            return $fixed
+        }
+        if ($found.Count -ne 1) { return $fixed }
+        # GetFileSystemInfos usa el componente como PATRON y .NET Framework le recorta los caracteres finales (NBSP, espacios, controles):
+        # sin esta igualdad se inspeccionaria una carpeta hermana. El nombre devuelto debe ser el pedido (ordinal, sin mayusculas) o,
+        # si el componente tiene la forma estricta de un nombre corto 8.3 (sin caracteres recortables al final), se acepta el nombre largo.
+        $sameName = [string]::Equals($found[0].Name, $part, [System.StringComparison]::OrdinalIgnoreCase)
+        $short83 = [regex]::IsMatch($part, '^[A-Za-z0-9_$!#%&\x27()@^{}-]{1,6}~[0-9]{1,6}(\.[A-Za-z0-9_$!#%&\x27()@^{}-]{1,3})?\z')
+        if (-not ($sameName -or $short83)) { return $fixed }
+        if (([int]$found[0].Attributes -band 1024) -ne 0) { return $fixed }
+        $current = $found[0].FullName
+    }
+    # $current es la ruta con los nombres largos reales: el mismo texto que vera el lanzador tras resolverla.
+    return (Get-SourceProblem $current)
 }
 
 # Canales de salida: stdout lleva el plan y las notas informativas (p. ej. HUERFANO); stderr lleva
@@ -1141,9 +1188,8 @@ function ConvertTo-StateBytes($Manifest, [hashtable]$OutHashes, [int]$Level, $De
     return , [System.Text.Encoding]::ASCII.GetBytes($sb.ToString())
 }
 
-# Origen valido del puntero (Fase 8, T3): la definicion de este instalador. El lanzador (synclayer/launcher.py) es mas
-# estricto (consulta el tipo de unidad antes de tocar el disco, solo acepta unidad fija y recorre cada componente sin
-# reanalisis); alinear ese resto llega en T2 de la Fase 11. Esta funcion exige: unidad local con letra y barra invertida (lo que ya deja fuera UNC, \\?\ y //), no de red (si la consulta
+# Origen valido del puntero (Fase 8, T3): definicion de este instalador, la parte de TEXTO (el disco lo mira
+# Get-SourceDiskProblem, Fase 11 T2: unidad fija y sin reanalisis, como el lanzador). Esta funcion exige: unidad local con letra y barra invertida (lo que ya deja fuera UNC, \\?\ y //), no de red (si la consulta
 # del tipo de unidad falla, no se rechaza), sin caracteres de control (C0, DEL y C1) ni de la categoria Unicode Format (bidi,
 # ancho cero, guion blando) y sin componentes que terminen en punto o espacio. Desde la Fase 11 (T1) rechaza ademas todo
 # texto que rechaza _text_reason del lanzador: Co, Cn, Zl, Zp, sustitutos sueltos, los veinte Cf de _STRICT_CF, selectores de
@@ -1842,11 +1888,13 @@ try {
     if ([string]::IsNullOrEmpty($Source)) {
         Stop-Install 1 'error: no se pudo determinar la carpeta del script. Ejecuta install.ps1 con -File.'
     }
-    # Origen no local (Fase 8, T3): la ruta va tal cual al puntero y solo se acepta si cumple la definicion unica de
-    # Get-SourceProblem (el lanzador es mas estricto: ver el comentario de la funcion). Exit 1 antes de escribir, tambien con -DryRun, con un mensaje
-    # fijo que no repite la ruta.
+    # Origen no valido (Fase 8, T3; Fase 11, T1 y T2): la ruta va tal cual al puntero y solo se acepta si cumple Get-SourceProblem
+    # (texto) y Get-SourceDiskProblem (unidad fija y sin reanalisis): la misma definicion que el lanzador. Exit 1 antes de
+    # escribir, tambien con -DryRun, con un mensaje fijo que no repite la ruta.
     $sourceProblem = Get-SourceProblem $Source
     if ($null -ne $sourceProblem) { Stop-Install 1 $sourceProblem }
+    $sourceDiskProblem = Get-SourceDiskProblem $Source
+    if ($null -ne $sourceDiskProblem) { Stop-Install 1 $sourceDiskProblem }
     if ([string]::IsNullOrWhiteSpace($Target)) {
         Stop-Install 1 'error: -Target no puede estar vacio.'
     }
@@ -2774,6 +2822,10 @@ try {
         try {
             $badLink = Find-Reparse $TargetFull $SourceName
             if ($null -ne $badLink) { throw (Get-ReparseText $badLink) }
+            # Segunda comprobacion del origen (TOCTOU): la primera corrio al arrancar; el puntero es lo ultimo que se escribe y no lleva una ruta que haya dejado de ser valida.
+            $sourceRecheck = Get-SourceProblem $Source
+            if ($null -eq $sourceRecheck) { $sourceRecheck = Get-SourceDiskProblem $Source }
+            if ($null -ne $sourceRecheck) { throw 'el origen dejo de ser valido durante la instalacion' }
             Write-Atomic $sourcePath $sourceBytes $sourceExists
             $sourceMaybeWritten = $true
             $badLink = Find-Reparse $TargetFull $SourceName

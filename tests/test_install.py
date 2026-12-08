@@ -6871,6 +6871,8 @@ class InstallCases:
         # el script de la copia cree que vive en una carpeta de ~800 letras no ASCII: el puntero pesa mas de 4096 bytes
         self.patch_script("$sourceBytes = ConvertTo-SourceBytes $Source", "$Source = $Source + '\\' + (([string][char]233) * 800)",
                           before=True)
+        # $Source es ficticio: la segunda comprobacion del origen (antes de escribir el puntero) se desactiva en la copia
+        self.patch_script(self.F11T2_RECHECK_LINE, "$sourceRecheck = $null\nfunction Get-SourceDiskProblem([string]$Path) { return $null }")
         out, err = self.install_ok()
         data = read(self.target, self.SOURCE_POINTER)
         self.assertGreater(len(data), 4096)
@@ -7327,6 +7329,271 @@ class InstallCases:
         others = set(re.findall(r"^function ([A-Za-z]+-[A-Za-z]+)", text, re.M)) - {"Get-SourceProblem"}
         for name in others:
             self.assertNotIn(name, fn)
+
+    # --- Fase 11, T2: Get-SourceDiskProblem: unidad fija, sin reanalisis y nombres cortos 8.3 (R5 a R7) ---
+
+    F11T2_DRIVE_LINE = "$driveType = "
+
+    @staticmethod
+    def f11t2_has_reparse(path):
+        """True si algun componente de `path` (de la raiz hacia abajo) es un punto de reanalisis."""
+        drive, rest = os.path.splitdrive(path)
+        current = drive + os.sep
+        for part in [p for p in rest.split(os.sep) if p]:
+            current = os.path.join(current, part)
+            if os.lstat(current).st_file_attributes & 0x400:
+                return True
+        return False
+
+    def f11t2_skip_if_tmp_is_reparse(self):
+        if os.name != "nt":
+            self.skipTest("Get-SourceDiskProblem es de rutas de Windows")
+        if self.f11t2_has_reparse(self.tmp):
+            self.skipTest("la carpeta temporal del equipo esta bajo un punto de reanalisis: el instalador rechaza el origen")
+
+    def f11t2_junction(self, link, target):
+        proc = subprocess.run(["cmd", "/c", "mklink", "/J", link, target], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=TIMEOUT)
+        if proc.returncode != 0 or not os.path.isdir(link):
+            self.skipTest("no se pudo crear la junction (mklink /J)")
+
+    # Frase que SOLO esta en el mensaje de Get-SourceDiskProblem (no en el de Get-SourceProblem): asi una prueba de disco
+    # falla si el rechazo lo dio la funcion de texto en lugar de la de disco.
+    F11T2_DISK_ONLY = "ninguna carpeta de su ruta puede ser un enlace"
+
+    def f11t2_assert_refused(self, args=((), ("-DryRun",))):
+        for a in args:
+            code, out, err = self.run_install(*a)
+            self.assertEqual(code, 1, out + err)
+            self.assertIn(self.F11T2_DISK_ONLY, err)
+            self.assertIn("ruta real del clon", err)
+            self.assertNotIn(self.src, err)
+            self.assertNotIn(self.tmp, err + out)
+            self.assertFalse(os.path.exists(self.target))
+
+    def test_f11t2_r5_a_junction_to_the_clone_is_refused_in_both_modes_and_the_real_path_installs(self):
+        self.f11t2_skip_if_tmp_is_reparse()
+        self.make_source()
+        real = self.src
+        link = os.path.join(self.tmp, "enlace")
+        self.f11t2_junction(link, real)
+        try:
+            self.src = link
+            self.f11t2_assert_refused()
+        finally:
+            self.src = real
+        self.install_ok()
+        self.assertTrue(os.path.exists(os.path.join(self.target, "synclayer-source.json")))
+
+    def test_f11t2_r5_a_junction_in_the_middle_of_the_path_is_refused(self):
+        self.f11t2_skip_if_tmp_is_reparse()
+        self.make_source()
+        real = self.src
+        link = os.path.join(self.tmp, "enlace")
+        self.f11t2_junction(link, self.tmp)
+        try:
+            self.src = os.path.join(link, "origen")
+            self.f11t2_assert_refused()
+        finally:
+            self.src = real
+
+    def test_f11t2_r6_a_drive_that_is_not_fixed_or_whose_query_fails_is_refused(self):
+        self.f11t2_skip_if_tmp_is_reparse()
+        self.make_source()
+        for label in ("Removable", "CDRom", "Ram", "Unknown", "NoRootDirectory", "Network"):
+            with self.subTest(drive=label):
+                try:
+                    self.patch_script(self.F11T2_DRIVE_LINE, "$driveType = [System.IO.DriveType]::" + label)
+                    self.f11t2_assert_refused()
+                finally:
+                    shutil.copyfile(SCRIPT, os.path.join(self.src, "install.ps1"))
+        with self.subTest(drive="la consulta lanza"):
+            try:
+                self.patch_script(self.F11T2_DRIVE_LINE, "throw 'sin respuesta'")
+                self.f11t2_assert_refused()
+            finally:
+                shutil.copyfile(SCRIPT, os.path.join(self.src, "install.ps1"))
+        with self.subTest(drive="la consulta devuelve nada"):
+            try:
+                self.patch_script(self.F11T2_DRIVE_LINE, "$driveType = $null")
+                self.f11t2_assert_refused()
+            finally:
+                shutil.copyfile(SCRIPT, os.path.join(self.src, "install.ps1"))
+
+    def test_f11t2_r6_a_fixed_drive_goes_on(self):
+        # Control positivo: el parche fija Fixed, que es el valor real del disco de las pruebas; sirve para comprobar que
+        # el parche por si solo no rompe el script. Que Fixed es lo que deja pasar lo prueba el caso siguiente (con
+        # los demas tipos de unidad el mismo parche da exit 1).
+        self.f11t2_skip_if_tmp_is_reparse()
+        self.make_source()
+        self.patch_script(self.F11T2_DRIVE_LINE, "$driveType = [System.IO.DriveType]::Fixed")
+        code, out, err = self.run_install("-DryRun")
+        self.assertEqual(code, 0, out + err)
+        self.assertFalse(os.path.exists(self.target))
+        self.install_ok()
+
+    def test_f11t2_r6_the_drive_type_decides_the_verdict(self):
+        self.f11t2_skip_if_tmp_is_reparse()
+        self.make_source()
+        # el mismo parche con un tipo no fijo rechaza; el real (Fixed) deja pasar: el veredicto sale de $driveType
+        self.assertEqual(self.f11t2_disk_verdict(self.src), "OK")
+        self.assertEqual(self.f11t2_disk_verdict(
+            self.src, ("$driveType = (New-Object System.IO.DriveInfo $Path.Substring(0, 3)).DriveType",
+                       "$driveType = [System.IO.DriveType]::Removable")), "PROBLEM")
+
+    def f11t2_short_clone(self, long_name):
+        """Copia el origen a una carpeta `long_name` y devuelve su ruta 8.3, o salta si el volumen no la da."""
+        import ctypes
+        long_dir = os.path.join(self.tmp, long_name)
+        shutil.copytree(self.src, long_dir)
+        buf = ctypes.create_unicode_buffer(1024)
+        n = ctypes.windll.kernel32.GetShortPathNameW(long_dir, buf, 1024)
+        short = buf.value if 0 < n < 1024 else ""
+        if not short or short.lower() == long_dir.lower() or "~" not in os.path.basename(short):
+            self.skipTest("el volumen no genera nombres cortos 8.3")
+        return short
+
+    def test_f11t1_regression_short_name_whose_long_name_has_a_forbidden_character_is_refused(self):
+        # Regresion de T1, no prueba de Get-SourceDiskProblem: Windows PowerShell 5.1 ya expande el nombre 8.3 en
+        # $PSScriptRoot al lanzar con -File, asi que quien rechaza aqui es Get-SourceProblem (texto) y el mensaje NO es
+        # el de disco. La funcion de disco con un 8.3 se prueba aparte, sin pasar por $PSScriptRoot.
+        self.f11t2_skip_if_tmp_is_reparse()
+        self.make_source()
+        real = self.src
+        self.src = self.f11t2_short_clone("clon_largo_" + chr(0xE000) + "_x")
+        try:
+            for a in ((), ("-DryRun",)):
+                code, out, err = self.run_install(*a)
+                self.assertEqual(code, 1, out + err)
+                self.assertNotIn(self.F11T2_DISK_ONLY, err)
+                self.assertNotIn(self.src, err)
+                self.assertFalse(os.path.exists(self.target))
+        finally:
+            self.src = real
+
+    def f11t2_disk_verdict(self, path, mutate=None):
+        """Llama a Get-SourceDiskProblem (con Get-SourceProblem) sobre `path` tal cual, sin pasar por $PSScriptRoot
+        (Windows PowerShell 5.1 ya expande los nombres cortos en -File: aqui se prueba la funcion)."""
+        with open(SCRIPT, "rb") as f:
+            text = f.read().decode("ascii").replace("\r\n", "\n")
+        parts = []
+        for name in ("Get-SourceDiskProblem", "Get-SourceProblem"):
+            start = text.index("function %s(" % name)
+            parts.append(text[start:text.index("\n}\n", start) + 3])
+        code = "\n".join(parts)
+        if mutate:
+            self.assertIn(mutate[0], code)
+            code = code.replace(*mutate)
+        harness = ("$ErrorActionPreference = 'Stop'\nSet-StrictMode -Version Latest\n" + code +
+                   "$p = Get-SourceDiskProblem $args[0]\n"
+                   "if ($null -eq $p) { [System.Console]::Out.WriteLine('OK') } else { [System.Console]::Out.WriteLine('PROBLEM') }\n")
+        script = os.path.join(self.tmp, "disk11.ps1")
+        with open(script, "wb") as f:
+            f.write(harness.encode("ascii"))
+        cmd = [self.exe, "-NoProfile", "-NonInteractive"]
+        if os.name == "nt":
+            cmd += ["-ExecutionPolicy", "Bypass"]
+        proc = subprocess.run(cmd + ["-File", script, path], cwd=self.tmp, timeout=TIMEOUT, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        return proc.stdout.decode("ascii").strip()
+
+    def test_f11t2_the_function_resolves_a_short_name_and_judges_its_long_name(self):
+        self.f11t2_skip_if_tmp_is_reparse()
+        bad = self.f11t2_short_clone("clon_largo_" + chr(0xE000) + "_x")
+        good = self.f11t2_short_clone("clon_largo_valido")
+        self.assertEqual(self.f11t2_disk_verdict(good), "OK")
+        self.assertEqual(self.f11t2_disk_verdict(bad), "PROBLEM")
+        # control de mutacion: sin volver a pasar el nombre largo por Get-SourceProblem, el nombre corto se cuela
+        self.assertEqual(self.f11t2_disk_verdict(bad, ("return (Get-SourceProblem $current)", "return $null")), "OK")
+        # una carpeta que no existe se rechaza
+        self.assertEqual(self.f11t2_disk_verdict(os.path.join(self.tmp, "no existe")), "PROBLEM")
+
+    def test_f11t2_short_name_whose_long_name_is_fine_is_accepted(self):
+        self.f11t2_skip_if_tmp_is_reparse()
+        self.make_source()
+        real = self.src
+        self.src = self.f11t2_short_clone("clon_largo_valido")
+        try:
+            code, out, err = self.run_install("-DryRun")
+            self.assertEqual(code, 0, out + err)
+        finally:
+            self.src = real
+
+    def test_f11t2_a_trailing_character_that_dotnet_trims_does_not_reach_a_sibling_folder(self):
+        # GetFileSystemInfos usa el componente como PATRON y .NET Framework le recorta los caracteres finales (NBSP, espacio,
+        # controles): "clon<NBSP>" inspeccionaria la carpeta hermana "clon". La funcion debe rechazarlo.
+        self.f11t2_skip_if_tmp_is_reparse()
+        sibling = os.path.join(self.tmp, "hermana")
+        os.mkdir(sibling)
+        self.assertEqual(self.f11t2_disk_verdict(sibling), "OK")
+        for tail in (chr(0xA0), " ", chr(0x85), chr(9), chr(0xA0) + " "):
+            with self.subTest(tail=hex(ord(tail[0])), n=len(tail)):
+                self.assertEqual(self.f11t2_disk_verdict(sibling + tail), "PROBLEM")
+        # el nombre devuelto debe ser el pedido (ordinal sin mayusculas): sin esa igualdad se cuela
+        self.assertEqual(self.f11t2_disk_verdict(os.path.join(self.tmp, "HERMANA")), "OK")
+        # control de mutacion: sin la igualdad de nombre, la hermana se cuela
+        mutant = ("if (-not ($sameName -or $short83)) { return $fixed }", "")
+        self.assertEqual(self.f11t2_disk_verdict(sibling + chr(0xA0), mutant), "OK")
+        # un nombre corto 8.3 real con un caracter recortable al final tampoco se cuela por la excepcion 8.3
+        short = self.f11t2_short_clone("clon_largo_valido")
+        self.assertEqual(self.f11t2_disk_verdict(short), "OK")
+        self.assertEqual(self.f11t2_disk_verdict(short + chr(0xA0)), "PROBLEM")
+
+    def test_f11t2_b_the_drive_root_is_inspected(self):
+        # La raiz X:\ tambien se mira (el lanzador hace lstat de ella). No se puede crear de forma fiable una raiz con
+        # reanalisis en el equipo de pruebas: el atributo de la raiz se falsea en la funcion con control de mutacion.
+        self.f11t2_skip_if_tmp_is_reparse()
+        self.make_source()
+        line = "$rootAttr = [int][System.IO.File]::GetAttributes($Path.Substring(0, 3))"
+        self.assertEqual(self.f11t2_disk_verdict(self.src), "OK")
+        self.assertEqual(self.f11t2_disk_verdict(self.src, (line, "$rootAttr = 1024")), "PROBLEM")
+        self.assertEqual(self.f11t2_disk_verdict(self.src, (line, "$rootAttr = 16")), "OK")
+        self.assertEqual(self.f11t2_disk_verdict(self.src, (line, "throw 'sin acceso'")), "PROBLEM")
+
+    F11T2_RECHECK_LINE = "$sourceRecheck = Get-SourceProblem $Source"
+
+    def test_f11t2_c_the_source_is_checked_again_before_the_pointer_is_written(self):
+        self.f11t2_skip_if_tmp_is_reparse()
+        self.make_source()
+        pointer = os.path.join(self.target, "synclayer-source.json")
+        for label, code in (("texto", "$sourceRecheck = 'x'"),
+                            ("disco", "function Get-SourceDiskProblem([string]$Path) { return 'x' }")):
+            with self.subTest(second_check=label):
+                try:
+                    self.patch_script(self.F11T2_RECHECK_LINE, code)
+                    run, out, err = self.run_install()
+                    self.assertEqual(run, 4, out + err)
+                    self.assertIn("synclayer-source.json", err)
+                    self.assertIn("El puntero no se escribio.", err)
+                    self.assertIn("dejo de ser valido", err)
+                    self.assertFalse(os.path.exists(pointer))
+                    self.assertNotIn(self.src, err)
+                finally:
+                    shutil.copyfile(SCRIPT, os.path.join(self.src, "install.ps1"))
+                    shutil.rmtree(self.target, ignore_errors=True)
+        # sin falsear nada, la segunda comprobacion pasa y el puntero se escribe
+        self.install_ok()
+        self.assertTrue(os.path.exists(pointer))
+
+    def test_f11t2_r7_the_function_is_before_the_output_channels_and_called_after_get_source_problem(self):
+        with open(SCRIPT, "rb") as f:
+            raw = f.read()
+        self.assertTrue(raw.isascii())
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+        text = raw.decode("ascii").replace("\r\n", "\n")
+        self.assertEqual(text.count("function Get-SourceDiskProblem("), 1)
+        self.assertLess(text.index("function Get-SourceDiskProblem("), text.index("# Canales de salida"))
+        self.assertEqual(len(re.findall(r"^[ ]*# Origen:", text, re.M)), 1)
+        call = text.index("Get-SourceDiskProblem $Source")
+        self.assertLess(text.index("Get-SourceProblem $Source"), call)
+        self.assertLess(call, text.index("[string]::IsNullOrWhiteSpace($Target)"))
+        self.assertEqual(len(re.findall(r"^\s*\$driveType = ", text, re.M)), 1)
+        # el tipo de unidad no se puede cambiar desde fuera del script: ni parametro ni variable de entorno
+        start = text.index("function Get-SourceDiskProblem(")
+        fn = text[start:text.index("\n}\n", start) + 3]
+        self.assertNotIn("$env:", fn)
+        self.assertNotIn("$script:", fn)
 
     # --- Fase 4, T7: cambios de alias, ediciones a mano, -Force y huerfanos (casos 47 a 53 del plan) ---
 
