@@ -62,7 +62,7 @@ PHASE10_DONE = 4
 PHASE10_UNITS = 4
 # Fase 11 (depuracion del backlog, alta el 2026-12-08): PHASE11_DONE sube en cada cierre de unidad (0 a 8). El global son
 # GLOBAL_PHASES fases con el mismo peso: GLOBAL_DONE son las diez cerradas (10 x 100).
-PHASE11_DONE = 7
+PHASE11_DONE = 8
 PHASE11_UNITS = 8
 GLOBAL_PHASES = 11
 GLOBAL_DONE = 1000
@@ -660,6 +660,11 @@ class Progress(unittest.TestCase):
         f11 = "| **%s%%** | %d de %d" % (pct11, PHASE11_DONE, PHASE11_UNITS)
         k_bad = PHASE11_DONE + 1 if PHASE11_DONE < PHASE11_UNITS else PHASE11_DONE - 1
         f11_bad = "| **%s%%** | %d de %d" % (pct11, k_bad, PHASE11_UNITS)
+        def at11(text):
+            # solo la fila de la fase 11: otra fase cerrada puede traer la misma cadena `| **100%** | 8 de 8` antes
+            i = text.index("Depuraci")
+            return text[:i] + text[i:].replace(f11, f11_bad, 1)
+
         mutants = {
             "README: 4 de 5": (self.readme.replace(sec, sec.replace(row, GREEN * 10 + " | **100%** | 4 de 5", 1), 1), self.plan),
             "README: 7 cuadros": (self.readme.replace(sec, sec.replace(row, GREEN * 7 + WHITE * 3 + " | **100%** | 5 de 5", 1), 1), self.plan),
@@ -671,7 +676,7 @@ class Progress(unittest.TestCase):
             "README: sin fila de la fase 10": (self.readme.replace(sec, sec.replace("| 10. Comando", "| 10. Otra", 1), 1), self.plan),
             "README: sin aritmetica": (self.readme.replace(sec, no_arith(sec)), self.plan),
             "README: global con 10 fases": (self.readme.replace(sec, sec.replace(g_row, g_phases_bad, 1), 1), self.plan),
-            "README: fase 11 con otro k": (self.readme.replace(sec, sec.replace(f11, f11_bad, 1), 1), self.plan),
+            "README: fase 11 con otro k": (self.readme.replace(sec, at11(sec), 1), self.plan),
             "README: sin fila de la fase 11": (self.readme.replace(sec, sec.replace("| 11. Depuraci", "| 11. Otra", 1), 1), self.plan),
             "PLAN: 4 de 5": (self.readme, self.plan.replace("| 5 de 5 (T1 a T4 y el cierre) |", "| 4 de 5 (T1 a T4) |", 1)),
             "PLAN: 80 %": (self.readme, self.plan.replace("**100%** | 5 de 5 (T1", "**80%** | 5 de 5 (T1", 1)),
@@ -680,7 +685,7 @@ class Progress(unittest.TestCase):
             "PLAN: fase 10 en 4 cuadros": (self.readme, self.plan.replace(GREEN * 10 + " | **100%** | 4 de 4 (T1", GREEN * 7 + WHITE * 3 + " | **100%** | 4 de 4 (T1", 1)),
             "PLAN: sin fila de la fase 10": (self.readme, self.plan.replace("**10. Comando", "**10. Otra", 1)),
             "PLAN: sin aritmetica": (self.readme, no_arith(self.plan)),
-            "PLAN: fase 11 con otro k": (self.readme, self.plan.replace(f11, f11_bad, 1)),
+            "PLAN: fase 11 con otro k": (self.readme, at11(self.plan)),
             "PLAN: sin fila de la fase 11": (self.readme, self.plan.replace("**11. Depuraci", "**11. Otra", 1)),
             "PLAN: sin fila": (self.readme, self.plan.replace("9. Nivel por proyecto", "9. Otra", 1)),
         }

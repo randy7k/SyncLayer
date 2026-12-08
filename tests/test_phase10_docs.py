@@ -117,7 +117,8 @@ LIMITS_REQUIRED = (
     ("*--confirm* cubre clear", r"`\*--confirm\*` cubre tambi.n `clear --confirm`"),
     ("las dos skills nuevas quedan reservadas", r"diecis.is nombres `sl-\*` y `synclayer-\*`"),
     ("el borrado de un archivo versionado queda pendiente en git", r"versionado.{0,300}git commit -a|git commit -a.{0,300}borrado"),
-    ("ventana entre la vista previa y la lectura de resume", r"ventana.{0,500}vista previa|vista previa.{0,500}ventana.{0,500}(lectura|herramienta de archivo)"),
+    # Fase 11 (C1): la ventana entre la vista previa y la lectura con la herramienta de archivo desaparece: `resume` lee solo con
+    # `clear show` (T5, T6). Lo que queda de la ventana del borrado lo fija tests/test_phase11_docs.py.
     ("V6 del propietario", r"V6.{0,200}propietario|propietario.{0,200}V6"),
 )
 
@@ -130,7 +131,7 @@ SECTION7 = (
     ("directorio de trabajo del shell = carpeta de arranque", r"directorio de trabajo.{0,200}(arranc|inici)"),
     ("aviso de permiso del lanzador en esta skill", r"aviso de permiso"),
     ("el segundo pase detecta un descartado disfrazado", r"disfrazad"),
-    ("save dentro de 64 KB en una sesion larga", r"64 KB"),
+    ("save dentro del tope de escritura (20 KB)", r"20 KB"),   # Fase 11 (D41): el tope de escritura baja de 64 KB a 20 KB
 )
 
 

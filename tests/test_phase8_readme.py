@@ -1291,10 +1291,15 @@ class Revision12(unittest.TestCase):
         COMMANDS_TITLE: frozenset(("tools/sl_cli.py", "apply en dos pasos", "huella", "--confirm", "Instalador: codigo N",
                                    "handoff: archivo", "handoff: save y resume", "termino: nivel de SyncLayer",
                                    # Fase 9: el alcance de proyecto repite estas piezas en otros parrafos, a proposito
-                                   "--show-paths", "nunca usa -Force")),
+                                   "--show-paths", "nunca usa -Force",
+                                   # Fase 11: `clear show` y `/sl-clear` repiten estas piezas, a proposito
+                                   "alfabeto de los argumentos", "handoff: sin lanzador")),
         LIMITS_TITLE: frozenset(("disable-model-invocation", "propietario", "modelo de amenazas",
                                  # Fase 9: los bullets de nivel por proyecto repiten estos temas, a proposito
-                                 "Ctrl+C", "origen estricto: unidad no fija", "subagentes y segundo plano", "OneDrive")),
+                                 "Ctrl+C", "origen estricto: unidad no fija", "subagentes y segundo plano", "OneDrive",
+                                 # Fase 11: V7, `clear show` y la entrada no confiable repiten estos temas, a proposito
+                                 "reinstalar desde el clon", "PowerShell 7 sin verificar", "handoff: entrada no confiable",
+                                 "aprobar solo si la huella coincide")),
         INSTALLER_LIMITS_TITLE: frozenset(),
     }
     TABLES = ((COMMANDS_TITLE, COMMANDS_REQUIRED), (LIMITS_TITLE, LIMITS_REQUIRED), (INSTALLER_LIMITS_TITLE, INSTALLER_REQUIRED))

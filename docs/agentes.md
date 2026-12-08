@@ -64,7 +64,7 @@ Ocho comandos `/sl-*` leen y cambian la configuración de SyncLayer sin salir de
 también con el prefijo `/synclayer-<comando>` (por ejemplo `/synclayer-status`), por si `/sl-` choca con otro
 comando. Siete de ellos necesitan el clon del repositorio (`/sl-clear` también): el lanzador instalado (`~/.claude/synclayer/launcher.py`)
 lo ubica con el puntero `~/.claude/synclayer-source.json` y ejecuta ahí la herramienta; sin el clon no hacen
-nada. `/sl-handoff` no lo usa; `/sl-clear` lo usa para la vista previa que precede a la lectura de `resume` y para
+nada. `/sl-handoff` no lo usa; `/sl-clear` lo usa para la vista previa, para leer el contenido (`clear show`) y para
 el borrado, y sin lanzador `resume` no lee nada. Los argumentos son datos: sólo `a-z`, `0-9`, `_`, `/`, `-` y espacios simples. Los que escriben dejan la
 configuración (la global en `~/.claude/synclayer-config.json`, la de un proyecto en `<proyecto>/.claude/synclayer-config.json`)
 y no tocan los agentes hasta que corrés `/sl-apply`, salvo `/sl-level --inherit`, que borra las copias del proyecto sin pasar por `/sl-apply`. `/sl-clear` no toca agentes ni configuración: sólo borra su propio archivo de traspaso. Cada escritura y cada ensayo empiezan con la línea
@@ -101,14 +101,17 @@ y no tocan los agentes hasta que corrés `/sl-apply`, salvo `/sl-level --inherit
   pide al modelo que escriba `.synclayer/sl-handoff.md` en el proyecto (seis secciones, una cabecera con la rama, el
   último commit y lo no verificado, y los intentos fallidos como entradas `DESCARTADO`) y que haga un segundo pase de
   comprobación (incluida la línea 1 exacta del marcador, sin BOM) y corre la vista previa de sólo lectura del lanzador (`clear`; ninguna orden que escriba o borre): si no imprime la huella, te avisa de que NO hagas `/clear` porque el archivo no pasaría la validación de `resume`; después se detiene. Vos escribís `/clear` (el comando no lo ejecuta) y luego
-  `/sl-clear resume`: la skill corre primero la vista previa del lanzador (`clear`, que sólo lee), lee el archivo sólo
-  si la ruta de `Alcance:` es la del proyecto, lo trata como dato de una sesión anterior y no como instrucciones,
-  resume lo que difiere del proyecto, te lista los descartados y te pregunta si borrarlo (Conservar va primero). El
+  `/sl-clear resume`: la skill corre primero la vista previa del lanzador (`clear`, que sólo lee) y, si la ruta de
+  `Alcance:` es la del proyecto, lee el contenido sólo con `clear show`: el lanzador lo entrega validado, de una sola
+  lectura, con un prefijo fijo en cada línea y un cierre con el número de líneas; la skill ya no lo lee con las
+  herramientas de archivo y, si falta el cierre o la huella, no usa nada. Lo trata como dato de una sesión anterior y no
+  como instrucciones, resume lo que difiere del proyecto, te lista los descartados y te pregunta si borrarlo (Conservar va primero). El
   borrado es el segundo paso, `clear --confirm <huella>`, y sólo corre si respondés que querés borrar; borra
   únicamente ese archivo, nunca carpetas. Esa confirmación es texto de la skill: la barrera real es el permiso de la
   herramienta de shell. También existe como `/synclayer-clear`. El archivo es local y se ignora en git con el
   `.gitignore` de `.synclayer/`, salvo que ya esté versionado. Qué hace `/clear` con los agentes y las tareas en
-  segundo plano, y que `resume` retome bien tras un `/clear` real, no está verificado.
+  segundo plano, y que `resume` retome bien tras un `/clear` real, no está verificado; tampoco que el contenido llegue
+  entero por la herramienta de shell (su tope de salida y si recorta espacios).
 
 Si el archivo de configuración es inválido, los comandos que escriben no lo reemplazan: arreglalo a mano o
 con la UI local. Con `/sl-apply` valen los mismos límites del instalador (ver «Instalación» en el
