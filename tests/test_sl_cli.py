@@ -1752,6 +1752,16 @@ class ModuleContract(unittest.TestCase):
                       and "git" in n.value.lower() and n.value != "--cwd"]
         docs = _docstring_ids(tree)
         git_consts = [n for n in git_consts if id(n) not in docs]
+        # las lineas de aviso de versionado de `status` (S2, texto atado a install.ps1) hablan de git pero no lo ejecutan
+        # solo se eximen los nodos Constant DENTRO de la asignacion de STATUS_VERSION_LINES (por id de nodo): las lineas 0 y 4
+        exempt = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "STATUS_VERSION_LINES"
+                                                 for t in n.targets):
+                exempt.update(id(c) for c in ast.walk(n) if isinstance(c, ast.Constant))
+        exempted = [n for n in git_consts if id(n) in exempt]
+        self.assertEqual(len(exempted), 2, [n.value for n in exempted])
+        git_consts = [n for n in git_consts if id(n) not in exempt]
         self.assertEqual([n.value for n in git_consts], [".git"])
         uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "GIT_MARKER"
                 and isinstance(n.ctx, ast.Load)]

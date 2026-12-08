@@ -682,6 +682,16 @@ class LevelAndStatusWithOrigin(Base):
         self.assertEqual(line_of(out, PROJECT_INSTALLED), "sin copias")
         self.assertEqual(line_of(out, EFFECTIVE), "4 (origen: global)")
 
+    def test_a_valid_state_without_copies_and_without_project_config_has_no_own_level(self):
+        import sl_cli
+        self.global_installed(4)
+        self.write_project_state(5, copies=False)
+        out = self.status()
+        self.assertEqual(line_of(out, "Copias del proyecto: "),
+                         "0 de %d al dia (el proyecto no tiene nivel propio)" % len(COPY_ROLES))
+        self.assertNotIn(sl_cli.MSG_STATE_NO_COPIES, out.splitlines())
+        self.assertNotIn(NO_STATE, out.splitlines())
+
     def test_a_copy_that_is_a_link_is_not_a_copy(self):
         self.global_installed(4)
         self.write_project_state(5, copies=False)
@@ -1072,6 +1082,105 @@ class LevelAndStatusWithOrigin(Base):
             self.assertNotIn(NO_STATE, out.splitlines())
         shutil.rmtree(self.claude)
         self.assertNotIn(NO_STATE, self.status().splitlines())   # sin configuracion no hay nada que avisar
+
+    # R11 (S2): el aviso de versionado sale con configuracion o estado de proyecto, con el texto de install.ps1.
+    def install_reminder_lines(self):
+        """Las lineas del recordatorio de versionado del modo -Project de install.ps1, leidas del script."""
+        text = read_lf(os.path.join(ROOT, "install.ps1"))
+        out = []
+        for m in re.finditer(r"^\s*Write-Out '((?:Recordatorio: decide si versionas|  \.claude/)[^\n]*)'$", text, re.M):
+            out.append(m.group(1))
+        return out
+
+    def test_the_version_notice_is_the_install_script_text(self):
+        import sl_cli
+        reminder = self.install_reminder_lines()
+        self.assertEqual(len(reminder), 4, reminder)
+        self.assertEqual(list(sl_cli.STATUS_VERSION_LINES[:4]), reminder)
+
+    def test_the_version_notice_shows_with_a_project_config_or_a_project_state_only(self):
+        import sl_cli
+        notice = list(sl_cli.STATUS_VERSION_LINES)
+        self.global_installed(4)
+        for line in notice:
+            self.assertNotIn(line, self.status().splitlines())           # sin config ni estado
+        self.assertEqual(self.cli("level", "2")[0], 0)
+        out = self.status().splitlines()
+        for line in notice:
+            self.assertIn(line, out)                                     # solo configuracion
+        os.unlink(os.path.join(self.claude, CONFIG))
+        self.write_project_state(2)
+        out = self.status().splitlines()
+        for line in notice:
+            self.assertIn(line, out)                                     # solo estado
+        self.assertTrue(notice[-1].startswith("SyncLayer no consulta git"))
+        # config de proyecto {} (no_level): el aviso sale
+        shutil.rmtree(self.claude)
+        tc.write(os.path.join(self.claude, CONFIG), "{}\n")
+        out = self.status().splitlines()
+        for line in notice:
+            self.assertIn(line, out)
+        # estado hostil o invalido: sale
+        shutil.rmtree(self.claude)
+        tc.write(os.path.join(self.claude, "synclayer-manifest.json"), "{not json")
+        out = self.status().splitlines()
+        for line in notice:
+            self.assertIn(line, out)
+        # .claude existente pero vacia: no sale
+        shutil.rmtree(self.claude)
+        os.makedirs(self.claude)
+        out = self.status().splitlines()
+        for line in notice:
+            self.assertNotIn(line, out)
+
+    def test_the_version_notice_runs_no_process_and_reads_no_gitignore(self):
+        self.global_installed(4)
+        self.assertEqual(self.cli("level", "2")[0], 0)
+        events = []
+        armed = [False]
+
+        def hook(event, args):
+            if not armed[0]:
+                return
+            if event in ("subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.posix_spawn"):
+                events.append(event)
+            if event == "open" and ".gitignore" in str(args[0]):
+                events.append("open .gitignore")
+        sys.addaudithook(hook)
+        armed[0] = True
+        try:
+            out = self.status()
+        finally:
+            armed[0] = False
+        self.assertIn("  .claude/agents/", out.splitlines())
+        self.assertEqual(events, [])
+
+    # R12 (S3): estado valido con las copias borradas a mano.
+    def test_a_valid_state_without_copies_has_its_own_message_not_the_no_state_one(self):
+        import sl_cli
+        self.global_installed(4)
+        self.assertEqual(self.cli("level", "2")[0], 0)
+        before = self.status()
+        self.assertIn(NO_STATE, before.splitlines())
+        self.write_project_state(2, copies=False)
+        for out in (self.status(), self.cli("level")[1]):
+            self.assertIn(sl_cli.MSG_STATE_NO_COPIES, out.splitlines())
+            self.assertNotIn(NO_STATE, out.splitlines())
+        out = self.status()
+        self.assertEqual(line_of(out, PROJECT_INSTALLED), "sin copias")
+        self.assertEqual(line_of(out, EFFECTIVE), "4 (origen: global)")
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "no se pudo determinar")
+        # sin archivo de estado: el mensaje de siempre y nada del nuevo
+        os.unlink(os.path.join(self.claude, "synclayer-manifest.json"))
+        out = self.status()
+        self.assertIn(NO_STATE, out.splitlines())
+        self.assertNotIn(sl_cli.MSG_STATE_NO_COPIES, out.splitlines())
+        # el resto de las lineas no cambia entre los dos casos (salvo el mensaje)
+        self.write_project_state(2, copies=False)
+        with_state = [l for l in self.status().splitlines() if l != sl_cli.MSG_STATE_NO_COPIES]
+        os.unlink(os.path.join(self.claude, "synclayer-manifest.json"))
+        without = [l for l in self.status().splitlines() if l != NO_STATE]
+        self.assertEqual(with_state, without)
 
     def test_an_unreadable_manifest_in_the_project_path_is_a_fixed_message(self):
         import sl_cli
@@ -2625,20 +2734,22 @@ class StaticGuarantees(unittest.TestCase):
         self.assertIn('"no_level"', text)
 
     # P8: la resolucion del proyecto no lanza procesos ni nombra git como comando (defensa en profundidad: se esquiva).
-    GIT_ROOT = "_resolve_project"
+    GIT_ROOTS = ("_resolve_project", "_resolve_folder")
     PROCESS_NAMES = frozenset(("subprocess", "run_job", "Popen", "system", "popen", "startfile", "spawnl", "spawnv",
                                "execv", "execl", "check_output", "check_call"))
 
     @classmethod
     def git_problems(cls, text):
-        """Funciones alcanzables por nombre desde `_resolve_project` dentro del modulo: ninguna menciona un nombre de proceso
-        ni una cadena que sea el comando `git` (sola o al inicio de una linea de comandos). El marcador `.git` es una ruta."""
+        """Funciones alcanzables por nombre desde `_resolve_project` y `_resolve_folder` (R13) dentro del modulo: ninguna
+        menciona un nombre de proceso ni una cadena que sea el comando `git` (sola o al inicio de una linea de comandos). El
+        marcador `.git` es una ruta."""
         import ast
         tree = ast.parse(text)
         funcs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
-        if cls.GIT_ROOT not in funcs:
-            return ["falta " + cls.GIT_ROOT]
-        seen, todo, problems = set(), [cls.GIT_ROOT], []
+        missing = ["falta " + r for r in cls.GIT_ROOTS if r not in funcs]
+        if missing:
+            return missing
+        seen, todo, problems = set(), list(cls.GIT_ROOTS), []
         while todo:
             name = todo.pop()
             if name in seen or name not in funcs:
@@ -2680,6 +2791,29 @@ class StaticGuarantees(unittest.TestCase):
         self.assertIn(helper, base)
         callee = base.replace(helper, helper + "    subprocess.run(['x'])\n", 1)
         self.assertNotEqual(self.git_problems(callee), [])
+
+    def test_the_git_verifier_covers_each_root_and_the_common_helper(self):
+        base = source_lf()
+        self.assertEqual(self.git_problems(base), [])
+        folder_anchor = "    folder = chain[0]\n    reason = _root_problem(folder)"
+        self.assertEqual(base.count(folder_anchor), 1)
+        helper = "def _folder_chain(cwd):\n"
+        self.assertEqual(base.count(helper), 1)
+        mutants = {
+            "_resolve_folder subprocess": base.replace(folder_anchor, "    subprocess.run(['x'])\n" + folder_anchor, 1),
+            "_resolve_folder cadena git": base.replace(folder_anchor, "    _x = 'git status'\n" + folder_anchor, 1),
+            "_resolve_folder import": base.replace(folder_anchor, "    import subprocess\n" + folder_anchor, 1),
+            "ayudante comun": base.replace(helper, helper + "    os.system('x')\n", 1),
+        }
+        project_anchor = "    root = chain[0]\n    for folder in chain:"
+        self.assertEqual(base.count(project_anchor), 1)
+        mutants["_resolve_project subprocess"] = base.replace(project_anchor, "    subprocess.run(['x'])\n" + project_anchor, 1)
+        for label, mutant in mutants.items():
+            with self.subTest(mutation=label):
+                self.assertNotEqual(self.git_problems(mutant), [])
+        # un verificador que solo mirara `_resolve_project` dejaria pasar los de `_resolve_folder`
+        only_project = type("OnlyProject", (StaticGuarantees,), {"GIT_ROOTS": ("_resolve_project",)})
+        self.assertEqual(only_project.git_problems(mutants["_resolve_folder subprocess"]), [])
 
 
 if __name__ == "__main__":

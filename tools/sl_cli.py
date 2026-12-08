@@ -234,6 +234,19 @@ MSG_FOREIGN = "Agente del proyecto que no es de SyncLayer y reemplaza al global:
 MSG_FOREIGN_UNVERIFIED = ("Agentes del proyecto sin verificar: no se pudo leer todo lo que hay en .claude/agents (tope de 256 "
                           "entradas, archivo ilegible o frontmatter no entendible)")
 MSG_NO_STATE = "Configuracion del proyecto sin estado del proyecto: puede venir del repositorio"
+MSG_STATE_NO_COPIES = ("Estado del proyecto valido pero sin ninguna copia en .claude/agents (se borraron a mano o el estado "
+                       "vino del repositorio sin ellas); el usuario puede reponerlas con /sl-apply o quitar el resto con "
+                       "/sl-level --inherit")
+# S2: las mismas lineas que los recordatorios finales del modo -Project de install.ps1 (una prueba las ata); la ultima es
+# propia de status.
+STATUS_VERSION_LINES = (
+    "Recordatorio: decide si versionas estos archivos del proyecto: este instalador no escribe .gitignore ni toca .git. "
+    "Para no versionarlos, anade a .gitignore (la primera linea tambien cubre los agentes propios que tengas en esa carpeta):",
+    "  .claude/agents/",
+    "  .claude/synclayer-config.json",
+    "  .claude/synclayer-manifest.json",
+    "SyncLayer no consulta git ni lee .gitignore: no sabe si esos archivos ya estan ignorados o versionados",
+)
 MSG_WRITE_INVALID = "configuracion no valida: %s; no se escribio nada. El usuario arregla el archivo a mano o con la UI local"
 MSG_REPEAT = "; el usuario vuelve a escribir el comando"
 MSG_VALUE_PROBLEM = "valor invalido: %s: %s"
@@ -766,7 +779,8 @@ def _project_state_ok(state, roles, read, global_state, guarded):
 
 def _project_installed(root, roles, read, global_state, guarded):
     """(texto, estado, nombres): `sin copias` (sin estado o sin ninguna copia), el nivel (o `mezclado`) o
-    PROJECT_STATE_UNKNOWN. `estado` es 'ausente', 'invalido' o 'copias' (hay estado valido con al menos una copia).
+    PROJECT_STATE_UNKNOWN. `estado` es 'ausente' (sin archivo de estado), 'sin_copias' (estado valido sin ninguna
+    copia), 'invalido' o 'copias' (estado valido con al menos una copia).
     `nombres` es el conjunto de nombres de archivo (rol o alias) que figuran en un estado de proyecto VALIDO (vacio si no
     hay estado valido)."""
     status, state = _read_state_file(os.path.join(root, PROJECT_DIR))
@@ -776,7 +790,7 @@ def _project_installed(root, roles, read, global_state, guarded):
         return PROJECT_STATE_UNKNOWN, "invalido", frozenset()
     names = frozenset(dest[len("agents/"):-len(".md")] for dest in state[1].values())
     if _project_copies(root, state) == 0:
-        return "sin copias", "ausente", names
+        return "sin copias", "sin_copias", names
     return _installed_level((state[0], state[1])), "copias", names
 
 
@@ -968,7 +982,8 @@ def _effective_line(root, global_state, installed, uncertain):
 
 def _project_notes(root, roles, read, global_state, pread, installed, guarded):
     """Devuelve (incierto, lineas_extra): si hay agentes del proyecto que no son de SyncLayer o sin verificar, y las lineas
-    fijas que los nombran y avisan de una configuracion de proyecto sin estado."""
+    fijas que los nombran y avisan de una configuracion de proyecto sin estado (MSG_NO_STATE) o con un estado valido sin
+    ninguna copia (MSG_STATE_NO_COPIES)."""
     if root is None:
         return False, []
     foreign, unverified = _foreign_agents(root, roles, read, global_state, installed[2], guarded)
@@ -977,8 +992,11 @@ def _project_notes(root, roles, read, global_state, pread, installed, guarded):
         extra.append(_foreign_line(foreign))
     if unverified:
         extra.append(MSG_FOREIGN_UNVERIFIED)
-    if pread is not None and pread.status == "valido" and installed[1] == "ausente":
-        extra.append(MSG_NO_STATE)
+    if pread is not None and pread.status == "valido":
+        if installed[1] == "ausente":
+            extra.append(MSG_NO_STATE)
+        elif installed[1] == "sin_copias":
+            extra.append(MSG_STATE_NO_COPIES)
     return bool(foreign) or unverified, extra
 
 
@@ -1062,7 +1080,7 @@ def cmd_status(args, target):
             pending_project, copies = _project_status(root, target)
         elif pread.status == "invalido":
             pending_project = MSG_PENDING_UNKNOWN
-        elif proj_installed[1] == "ausente":
+        elif proj_installed[1] in ("ausente", "sin_copias"):
             copies = "0 de %d al dia (el proyecto no tiene nivel propio)" % len(_copy_roles(roles, guarded))
     if args.show_paths:
         _say("Destino: %s" % visible_escapes(target))
@@ -1079,6 +1097,9 @@ def cmd_status(args, target):
         _say(guard_line)
     for line in extra:
         _say(line)
+    if root is not None and (pread.status != "ausente" or proj_installed[1] != "ausente"):
+        for line in STATUS_VERSION_LINES:
+            _say(line)
     _say(_aliases_line(read, roles))
     _say("Alias instalados: %s" % _installed_aliases(state))
     _say(_plans_line(read))
