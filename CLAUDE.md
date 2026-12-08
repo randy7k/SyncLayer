@@ -82,7 +82,10 @@ python -I -B tools/sl_cli.py --target DIR plans (CARPETA | -)
 python -I -B tools/sl_cli.py --target DIR dryrun [--global]
 python -I -B tools/sl_cli.py --target DIR apply [--global] [--confirm HUELLA]
 python -I -B tools/sl_cli.py --target DIR --cwd RUTA clear [--confirm HUELLA]
+python -I -B tools/sl_cli.py --target DIR --cwd RUTA clear show
 ```
+
+`clear show` (Fase 11) sólo lee: entrega el contenido validado de `sl-handoff.md` con cada línea con el prefijo `| `, y no admite `--confirm` (exit 2).
 
 `clear` (Fase 10) BORRA `<--cwd>/.synclayer/sl-handoff.md`, y sólo ese archivo, con `--confirm HUELLA`; la carpeta es `--cwd` tal cual, sin subir a la raíz git.
 
@@ -1536,7 +1539,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     `/clear` y que las reglas sigan cargadas; el formato real de las skills y `AskUserQuestion` en `-p`, en el SDK y en subagentes; que el directorio de trabajo del shell sea la carpeta con la que arrancó la sesión; el aviso de
     permiso del lanzador en esta skill; que el segundo pase detecte un descartado disfrazado de siguiente paso (sólo V6 del propietario lo observa); que `save` entre en 64 KB en una sesión larga; enlaces simbólicos reales,
     la rama POSIX, PowerShell 7 y la suite completa sobre el estado final. El efecto en Claude Code real NO está verificado (G1/V6). Pendientes, en el backlog («Pendientes de la Fase 10»).
-  - Cierre de la Fase 10 (2026-12-07; 4 de 4 unidades, fase cerrada en la rama `feat/sl-clear`; falta integrarla en `main`): C1, `anubis` con la suite completa sobre el HEAD c95771d: 3475 pruebas, 492 saltadas, OK, 112 min 34 s,
+  - Cierre de la Fase 10 (2026-12-07; 4 de 4 unidades, fase cerrada en la rama `feat/sl-clear` e integrada en `main` el 2026-12-07, fast-forward, sin push): C1, `anubis` con la suite completa sobre el HEAD c95771d: 3475 pruebas, 492 saltadas, OK, 112 min 34 s,
     sin errores ni fallos (ver «Comandos»). La ronda de correcciones posterior (vista previa tras el segundo pase y `lstat` de las carpetas del área) se verificó por módulos, 682 y 487 pruebas OK, no con otra suite completa.
     C2, `hector`: sin Critical, High ni Medium; los Low se cerraron o están documentados. C3, `salomon`: aprobado con observaciones, con 1 Important de diseño corregido por decisión del propietario. La aritmética del avance
     está en `PLAN.md`. Sin verificar: Claude Code real (V6 del propietario), la rama POSIX, PowerShell 7, las reglas `permissions.ask` y G1. Las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar, y el lanzador instalado
@@ -1568,7 +1571,7 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
     Sin verificar en el cierre (plan, sección 7; no lo documentes como probado): el tope real de la salida de la herramienta de shell y cómo recorta (V6), si recorta los espacios finales, que el modelo trate como contenido sólo las líneas con prefijo y no lea el archivo por su cuenta, el aviso de permiso de `clear show` y el efecto de las reglas `permissions.ask`; Cn de .NET frente a Python sobre todos los puntos de código; unidades de red, `subst`, discos extraíbles y RAM reales, y OneDrive con archivos a petición;
     enlaces simbólicos reales, la rama POSIX y PowerShell 7. V7 del propietario (fuera del conteo): reinstalar desde el clon real y comprobar `install.ps1 -DryRun`, `/sl-clear` con `/clear` y `resume`, y `/sl-status` con nivel propio. Contrato con las pruebas: `tests/test_phase11_docs.py` (en `PARAMETRIZED` de `tests/test_rename.py`: ningún nombre de agente como literal) fija la documentación de esta fase.
   - Cierre de la Fase 11 (2026-12-08; 8 de 8 unidades, T1 a T7 y el cierre; la aritmética del avance está en `PLAN.md` y en el README): C1, `tests/test_phase11_docs.py`; C2, la documentación (README, guía, este archivo, `HISTORY.md`, `PLAN.md` y el backlog); `docs/agentes.md` cambió, así que se regenera el manifiesto (`python -B tools/build_manifest.py`). El recuento de la suite completa de la Fase 11 (C3, `anubis`) está en «Comandos»: 3624 pruebas, 519 saltadas, 1 fallo (falso positivo de `StaleCountComments`, ya corregido y verificado por módulo).
-    C4 (`hector`): sin Critical, High ni Medium; dos Low al backlog («Pendientes de la Fase 11»). Falta C5 (`salomon`) y C6 (memoria). Las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar con `install.ps1`, y con el origen ahora más estricto un clon bajo una junction ya no instala. Sin verificar: Claude Code real (V6 y V7 del propietario), la rama POSIX, PowerShell 7, las reglas `permissions.ask` y G1.
+    C4 (`hector`): sin Critical, High ni Medium; dos Low al backlog («Pendientes de la Fase 11»). C5 (`salomon`): aprobado con observaciones, sin Critical ni Important, 6 Minor (5 documentales corregidos, 1 en el backlog). C6 (memoria): hecha por la sesión principal. Las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar con `install.ps1`, y con el origen ahora más estricto un clon bajo una junction ya no instala. Sin verificar: Claude Code real (V6 y V7 del propietario), la rama POSIX, PowerShell 7, las reglas `permissions.ask` y G1.
   - Cierre de la Fase 7 (2026-12-01; 11 de 11 unidades): C1, suite completa final sobre HEAD cffd2e6, 2540 pruebas, 393
     saltadas, OK, sin errores ni fallos. C2, `hector` (solo estático, su contrato no le permite ejecutar) sobre T1 a T9: sin
     Critical ni Important y cuatro Minor (M1 a M4). C3, `salomon` sobre el cambio completo contra `main`: aprobado con
