@@ -58,6 +58,19 @@ PHASE9_UNITS = 5
 # Fase 10 (cerrada, 2026-12-07): 4 de 4 unidades; el global son diez fases con el mismo peso.
 PHASE10_DONE = 4
 PHASE10_UNITS = 4
+# Fase 11 (depuracion del backlog, alta el 2026-12-08): PHASE11_DONE sube en cada cierre de unidad (0 a 8). El global son
+# GLOBAL_PHASES fases con el mismo peso: GLOBAL_DONE son las diez cerradas (10 x 100).
+PHASE11_DONE = 0
+PHASE11_UNITS = 8
+GLOBAL_PHASES = 11
+GLOBAL_DONE = 1000
+
+
+def expected_global():
+    """(global exacto, porcentaje redondeado, cuadros) del avance vigente: (GLOBAL_DONE + 100 x k / n) / GLOBAL_PHASES."""
+    total = GLOBAL_DONE + 100 * PHASE11_DONE / PHASE11_UNITS
+    glob = total / GLOBAL_PHASES
+    return glob, int(glob + 0.5), int(glob / 10 + 0.5)
 
 
 def drop(text, rx):
@@ -233,8 +246,8 @@ def fmt_pct(x):
     return ("%.2f" % x).replace(".", ",")
 
 
-def progress_problems(md, label, global_row, phase_row, phase10_row):
-    """El avance de la fase 9, el de la fase 10 (cerrada, 4 de 4) y el global de diez fases, con la aritmetica, en README o
+def progress_problems(md, label, global_row, phase_row, phase10_row, phase11_row):
+    """El avance de la fase 9, el de la fase 10 (cerrada, 4 de 4), el de la fase 11 (PHASE11_DONE de PHASE11_UNITS) y el global vigente, con la aritmetica, en README o
     PLAN.md (`md`: el texto de la seccion)."""
     problems = []
     m = re.search(phase_row + r"\s*\|\s*((?:" + GREEN + "|" + WHITE + r")+)\s*\|\s*\*\*(\d+)%\*\*\s*\|\s*(\d+) de (\d+)", md)
@@ -259,32 +272,50 @@ def progress_problems(md, label, global_row, phase_row, phase10_row):
             problems.append("%s: el porcentaje de la fase 10 (%d) no sale de %d de %d" % (label, pct10, k10, n10))
         if (len(squares10), squares10.count(GREEN)) != (10, int(pct10 / 10 + 0.5)):
             problems.append("%s: los cuadros de la fase 10 no son %d de 10" % (label, int(pct10 / 10 + 0.5)))
-    total = 800 + 100 * k // n + 100 * k10 // n10
-    glob = total / 10
-    g = re.search(global_row + r"\s*\|\s*((?:" + GREEN + "|" + WHITE + r")+)\s*\|\s*\*\*(\d+)%\*\*", md)
+    m11 = re.search(phase11_row + r"\s*\|\s*((?:" + GREEN + "|" + WHITE + r")+)\s*\|\s*\*\*(\d+)%\*\*\s*\|\s*(\d+) de (\d+)", md)
+    if not m11:
+        problems.append(label + ": no se encuentra la fila de la fase 11")
+    else:
+        squares11, pct11, k11, n11 = m11.group(1), int(m11.group(2)), int(m11.group(3)), int(m11.group(4))
+        if (k11, n11) != (PHASE11_DONE, PHASE11_UNITS):
+            problems.append("%s: la fase 11 dice %d de %d, se esperaba %d de %d" % (label, k11, n11, PHASE11_DONE, PHASE11_UNITS))
+        if pct11 != int(100 * k11 / n11 + 0.5):
+            problems.append("%s: el porcentaje de la fase 11 (%d) no sale de %d de %d" % (label, pct11, k11, n11))
+        if (len(squares11), squares11.count(GREEN)) != (10, int(pct11 / 10 + 0.5)):
+            problems.append("%s: los cuadros de la fase 11 no son %d de 10" % (label, int(pct11 / 10 + 0.5)))
+    glob, glob_pct, glob_sq = expected_global()
+    g = re.search(global_row + r"\s*\|\s*((?:" + GREEN + "|" + WHITE + r")+)\s*\|\s*\*\*(\d+)%\*\*\s*\|\s*(\d+) fases", md)
     if not g:
         problems.append(label + ": no se encuentra la fila del proyecto completo")
     else:
-        if int(g.group(2)) != int(glob + 0.5):
-            problems.append("%s: el global dice %s%%, sale %s%%" % (label, g.group(2), int(glob + 0.5)))
-        if (len(g.group(1)), g.group(1).count(GREEN)) != (10, int(glob / 10 + 0.5)):
-            problems.append("%s: los cuadros del global no son %d de 10" % (label, int(glob / 10 + 0.5)))
-    arithmetic = "(9 %s 100 + 100 %s %d %s %d) %s 10 = (900 + %d) %s 10 = %d %s 10 = %s %%" % (
-        TIMES, TIMES, k10, DIV, n10, DIV, 100 * k10 // n10, DIV, total, DIV, fmt_pct(glob))
-    if arithmetic not in md:
-        problems.append("%s: falta la aritmetica %r" % (label, arithmetic))
+        if int(g.group(2)) != glob_pct:
+            problems.append("%s: el global dice %s%%, sale %s%%" % (label, g.group(2), glob_pct))
+        if (len(g.group(1)), g.group(1).count(GREEN)) != (10, glob_sq):
+            problems.append("%s: los cuadros del global no son %d de 10" % (label, glob_sq))
+        if int(g.group(3)) != GLOBAL_PHASES:
+            problems.append("%s: el global cuenta %s fases, se esperaban %d" % (label, g.group(3), GLOBAL_PHASES))
+    # la aritmetica vigente: la forma general siempre; la forma entera completa cuando k la deja entera
+    general = "(10 %s 100 + 100 %s %d %s %d) %s %d =" % (TIMES, TIMES, PHASE11_DONE, DIV, PHASE11_UNITS, DIV, GLOBAL_PHASES)
+    if general not in md:
+        problems.append("%s: falta la aritmetica %r" % (label, general))
+    if (100 * PHASE11_DONE) % PHASE11_UNITS == 0:
+        total = GLOBAL_DONE + 100 * PHASE11_DONE // PHASE11_UNITS
+        tail = "(%d + %d) %s %d = %d %s %d = %s %%" % (GLOBAL_DONE, 100 * PHASE11_DONE // PHASE11_UNITS, DIV, GLOBAL_PHASES,
+                                                       total, DIV, GLOBAL_PHASES, fmt_pct(round(glob, 2)))
+        if tail not in md:
+            problems.append("%s: falta la aritmetica %r" % (label, tail))
     return problems, k
 
 
 def progress_all(readme, plan):
     out = []
     ks = []
-    for label, text, grow, prow, p10row in (
+    for label, text, grow, prow, p10row, p11row in (
             ("README", section(readme, TIMELINE) or "", r"\| \*\*Proyecto completo\*\* ", r"\| 9\. Nivel por proyecto ",
-             r"\| 10\. Comando [^|]*"),
+             r"\| 10\. Comando [^|]*", r"\| 11\. Depuraci[^|]*"),
             ("PLAN.md", plan, r"\| \*\*Proyecto completo\*\* ", r"\| \*\*9\. Nivel por proyecto\*\* ",
-             r"\| \*\*10\. Comando [^|]*")):
-        res = progress_problems(text, label, grow, prow, p10row)
+             r"\| \*\*10\. Comando [^|]*", r"\| \*\*11\. Depuraci[^|]*")):
+        res = progress_problems(text, label, grow, prow, p10row, p11row)
         if isinstance(res, tuple):
             out += res[0]
             ks.append(res[1])
@@ -558,14 +589,20 @@ class Progress(unittest.TestCase):
         self.assertEqual(progress_all(self.readme, self.plan), [])
 
     def test_the_numbers_are_the_ones_of_the_task(self):
-        # fase 9: 5 de 5 = 100 % (10 cuadros); fase 10: 4 de 4 = 100 % (10 cuadros); global (900 + 100) / 10 = 100 % (10 cuadros)
+        # fase 9: 5 de 5; fase 10: 4 de 4 (10 cuadros cada una); fase 11: PHASE11_DONE de 8; global (1000 + 100 k / 8) / 11
         self.assertEqual((PHASE9_DONE, PHASE9_UNITS), (5, 5))
         self.assertEqual((PHASE10_DONE, PHASE10_UNITS), (4, 4))
+        self.assertEqual((PHASE11_UNITS, GLOBAL_PHASES, GLOBAL_DONE), (8, 11, 1000))
+        self.assertTrue(0 <= PHASE11_DONE <= PHASE11_UNITS)
+        glob, pct, squares = expected_global()
+        k = PHASE11_DONE
+        pct11 = int(100 * k / PHASE11_UNITS + 0.5)
+        sq11 = int(pct11 / 10 + 0.5)
         for text in (section(self.readme, TIMELINE), self.plan):
-            self.assertIn("1000 " + DIV + " 10 = 100 %", text)
             self.assertIn(GREEN * 10 + " | **100%** | 5 de 5", text)
             self.assertIn(GREEN * 10 + " | **100%** | 4 de 4", text)
-            self.assertIn(GREEN * 10 + " | **100%** | 10 fases", text)
+            self.assertIn(GREEN * squares + WHITE * (10 - squares) + " | **%d%%** | %d fases" % (pct, GLOBAL_PHASES), text)
+            self.assertIn(GREEN * sq11 + WHITE * (10 - sq11) + " | **%d%%** | %d de %d" % (pct11, k, PHASE11_UNITS), text)
 
     def test_each_mutation_is_caught(self):
         sec = section(self.readme, TIMELINE)
@@ -573,20 +610,25 @@ class Progress(unittest.TestCase):
         mutants = {
             "README: 4 de 5": (self.readme.replace(sec, sec.replace(row, GREEN * 10 + " | **100%** | 4 de 5", 1), 1), self.plan),
             "README: 7 cuadros": (self.readme.replace(sec, sec.replace(row, GREEN * 7 + WHITE * 3 + " | **100%** | 5 de 5", 1), 1), self.plan),
-            "README: 95 a 99": (self.readme.replace(sec, sec.replace("**100%** | 10 fases", "**99%** | 10 fases", 1), 1), self.plan),
-            "README: global con 9 cuadros": (self.readme.replace(sec, sec.replace(GREEN * 10 + " | **100%** | 10 fases", GREEN * 9 + WHITE + " | **100%** | 10 fases", 1), 1), self.plan),
+            "README: 95 a 99": (self.readme.replace(sec, sec.replace("**91%** | 11 fases", "**99%** | 11 fases", 1), 1), self.plan),
+            "README: global con 9 cuadros": (self.readme.replace(sec, sec.replace(GREEN * 9 + WHITE + " | **91%** | 11 fases", GREEN * 10 + " | **91%** | 11 fases", 1), 1), self.plan),
             "README: fase 10 en 1 de 4": (self.readme.replace(sec, sec.replace(GREEN * 10 + " | **100%** | 4 de 4", GREEN * 3 + WHITE * 7 + " | **25%** | 1 de 4", 1), 1), self.plan),
             "README: fase 10 en 7 cuadros": (self.readme.replace(sec, sec.replace(GREEN * 10 + " | **100%** | 4 de 4", GREEN * 7 + WHITE * 3 + " | **100%** | 4 de 4", 1), 1), self.plan),
             "README: fase 10 en 2 de 4": (self.readme.replace(sec, sec.replace(GREEN * 10 + " | **100%** | 4 de 4", GREEN * 5 + WHITE * 5 + " | **50%** | 2 de 4", 1), 1), self.plan),
             "README: sin fila de la fase 10": (self.readme.replace(sec, sec.replace("| 10. Comando", "| 10. Otra", 1), 1), self.plan),
-            "README: sin aritmetica": (self.readme.replace(sec, sec.replace("1000 " + DIV + " 10 = 100 %", "1000 " + DIV + " 10", 1), 1), self.plan),
+            "README: sin aritmetica": (self.readme.replace(sec, sec.replace("(10 " + TIMES + " 100 + 100 " + TIMES + " 0 " + DIV + " 8) " + DIV + " 11 =", "(10 " + TIMES + " 100) " + DIV + " 11 =", 1), 1), self.plan),
+            "README: global con 10 fases": (self.readme.replace(sec, sec.replace("**91%** | 11 fases", "**91%** | 10 fases", 1), 1), self.plan),
+            "README: fase 11 en 1 de 8": (self.readme.replace(sec, sec.replace("| **0%** | 0 de 8", "| **13%** | 1 de 8", 1), 1), self.plan),
+            "README: sin fila de la fase 11": (self.readme.replace(sec, sec.replace("| 11. Depuraci", "| 11. Otra", 1), 1), self.plan),
             "PLAN: 4 de 5": (self.readme, self.plan.replace("| 5 de 5 (T1 a T4 y el cierre) |", "| 4 de 5 (T1 a T4) |", 1)),
             "PLAN: 80 %": (self.readme, self.plan.replace("**100%** | 5 de 5 (T1", "**80%** | 5 de 5 (T1", 1)),
-            "PLAN: global 96": (self.readme, self.plan.replace("**100%** | 10 fases", "**96%** | 10 fases", 1)),
+            "PLAN: global 96": (self.readme, self.plan.replace("**91%** | 11 fases", "**96%** | 11 fases", 1)),
             "PLAN: fase 10 en 1 de 4": (self.readme, self.plan.replace("**100%** | 4 de 4 (T1", "**25%** | 1 de 4 (T1", 1)),
             "PLAN: fase 10 en 4 cuadros": (self.readme, self.plan.replace(GREEN * 10 + " | **100%** | 4 de 4 (T1", GREEN * 7 + WHITE * 3 + " | **100%** | 4 de 4 (T1", 1)),
             "PLAN: sin fila de la fase 10": (self.readme, self.plan.replace("**10. Comando", "**10. Otra", 1)),
-            "PLAN: sin aritmetica": (self.readme, self.plan.replace("1000 " + DIV + " 10 = 100 %", "1000", 1)),
+            "PLAN: sin aritmetica": (self.readme, self.plan.replace("(10 " + TIMES + " 100 + 100 " + TIMES + " 0 " + DIV + " 8) " + DIV + " 11 =", "(10 " + TIMES + " 100) " + DIV + " 11 =", 1)),
+            "PLAN: fase 11 en 1 de 8": (self.readme, self.plan.replace("| **0%** | 0 de 8", "| **13%** | 1 de 8", 1)),
+            "PLAN: sin fila de la fase 11": (self.readme, self.plan.replace("**11. Depuraci", "**11. Otra", 1)),
             "PLAN: sin fila": (self.readme, self.plan.replace("9. Nivel por proyecto", "9. Otra", 1)),
         }
         for label, (readme, plan) in mutants.items():
