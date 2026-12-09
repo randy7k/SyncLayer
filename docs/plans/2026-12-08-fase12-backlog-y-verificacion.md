@@ -567,6 +567,23 @@ Ninguna puede ir en paralelo.
   - `install.ps1` sin diff; `InheritAudited` y `OnlyTheInheritCodeDeletes` en verde.
 - **Dependencias:** T2. **Revisa:** `salomon` y `hector` (entrada no confiable de un repositorio
   ajeno que decide qué se ofrece borrar).
+- **Notas de T3 (HECHA, 2026-12-08).** `tools/sl_cli.py`: `_strict_state` acepta un subconjunto NO VACÍO de
+  los cinco roles de copia (esquema 2 o 3, sin repetidos, `path` de un rol de copia, `dest` igual al rol o a
+  un alias válido), igual que `Read-State` del instalador (D43); siguen inválidos el esquema 1, un rol con
+  guarda, un rol fijo o inventado, más entradas que roles y el estado vacío. Con cinco roles el
+  comportamiento no cambia. En `_inherit_plan`, los archivos de copia que el estado no nombra (por rol,
+  alias configurado o alias instalado) se conservan (`MSG_UNLISTED_COPY`, «Se deja (no figura en el estado
+  del proyecto)», dentro de la huella) y bloquean el borrado del estado y de la configuración; si sólo hay no
+  nombrados, `MSG_INHERIT_UNLISTED_KEPT` (el usuario debe quitarlos o renombrarlos a mano; repetir el comando
+  da lo mismo); con copias editadas, `MSG_INHERIT_KEPT` (o ambos); con la configuración `kept` y agentes
+  ajenos sigue `MSG_INHERIT_FOREIGN_LEFT`. El único `os.unlink` sigue en `_delete_owned`; `install.ps1` sin
+  diff. **Límites declarados:** un archivo de un rol no listado con un alias que NO es el vigente (ni el
+  configurado ni el instalado en la global) no se detecta como no nombrado: se borran estado y configuración
+  y el archivo queda sin registro (misma clase que los huérfanos de alias; no se borra). El corpus U13 y U14
+  es sólo esquema 2 con `dest` igual al rol: no prueba equivalencia general (`_project_state_ok` exige el alias
+  vigente y `_strict_state` acepta cualquier alias válido). Revisión: `salomon` aprobado con observaciones
+  (sin Critical ni Important, 6 Minor corregidos o documentados); `hector` sin Critical, High ni Medium
+  (2 Low: uno corregido, otro documentado como límite).
 
 #### T4. `sl_cli clear`: línea fija del `.gitignore` — tamaño S — revisión de seguridad
 

@@ -1716,6 +1716,19 @@ class InheritBase(ScopeBase):
     def listing(self):
         return {os.path.relpath(os.path.join(b, f), self.claude) for b, _d, fs in os.walk(self.claude) for f in fs}
 
+    def make_partial(self, listed, keep_unlisted=False):
+        """Proyecto aplicado cuyo estado nombra solo los `listed` primeros roles de copia (Fase 12, T3). Los archivos de los roles
+        que el estado no nombra se borran, o se dejan (`keep_unlisted`) intactos."""
+        shutil.rmtree(self.claude, True)
+        self.make_applied()
+        state = json.loads(json.dumps(self.state))
+        state["files"] = state["files"][:listed]
+        self.write_state_obj(state)
+        self.state = state
+        if not keep_unlisted:
+            for role in COPY_ROLES[listed:]:
+                os.unlink(self.copy_paths[role])
+
 
 class InheritPreviewAndConfirm(InheritBase):
     def test_the_preview_lists_and_never_touches_anything(self):
@@ -2218,7 +2231,9 @@ class InheritHostileState(InheritBase):
 
         def eol(s): s["eol"] = "crlf"
 
-        def fewer(s): s["files"] = s["files"][:-1]
+        def fixed_role(s): s["files"][0]["path"] = "agents/%s.md" % nm.REVIEWER
+
+        def invented(s): s["files"][0]["path"] = "agents/inventado.md"
 
         def more(s): s["files"] = s["files"] + [dict(s["files"][0])]
 
@@ -2246,8 +2261,8 @@ class InheritHostileState(InheritBase):
 
         def path_not_text(s): s["files"][0]["path"] = 7
 
-        cases = {fn.__name__: fn for fn in (top_extra, entry_extra, entry_missing, schema_1, schema_bool, algorithm, eol, fewer,
-                                           more, duplicate, empty, not_list, bad_hash, short_hash, upper_hash, level_9,
+        cases = {fn.__name__: fn for fn in (top_extra, entry_extra, entry_missing, schema_1, schema_bool, algorithm, eol,
+                                           fixed_role, invented, more, duplicate, empty, not_list, bad_hash, short_hash, upper_hash, level_9,
                                            level_bool, path_outside, path_traversal, path_other_folder, path_not_text)}
         for label, change in cases.items():
             with self.subTest(case=label):
@@ -2339,6 +2354,183 @@ class InheritHostileState(InheritBase):
             with self.subTest(rel=rel):
                 self.assertEqual(sl_cli._inspect_owned(self.proj, sl_cli.PROJECT_DIR, rel), ("bad", None))
                 self.assertEqual(sl_cli._delete_owned(self.proj, sl_cli.PROJECT_DIR, rel, SHA0), "kept")
+
+
+class InheritPartialState(InheritBase):
+    """Fase 12, T3 (D48, U9 a U14): un estado que nombra un subconjunto no vacio de los roles de copia vale, como en el
+    instalador (Read-State) y en status (_project_state_ok); un archivo de copia que el estado no nombra se conserva."""
+
+    def test_u9_a_state_with_one_to_four_roles_deletes_those_copies_the_state_and_the_configuration(self):
+        for listed in range(1, len(COPY_ROLES)):
+            with self.subTest(listed=listed):
+                self.make_partial(listed)
+                code, out, err = self.inherit()
+                self.assertEqual((code, err), (0, ""), out)
+                for role in COPY_ROLES[:listed]:
+                    self.assertIn("Se borraria: .claude/agents/%s.md" % role, out.splitlines())
+                self.assertIn("Se borraria: .claude/" + STATE_NAME, out.splitlines())
+                self.assertIn("Se borraria: .claude/" + CONFIG, out.splitlines())
+                self.assertNotIn("no figura", out)
+                code, out, err = self.inherit("--confirm", self.token_of(out))
+                self.assertEqual((code, err), (0, ""), out)
+                self.assertEqual(self.listing(), set())
+
+    def test_u10_a_copy_file_that_the_state_does_not_name_is_kept_and_blocks_the_state_and_the_configuration(self):
+        for label, alias in (("role", None), ("alias", "mapa-x")):
+            with self.subTest(case=label):
+                self.make_partial(3, keep_unlisted=True)
+                unlisted = COPY_ROLES[3]
+                if alias is not None:
+                    tc.write(os.path.join(self.target, CONFIG), canon({"aliases": {unlisted: alias}}).decode("ascii"))
+                    os.rename(self.copy_paths[unlisted], os.path.join(self.claude, "agents", alias + ".md"))
+                    unlisted = alias
+                kept = os.path.join(self.claude, "agents", unlisted + ".md")
+                kept_bytes = read_bytes(kept)
+                code, out, err = self.inherit()
+                self.assertEqual((code, err), (0, ""), out)
+                self.assertIn("Se deja (no figura en el estado del proyecto): .claude/agents/%s.md" % unlisted, out.splitlines())
+                self.assertIn("Se conservan: .claude/%s y la configuracion del proyecto" % STATE_NAME, out)
+                code, out, err = self.inherit("--confirm", self.token_of(out))
+                self.assertEqual(code, 1, out + err)
+                for role in COPY_ROLES[:3]:
+                    self.assertIn("Borrado: .claude/agents/%s.md" % role, out)
+                    self.assertFalse(os.path.exists(self.copy_paths[role]))
+                self.assertEqual(self.listing(), {os.path.join("agents", unlisted + ".md"),
+                                                  os.path.join("agents", COPY_ROLES[4] + ".md"), STATE_NAME, CONFIG})
+                self.assertEqual(read_bytes(kept), kept_bytes)
+
+    def test_u10_the_unlisted_file_enters_the_token(self):
+        self.make_partial(3, keep_unlisted=True)
+        with_file = self.preview_token()
+        self.make_partial(3)
+        self.assertNotEqual(self.preview_token(), with_file)
+
+    def test_u10_an_unlisted_copy_that_is_a_link_is_never_followed_or_deleted(self):
+        self.make_partial(3, keep_unlisted=True)
+        twin = os.path.join(self.tmp, "twin.md")
+        os.link(self.copy_paths[COPY_ROLES[3]], twin)
+        keep = tc.tree_hash(self.claude)
+        code, out, err = self.inherit("--confirm", "0123456789ab")
+        self.assertEqual(code, 1)
+        self.assertEqual(tc.tree_hash(self.claude), keep)
+        code, out, err = self.inherit()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Se deja (no figura en el estado del proyecto): .claude/agents/%s.md" % COPY_ROLES[3], out.splitlines())
+        code, out, err = self.inherit("--confirm", self.token_of(out))
+        self.assertEqual(code, 1, out + err)
+        for role in COPY_ROLES[:3]:
+            self.assertIn("Borrado: .claude/agents/%s.md" % role, out)
+            self.assertFalse(os.path.exists(self.copy_paths[role]))
+        self.assertTrue(os.path.exists(self.copy_paths[COPY_ROLES[3]]))
+        self.assertTrue(os.path.exists(os.path.join(self.claude, STATE_NAME)))
+
+    def test_u10_a_kept_configuration_does_not_hide_a_foreign_agent_that_is_left(self):
+        """Fase 12, T3 (revision de seguridad, Low): con la configuracion `kept` (rama `partial`) tambien se avisa de un agente ajeno."""
+        import sl_cli
+        self.make_applied()
+        tc.write(os.path.join(self.claude, CONFIG), "{}\n")
+        tc.write(os.path.join(self.claude, "agents", nm.QA + ".md"), copy_text(nm.QA).decode("ascii"))
+        code, out, err = self.inherit("--confirm", self.preview_token())
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_CONFIG_KEPT, err)
+        self.assertIn(sl_cli.MSG_INHERIT_FOREIGN_LEFT, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_DONE, out + err)
+
+    def test_u10_a_kept_configuration_alone_says_only_that(self):
+        import sl_cli
+        self.make_applied()
+        tc.write(os.path.join(self.claude, CONFIG), "{}\n")
+        code, out, err = self.inherit("--confirm", self.preview_token())
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_CONFIG_KEPT, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_FOREIGN_LEFT, err)
+
+    def test_u10_an_unlisted_file_says_the_user_must_remove_or_rename_it(self):
+        """Fase 12, T3 (revision, Minor 5): repetir el comando no sirve hasta quitar o renombrar el archivo no nombrado."""
+        import sl_cli
+        self.make_partial(3, keep_unlisted=True)
+        code, out, err = self.inherit("--confirm", self.preview_token())
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_UNLISTED_KEPT, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_KEPT, err)
+        self.assertNotIn(self.proj, sl_cli.MSG_INHERIT_UNLISTED_KEPT)
+        self.assertIn("quita o renombra", sl_cli.MSG_INHERIT_UNLISTED_KEPT)
+
+    def test_u10_an_edited_copy_keeps_the_review_message(self):
+        import sl_cli
+        self.make_applied()
+        with open(self.copy_paths[COPY_ROLES[0]], "ab") as f:
+            f.write(b"x\n")
+        code, out, err = self.inherit("--confirm", self.preview_token())
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_KEPT, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_UNLISTED_KEPT, err)
+
+    # ---- U13 y U14: el instalador, _strict_state y _project_state_ok dan el mismo veredicto ----
+    def corpus(self):
+        # Solo esquema 2 con `dest` igual al rol: NO prueba equivalencia general. `_project_state_ok` exige el alias VIGENTE y
+        # `_strict_state` acepta cualquier alias valido, asi que con alias los dos pueden discrepar a proposito.
+        base = lambda role: {"path": "agents/%s.md" % role, "sha256": "a" * 64, "written": "a" * 64, "level": 5}
+        full = [base(r) for r in COPY_ROLES]
+        cases = {"vacio": []}
+        for n in range(1, len(COPY_ROLES) + 1):
+            cases["%d roles" % n] = full[:n]
+        cases["uno de mas"] = full + [base("inventado")]
+        cases["repetido"] = full[:2] + [dict(full[0])]
+        cases["con guarda"] = [base(nm.QA)] + full[1:3]
+        cases["con guarda de mas"] = full[:2] + [base(nm.QA)]
+        cases["rol fijo"] = [base(nm.REVIEWER)] + full[1:3]
+        cases["inventado"] = [base("inventado")]
+        return cases
+
+    def state_obj(self, files, schema=2):
+        return {"schema": schema, "algorithm": "sha256", "eol": "lf", "files": files}
+
+    def strict_valid(self, obj):
+        import sl_cli
+        self.write_state_obj(obj)
+        copy_roles = sl_cli._copy_roles(ROLES, sl_cli._guarded_roles(ROLES))
+        return sl_cli._strict_state(self.claude, ROLES, _PATHS, copy_roles)[0] == "valido"
+
+    def status_valid(self, obj):
+        import sl_cli
+        self.write_state_obj(obj)
+        guarded = sl_cli._guarded_roles(ROLES)
+        read = ui_config.read_config(self.real_target)
+        status, state = sl_cli._read_state_file(self.claude)
+        return status != "invalido" and status != "ausente" and sl_cli._project_state_ok(state, ROLES, read, None, guarded)
+
+    def test_u14_status_agrees_with_the_strict_reader_over_the_corpus(self):
+        for label, files in self.corpus().items():
+            with self.subTest(case=label):
+                os.makedirs(self.claude, exist_ok=True)
+                obj = self.state_obj(files)
+                self.assertEqual(self.status_valid(obj), self.strict_valid(obj), label)
+        os.makedirs(self.claude, exist_ok=True)
+        schema_1 = self.state_obj([{"path": "agents/%s.md" % COPY_ROLES[0], "sha256": "a" * 64}], schema=1)
+        self.assertEqual(self.status_valid(schema_1), self.strict_valid(schema_1))
+        self.assertFalse(self.strict_valid(schema_1))
+
+    def test_the_corpus_has_the_expected_verdicts(self):
+        valid = {label for label, files in self.corpus().items() if (os.makedirs(self.claude, exist_ok=True) or True)
+                 and self.strict_valid(self.state_obj(files))}
+        self.assertEqual(valid, {"%d roles" % n for n in range(1, len(COPY_ROLES) + 1)})
+
+    @unittest.skipUnless(tc.POWERSHELL, tc.NO_POWERSHELL)
+    def test_u13_the_installer_and_the_strict_reader_agree_over_the_corpus(self):
+        reason = "motivo no mostrado en modo proyecto"
+        self.assertEqual(self.cli("level", "5")[0], 0)
+        code, out, err = self.cli("apply")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.cli("apply", "--confirm", tc.TOKEN_RE.search(out).group(1))
+        self.assertEqual(code, 0, out + err)
+        for label, files in self.corpus().items():
+            with self.subTest(case=label):
+                obj = self.state_obj(files)
+                self.write_state_obj(obj)
+                code, out, err = self.cli("dryrun")
+                installer_uses_it = reason not in out + err
+                self.assertEqual(installer_uses_it, self.strict_valid(obj), (label, code, out, err))
 
 
 class InheritLinks(InheritBase):
@@ -2698,7 +2890,41 @@ class InheritMutation(InheritBase):
                 os.path.join("agents", COPY_ROLES[0] + ".md")]:
             problems.append("edited-copy-changed")
         return problems + self.link_problems(module) + self.config_only_problems(module) + \
-            self.foreign_problems(module) + self.copy_roles_problems(module)
+            self.foreign_problems(module) + self.copy_roles_problems(module) + self.partial_problems(module)
+
+    def partial_problems(self, module):
+        """Estado parcial (Fase 12, T3, U15): las copias nombradas se borran con el estado y la configuracion; un archivo de copia
+        que el estado no nombra se conserva y bloquea el borrado del estado y de la configuracion."""
+        problems = []
+        self.make_partial(3)
+        self.attempt(module)
+        if self.listing() != set():
+            problems.append("partial-state-not-deleted")
+        self.make_partial(3, keep_unlisted=True)
+        before = tc.tree_hash(self.claude)
+        self.attempt(module)
+        left = tc.tree_hash(self.claude)
+        keep = [os.path.join("agents", COPY_ROLES[3] + ".md"), os.path.join("agents", COPY_ROLES[4] + ".md"), STATE_NAME, CONFIG]
+        if self.listing() != set(keep) or any(left[k] != before[k] for k in keep):
+            problems.append("unlisted-copy-not-kept")
+        # configuracion `kept` junto a un agente ajeno: el aviso de ajenos sale tambien en la rama `partial`
+        self.make_applied()
+        tc.write(os.path.join(self.claude, CONFIG), "{}\n")
+        tc.write(os.path.join(self.claude, "agents", nm.QA + ".md"), copy_text(nm.QA).decode("ascii"))
+        _c, out, _e = self.main_in_process(module, ["level", "--inherit"])
+        token = re.search(r"Huella del borrado: ([0-9a-f]{12})\.", out)
+        _c, out, err = self.main_in_process(module, ["level", "--inherit", "--confirm", token.group(1) if token else "0" * 12])
+        if "heredar la global" in out or module.MSG_INHERIT_FOREIGN_LEFT not in err + out:
+            problems.append("kept-config-hides-foreign-agents")
+        shutil.rmtree(self.claude, True)
+        # el archivo no nombrado entra en la huella: con y sin el archivo la huella de la vista previa difiere
+        self.make_partial(3, keep_unlisted=True)
+        with_file = re.search(r"Huella del borrado: ([0-9a-f]{12})\.", self.main_in_process(module, ["level", "--inherit"])[1])
+        self.make_partial(3)
+        without = re.search(r"Huella del borrado: ([0-9a-f]{12})\.", self.main_in_process(module, ["level", "--inherit"])[1])
+        if with_file is None or without is None or with_file.group(1) == without.group(1):
+            problems.append("unlisted-copy-not-in-the-fingerprint")
+        return problems
 
     def foreign_problems(self, module):
         problems = []
@@ -2782,6 +3008,12 @@ class InheritMutation(InheritBase):
             "config-only-ignores-foreign-agents": ("    if orphans or foreign_left():\n        return", "    if orphans:\n        return", 1),
             "done-ignores-leftovers": ("    if foreign_left():\n        _say(MSG_INHERIT_FOREIGN_LEFT", "    if False:\n        _say(MSG_INHERIT_FOREIGN_LEFT", 1),
             "copy-roles-ignore-level-agents": ("r not in guarded and (leveled is None or r in leveled)]\n\n\ndef _project_state_ok", "r not in guarded]\n\n\ndef _project_state_ok", 1),
+            "state-count-equality-restored": ("or len(files) > len(copy_roles):", "or len(files) != len(copy_roles):", 1),
+            "unlisted-copy-ignored": ("            kept += 1\n            unlisted_kept += 1\n            lines.append(MSG_UNLISTED_COPY",
+                                      "            unlisted_kept += 1\n            lines.append(MSG_UNLISTED_COPY", 1),
+            "unlisted-copy-not-in-the-fingerprint": ('            seen.append([rel, "unlisted", None])\n', "", 1),
+            "kept-config-hides-foreign-agents": ('        _say(MSG_INHERIT_CONFIG_KEPT, sys.stderr)\n        if foreign_left():',
+                                                 '        _say(MSG_INHERIT_CONFIG_KEPT, sys.stderr)\n        if False:', 1),
             "config-only-takes-any-config": ('    if pread.status == "valido":' + chr(10) + '        kind, digest = _inspect_owned(',
                                              '    if True:' + chr(10) + '        kind, digest = _inspect_owned(', 1),
         }

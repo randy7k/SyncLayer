@@ -2,6 +2,14 @@
 
 ## [Sin publicar]
 
+### Cambiado (Fase 12, T3)
+
+- Fase 12, T3 (D48): `_strict_state` de `tools/sl_cli.py` acepta un subconjunto no vacío de los cinco roles de copia (esquema 2 o 3, sin repetidos, `path` de un rol de copia, `dest` igual al rol o a un alias válido), igual que `Read-State` del instalador (D43). El esquema 1, un rol con guarda, un rol fijo o inventado, más entradas que roles y un estado vacío siguen siendo inválidos; con los cinco roles nada cambia. Resuelve la asimetría abierta de la Fase 11 (antes, un estado con un subconjunto se trataba como inválido en `level --inherit`).
+- `level --inherit`: los archivos de copia que el estado no nombra (por rol, alias configurado o alias instalado) se conservan (`MSG_UNLISTED_COPY`, «Se deja (no figura en el estado del proyecto)»), entran en la huella y bloquean el borrado del estado y de la configuración; si sólo hay no nombrados, `MSG_INHERIT_UNLISTED_KEPT` pide quitarlos o renombrarlos a mano; con copias editadas sale `MSG_INHERIT_KEPT` (o ambos). El único `os.unlink` sigue en `_delete_owned`.
+- Límites declarados: un archivo de un rol no listado con un alias que no es el vigente (ni el configurado ni el instalado en la global) no se detecta como no nombrado; se borran estado y configuración y el archivo queda sin registro (no se borra). El corpus U13 y U14 es sólo esquema 2 con `dest` igual al rol: no prueba equivalencia general.
+- `salomon` aprobado con observaciones (sin Critical ni Important, 6 Minor corregidos o documentados); `hector` sin Critical, High ni Medium (2 Low: uno corregido, otro documentado).
+- Avance: 3 de 8 unidades de la Fase 12 (frente A, 3 ÷ 5); global (1100 + 100 × 3 ÷ 8) ÷ 12 = 1137,5 ÷ 12 = 94,79 % (95 %, 9 cuadros: 9,48 redondea a 9); fase 12: 3 ÷ 8 = 37,5 % (4 cuadros: 3,75 redondea a 4).
+
 ### Cambiado (Fase 12, T2)
 
 - Fase 12, T2: `clear`, `clear show` y `level --inherit` dan un motivo propio cuando un archivo o carpeta de la lista cerrada no tiene identidad (`st_ino` 0): `MSG_NO_IDENTITY` (`clear`), `MSG_NO_IDENTITY_INHERIT` (con la ruta relativa de la lista cerrada, sin invitar a borrar a mano) y `MSG_NO_IDENTITY_LEFT` (`_inherit_run`: se detuvo y lo ya borrado consta en `Borrado:`), en `tools/sl_cli.py`. Antes salía 1 con un mensaje engañoso. El ayudante `_lacks_identity` es de solo lectura: un enlace duro (`st_nlink` distinto de 1), un enlace, una junction y una carpeta conservan su mensaje. No cambian las clases de `_read_owned`, los resultados de `_delete_owned`, los códigos de salida ni la única llamada a `os.unlink`.

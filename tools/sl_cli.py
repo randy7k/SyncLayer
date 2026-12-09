@@ -193,12 +193,15 @@ MSG_INHERIT_STATE = ("no se borro nada: el estado del proyecto (.claude/synclaye
 MSG_INHERIT_NO_OPS = "no hay nada que SyncLayer pueda borrar: todo lo que queda es del usuario o no se puede verificar"
 MSG_INHERIT_KEPT = ("Se conservan el estado y la configuracion del proyecto: queda algo que SyncLayer no borra. El usuario "
                     "revisa esas copias a mano y vuelve a escribir /sl-level --inherit")
+MSG_INHERIT_UNLISTED_KEPT = ("Hay archivos de .claude/agents con nombre de copia que el estado del proyecto no lista: repetir el "
+                             "comando da el mismo resultado hasta que el usuario los quita o renombra a mano")
 MSG_INHERIT_CONFIG_KEPT = ("Se deja .claude/synclayer-config.json: no es una configuracion valida de solo level. El usuario "
                            "la revisa a mano")
 MSG_INHERIT_FAILED = "no se pudo borrar un archivo; el usuario repite /sl-level --inherit"
 MSG_INHERIT_CHANGED = ("el borrado cambio desde que se mostro: no se borro nada. Para ver el plan nuevo, el usuario vuelve a "
                        "escribir /sl-level --inherit")
 MSG_OLD_ALIAS = " (alias anterior)"
+MSG_UNLISTED_COPY = "Se deja (no figura en el estado del proyecto): %s/%s"
 MSG_PROJECT_REJECTED = ("la carpeta de trabajo tiene .claude/synclayer-config.json pero no se usa como proyecto (%s): se "
                         "trabaja con la global")
 MSG_INHERIT_FOREIGN_LEFT = ("quedan agentes del proyecto con nombres de SyncLayer que reemplazan al global o que no se pudieron "
@@ -1264,7 +1267,8 @@ def _strict_state(claude, roles, paths, copy_roles):
     """('ausente', None) sin archivo; ('invalido', None) ante cualquier rareza; ('valido', [(rol, nombre, written)]) si no.
     Lector ESTRICTO del estado de un proyecto (entrada no confiable: un repositorio puede traerlo preparado): tope de
     STATE_MAX_BYTES, JSON sin claves repetidas ni constantes, claves cerradas (STATE_KEYS y ENTRY_KEYS segun el esquema 2 o 3),
-    algorithm sha256 y eol lf, EXACTAMENTE los roles de `copy_roles` (uno por rol), hashes de 64 hex en minuscula, nivel de 1
+    algorithm sha256 y eol lf, un SUBCONJUNTO NO VACIO de los roles de `copy_roles` (uno por rol, sin repetir; igual que Read-State
+    del instalador en modo proyecto: un archivo de copia que el estado no nombra lo trata _inherit_plan), hashes de 64 hex en minuscula, nivel de 1
     a 5 y, con esquema 3, un `dest` agents/<nombre>.md cuyo nombre es el rol o un alias valido (ui_config.validate_config,
     sin repetirse entre las entradas); no se exige que sea el alias vigente (un alias cambiado despues de aplicar sigue
     siendo borrable: la proteccion es el hash igual a `written` y una ruta de la lista cerrada bajo la raiz validada). El
@@ -1284,7 +1288,7 @@ def _strict_state(claude, roles, paths, copy_roles):
     if type(schema) is not int or schema not in ENTRY_KEYS or data["algorithm"] != "sha256" or data["eol"] != "lf":
         return "invalido", None
     files = data["files"]
-    if type(files) is not list or not files or len(files) != len(copy_roles):
+    if type(files) is not list or not files or len(files) > len(copy_roles):
         return "invalido", None
     seen_roles = set()
     seen_names = set()
@@ -1639,6 +1643,7 @@ def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
     lines = []
     copies = []
     kept = 0
+    unlisted_kept = 0
     seen = []
     for role, name, written in sorted(entries, key=lambda e: e[1]):
         rel = "agents/%s.md" % name
@@ -1658,6 +1663,23 @@ def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
         else:
             kept += 1
             lines.append("Se deja (no es lo que escribio SyncLayer): %s/%s%s" % (PROJECT_DIR, rel, old))
+    # Estado parcial (D48): un archivo con el nombre de un rol de copia (o de su nombre vigente) que el estado no lista no es
+    # nuestro por el estado: se conserva, bloquea el borrado del estado y de la configuracion y entra en la huella. Solo se mira
+    # que exista (lstat): nunca se abre ni se borra.
+    listed = {rel for rel, _kind, _digest in seen}
+    listed_roles = {role for role, _name, _written in entries}
+    for role in copy_roles:
+        if role in listed_roles:
+            continue
+        for name in sorted(vigent.get(role, (role,))):
+            rel = "agents/%s.md" % name
+            if rel in listed or _lstat(os.path.join(claude, "agents", name + ".md")) is None:
+                continue
+            listed.add(rel)
+            seen.append([rel, "unlisted", None])
+            kept += 1
+            unlisted_kept += 1
+            lines.append(MSG_UNLISTED_COPY % (PROJECT_DIR, rel))
     config = "none"
     config_digest = None
     if pread.status == "valido":
@@ -1679,7 +1701,7 @@ def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
     if config == "kept" and not kept:
         lines.append(MSG_INHERIT_CONFIG_KEPT)
     return {"kind": "plan", "lines": lines, "copies": copies, "tail": tail, "partial": bool(kept) or config == "kept",
-            "kept": bool(kept), "fp": [os.path.normcase(root), pread.etag, state_digest, seen, config, config_digest]}
+            "kept": bool(kept), "unlisted": unlisted_kept > 0, "only_unlisted": 0 < kept == unlisted_kept, "fp": [os.path.normcase(root), pread.etag, state_digest, seen, config, config_digest]}
 
 
 def _inherit_fingerprint(plan):
@@ -1702,7 +1724,16 @@ def _inherit_run(root, plan, foreign_left):
             noid = noid or (outcome == "kept" and _lacks_identity(root, PROJECT_DIR, rel))
             _say("Se deja: %s/%s" % (PROJECT_DIR, rel), sys.stderr)
     if failed or plan["kept"]:
-        _say(MSG_NO_IDENTITY_LEFT if noid else (MSG_INHERIT_FAILED if failed else MSG_INHERIT_KEPT), sys.stderr)
+        if noid:
+            _say(MSG_NO_IDENTITY_LEFT, sys.stderr)
+        elif failed:
+            _say(MSG_INHERIT_FAILED, sys.stderr)
+        else:
+            # un archivo que el estado no lista: repetir el comando no sirve hasta quitarlo o renombrarlo
+            if not plan.get("only_unlisted"):
+                _say(MSG_INHERIT_KEPT, sys.stderr)
+            if plan.get("unlisted"):
+                _say(MSG_INHERIT_UNLISTED_KEPT, sys.stderr)
         return 1
     for rel, expected in plan["tail"]:
         outcome = _delete_owned(root, PROJECT_DIR, rel, expected)
@@ -1719,6 +1750,8 @@ def _inherit_run(root, plan, foreign_left):
             return 1
     if plan["partial"]:
         _say(MSG_INHERIT_CONFIG_KEPT, sys.stderr)
+        if foreign_left():
+            _say(MSG_INHERIT_FOREIGN_LEFT, sys.stderr)
         return 1
     if foreign_left():
         _say(MSG_INHERIT_FOREIGN_LEFT, sys.stderr)
