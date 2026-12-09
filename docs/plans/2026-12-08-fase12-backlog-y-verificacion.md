@@ -757,6 +757,23 @@ Un solo agente que escribe a la vez; en este orden:
   pruebas que exigen la marca de no verificado (por ejemplo el caso 22 de
   `tests/test_phase6_docs.py`) se ajustan en ese paso, no antes.
 
+- **Nota de cierre (2026-12-09; el cierre queda sin sumar).** C1 hecho: `tests/test_phase12_docs.py`
+  (U30), sumado a `PARAMETRIZED`; `PHASE12_DONE` de `tests/test_phase9_docs.py` vale 7. C2 hecho: la
+  documentación (README, `CLAUDE.md`, `HISTORY.md`, `PLAN.md` y el backlog; `docs/agentes.md` no
+  cambió). **C3 NO se corrió, por decisión del propietario:** un intento no terminó en 2 h con otro
+  proyecto compitiendo por CPU. La fase se verificó sólo por módulos, y no se afirma ninguna suite
+  completa verde de la Fase 12. El cierre no cuenta como unidad hasta que exista una suite completa
+  verde: la fase queda en 7 de 8 (fase 87,5 %, global 1187,5 ÷ 12 = 98,96 %, mostrado 99 %; frentes
+  A 5 ÷ 5, B 2 ÷ 2 y C 0 ÷ 1); entonces se suma la unidad, se recalcula el avance (fila k = 8) y se
+  anota el recuento. C4: `hector` sin Critical ni High (1 Medium en V6-5 y Low, corregidos). C5:
+  `salomon` con 1 Important documental (el estado de C3) y Minor, corregidos. La corrección tocó
+  `tools/sl_cli.py` (`level --inherit` imprime `MSG_INHERIT_UNLISTED_KEPT` también en la rama de
+  `MSG_INHERIT_NO_OPS`; la detección de copias no nombradas usa `_lstat_kind` y una copia que no se
+  pudo mirar sale como `MSG_UNVERIFIABLE_COPY`; `_read_owned` no cambió), `tools/commands_src/clear.md`
+  (el bloque de `.synclayer` y `.gitignore` va antes de la escritura del traspaso; skills
+  regeneradas y manifiesto) y la guía (V6-5). C6 (memoria): la sesión principal. D51 se mantiene: la
+  opción C queda descartada.
+
 ### 4.6 Unidades y aritmética
 
 La Fase 12 tiene **8 unidades**: T1 a T7 y el cierre. El paso previo, la ejecución de la guía por el

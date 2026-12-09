@@ -202,6 +202,7 @@ MSG_INHERIT_CHANGED = ("el borrado cambio desde que se mostro: no se borro nada.
                        "escribir /sl-level --inherit")
 MSG_OLD_ALIAS = " (alias anterior)"
 MSG_UNLISTED_COPY = "Se deja (no figura en el estado del proyecto): %s/%s"
+MSG_UNVERIFIABLE_COPY = "Se deja (no se pudo verificar): %s/%s"
 MSG_PROJECT_REJECTED = ("la carpeta de trabajo tiene .claude/synclayer-config.json pero no se usa como proyecto (%s): se "
                         "trabaja con la global")
 MSG_INHERIT_FOREIGN_LEFT = ("quedan agentes del proyecto con nombres de SyncLayer que reemplazan al global o que no se pudieron "
@@ -635,6 +636,18 @@ def _lstat(path):
         return os.lstat(path)
     except OSError:
         return None
+
+
+def _lstat_kind(path):
+    """`present`, `absent` (FileNotFoundError o NotADirectoryError: como en _gitignore_state) o `unverifiable` (cualquier otro
+    OSError, por ejemplo un permiso denegado). Solo lectura; nunca abre el archivo."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return "absent"
+    except OSError:
+        return "unverifiable"
+    return "present"
 
 
 def _same_folder(a, b):
@@ -1680,9 +1693,19 @@ def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
             continue
         for name in sorted(vigent.get(role, (role,))):
             rel = "agents/%s.md" % name
-            if rel in listed or _lstat(os.path.join(claude, "agents", name + ".md")) is None:
+            if rel in listed:
+                continue
+            presence = _lstat_kind(os.path.join(claude, "agents", name + ".md"))
+            if presence == "absent":
                 continue
             listed.add(rel)
+            if presence == "unverifiable":
+                # un error distinto de "no existe" no es "ausente": se conserva y bloquea el borrado del estado y de la config
+                seen.append([rel, "unverifiable", None])
+                kept += 1
+                unlisted_kept += 1
+                lines.append(MSG_UNVERIFIABLE_COPY % (PROJECT_DIR, rel))
+                continue
             seen.append([rel, "unlisted", None])
             kept += 1
             unlisted_kept += 1
@@ -1802,6 +1825,8 @@ def _level_inherit(args, target):
         _say(visible_escapes(line))
     if not plan["copies"] and not plan["tail"]:
         _say(MSG_INHERIT_NO_OPS, sys.stderr)
+        if plan.get("unlisted"):
+            _say(MSG_INHERIT_UNLISTED_KEPT, sys.stderr)
         return 1
     token = _inherit_fingerprint(plan)
     if args.confirm is None:

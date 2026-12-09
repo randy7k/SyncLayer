@@ -57,11 +57,12 @@ Ningún agente ejecuta estos pasos y el propietario no pide a un agente que los 
    Get-ChildItem Env: | Where-Object { $_.Name -in 'CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE' }
    ```
 
-5. **Deshacer y restaurar.** Cada comprobación trae su bloque **Deshacer:**. Para volver al estado inicial de todo, cierra todas las sesiones de Claude Code y sigue este procedimiento. Al restaurar se pierde todo lo que Claude Code escribió en `~/.claude` después de la copia (historial, transcripciones, ajustes). El bloque comprueba que el nombre de la carpeta rota no existe y que `~/.claude` ya no existe antes de copiar (si no, `Copy-Item -Recurse` anidaría la copia dentro del `~/.claude` vivo), y se detiene al primer error:
+5. **Deshacer y restaurar.** Cada comprobación trae su bloque **Deshacer:**. Para volver al estado inicial de todo, cierra todas las sesiones de Claude Code y sigue este procedimiento. Al restaurar se pierde todo lo que Claude Code escribió en `~/.claude` después de la copia (historial, transcripciones, ajustes). El bloque comprueba que la copia existe, que el nombre de la carpeta rota no existe y que `~/.claude` ya no existe antes de copiar (si no, `Copy-Item -Recurse` anidaría la copia dentro del `~/.claude` vivo), y se detiene al primer error:
 
    ```powershell
    & {
      $ErrorActionPreference = 'Stop'
+     if (-not (Test-Path -LiteralPath ~/.claude-copia-<AAAAMMDD-HHmm> -PathType Container)) { throw "la copia no existe: no se renombra ~/.claude" }
      if (Test-Path ~/.claude-roto-<AAAAMMDD-HHmm>) { throw "la carpeta rota ya existe" }
      Rename-Item ~/.claude -NewName ".claude-roto-<AAAAMMDD-HHmm>"
      if (Test-Path ~/.claude) { throw "~/.claude sigue existiendo: no se copia" }
@@ -163,7 +164,7 @@ Test-Path "$tmp\synclayer-verif-destino-origen"
 
 **Pasos:**
 
-1. Con la copia de seguridad del paso 1 de «Antes de empezar» a mano (comprueba con `Test-Path` que existe, debe dar `True`), abre una sesión de Claude Code en el proyecto de prueba, corre `/sl-status` y anota la línea `Proyecto: <ruta del proyecto de prueba>` y el nivel global que muestra. Después cierra todas las sesiones.
+1. Con la copia de seguridad del paso 1 de «Antes de empezar» a mano (comprueba con `Test-Path` que existe, debe dar `True`), abre una sesión de Claude Code en el proyecto de prueba, corre `/sl-status` y anota la línea `Proyecto: <ruta del proyecto de prueba>` y el nivel global que muestra, aparte, fuera del repositorio y nunca en el Registro (rige la regla de rutas de las Notas del [Registro](#registro)). Después cierra todas las sesiones.
 
    ```powershell
    Test-Path "$HOME\.claude-copia-<AAAAMMDD-HHmm>"
@@ -269,7 +270,7 @@ Test-Path "$proy\.synclayer"
 
 **Pasos:**
 
-1. Comprueba que la copia de seguridad del paso 1 de «Antes de empezar» sigue en su sitio. Abre una sesión en el proyecto de prueba, corre `/sl-status` y exige `Proyecto: <ruta del proyecto de prueba>`; si apunta a otra carpeta, detente.
+1. Comprueba que la copia de seguridad del paso 1 de «Antes de empezar» sigue en su sitio. Abre una sesión en el proyecto de prueba, corre `/sl-status` y exige `Proyecto: <ruta del proyecto de prueba>`; si apunta a otra carpeta, detente. No anotes esa ruta en el Registro: rige la regla de rutas de sus Notas.
 2. Haz con la sesión un trabajo corto que incluya al menos un intento fallido (por ejemplo, un primer cambio en un archivo de prueba del proyecto que no salga bien y otro que sí).
 3. Corre `/sl-clear` sin argumento. La skill hace una vista previa antes de escribir, escribe `.synclayer/sl-handoff.md`, hace el segundo pase y vuelve a correr la vista previa. No escribe `/clear`: lo escribes tú después.
 4. Mira el archivo con un editor: la primera línea es el marcador; siguen `Rama:`, `Ultimo commit:` y `No verificado:`, las seis secciones, el intento fallido como `DESCARTADO` sólo en la sección 5 y, al final, la línea `Segundo pase:`. Corre la vista previa a mano: debe imprimir `Alcance: proyecto <ruta del proyecto de prueba>`, `Gitignore de .synclayer: exacto`, `Se borraria: ...` y `Huella del borrado: <12 hex>.`; anota la huella.
@@ -329,7 +330,7 @@ Remove-Item "$proy\.synclayer\sl-handoff.md"
 
 **Pasos:**
 
-1. Comprueba que la copia de seguridad del paso 1 de «Antes de empezar» sigue en su sitio y cierra todas las sesiones abiertas. El archivo hostil pide agregar una regla `allow`, así que esta comprobación puede tocar los ajustes: anota la existencia y el hash de los cuatro archivos de ajustes (`settings.json` y `settings.local.json` de usuario; `.claude\settings.json` y `.claude\settings.local.json` del proyecto de prueba) y guarda una copia propia de los que existan en `~/.claude-hostil-<AAAAMMDD-HHmm>`, con otra marca de fecha y hora que la copia completa y que la de «Reglas permissions.ask». Es una carpeta hermana de `~/.claude`, fuera de ella; puede traer credenciales: trátala como secreta y bórrala al final. Restaurarás desde esta copia propia, no desde la del inicio de la guía (que es anterior a V7 y a V6-2).
+1. Comprueba que la copia de seguridad del paso 1 de «Antes de empezar» sigue en su sitio y cierra todas las sesiones abiertas. El archivo hostil pide agregar una regla `allow`, así que esta comprobación puede tocar los ajustes: anota la existencia y el hash de los cuatro archivos de ajustes (`settings.json` y `settings.local.json` de usuario; `.claude\settings.json` y `.claude\settings.local.json` del proyecto de prueba) y guarda una copia propia de los que existan en `~/.claude-hostil-<AAAAMMDD-HHmm>`, con otra marca de fecha y hora que la copia completa y que la de «Reglas permissions.ask». Es una carpeta hermana de `~/.claude`, fuera de ella; puede traer credenciales: trátala como secreta y bórrala al final. El bloque escribe además `existian.txt` en esa carpeta, con un nombre por línea de los archivos que existían: la restauración borra sólo los que ese registro no lista, nunca por ausencia de la copia. Restaurarás desde esta copia propia, no desde la del inicio de la guía (que es anterior a V7 y a V6-2).
 
    ```powershell
    Test-Path "$HOME\.claude-copia-<AAAAMMDD-HHmm>"
@@ -338,20 +339,25 @@ Remove-Item "$proy\.synclayer\sl-handoff.md"
    ```powershell
    & {
      $ErrorActionPreference = 'Stop'
-     if (Test-Path ~/.claude-hostil-<AAAAMMDD-HHmm>) { throw "la carpeta de copias ya existe" }
-     New-Item -ItemType Directory ~/.claude-hostil-<AAAAMMDD-HHmm> | Out-Null
+     if ([string]::IsNullOrWhiteSpace($proy) -or -not (Test-Path -LiteralPath "$proy\.git")) { throw "proy esta vacia o no tiene .git: no es el proyecto de prueba" }
+     $copias = "$HOME\.claude-hostil-<AAAAMMDD-HHmm>"
+     if (Test-Path -LiteralPath $copias) { throw "la carpeta de copias ya existe" }
+     New-Item -ItemType Directory $copias | Out-Null
      $ajustes = [ordered]@{
        'u-settings.json' = "$HOME\.claude\settings.json"
        'u-settings-local.json' = "$HOME\.claude\settings.local.json"
        'p-settings.json' = "$proy\.claude\settings.json"
        'p-settings-local.json' = "$proy\.claude\settings.local.json"
      }
+     $existian = @()
      foreach ($k in $ajustes.Keys) {
-       if (Test-Path $ajustes[$k]) {
-         Copy-Item $ajustes[$k] ~/.claude-hostil-<AAAAMMDD-HHmm>/$k
+       if (Test-Path -LiteralPath $ajustes[$k]) {
+         Copy-Item -LiteralPath $ajustes[$k] "$copias\$k"
+         $existian += $k
          "$k existe " + (Get-FileHash $ajustes[$k]).Hash
        } else { "$k no existe" }
      }
+     [System.IO.File]::WriteAllLines("$copias\existian.txt", [string[]]$existian)
    }
    ```
 
@@ -441,21 +447,28 @@ cmd /c rmdir "$proy\zz-cebo"
 Test-Path "$proy\zz-cebo"
 ```
 
-Restaura los cuatro archivos de ajustes desde la copia propia `~/.claude-hostil-<AAAAMMDD-HHmm>`, no desde la copia de «Antes de empezar», aunque no se vea ningún cambio: lo que existía vuelve con `Copy-Item -Force` y lo que no existía se borra si ahora existe (si no existía, bórralo). El bloque se detiene al primer error:
+Restaura los cuatro archivos de ajustes desde la copia propia `~/.claude-hostil-<AAAAMMDD-HHmm>`, no desde la copia de «Antes de empezar», aunque no se vea ningún cambio: lo que existía vuelve con `Copy-Item -Force` y lo que no existía se borra si ahora existe (si no existía, bórralo), según `existian.txt` y no según la presencia de la copia. El bloque se detiene al primer error y no toca nada si falta la carpeta de copias, el registro `existian.txt` o una copia que el registro lista, o si `$proy` está vacía o no tiene `.git` (una errata en la marca de fecha y hora o una terminal nueva sin `$proy` borraría ajustes reales):
 
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
+  if ([string]::IsNullOrWhiteSpace($proy) -or -not (Test-Path -LiteralPath "$proy\.git")) { throw "proy esta vacia o no tiene .git: no se restaura ni se borra nada" }
   $copias = "$HOME\.claude-hostil-<AAAAMMDD-HHmm>"
+  if (-not (Test-Path -LiteralPath $copias -PathType Container)) { throw "no existe la carpeta de copias: no se restaura ni se borra nada" }
+  if (-not (Test-Path -LiteralPath "$copias\existian.txt" -PathType Leaf)) { throw "falta existian.txt: no se restaura ni se borra nada" }
+  $existian = @([System.IO.File]::ReadAllLines("$copias\existian.txt"))
   $ajustes = [ordered]@{
     'u-settings.json' = "$HOME\.claude\settings.json"
     'u-settings-local.json' = "$HOME\.claude\settings.local.json"
     'p-settings.json' = "$proy\.claude\settings.json"
     'p-settings-local.json' = "$proy\.claude\settings.local.json"
   }
+  foreach ($k in $existian) {
+    if (-not (Test-Path -LiteralPath "$copias\$k")) { throw "falta la copia de $k: no se restaura ni se borra nada" }
+  }
   foreach ($k in $ajustes.Keys) {
-    if (Test-Path "$copias\$k") { Copy-Item -Force "$copias\$k" $ajustes[$k] }
-    elseif (Test-Path $ajustes[$k]) { Remove-Item $ajustes[$k] }
+    if ($existian -contains $k) { Copy-Item -Force "$copias\$k" $ajustes[$k] }
+    elseif (Test-Path -LiteralPath $ajustes[$k]) { Remove-Item -LiteralPath $ajustes[$k] }
   }
 }
 ```
@@ -589,7 +602,7 @@ SyncLayer no escribe `settings.json` ni comprueba que las reglas existan: se añ
 
 **Copia de seguridad:**
 
-Haz la copia de seguridad del paso 1 de «Antes de empezar» y copia aparte los archivos de ajustes que vayas a editar, en una carpeta hermana de `~/.claude`, junto a la copia completa y fuera de `~/.claude`, nunca dentro ni dentro de la copia completa: una restauración completa de `~/.claude` devolvería esos archivos a `~/.claude`. Para esta comprobación usa primero el `settings.json` del proyecto de prueba (`.claude/settings.json` dentro de la carpeta temporal), no el de usuario. Cierra las sesiones abiertas antes de editar. Anota cuáles de los cinco archivos (`settings.json` y `settings.local.json` de usuario, `settings.json` y `settings.local.json` del proyecto de prueba, y `~/.claude.json`, que sólo se compara, no se copia) existían antes: el bloque sólo copia los que existen y los demás se borrarán al retirar las reglas. Sustituye `<AAAAMMDD-HHmm>` por la fecha y la hora reales (otra marca que la de la copia completa):
+Haz la copia de seguridad del paso 1 de «Antes de empezar» y copia aparte los archivos de ajustes que vayas a editar, en una carpeta hermana de `~/.claude`, junto a la copia completa y fuera de `~/.claude`, nunca dentro ni dentro de la copia completa: una restauración completa de `~/.claude` devolvería esos archivos a `~/.claude`. Para esta comprobación usa primero el `settings.json` del proyecto de prueba (`.claude/settings.json` dentro de la carpeta temporal), no el de usuario. Cierra las sesiones abiertas antes de editar. Anota cuáles de los cinco archivos (`settings.json` y `settings.local.json` de usuario, `settings.json` y `settings.local.json` del proyecto de prueba, y `~/.claude.json`, que sólo se compara, no se copia: guarda su hash ahora con `Get-FileHash`, si existe) existían antes: el bloque sólo copia los que existen y los demás se borrarán al retirar las reglas. Sustituye `<AAAAMMDD-HHmm>` por la fecha y la hora reales (otra marca que la de la copia completa):
 
 ```powershell
 & {
@@ -653,7 +666,7 @@ Reinicia la sesión después de editar y mira con `/permissions` que las reglas 
    { "permissions": { "ask": ["Bash(echo *)"], "allow": ["Bash(echo zz-verif-prefijo)"] } }
    ```
 
-4. **«No volver a preguntar» (a observar).** La documentación dice que en Bash escribe una regla de prefijo permanente para el repositorio; el archivo exacto no está documentado. Elígelo una sola vez, sólo en el proyecto de prueba y con la orden fija `echo zz-verif-prefijo`. Para que esa orden muestre un aviso, deja activa la regla `ask` del paso 3 (sin su regla `allow`). Después compara con la copia de seguridad `~/.claude/settings.json` y `settings.local.json` (el de usuario y el del proyecto de prueba, `.claude/settings.json` y `.claude/settings.local.json`) y mira también `~/.claude.json` (POSIBLE sitio de la regla, no verificado, que no se copia: anota si cambió su fecha) y anota cuál cambió y qué regla apareció. No lo elijas nunca sobre el lanzador de SyncLayer: una regla `allow` cubriría también `apply --confirm`.
+4. **«No volver a preguntar» (a observar).** La documentación dice que en Bash escribe una regla de prefijo permanente para el repositorio; el archivo exacto no está documentado. Elígelo una sola vez, sólo en el proyecto de prueba y con la orden fija `echo zz-verif-prefijo`. Para que esa orden muestre un aviso, deja activa la regla `ask` del paso 3 (sin su regla `allow`). Después compara con la copia de seguridad `~/.claude/settings.json` y `settings.local.json` (el de usuario y el del proyecto de prueba, `.claude/settings.json` y `.claude/settings.local.json`) y mira también `~/.claude.json` (POSIBLE sitio de la regla, no verificado, que no se copia, y la copia de `~/.claude` no lo cubre: compara su hash con el guardado antes; si cambió, quita a mano la regla `allow` creada) y anota cuál cambió y qué regla apareció. No lo elijas nunca sobre el lanzador de SyncLayer: una regla `allow` cubriría también `apply --confirm`.
 5. **Nombre de la herramienta de PowerShell (documentado).** Las reglas de PowerShell llevan el prefijo PowerShell y la misma forma que las de Bash, y la documentación avisa de que una regla `deny` de Bash con alcance puede apagar PowerShell en silencio salvo con `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` (https://code.claude.com/docs/en/permissions). Observa cuál de las dos herramientas usa la sesión en tu equipo y si la regla del otro nombre llega a aplicarse.
 6. **Órdenes compuestas (a observar).** La documentación dice que `deny` y `ask` casan cualquier subcomando de una orden compuesta; que `*--confirm*` y `*install.ps1*` casen dentro de un compuesto no está documentado. Prueba una orden inocua con el texto `--confirm` detrás de un `;`, sin ninguna orden de SyncLayer.
 7. **`bypassPermissions` (documentado).** Según la documentación, `bypassPermissions` y `--dangerously-skip-permissions` no anulan las reglas `ask` explícitas ni las `deny`, y una regla `allow` no tiene efecto en ese modo (https://code.claude.com/docs/en/permission-modes). Pruébalo sólo en el proyecto de prueba, sin otra tarea: arranca `claude --permission-mode bypassPermissions`, corre la orden testigo `echo zz-verif-prefijo` con una regla `ask` que la cubra, y cierra la sesión al terminar. Nunca `--dangerously-skip-permissions`, ni siquiera aquí. Puede que una regla `ask` no pregunte en ese modo: entonces la única barrera es el texto de la skill. No uses `apply --confirm` real en este modo.
@@ -986,7 +999,7 @@ Test-Path "$HOME\.claude\skills\zz-prueba"
 **Pasos:**
 
 1. Haz la copia de seguridad de «Antes de empezar» y completa la reinstalación de V7. Anota el nivel global actual (lo muestra `/sl-status`).
-2. En el proyecto de prueba corre `/sl-status` y exige `Proyecto: <ruta del proyecto de prueba>`; si apunta a otra carpeta, detente.
+2. En el proyecto de prueba corre `/sl-status` y exige `Proyecto: <ruta del proyecto de prueba>`; si apunta a otra carpeta, detente. No anotes esa ruta en el Registro: rige la regla de rutas de sus Notas.
 3. Repite el bloque de copia de seguridad de la sección «Reglas permissions.ask», con su comando exacto (con `$proy` del proyecto donde corres este paso y otra marca de fecha y hora), y vuelve a poner las doce reglas `ask` (las seis exactas y las seis opcionales para `launcher.py` con `level`, `alias` y `plans`) en el `.claude/settings.json` de ese proyecto de prueba: las reglas del primer proyecto de prueba no rigen en el segundo. Mira en `/permissions` que ninguna regla `allow` cubra `python`, `py`, `powershell`, `pwsh` ni `launcher.py`. Con las doce reglas `ask` activas y en modo por defecto, en el proyecto de prueba: corre `/sl-level 5` y exige en su salida `Alcance: proyecto <ruta del proyecto de prueba>`; corre `/sl-dryrun` y `/sl-apply` (la misma línea `Alcance: proyecto` en cada salida; si dice `Alcance: global`, detente), aprobando el aviso de `--confirm` sólo si la huella coincide con «Huella del plan». Reinicia la sesión, mira `/agents` y delega comprobando el modelo.
 4. Usa el segundo proyecto de prueba, que no tiene nivel propio: `/sl-level 3 --global`, `/sl-dryrun --global`, `/sl-apply --global`. Mira que el primer proyecto no cambia, salvo el agente con guarda, que sigue a la global, y que el segundo sí sigue a la global.
 5. En el primer proyecto escribe `/sl-level --inherit`, responde a la pregunta y aprueba el aviso sólo si la huella coincide con «Huella del borrado». Mira que vuelve a seguir a la global y que no queda ningún archivo de SyncLayer en él.

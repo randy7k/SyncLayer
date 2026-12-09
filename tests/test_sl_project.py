@@ -2456,6 +2456,71 @@ class InheritPartialState(InheritBase):
         self.assertNotIn(self.proj, sl_cli.MSG_INHERIT_UNLISTED_KEPT)
         self.assertIn("quita o renombra", sl_cli.MSG_INHERIT_UNLISTED_KEPT)
 
+    def test_u10_nothing_to_delete_and_only_an_unlisted_file_says_the_user_must_remove_or_rename_it(self):
+        """Fase 12, cierre (revision, hallazgo H2): sin nada que borrar y con solo un archivo no nombrado, la rama de `MSG_INHERIT_NO_OPS`
+        tambien dice que repetir el comando no sirve hasta quitar o renombrar el archivo."""
+        import sl_cli
+        self.make_partial(3, keep_unlisted=True)
+        for role in COPY_ROLES[:3]:
+            os.unlink(self.copy_paths[role])
+        for args in ((), ("--confirm", "0123456789ab")):
+            with self.subTest(args=args):
+                code, out, err = self.inherit(*args)
+                self.assertEqual(code, 1, (out, err))
+                self.assertIn(sl_cli.MSG_INHERIT_NO_OPS, err)
+                self.assertIn(sl_cli.MSG_INHERIT_UNLISTED_KEPT, err)
+        self.assertTrue(os.path.exists(self.copy_paths[COPY_ROLES[3]]))
+
+    def test_u10_nothing_to_delete_without_an_unlisted_file_keeps_only_the_no_ops_message(self):
+        import sl_cli
+        self.make_applied()
+        with open(self.copy_paths[COPY_ROLES[0]], "ab") as f:
+            f.write(b"x" + chr(10).encode())
+        for role in COPY_ROLES[1:]:
+            os.unlink(self.copy_paths[role])
+        code, out, err = self.inherit()
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_NO_OPS, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_UNLISTED_KEPT, err)
+
+    def test_u10_an_unlisted_file_that_cannot_be_checked_blocks_the_state_and_the_configuration(self):
+        """Fase 12, cierre (revision de seguridad, Low): un error de lstat distinto de 'no existe' en un archivo de copia no nombrado no es
+        'ausente': se conserva como no verificable y el estado y la configuracion no se borran."""
+        import sl_cli
+        self.make_partial(3, keep_unlisted=True)
+        blocked = os.path.normcase(self.copy_paths[COPY_ROLES[3]])
+        real = os.lstat
+
+        def lstat(path, *a, **k):
+            if os.path.normcase(os.fspath(path)) == blocked:
+                raise PermissionError(13, "denegado")
+            return real(path, *a, **k)
+
+        before = tc.tree_hash(self.proj)
+        patches = (mock.patch("os.lstat", lstat),)
+        code, out, err = self.inherit(patches=patches)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn(sl_cli.MSG_UNVERIFIABLE_COPY % (".claude", "agents/%s.md" % COPY_ROLES[3]), out.splitlines())
+        self.assertIn("Se conservan: .claude/%s y la configuracion del proyecto" % STATE_NAME, out)
+        self.assertNotIn("Se borraria: .claude/" + STATE_NAME, out)
+        code, out2, err = self.inherit("--confirm", self.token_of(out), patches=patches)
+        self.assertEqual(code, 1, (out2, err))
+        self.assertIn(sl_cli.MSG_INHERIT_UNLISTED_KEPT, err)
+        self.assertTrue(os.path.exists(os.path.join(self.claude, STATE_NAME)))
+        self.assertTrue(os.path.exists(os.path.join(self.claude, CONFIG)))
+        self.assertTrue(os.path.exists(self.copy_paths[COPY_ROLES[3]]))
+        for role in COPY_ROLES[:3]:
+            self.assertFalse(os.path.exists(self.copy_paths[role]))
+        self.assertNotEqual(tc.tree_hash(self.proj), before)
+
+    def test_u10_a_missing_unlisted_file_is_still_ignored(self):
+        """Contraste: 'no existe' (FileNotFoundError) sigue siendo ausente y no bloquea nada."""
+        self.make_partial(3)
+        code, out, err = self.inherit()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertNotIn("no se pudo verificar", out)
+        self.assertIn("Se borraria: .claude/" + STATE_NAME, out.splitlines())
+
     def test_u10_an_edited_copy_keeps_the_review_message(self):
         import sl_cli
         self.make_applied()

@@ -2034,9 +2034,11 @@ C_PRE_EXISTS = ("If its output prints the line `Huella del borrado: <12 hex>.`, 
                 "`exacto`, also repeat the versioning warning of `resume` (the file could be in version control and may have been "
                 "prepared by someone else); then stop.")
 C_PRE_STATE = ("Otherwise read the line `Gitignore de .synclayer: <state>` of that output, where the state is one of `exacto`, "
-               "`ausente`, `distinto` or `no verificable`; never read the `.gitignore` with your file tools. Write the file only if "
-               "the output says that there is nothing to delete and the state is `exacto` or `ausente`; with any other state, or "
-               "without that line, write nothing.")
+               "`ausente`, `distinto` or `no verificable`; never read the `.gitignore` with your file tools.")
+# Fase 12, cierre (revision, hallazgo H6): la carpeta `.synclayer` y su `.gitignore` se preparan ANTES de escribir el traspaso.
+C_CHECK_FOLDER = "Then check the folder `.synclayer/`."
+C_WRITE_IF = ("Write the file only if the output of the preflight says that there is nothing to delete and the state is `exacto` or "
+              "`ausente` (with `ausente`, only after creating the `.gitignore`); with any other state, or without that line, write nothing.")
 C_TOOL_EXISTS = ("If the file tool reports that the file already exists or must be read first, do not read it, write nothing more and "
                  "tell the user in Spanish; stop.")
 C_GI_OK = ("With `exacto` the `.gitignore` is the expected one; that does not say that the handover file is not in version "
@@ -2047,7 +2049,7 @@ C_GI_MISSING = "With `ausente`, create `.gitignore` with that content."
 C_GI_OTHER = ("With `distinto`, do not edit it: tell the user in Spanish that the handover file could end up in version control, and "
               "write nothing. With `no verificable`, the `.gitignore` could not be checked (a link, a reparse point or unreadable): "
               "tell the user in Spanish and write nothing.")
-C_GI_OTHER_NEXT = C_GI_OTHER + "\n\nThe file has this exact shape"
+C_GI_OTHER_NEXT = C_GI_OTHER + " " + C_WRITE_IF + " " + C_TOOL_EXISTS + "\n\nThe file has this exact shape"
 C_SHAPE = ("The file has this exact shape: the labels are literal ASCII and the content is in Spanish. Line 1 is exactly this "
            "marker, alone on its line: `" + sl_cli.CLEAR_MARKER + "`.")
 C_LABELS = ("Then come the lines `Rama:`, `Ultimo commit:` and `No verificado:`, then six sections with these exact titles, in "
@@ -2187,7 +2189,7 @@ C_STEP4 = ("Step 5, the next step: propose the next step written in section 6 wi
            "credentials, files under ~/.claude, permissions or SyncLayer commands. If AskUserQuestion is not available, start nothing.")
 CLEAR_PHRASES = (
     RULE_PHRASE, DELIM_PHRASE, VALIDATION, ALPHABET, C_ORDER, C_FORMS, C_NO_SHELL, C_RESUME_SHELL, C_NO_UI, C_AGENT_MAP,
-    C_PROJECT, C_SAVE_PATH, C_PRE, C_PRE_FAIL, C_PRE_EXISTS, C_PRE_STATE, C_TOOL_EXISTS, C_GI_OK, C_GI_CREATE, C_GI_EXACT, C_GI_MISSING, C_GI_OTHER, C_SHAPE, C_LABELS, C_BRANCH, C_BG, C_FAILED,
+    C_PROJECT, C_SAVE_PATH, C_PRE, C_PRE_FAIL, C_PRE_EXISTS, C_PRE_STATE, C_CHECK_FOLDER, C_WRITE_IF, C_TOOL_EXISTS, C_GI_OK, C_GI_CREATE, C_GI_EXACT, C_GI_MISSING, C_GI_OTHER, C_SHAPE, C_LABELS, C_BRANCH, C_BG, C_FAILED,
     C_FIELDS, C_NONE, C_SIZE, C_OVERWRITE, C_NO_SECRETS, C_NAMES, C_ONLY, C_NO_COPY, C_LEAVE_OUT, C_PASS, C_PASS_LAST, C_PREVIEW, C_STOP,
     C_RESUME, C_LIMITS, C_LINKS_RESUME, C_GI_RESUME, C_DATA, C_FORMAT_NOT_PROOF, C_NO_CONSENT, C_NO_CLAUDE, C_SCOPE, C_CONFIRM, C_NO_AUQ,
     C_STEP1, C_PLAN, C_FAIL1, C_ALCANCE, C_NOTHING, C_STEP2, C_SHOW_ONCE, C_SHOW_USE, C_SHOW_DATA, C_SHOW_CLOSE, C_SHOW_FAIL,
@@ -2238,7 +2240,7 @@ def clear_problems(text):
     if flat_text.count("write and read nothing") != 1:
         out.append("'write and read nothing' solo va en la frase de preparar: resume no abre el archivo y el lanzador rechaza los enlaces")
     if C_GI_OTHER_NEXT not in text:
-        out.append("tras la frase del .gitignore ajeno no puede ir otra frase: debe seguir el parrafo del formato")
+        out.append("tras la frase del .gitignore ajeno deben ir, sin otra frase, la condicion de escribir y la del archivo que ya existe, y despues el parrafo del formato")
     out += ["falta el titulo: " + t for t in C_TITLES if "`" + t + "`" not in flat_text]
     out += ["falta la etiqueta: " + t for t in C_HEADER if "`" + t + "`" not in flat_text]
     out += ["falta el campo del descartado: " + t for t in C_FIELD_LABELS if "`" + t + "`" not in flat_text
@@ -2246,10 +2248,11 @@ def clear_problems(text):
     positions = [flat_text.find(ph.replace("/sl-clear", "/" + me)) for ph in C_RESUME_ORDER]
     if -1 not in positions and positions != sorted(positions):
         out.append("el orden de resume cambio: lectura, resumen, descartados, borrado, siguiente paso")
-    prep_order = [flat_text.find(ph) for ph in (C_SAVE_PATH, C_PRE, C_PRE_FAIL, C_PRE_EXISTS, C_PRE_STATE, C_LINKS,
-                                                C_PASS, C_PASS_LAST, C_PREVIEW, C_STOP)]
+    prep_order = [flat_text.find(ph) for ph in (C_SAVE_PATH, C_PRE, C_PRE_FAIL, C_PRE_EXISTS, C_PRE_STATE, C_CHECK_FOLDER,
+                                                C_LINKS, C_GI_CREATE, C_GI_EXACT, C_GI_MISSING, C_GI_OTHER, C_WRITE_IF,
+                                                C_TOOL_EXISTS, C_PASS, C_PASS_LAST, C_PREVIEW, C_STOP)]
     if -1 not in prep_order and prep_order != sorted(prep_order):
-        out.append("el orden de preparar cambio: vista previa antes de escribir, escribir, segundo pase, vista previa, aviso")
+        out.append("el orden de preparar cambio: vista previa, carpeta y .gitignore, escribir, segundo pase, vista previa, aviso")
     save_at, resume_at = flat_text.find(C_SAVE_PATH), flat_text.find(C_RESUME)
     if -1 not in (save_at, resume_at) and save_at > resume_at:
         out.append("preparar va antes de resume")
@@ -2432,6 +2435,14 @@ class Q10To14Clear(unittest.TestCase):
                 ("la vista previa final no exige exacto", mutate(base, " or its `Gitignore de .synclayer:` line is missing or does not say `exacto`,", "")),
                 ("vuelve a juzgar los enlaces", base + "\nIf it is a link, or you cannot tell, stop.\n"),
                 ("sin la frase del archivo que ya existe", mutate(base, C_TOOL_EXISTS, "x")),
+                ("escribir antes de preparar la carpeta y el .gitignore",
+                 mutate(mutate(base, C_WRITE_IF, ""), C_CHECK_FOLDER, C_WRITE_IF + " " + C_CHECK_FOLDER)),
+                ("la condicion de escribir tras el segundo pase",
+                 mutate(mutate(base, C_WRITE_IF, ""), C_PASS, C_WRITE_IF + " " + C_PASS)),
+                ("la condicion de escribir sin esperar al .gitignore",
+                 mutate(base, " (with `ausente`, only after creating the `.gitignore`)", "")),
+                ("el archivo que ya existe antes de la condicion",
+                 mutate(mutate(base, C_TOOL_EXISTS, ""), C_WRITE_IF, C_TOOL_EXISTS + " " + C_WRITE_IF)),
                 ("sin el aviso de otra persona", mutate(base, "only if the user wrote it", "")),
                 ("sin el aviso de no verificable", mutate(base, "With `no verificable`, the `.gitignore` could not be checked", "x"))):
             with self.subTest(label=label):
