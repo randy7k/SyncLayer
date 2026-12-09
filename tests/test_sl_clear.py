@@ -9,6 +9,7 @@ lleva ningun nombre de agente como literal (esta en PARAMETRIZED de tests/test_r
 """
 
 import ast
+import contextlib
 import hashlib
 import io
 import json
@@ -773,7 +774,7 @@ class Q7Mutation(Base):
         mutants = {
             "hash-not-compared": ('    if kind != "ok" or digest != expected:', '    if kind != "ok":'),
             "token-not-compared": ("    if args.confirm != token:", "    if False:"),
-            "hardlinks-allowed": ("st.st_nlink != 1", "False"),
+            "hardlinks-allowed": ("st.st_nlink != 1:\n        return \"bad\", None, None", "False:\n        return \"bad\", None, None"),
             "marker-not-required": ('        if first != CLEAR_MARKER.encode("ascii"):', "        if False:"),
         }
         for name, (old, new) in mutants.items():
@@ -1789,6 +1790,215 @@ class Q11Characterization(unittest.TestCase):
             if os.path.isdir(agents):
                 os.rmdir(agents)
         self.assertEqual(sl_cli._PIN_SHARE & 0x4, 0)
+
+
+class ZeroIno:
+    """Un lstat sin identidad de archivo (indice 0), como algunas unidades de red."""
+
+    def __init__(self, st, nlink=None):
+        self._st = st
+        self.st_ino = 0
+        if nlink is not None:
+            self.st_nlink = nlink
+
+    def __getattr__(self, name):
+        return getattr(self._st, name)
+
+
+# Subproceso de test_u8: sys.addaudithook anota los eventos de escritura, borrado o proceso durante _lacks_identity.
+UD_SCRIPT = '''
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+import sl_cli
+events = []
+live = [False]
+WATCH = {"os.remove", "os.rename", "os.rmdir", "os.mkdir", "os.chmod", "os.truncate", "os.link", "os.symlink", "os.utime",
+         "subprocess.Popen", "os.system", "os.exec", "os.spawn", "shutil.rmtree", "shutil.move", "shutil.copyfile"}
+MASK = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+
+def hook(event, args):
+    if not live[0]:
+        return
+    if event == "open":
+        if isinstance(args[2], int) and args[2] & MASK:
+            events.append([event, str(args[0])])
+    elif event in WATCH:
+        events.append([event])
+
+
+sys.addaudithook(hook)
+live[0] = True
+result = sl_cli._lacks_identity(sys.argv[2], ".synclayer", "sl-handoff.md")
+live[0] = False
+print(json.dumps({"result": result, "events": events}))
+'''
+
+
+class Q12NoIdentity(Base):
+    """Fase 12, T2 (D47): sin identidad de archivo (st_ino 0, inyectado en sl_cli._lstat) el fallo cerrado de siempre sale con un
+    motivo propio, no con el de enlace, carpeta o enlace duro. Ningun codigo de salida ni clase cambia; nada se borra ni se entrega."""
+
+    def zero(self, *paths):
+        real = sl_cli._lstat
+        wanted = {os.path.normcase(p) for p in paths}
+
+        def lstat(path):
+            st = real(path)
+            return ZeroIno(st) if st is not None and os.path.normcase(path) in wanted else st
+
+        return mock.patch.object(sl_cli, "_lstat", lstat)
+
+    def go(self, args, *patches):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", newline="")
+        err = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", newline="")
+        with mock.patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home}), \
+                mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
+            with contextlib.ExitStack() as stack:
+                for patch in patches:
+                    stack.enter_context(patch)
+                code = sl_cli.main(["--target", self.target, "--cwd", self.folder, "clear"] + list(args))
+        out.flush()
+        err.flush()
+        return code, out.buffer.getvalue().decode("utf-8"), err.buffer.getvalue().decode("utf-8")
+
+    def assert_new_message(self, code, out, err):
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_NO_IDENTITY, err)
+        self.assertNotIn(BAD, err)
+        self.assertNotIn(CHANGED, err)
+        self.assertNotIn("Huella del borrado", out)
+        self.assertNotIn(SECRET, out)
+        self.assertTrue(os.path.exists(self.file))
+
+    def test_u3_the_preview_without_identity_says_so_and_gives_no_token(self):
+        self.put()
+        code, out, err = self.go([], self.zero(self.file))
+        self.assert_new_message(code, out, err)
+
+    def test_u4_show_without_identity_gives_no_content_and_no_token(self):
+        self.put()
+        code, out, err = self.go(["show"], self.zero(self.file))
+        self.assert_new_message(code, out, err)
+        self.assertNotIn(SHOW_PREFIX, out)
+
+    def test_u7_the_identity_lost_between_the_preview_and_the_confirm_deletes_nothing(self):
+        self.put()
+        code, out, err = self.go([])
+        self.assertEqual(code, 0, err)
+        token = TOKEN_RE.search(out).group(1)
+        code, out, err = self.go(["--confirm", token], mock.patch.object(sl_cli, "_snapshot", return_value=None))
+        self.assert_new_message(code, out, err)
+        code, out, err = self.go(["--confirm", token], self.zero(self.file))
+        self.assert_new_message(code, out, err)
+        code, out, err = self.go(["--confirm", token])
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertFalse(os.path.exists(self.file))
+
+    def test_u9_zero_links_keep_the_hard_link_message(self):
+        self.put()
+        real = sl_cli._lstat
+        wanted = os.path.normcase(self.file)
+
+        def lstat(path):
+            st = real(path)
+            return ZeroIno(st, 0) if st is not None and os.path.normcase(path) == wanted else st
+
+        with mock.patch.object(sl_cli, "_lstat", lstat):
+            self.assertFalse(sl_cli._lacks_identity(self.proj, ".synclayer", "sl-handoff.md"))
+            code, out, err = self.go([])
+        self.assertEqual(code, 1)
+        self.assertIn(BAD, err)
+        self.assertNotIn(sl_cli.MSG_NO_IDENTITY, err)
+
+    def test_u10_the_identity_lost_only_in_the_second_pass_of_the_confirm(self):
+        self.put()
+        code, out, err = self.go([])
+        self.assertEqual(code, 0, err)
+        token = TOKEN_RE.search(out).group(1)
+        real_lstat = sl_cli._lstat
+        real_inspect = sl_cli._inspect_owned
+        wanted = os.path.normcase(self.file)
+        state = {"calls": 0}
+
+        def inspect(*args):
+            state["calls"] += 1
+            return real_inspect(*args)
+
+        def lstat(path):
+            st = real_lstat(path)
+            if state["calls"] >= 1 and st is not None and os.path.normcase(path) == wanted:
+                return ZeroIno(st)
+            return st
+
+        code, out, err = self.go(["--confirm", token], mock.patch.object(sl_cli, "_inspect_owned", inspect),
+                                 mock.patch.object(sl_cli, "_lstat", lstat))
+        self.assertEqual(state["calls"], 1)
+        self.assert_new_message(code, out, err)
+
+    def test_u6_the_other_bad_files_keep_their_own_message(self):
+        for name, data in (("sin marcador", b"sin marcador\n"),
+                           ("no UTF-8", (MARKER + "\n").encode("utf-8") + b"\xff\xfe\n")):
+            with self.subTest(name):
+                self.put(data)
+                code, out, err = self.go([])
+                self.assertEqual(code, 1)
+                self.assertIn(BAD, err)
+                self.assertNotIn(sl_cli.MSG_NO_IDENTITY, err)
+        with self.subTest("dos enlaces duros"):
+            self.put()
+            link = os.path.join(self.dir, "otro")
+            try:
+                os.link(self.file, link)
+            except OSError as exc:
+                self.skipTest("no se pudo crear el enlace duro: %s" % exc)
+            code, out, err = self.go([], self.zero(self.file))
+            self.assertEqual(code, 1)
+            self.assertIn(BAD, err)
+            self.assertNotIn(sl_cli.MSG_NO_IDENTITY, err)
+            os.unlink(link)
+        with self.subTest("carpeta"):
+            os.unlink(self.file)
+            os.makedirs(self.file)
+            code, out, err = self.go([], self.zero(self.file))
+            self.assertEqual(code, 1)
+            self.assertIn(BAD, err)
+            self.assertNotIn(sl_cli.MSG_NO_IDENTITY, err)
+
+    def test_u8_the_helper_only_reads(self):
+        self.put()
+        blocked = [mock.patch.object(sl_cli.os, name, side_effect=AssertionError(name))
+                   for name in ("unlink", "remove", "rmdir", "rename", "replace", "mkdir", "open", "scandir")]
+        blocked.append(mock.patch.object(subprocess, "Popen", side_effect=AssertionError("Popen")))
+        with contextlib.ExitStack() as stack:
+            for patch in blocked:
+                stack.enter_context(patch)
+            self.assertFalse(sl_cli._lacks_identity(self.proj, ".synclayer", "sl-handoff.md"))
+            with self.zero(self.file):
+                self.assertTrue(sl_cli._lacks_identity(self.proj, ".synclayer", "sl-handoff.md"))
+            self.assertFalse(sl_cli._lacks_identity(self.proj, ".synclayer", "otro.md"))
+            self.assertFalse(sl_cli._lacks_identity(self.proj, "otra", "sl-handoff.md"))
+
+    def test_u8_the_helper_has_no_write_delete_or_process_events(self):
+        self.put()
+        script = os.path.join(self.tmp, "u8_audit.py")
+        tc.write(script, UD_SCRIPT)
+        env = dict(os.environ)
+        env["HOME"] = self.home
+        env["USERPROFILE"] = self.home
+        proc = subprocess.run([sys.executable, "-I", "-B", script, os.path.dirname(SCRIPT), self.proj], cwd=self.work, env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        self.assertEqual(json.loads(proc.stdout.decode("utf-8")), {"result": False, "events": []})
+        self.assertTrue(os.path.exists(self.file))
+
+    def test_the_classes_and_results_are_unchanged(self):
+        self.put()
+        with self.zero(self.file):
+            self.assertEqual(sl_cli._read_owned(self.proj, ".synclayer", "sl-handoff.md"), ("bad", None, None))
+            digest = canon_hash((MARKER + "\n" + BODY).encode("utf-8"))
+            self.assertEqual(sl_cli._delete_owned(self.proj, ".synclayer", "sl-handoff.md", digest), "kept")
+        self.assertTrue(os.path.exists(self.file))
 
 
 if __name__ == "__main__":

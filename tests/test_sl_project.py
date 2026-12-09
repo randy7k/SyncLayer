@@ -2481,6 +2481,186 @@ class InheritAudited(InheritBase):
         self.assertIsNotNone(tc.native_problem(native + [["ctypes.dlsym", "DeleteFileW"]], True))
 
 
+class ZeroIno:
+    """Un lstat sin identidad de archivo (indice 0), como algunas unidades de red."""
+
+    def __init__(self, st, nlink=None):
+        self._st = st
+        self.st_ino = 0
+        if nlink is not None:
+            self.st_nlink = nlink
+
+    def __getattr__(self, name):
+        return getattr(self._st, name)
+
+
+class InheritNoIdentity(InheritBase):
+    """Fase 12, T2 (D47): sin identidad de archivo (st_ino 0 inyectado en sl_cli._lstat) `level --inherit` sale 1 con el motivo
+    propio y no con el de enlace, carpeta o enlace duro ni con el del estado; nada se borra."""
+
+    def zero(self, *paths):
+        import sl_cli
+        real = sl_cli._lstat
+        wanted = {os.path.normcase(p) for p in paths}
+
+        def lstat(path):
+            st = real(path)
+            return ZeroIno(st) if st is not None and os.path.normcase(path) in wanted else st
+
+        return mock.patch.object(sl_cli, "_lstat", lstat)
+
+    def rel_of(self, path):
+        return ".claude/" + os.path.relpath(path, self.claude).replace(os.sep, "/")
+
+    def refuse(self, *paths, extra=()):
+        import sl_cli
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit(patches=(self.zero(*paths),) + tuple(extra))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_NO_IDENTITY_INHERIT % self.rel_of(paths[0]), err)
+        for other in (sl_cli.MSG_INHERIT_BAD_COPY, sl_cli.MSG_INHERIT_STATE, sl_cli.MSG_INHERIT_NO_STATE_CONFIG, sl_cli.MSG_INHERIT_KEPT):
+            self.assertNotIn(other, err)
+        self.assertNotIn("Si quiere quitarlo", err)
+        self.assertNotIn(sl_cli.MSG_NO_IDENTITY, err)
+        self.assertNotIn("Huella del borrado", out)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_u5_a_copy_without_identity(self):
+        self.make_applied()
+        self.refuse(self.copy_paths[COPY_ROLES[0]])
+
+    def test_u5_the_state_without_identity(self):
+        self.make_applied()
+        self.refuse(os.path.join(self.claude, STATE_NAME))
+
+    def test_u5_the_configuration_without_identity(self):
+        self.make_applied()
+        self.refuse(os.path.join(self.claude, CONFIG))
+
+    def test_u5_the_configuration_without_identity_and_without_state(self):
+        self.make_applied(state=False, copies=False)
+        self.refuse(os.path.join(self.claude, CONFIG))
+
+    def test_u5_the_confirm_without_identity_deletes_nothing(self):
+        import sl_cli
+        self.make_applied()
+        token = self.preview_token()
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit("--confirm", token, patches=(self.zero(self.copy_paths[COPY_ROLES[0]]),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_NO_IDENTITY_INHERIT % self.rel_of(self.copy_paths[COPY_ROLES[0]]), err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_u10_the_identity_lost_only_in_the_second_plan_of_the_confirm(self):
+        import sl_cli
+        self.make_applied()
+        token = self.preview_token()
+        before = tc.tree_hash(self.proj)
+        copy = self.copy_paths[COPY_ROLES[0]]
+        real_plan = sl_cli._inherit_plan
+        real_lstat = sl_cli._lstat
+        wanted = os.path.normcase(copy)
+        state = {"plans": 0}
+
+        def plan(*args):
+            state["plans"] += 1
+            return real_plan(*args)
+
+        def lstat(path):
+            st = real_lstat(path)
+            if state["plans"] >= 2 and st is not None and os.path.normcase(path) == wanted:
+                return ZeroIno(st)
+            return st
+
+        code, out, err = self.inherit("--confirm", token, patches=(mock.patch.object(sl_cli, "_inherit_plan", plan),
+                                                                    mock.patch.object(sl_cli, "_lstat", lstat)))
+        self.assertEqual(state["plans"], 2)
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_NO_IDENTITY_INHERIT % self.rel_of(copy), err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_CHANGED, err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_u9_zero_links_keep_the_hard_link_message(self):
+        import sl_cli
+        self.make_applied()
+        copy = self.copy_paths[COPY_ROLES[0]]
+        real = sl_cli._lstat
+        wanted = os.path.normcase(copy)
+
+        def lstat(path):
+            st = real(path)
+            return ZeroIno(st, 0) if st is not None and os.path.normcase(path) == wanted else st
+
+        with mock.patch.object(sl_cli, "_lstat", lstat):
+            self.assertFalse(sl_cli._lacks_identity(self.proj, ".claude", "agents/%s.md" % os.path.basename(copy)[:-3]))
+            code, out, err = self.inherit(patches=())
+        self.assertEqual(code, 1)
+        self.assertIn(sl_cli.MSG_INHERIT_BAD_COPY, err)
+        self.assertNotIn(sl_cli.MSG_NO_IDENTITY_INHERIT.split("%s")[0], err)
+
+    def test_u7_the_identity_lost_between_the_preview_and_the_deletion_deletes_nothing(self):
+        import sl_cli
+        self.make_applied()
+        token = self.preview_token()
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit("--confirm", token, patches=(mock.patch.object(sl_cli, "_snapshot", return_value=None),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_NO_IDENTITY_LEFT, err)
+        self.assertNotIn("no se hizo nada", err)
+        self.assertNotIn("Si quiere quitarlo", err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_KEPT, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_FAILED, err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_u7_the_state_and_the_configuration_without_identity_at_the_deletion(self):
+        import sl_cli
+        self.make_applied()
+        token = self.preview_token()
+        real = sl_cli._snapshot
+        state = {"calls": 0}
+        copies = len(COPY_ROLES)
+
+        def snapshot(root, area, rel):
+            state["calls"] += 1
+            return real(root, area, rel) if state["calls"] <= 2 * copies else None
+
+        code, out, err = self.inherit("--confirm", token, patches=(mock.patch.object(sl_cli, "_snapshot", snapshot),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_NO_IDENTITY_LEFT, err)
+        self.assertNotIn("no se hizo nada", err)
+        self.assertNotIn("Si quiere quitarlo", err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_KEPT, err)
+        for path in self.copy_paths.values():
+            self.assertFalse(os.path.exists(path), path)
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("Borrado:")]), copies)
+        self.assertTrue(os.path.exists(os.path.join(self.claude, STATE_NAME)))
+        self.assertTrue(os.path.exists(os.path.join(self.claude, CONFIG)))
+
+    def test_u6_a_hard_linked_copy_keeps_its_own_message(self):
+        import sl_cli
+        self.make_applied()
+        copy = self.copy_paths[COPY_ROLES[0]]
+        try:
+            os.link(copy, copy + ".link")
+        except OSError as exc:
+            self.skipTest("no se pudo crear el enlace duro: %s" % exc)
+        code, out, err = self.inherit(patches=(self.zero(copy),))
+        self.assertEqual(code, 1)
+        self.assertIn(sl_cli.MSG_INHERIT_BAD_COPY, err)
+        self.assertNotIn(sl_cli.MSG_NO_IDENTITY, err)
+
+    def test_u6_a_folder_instead_of_a_copy_keeps_its_own_message(self):
+        import sl_cli
+        self.make_applied()
+        copy = self.copy_paths[COPY_ROLES[0]]
+        os.unlink(copy)
+        os.makedirs(copy)
+        code, out, err = self.inherit(patches=(self.zero(copy),))
+        self.assertEqual(code, 1)
+        self.assertIn(sl_cli.MSG_INHERIT_BAD_COPY, err)
+        self.assertNotIn(sl_cli.MSG_NO_IDENTITY, err)
+
+
 class InheritMutation(InheritBase):
     """Control de mutacion del borrado: las pruebas de comportamiento fallan contra cada mutante."""
 
@@ -2597,7 +2777,7 @@ class InheritMutation(InheritBase):
             "preview-runs-the-delete": ("    token = _inherit_fingerprint(plan)\n    if args.confirm is None:",
                                         "    token = _inherit_fingerprint(plan)\n    _inherit_run(root, plan, foreign_left)\n"
                                         "    if args.confirm is None:", 1),
-            "delete-ignores-links": ("or st.st_nlink != 1", "", 1),
+            "delete-ignores-links": ("or st.st_nlink != 1:" + chr(10) + '        return "bad", None, None', ":" + chr(10) + '        return "bad", None, None', 1),
             "bad-copy-is-only-kept": ('        if kind == "bad":\n            # un enlace', '        if False:\n            # un enlace', 1),
             "config-only-ignores-foreign-agents": ("    if orphans or foreign_left():\n        return", "    if orphans:\n        return", 1),
             "done-ignores-leftovers": ("    if foreign_left():\n        _say(MSG_INHERIT_FOREIGN_LEFT", "    if False:\n        _say(MSG_INHERIT_FOREIGN_LEFT", 1),

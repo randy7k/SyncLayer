@@ -2,6 +2,14 @@
 
 ## [Sin publicar]
 
+### Cambiado (Fase 12, T2)
+
+- Fase 12, T2: `clear`, `clear show` y `level --inherit` dan un motivo propio cuando un archivo o carpeta de la lista cerrada no tiene identidad (`st_ino` 0): `MSG_NO_IDENTITY` (`clear`), `MSG_NO_IDENTITY_INHERIT` (con la ruta relativa de la lista cerrada, sin invitar a borrar a mano) y `MSG_NO_IDENTITY_LEFT` (`_inherit_run`: se detuvo y lo ya borrado consta en `Borrado:`), en `tools/sl_cli.py`. Antes salía 1 con un mensaje engañoso. El ayudante `_lacks_identity` es de solo lectura: un enlace duro (`st_nlink` distinto de 1), un enlace, una junction y una carpeta conservan su mensaje. No cambian las clases de `_read_owned`, los resultados de `_delete_owned`, los códigos de salida ni la única llamada a `os.unlink`.
+- Desviación declarada: en `_inherit_plan`, una configuración sin identidad ahora aborta el plan (kind `state`, exit 1, nada se borra) en vez de dar un plan parcial; es más conservador.
+- Pruebas: `Q12NoIdentity` (`tests/test_sl_clear.py`) e `InheritNoIdentity` (`tests/test_sl_project.py`). `salomon` aprobado con observaciones (sin Critical ni Important; 5 Minor corregidos); `hector` sin Critical, High ni Medium (4 Low corregidos).
+- Sin verificar: ningún volumen real sin identidad (solo inyección en las pruebas) y la rama POSIX. Límite: un archivo sin identidad que además está editado reporta la falta de identidad, no la edición.
+- Avance: 2 de 8 unidades de la Fase 12 (frente A, 2 ÷ 5); global (1100 + 100 × 2 ÷ 8) ÷ 12 = 1125 ÷ 12 = 93,75 % (94 %, 9 cuadros: 9,4 redondea a 9); fase 12: 2 ÷ 8 = 25 % (3 cuadros: 2,5 redondea a 3).
+
 ### Cambiado (Fase 12, T1)
 
 - Fase 12, T1: el aviso de versionado de `status` (`STATUS_VERSION_LINES` en `tools/sl_cli.py`) y el del modo `-Project` de `install.ps1` pasan a una redacción neutra, «SyncLayer no escribe .gitignore ni toca .git» (antes decía «este instalador», pero la línea la imprime `sl_cli`); sigue atada entre las dos fuentes por la prueba U1. `salomon` aprobado con observaciones, sin Critical ni Important; los Minor, corregidos.

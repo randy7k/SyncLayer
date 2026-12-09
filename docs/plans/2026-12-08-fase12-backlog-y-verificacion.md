@@ -534,6 +534,19 @@ Ninguna puede ir en paralelo.
   - con un archivo sin identidad no se borra ni se entrega nada (igual que antes del cambio).
 - **Dependencias:** T1 (mismo archivo). **Revisa:** `salomon` y `hector` (camino del borrado;
   comprobar que el mensaje nuevo no abre un camino que borre ni filtra rutas).
+- **Notas de T2 (HECHA, 2026-12-08).** `tools/sl_cli.py`: ayudante de sólo lectura `_lacks_identity` (un enlace
+  duro con `st_nlink` distinto de 1, un enlace, una junction y una carpeta conservan su mensaje) y tres
+  mensajes fijos: `MSG_NO_IDENTITY` (`clear` y `clear show`), `MSG_NO_IDENTITY_INHERIT` (`level --inherit`,
+  con la ruta relativa de la lista cerrada y sin invitar a borrar a mano) y `MSG_NO_IDENTITY_LEFT`
+  (`_inherit_run`: se detuvo; lo ya borrado consta en `Borrado:`). Sin cambio de clases de `_read_owned`, de
+  resultados de `_delete_owned`, de códigos de salida ni de la única llamada a `os.unlink`.
+  **Desviación declarada:** en `_inherit_plan`, una configuración sin identidad ahora aborta el plan (kind
+  `state`, exit 1, nada se borra) en vez de dar un plan parcial; es más conservador que lo previsto en 3.2.
+  Pruebas: `Q12NoIdentity` (`tests/test_sl_clear.py`) e `InheritNoIdentity` (`tests/test_sl_project.py`).
+  Revisión: `salomon` aprobado con observaciones (sin Critical ni Important, 5 Minor corregidos); `hector`
+  sin Critical, High ni Medium (4 Low corregidos). Sin verificar: ningún volumen real sin identidad (sólo
+  inyección en las pruebas) y la rama POSIX. Límite: un archivo sin identidad que además está editado
+  reporta la falta de identidad, no la edición (mezcla de causas).
 
 #### T3. Estado de proyecto: `_strict_state` acepta un subconjunto — tamaño M — revisión de seguridad
 

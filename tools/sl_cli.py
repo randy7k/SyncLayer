@@ -204,6 +204,20 @@ MSG_PROJECT_REJECTED = ("la carpeta de trabajo tiene .claude/synclayer-config.js
 MSG_INHERIT_FOREIGN_LEFT = ("quedan agentes del proyecto con nombres de SyncLayer que reemplazan al global o que no se pudieron "
                             "verificar; el usuario los revisa a mano en .claude/agents")
 MSG_INHERIT_DONE = "El proyecto vuelve a heredar la global; el usuario reinicia las sesiones abiertas en este proyecto"
+# Fase 12, T2 (D47): el sistema de archivos no da identidad de archivo (indice 0, p. ej. algunas unidades de red). Solo elige el
+# mensaje de un fallo que ya era cerrado: SyncLayer no borra ni entrega nada sin esa identidad.
+MSG_NO_IDENTITY = ("no se hizo nada: el sistema de archivos de esta carpeta no da identidad de archivo (por ejemplo, algunas "
+                   "unidades de red) y SyncLayer no puede comprobar que el archivo no cambie mientras lo lee o lo borra. "
+                   "Si quiere quitarlo, el usuario lo borra a mano")
+# `level --inherit`: el archivo sin identidad puede ser una copia editada, el estado o la configuracion; SyncLayer no pudo
+# atribuirselo, asi que el mensaje NO invita a borrarlo a mano: nombra su ruta relativa de la lista cerrada y nada mas.
+MSG_NO_IDENTITY_INHERIT = ("no se hizo nada: el sistema de archivos de esta carpeta no da identidad de archivo (por ejemplo, "
+                           "algunas unidades de red) y SyncLayer no puede comprobar que el archivo no cambie mientras lo lee o "
+                           "lo borra. Archivo que no se pudo comprobar: %s")
+# `level --inherit` ya empezo a borrar: se detuvo; lo borrado consta en las lineas `Borrado:` y lo demas queda en el proyecto.
+MSG_NO_IDENTITY_LEFT = ("se detuvo: el sistema de archivos de esta carpeta no da identidad de archivo (por ejemplo, algunas "
+                        "unidades de red) y SyncLayer no puede comprobar que un archivo no cambie mientras lo borra. Lo que ya "
+                        "se borro consta en las lineas Borrado: y lo que queda sin borrar sigue en el proyecto")
 # `clear` (Fase 10): borra .synclayer/sl-handoff.md, en dos pasos con huella. Mensajes fijos, sin contenido del archivo.
 MSG_CLEAR_TOKEN = ("Huella del borrado: %s. Borrarlo es decision del usuario: hace falta su respuesta afirmativa a la "
                    "pregunta de borrado de /sl-clear resume.")
@@ -1328,7 +1342,8 @@ def _read_owned(root, area, rel):
     `.synclayer` admite solo sl-handoff.md y ademas exige UTF-8 estricto y que la primera linea (sin el CR final) sea
     exactamente CLEAR_MARKER. Un area o una ruta fuera de la tabla es `bad`. No escribe nada ni sigue enlaces.
     Una SOLA lectura: el hash y, con `ok`, los bytes (los mismos que se validaron; `None` si no es `ok`) salen de ella, y la
-    identidad del archivo abierto debe ser la del lstat previo (si se sustituyo entre los dos, `bad`)."""
+    identidad del archivo abierto debe ser la del lstat previo (si se sustituyo entre los dos, `bad`). Sin identidad real (indice
+    0) tambien es `bad` (falla cerrado); los llamadores distinguen ese caso solo para el mensaje con _lacks_identity."""
     rule = _DELETE_RULES.get(area) if type(area) is str else None
     if rule is None or rule.match(rel) is None:
         return "bad", None, None
@@ -1455,6 +1470,26 @@ def _unpin(handles):
         kernel.CloseHandle(handle)
 
 
+def _lacks_identity(root, area, rel):
+    """Solo elige un mensaje (Fase 12, T2, D47): True si <root>/<area>/<rel> y sus carpetas existen y son estructuralmente
+    validas (carpetas sin reanalisis, archivo regular con st_nlink == 1, igual que _read_owned: con 0 es un enlace duro y
+    conserva su mensaje) y, aun asi, el sistema no da identidad (_snapshot es None). Se consulta SOLO cuando _read_owned dio
+    `bad` o _delete_owned dio `kept`; no cambia ninguna clase ni resultado, no escribe, no borra y solo hace lstat.
+    Efecto declarado (T2): en _inherit_plan una configuracion sin identidad ahora ABORTA el plan (`kind: state`, exit 1, nada se
+    borra) en vez de dar un plan parcial; es mas conservador."""
+    rule = _DELETE_RULES.get(area) if type(area) is str else None
+    if rule is None or rule.match(rel) is None:
+        return False
+    for folder in [root] + _owned_folders(root, area, rel):
+        st = _lstat(folder)
+        if st is None or _reparse(st) or not stat.S_ISDIR(st.st_mode):
+            return False
+    st = _lstat(os.path.join(root, area, *rel.split("/")))
+    if st is None or _reparse(st) or not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        return False
+    return _snapshot(root, area, rel) is None
+
+
 def _delete_owned(root, area, rel, expected):
     """El UNICO borrado del modulo: quita <root>/<area>/<rel> solo si _inspect_owned lo da por `ok` y su hash canonico es IGUAL
     a `expected`. `area` es de la lista cerrada _DELETE_RULES. Devuelve `deleted`, `missing`, `kept` (otra cosa: editado, no
@@ -1475,7 +1510,8 @@ def _delete_owned(root, area, rel, expected):
     entera desde la raiz de la unidad); una
     escritura DENTRO de la carpeta fijada entre el ultimo lstat y os.unlink (cambiar el archivo por un enlace, un enlace duro u
     otro contenido: se pierde, a lo mas, un archivo con ese nombre de la lista cerrada, nunca algo fuera); y el fijado no es
-    atomico con el borrado (borrar por handle, opcion C, esta en el backlog)."""
+    atomico con el borrado (borrar por handle, opcion C, esta en el backlog). Sin identidad devuelve `kept` (nunca borra);
+    los llamadores lo distinguen solo para el mensaje con _lacks_identity."""
     rule = _DELETE_RULES.get(area) if type(area) is str else None
     if rule is None or rule.match(rel) is None:
         return "kept"
@@ -1551,6 +1587,11 @@ def _global_context(target):
     return read, read_state(target)
 
 
+def _no_identity_plan(rel):
+    """Plan `state` por falta de identidad en `rel` (ruta relativa de la lista cerrada, bajo .claude): `noid` marca el caso."""
+    return {"kind": "state", "noid": True, "msg": MSG_NO_IDENTITY_INHERIT % ("%s/%s" % (PROJECT_DIR, rel))}
+
+
 def _inherit_absent(root, claude, pread, copy_roles, vigent, foreign_left):
     """El estado del proyecto NO existe: solo se puede quitar la configuracion del proyecto (valida, de solo level) si en
     .claude/agents no hay ningun archivo con un nombre derivable de las copias (rol o alias vigente). Con archivos asi,
@@ -1568,6 +1609,8 @@ def _inherit_absent(root, claude, pread, copy_roles, vigent, foreign_left):
     if pread.status == "valido":
         kind, digest = _inspect_owned(root, PROJECT_DIR, ui_config.CONFIG_NAME)
     if kind != "ok":
+        if pread.status == "valido" and _lacks_identity(root, PROJECT_DIR, ui_config.CONFIG_NAME):
+            return _no_identity_plan(ui_config.CONFIG_NAME)
         return {"kind": "state", "msg": MSG_INHERIT_NO_STATE_CONFIG}
     return {"kind": "config", "lines": ["Se borraria: %s/%s" % (PROJECT_DIR, ui_config.CONFIG_NAME), MSG_INHERIT_CONFIG_ONLY],
             "copies": [], "tail": [(ui_config.CONFIG_NAME, digest)], "partial": False, "kept": False,
@@ -1590,6 +1633,8 @@ def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
         return {"kind": "state"}
     state_kind, state_digest = _inspect_owned(root, PROJECT_DIR, STATE_NAME)
     if state_kind != "ok":
+        if state_kind == "bad" and _lacks_identity(root, PROJECT_DIR, STATE_NAME):
+            return _no_identity_plan(STATE_NAME)
         return {"kind": "state"}
     lines = []
     copies = []
@@ -1602,6 +1647,8 @@ def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
         seen.append([rel, kind, digest])
         if kind == "bad":
             # un enlace, una carpeta, mas de un enlace duro o algo ilegible: no se borra NADA (ni copias, ni estado, ni config)
+            if _lacks_identity(root, PROJECT_DIR, rel):
+                return _no_identity_plan(rel)
             return {"kind": "state", "msg": MSG_INHERIT_BAD_COPY}
         if kind == "missing":
             lines.append("Ya no existe: %s/%s%s" % (PROJECT_DIR, rel, old))
@@ -1615,6 +1662,8 @@ def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
     config_digest = None
     if pread.status == "valido":
         kind, config_digest = _inspect_owned(root, PROJECT_DIR, ui_config.CONFIG_NAME)
+        if kind == "bad" and _lacks_identity(root, PROJECT_DIR, ui_config.CONFIG_NAME):
+            return _no_identity_plan(ui_config.CONFIG_NAME)
         config = "delete" if kind == "ok" else "kept"
     elif pread.status == "invalido":
         config = "kept"
@@ -1641,6 +1690,7 @@ def _inherit_run(root, plan, foreign_left):
     """Ejecuta el plan: las copias y, solo si no queda ninguna, el estado y la configuracion. Cada borrado pasa por
     _delete_owned (que vuelve a comprobar el hash). Devuelve 0 si se quito todo lo previsto y no queda nada, si no 1."""
     failed = False
+    noid = False
     for rel, expected in plan["copies"]:
         outcome = _delete_owned(root, PROJECT_DIR, rel, expected)
         if outcome == "deleted":
@@ -1649,9 +1699,10 @@ def _inherit_run(root, plan, foreign_left):
             _say("Ya no existia: %s/%s" % (PROJECT_DIR, rel))
         else:
             failed = True
+            noid = noid or (outcome == "kept" and _lacks_identity(root, PROJECT_DIR, rel))
             _say("Se deja: %s/%s" % (PROJECT_DIR, rel), sys.stderr)
     if failed or plan["kept"]:
-        _say(MSG_INHERIT_FAILED if failed else MSG_INHERIT_KEPT, sys.stderr)
+        _say(MSG_NO_IDENTITY_LEFT if noid else (MSG_INHERIT_FAILED if failed else MSG_INHERIT_KEPT), sys.stderr)
         return 1
     for rel, expected in plan["tail"]:
         outcome = _delete_owned(root, PROJECT_DIR, rel, expected)
@@ -1661,7 +1712,10 @@ def _inherit_run(root, plan, foreign_left):
             _say("Ya no existia: %s/%s" % (PROJECT_DIR, rel))
         else:
             _say("Se deja: %s/%s" % (PROJECT_DIR, rel), sys.stderr)
-            _say(MSG_INHERIT_FAILED if outcome == "failed" else MSG_INHERIT_KEPT, sys.stderr)
+            if outcome == "kept" and _lacks_identity(root, PROJECT_DIR, rel):
+                _say(MSG_NO_IDENTITY_LEFT, sys.stderr)
+            else:
+                _say(MSG_INHERIT_FAILED if outcome == "failed" else MSG_INHERIT_KEPT, sys.stderr)
             return 1
     if plan["partial"]:
         _say(MSG_INHERIT_CONFIG_KEPT, sys.stderr)
@@ -1718,6 +1772,9 @@ def _level_inherit(args, target):
         return 1
     # Justo antes de borrar: se vuelve a leer todo y la huella debe seguir siendo la que el usuario vio.
     again = _inherit_plan(root, roles, paths, guarded, vigent, foreign_left)
+    if again.get("noid"):
+        _say(again["msg"], sys.stderr)
+        return 1
     if again["kind"] not in ("plan", "config") or _inherit_fingerprint(again) != token:
         _say(MSG_INHERIT_CHANGED, sys.stderr)
         return 1
@@ -2283,6 +2340,9 @@ def _clear_run(folder, digest):
     if outcome == "missing":
         _say(MSG_CLEAR_NOTHING)
         return 0
+    if outcome == "kept" and _lacks_identity(folder, HANDOFF_DIR, HANDOFF_FILE):
+        _say(MSG_NO_IDENTITY, sys.stderr)
+        return 1
     _say(MSG_CLEAR_FAILED if outcome == "failed" else MSG_CLEAR_CHANGED, sys.stderr)
     return 1
 
@@ -2331,7 +2391,7 @@ def cmd_clear(args, target):
         _say(MSG_CLEAR_NOTHING)
         return 0
     if kind != "ok":
-        _say(MSG_CLEAR_BAD, sys.stderr)
+        _say(MSG_NO_IDENTITY if _lacks_identity(folder, HANDOFF_DIR, HANDOFF_FILE) else MSG_CLEAR_BAD, sys.stderr)
         return 1
     token = _clear_fingerprint(folder, digest)
     if args.mode is not None:
@@ -2350,6 +2410,9 @@ def cmd_clear(args, target):
     if kind == "missing":
         _say(MSG_CLEAR_NOTHING)
         return 0
+    if kind == "bad" and _lacks_identity(folder, HANDOFF_DIR, HANDOFF_FILE):
+        _say(MSG_NO_IDENTITY, sys.stderr)
+        return 1
     if kind != "ok" or _clear_fingerprint(folder, digest) != token:
         _say(MSG_CLEAR_CHANGED, sys.stderr)
         return 1
