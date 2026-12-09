@@ -1084,9 +1084,10 @@ class LevelAndStatusWithOrigin(Base):
         self.assertNotIn(NO_STATE, self.status().splitlines())   # sin configuracion no hay nada que avisar
 
     # R11 (S2): el aviso de versionado sale con configuracion o estado de proyecto, con el texto de install.ps1.
-    def install_reminder_lines(self):
+    def install_reminder_lines(self, text=None):
         """Las lineas del recordatorio de versionado del modo -Project de install.ps1, leidas del script."""
-        text = read_lf(os.path.join(ROOT, "install.ps1"))
+        if text is None:
+            text = read_lf(os.path.join(ROOT, "install.ps1"))
         out = []
         for m in re.finditer(r"^\s*Write-Out '((?:Recordatorio: decide si versionas|  \.claude/)[^\n]*)'$", text, re.M):
             out.append(m.group(1))
@@ -1097,6 +1098,46 @@ class LevelAndStatusWithOrigin(Base):
         reminder = self.install_reminder_lines()
         self.assertEqual(len(reminder), 4, reminder)
         self.assertEqual(list(sl_cli.STATUS_VERSION_LINES[:4]), reminder)
+
+    # U1 (Fase 12, T1, D52): redaccion neutra en las dos fuentes, con control de mutacion.
+    NEW_PHRASE = "SyncLayer no escribe .gitignore ni toca .git"
+    OLD_PHRASE = "este instalador no escribe"
+
+    def version_notice_problems(self, script_text, cli_line):
+        """Comprueba la LINEA del aviso (no el archivo entero) en las dos fuentes."""
+        lines = self.install_reminder_lines(script_text)
+        out = []
+        for name, line in (("install.ps1", lines[0] if lines else ""), ("sl_cli", cli_line)):
+            if self.NEW_PHRASE not in line:
+                out.append("%s: falta la redaccion neutra" % name)
+            if self.OLD_PHRASE in line:
+                out.append("%s: queda la redaccion vieja" % name)
+        return out
+
+    def test_u1_both_sources_use_the_neutral_wording(self):
+        import sl_cli
+        script = read_lf(os.path.join(ROOT, "install.ps1"))
+        cli = sl_cli.STATUS_VERSION_LINES[0]
+        self.assertEqual(self.version_notice_problems(script, cli), [])
+        old = "este instalador no escribe .gitignore ni toca .git"
+        # mutantes: cada uno debe dar el mensaje concreto
+        mutants = [
+            ("queda la redaccion vieja", script.replace(self.NEW_PHRASE, old), cli),
+            ("queda la redaccion vieja", script, cli.replace(self.NEW_PHRASE, old)),
+            # vieja agregada SIN quitar la nueva
+            ("queda la redaccion vieja", script, cli + "\n" + old),
+            ("queda la redaccion vieja", script.replace(self.NEW_PHRASE, self.NEW_PHRASE + " " + self.OLD_PHRASE, 1), cli),
+            # nueva quitada sin poner la vieja
+            ("falta la redaccion neutra", script.replace(self.NEW_PHRASE, "otra cosa"), cli),
+            ("falta la redaccion neutra", script, cli.replace(self.NEW_PHRASE, "otra cosa")),
+            # comentario con la frase nueva, aviso con otra redaccion
+            ("falta la redaccion neutra",
+             script.replace(self.NEW_PHRASE, "otra cosa", 1) + "\n# " + self.NEW_PHRASE + "\n", cli),
+            ("falta la redaccion neutra", script, "otra cosa"),
+        ]
+        for expected, s_text, c_line in mutants:
+            problems = self.version_notice_problems(s_text, c_line)
+            self.assertTrue(any(expected in p for p in problems), (expected, problems))
 
     def test_the_version_notice_shows_with_a_project_config_or_a_project_state_only(self):
         import sl_cli

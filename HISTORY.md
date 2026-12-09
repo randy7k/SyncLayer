@@ -2,6 +2,11 @@
 
 ## [Sin publicar]
 
+### Cambiado (Fase 12, T1)
+
+- Fase 12, T1: el aviso de versionado de `status` (`STATUS_VERSION_LINES` en `tools/sl_cli.py`) y el del modo `-Project` de `install.ps1` pasan a una redacción neutra, «SyncLayer no escribe .gitignore ni toca .git» (antes decía «este instalador», pero la línea la imprime `sl_cli`); sigue atada entre las dos fuentes por la prueba U1. `salomon` aprobado con observaciones, sin Critical ni Important; los Minor, corregidos.
+- Avance: 1 de 8 unidades de la Fase 12 (frente A, 1 ÷ 5); global (1100 + 100 × 1 ÷ 8) ÷ 12 = 1112,5 ÷ 12 = 92,71 % (93 %, 9 cuadros); fase 12: 1 ÷ 8 = 12,5 % (1 cuadro).
+
 ### Añadido (Fase 12, alta)
 
 - Alta de la Fase 12, backlog abierto de la Fase 11 y guía de verificación en real (plan `docs/plans/2026-12-08-fase12-backlog-y-verificacion.md`, rama `feat/backlog-y-verificacion`, decisiones D46 a D54): 8 unidades (T1 a T7 y el cierre), 0 de 8. Decididas por el propietario: D48 (`sl_cli` acepta un subconjunto), D49 (`/sl-clear` se detiene y remite si el archivo ya existe), D50 (línea fija del `.gitignore` en `sl_cli`) y D51 (opción C, borrar por handle, descartada); D46, D47 y D52 a D54 con las propuestas del plan.

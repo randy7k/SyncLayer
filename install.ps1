@@ -2872,7 +2872,7 @@ try {
     }
     if ($written.Count -gt 0 -and $ProjectMode) {
         Write-Out 'Recordatorio: reinicia las sesiones de Claude Code abiertas en este proyecto; no ven agentes nuevos o modificados.'
-        Write-Out 'Recordatorio: decide si versionas estos archivos del proyecto: este instalador no escribe .gitignore ni toca .git. Para no versionarlos, anade a .gitignore (la primera linea tambien cubre los agentes propios que tengas en esa carpeta):'
+        Write-Out 'Recordatorio: decide si versionas estos archivos del proyecto: SyncLayer no escribe .gitignore ni toca .git. Para no versionarlos, anade a .gitignore (la primera linea tambien cubre los agentes propios que tengas en esa carpeta):'
         Write-Out '  .claude/agents/'
         Write-Out '  .claude/synclayer-config.json'
         Write-Out '  .claude/synclayer-manifest.json'

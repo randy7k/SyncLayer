@@ -257,7 +257,7 @@ MSG_STATE_NO_COPIES = ("Estado del proyecto valido pero sin ninguna copia en .cl
 # S2: las mismas lineas que los recordatorios finales del modo -Project de install.ps1 (una prueba las ata); la ultima es
 # propia de status.
 STATUS_VERSION_LINES = (
-    "Recordatorio: decide si versionas estos archivos del proyecto: este instalador no escribe .gitignore ni toca .git. "
+    "Recordatorio: decide si versionas estos archivos del proyecto: SyncLayer no escribe .gitignore ni toca .git. "
     "Para no versionarlos, anade a .gitignore (la primera linea tambien cubre los agentes propios que tengas en esa carpeta):",
     "  .claude/agents/",
     "  .claude/synclayer-config.json",

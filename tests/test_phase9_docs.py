@@ -66,7 +66,7 @@ PHASE11_UNITS = 8
 # Fase 12 (backlog abierto y verificacion en real, alta el 2026-12-08): PHASE12_DONE es el UNICO valor que sube en cada cierre de
 # unidad (0 a 8). Los frentes (A 5 unidades, B 2, C 1) y el global salen de el: global = (GLOBAL_DONE + 100 x k / n) / GLOBAL_PHASES,
 # con GLOBAL_DONE las once fases cerradas (11 x 100). El texto de once fases queda aceptado como historico (no se mira).
-PHASE12_DONE = 0
+PHASE12_DONE = 1
 PHASE12_UNITS = 8
 FRONTS12 = (5, 2, 1)
 GLOBAL_PHASES = 12
@@ -381,16 +381,29 @@ def progress_problems(md, label, global_row, phase_row, phase10_row, phase11_row
     return problems, k
 
 
+README_FRONTS_RX = r"con los frentes A \([^)]*\) en (\d+) " + DIV + r" 5, B \([^)]*\) en (\d+) " + DIV + r" 2 y C \([^)]*\) en (\d+) " + DIV + " 1"
+PLAN_FRONTS_RX = r"frentes A (\d+) " + DIV + r" 5, B (\d+) " + DIV + r" 2 y C (\d+) " + DIV + " 1"
+
+
+def bump_fronts(text, rx):
+    """`text` con el primer numero (frente A) de la frase de frentes cambiado a otro valor: sirve para cualquier k, porque parte del texto real."""
+    m = re.search(rx, text)
+    assert m, "no se encuentra la frase de frentes"
+    a = int(m.group(1))
+    s, e = m.span(1)
+    return text[:s] + str((a + 1) % 10) + text[e:]
+
+
 def progress_all(readme, plan):
     out = []
     ks = []
     for label, text, grow, prow, p10row, p11row, p12row, frx in (
             ("README", section(readme, TIMELINE) or "", r"\| \*\*Proyecto completo\*\* ", r"\| 9\. Nivel por proyecto ",
              r"\| 10\. Comando [^|]*", r"\| 11\. Depuraci[^|]*", r"\| 12\. Backlog[^|]*",
-             r"con los frentes A \([^)]*\) en (\d+) " + DIV + r" 5, B \([^)]*\) en (\d+) " + DIV + r" 2 y C \([^)]*\) en (\d+) " + DIV + " 1"),
+             README_FRONTS_RX),
             ("PLAN.md", plan, r"\| \*\*Proyecto completo\*\* ", r"\| \*\*9\. Nivel por proyecto\*\* ",
              r"\| \*\*10\. Comando [^|]*", r"\| \*\*11\. Depuraci[^|]*", r"\| \*\*12\. Backlog[^|]*",
-             r"frentes A (\d+) " + DIV + r" 5, B (\d+) " + DIV + r" 2 y C (\d+) " + DIV + " 1")):
+             PLAN_FRONTS_RX)):
         res = progress_problems(text, label, grow, prow, p10row, p11row, p12row, frx)
         if isinstance(res, tuple):
             out += res[0]
@@ -717,9 +730,9 @@ class Progress(unittest.TestCase):
             return text[:i] + text[i:].replace(GREEN * 10 + " | **100%** | 8 de 8", GREEN * 9 + WHITE + " | **88%** | 7 de 8", 1)
 
         def at12_full(text):
-            # la fase 12 dada por cerrada: 8 de 8, 100 %, 10 cuadros
+            # la fase 12 dada por cerrada: 8 de 8, 100 %, 10 cuadros (con k = 8 ya lo esta: entonces, otro k)
             i = text.index("Backlog y verific")
-            return text[:i] + text[i:].replace(f12, "| **100%** | 8 de 8", 1)
+            return text[:i] + text[i:].replace(f12, f12_bad if PHASE12_DONE == PHASE12_UNITS else "| **100%** | 8 de 8", 1)
 
         def stale11(text):
             # el estado de once fases: global 100 %, 10 cuadros, 11 fases
@@ -741,7 +754,7 @@ class Progress(unittest.TestCase):
             "README: texto de once fases (global 100 %, 11 fases)": (self.readme.replace(sec, stale11(sec), 1), self.plan),
             "README: fase 11 reabierta": (self.readme.replace(sec, at11(sec), 1), self.plan),
             "README: sin fila de la fase 12": (self.readme.replace(sec, sec.replace("| 12. Backlog", "| 12. Otra", 1), 1), self.plan),
-            "README: frentes de la fase 12 cambiados": (self.readme.replace(sec, sec.replace(" en 0 " + DIV + " 5, B", " en 1 " + DIV + " 5, B", 1), 1), self.plan),
+            "README: frentes de la fase 12 cambiados": (self.readme.replace(sec, bump_fronts(sec, README_FRONTS_RX), 1), self.plan),
             "PLAN: 4 de 5": (self.readme, self.plan.replace("| 5 de 5 (T1 a T4 y el cierre) |", "| 4 de 5 (T1 a T4) |", 1)),
             "PLAN: 80 %": (self.readme, self.plan.replace("**100%** | 5 de 5 (T1", "**80%** | 5 de 5 (T1", 1)),
             "PLAN: global con otro porcentaje": (self.readme, self.plan.replace(g_row, g_pct_bad, 1)),
@@ -753,7 +766,7 @@ class Progress(unittest.TestCase):
             "PLAN: fase 12 en 8 de 8": (self.readme, at12_full(self.plan)),
             "PLAN: texto de once fases (global 100 %, 11 fases)": (self.readme, stale11(self.plan)),
             "PLAN: sin fila de la fase 12": (self.readme, self.plan.replace("**12. Backlog", "**12. Otra", 1)),
-            "PLAN: frentes de la fase 12 cambiados": (self.readme, self.plan.replace("frentes A 0 " + DIV + " 5", "frentes A 1 " + DIV + " 5", 1)),
+            "PLAN: frentes de la fase 12 cambiados": (self.readme, bump_fronts(self.plan, PLAN_FRONTS_RX)),
             "PLAN: sin fila": (self.readme, self.plan.replace("9. Nivel por proyecto", "9. Otra", 1)),
         }
         for label, (readme, plan) in mutants.items():
