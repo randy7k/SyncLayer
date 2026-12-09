@@ -603,6 +603,25 @@ Ninguna puede ir en paralelo.
 - **Dependencias:** T3. **Revisa:** `salomon` y `hector` (lectura nueva de un archivo no confiable;
   salida que llega al modelo).
 - **Aviso:** compatible hacia atrás con las skills ya instaladas.
+- **Notas de T4 (HECHA, 2026-12-09).** `tools/sl_cli.py`: `clear` sin `--confirm` (vista previa, con los
+  desenlaces `missing`, `bad` y `ok`) y `clear show` imprimen, tras `Alcance:` y sin el prefijo `| `,
+  `Gitignore de .synclayer: <estado>` (`GITIGNORE_LINE`), con el estado de la lista cerrada
+  `GITIGNORE_STATES`: `exacto` (bytes `*` y LF, `GITIGNORE_BODY`, atado por prueba a
+  `usage_report.GITIGNORE_BODY`), `ausente`, `distinto` y `no verificable`. El ayudante `_gitignore_state`
+  es de sólo lectura, con lectura acotada (`GITIGNORE_MAX_BYTES`, 64, decide el estado), exige `.synclayer`
+  carpeta real sin reanálisis y da `no verificable` ante un `lstat` con error distinto de «no existe»,
+  enlace, reanálisis, carpeta, más de un enlace duro, sin identidad, ilegible o más grande que el tope.
+  Nunca imprime el contenido; fuera de la huella y del recuento y tope de `clear show`; `clear --confirm`
+  sin cambio; `synclayer/launcher.py` sin diff; ningún archivo gestionado cambia (el manifiesto sigue al día).
+  Compatible con la skill ya instalada (sólo toma las líneas con prefijo). Pruebas U16 a U20 en
+  `tests/test_sl_clear.py`; el verificador de «git» de `tests/test_sl_cli.py` exime por nombre
+  `GITIGNORE_LINE` y `GITIGNORE_NAME` y exige su uso acotado. **Límites declarados:** `exacto` significa «el
+  `.gitignore` es el esperado», no «`sl-handoff.md` no está versionado» (un repositorio ajeno puede versionar
+  un `.gitignore` exacto y un `sl-handoff.md` con `git add -f`; límite M3 de T10b); la carrera entre `lstat`
+  y lectura sólo afecta a una línea informativa. Sin verificar: el modelo real usándola, la rama POSIX, un
+  volumen real sin identidad y un `PermissionError` real (sólo con simulación). Revisión: `salomon`
+  aprobado con observaciones (sin Critical ni Important, 4 Minor corregidos); `hector` sin Critical, High
+  ni Medium (3 Low: docstring y verificador corregidos, uno documentado).
 
 #### T5. Skill de `/sl-clear` sin lecturas crudas — tamaño M — revisión de seguridad
 

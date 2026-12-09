@@ -1769,6 +1769,22 @@ class ModuleContract(unittest.TestCase):
             if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "STATUS_VERSION_LINES"
                                                  for t in n.targets):
                 exempt.update(id(c) for c in ast.walk(n) if isinstance(c, ast.Constant))
+        # Fase 12, T4 (D50): GITIGNORE_LINE y GITIGNORE_NAME (el nombre del archivo que solo se lee) hablan de git pero no lo ejecutan
+        gi_exempt = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in ("GITIGNORE_LINE", "GITIGNORE_NAME")
+                                                 for t in n.targets):
+                gi_exempt.update(id(c) for c in ast.walk(n) if isinstance(c, ast.Constant))
+        self.assertEqual(len([n for n in git_consts if id(n) in gi_exempt]), 2)
+        # ... y solo se USAN dentro de _gitignore_state y cmd_clear
+        users = {}
+        for fn in ast.walk(tree):
+            if isinstance(fn, ast.FunctionDef):
+                for n in ast.walk(fn):
+                    if isinstance(n, ast.Name) and n.id in ("GITIGNORE_LINE", "GITIGNORE_NAME") and isinstance(n.ctx, ast.Load):
+                        users.setdefault(n.id, set()).add(fn.name)
+        self.assertEqual(users, {"GITIGNORE_LINE": {"cmd_clear"}, "GITIGNORE_NAME": {"_gitignore_state"}})
+        git_consts = [n for n in git_consts if id(n) not in gi_exempt]
         exempted = [n for n in git_consts if id(n) in exempt]
         self.assertEqual(len(exempted), 2, [n.value for n in exempted])
         git_consts = [n for n in git_consts if id(n) not in exempt]

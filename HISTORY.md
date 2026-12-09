@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 12, T4)
+
+- Fase 12, T4 (D50): `sl_cli clear` (la vista previa, con el archivo ausente, válido o rechazado) y `clear show` imprimen, tras `Alcance:` y sin el prefijo `| `, la línea `Gitignore de .synclayer: <estado>` con el estado de una lista cerrada: `exacto` (los bytes `*` y LF, atados por prueba a `GITIGNORE_BODY` de `tools/usage_report.py`), `ausente`, `distinto` y `no verificable`. Lectura de sólo lectura y acotada (el tope de 64 bytes decide el estado; `.synclayer` debe ser una carpeta real sin reanálisis; un `lstat` con error distinto de «no existe» da `no verificable`); nunca imprime el contenido. Queda fuera de la huella y del recuento y del tope de `clear show`; `clear --confirm` no cambia; compatible con la skill ya instalada, que sólo toma las líneas con prefijo. Ayudante `_gitignore_state` y constantes `GITIGNORE_LINE`, `GITIGNORE_STATES`, `GITIGNORE_BODY`, `GITIGNORE_NAME` y `GITIGNORE_MAX_BYTES`; el verificador de «git» de `tests/test_sl_cli.py` exime por nombre `GITIGNORE_LINE` y `GITIGNORE_NAME` (hablan de git pero no lo ejecutan) y exige su uso acotado.
+- Límites declarados: `exacto` significa «el `.gitignore` es el esperado», no «`sl-handoff.md` no está versionado» (un repositorio ajeno puede versionar un `.gitignore` exacto y un `sl-handoff.md` con `git add -f`; límite M3 de `/sl-handoff`); la carrera entre el `lstat` y la lectura sólo afecta a una línea informativa. Sin verificar: el modelo real usándola, la rama POSIX, un volumen real sin identidad y un `PermissionError` real (sólo con simulación). La skill no cambia: la T5 la adapta; ningún archivo gestionado cambia y el manifiesto sigue al día.
+- `salomon` aprobado con observaciones (sin Critical ni Important, 4 Minor corregidos); `hector` sin Critical, High ni Medium (3 Low: el docstring y el verificador corregidos, uno documentado).
+- Avance: 4 de 8 unidades de la Fase 12 (frente A, 4 ÷ 5); global (1100 + 100 × 4 ÷ 8) ÷ 12 = 1150 ÷ 12 = 95,83 % (96 %, 10 cuadros: 9,58 redondea a 10); fase 12: 4 ÷ 8 = 50 % (5 cuadros).
+
 ### Cambiado (Fase 12, T3)
 
 - Fase 12, T3 (D48): `_strict_state` de `tools/sl_cli.py` acepta un subconjunto no vacío de los cinco roles de copia (esquema 2 o 3, sin repetidos, `path` de un rol de copia, `dest` igual al rol o a un alias válido), igual que `Read-State` del instalador (D43). El esquema 1, un rol con guarda, un rol fijo o inventado, más entradas que roles y un estado vacío siguen siendo inválidos; con los cinco roles nada cambia. Resuelve la asimetría abierta de la Fase 11 (antes, un estado con un subconjunto se trataba como inválido en `level --inherit`).

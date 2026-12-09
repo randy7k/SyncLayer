@@ -237,6 +237,13 @@ MSG_CLEAR_DONE = "Archivo de traspaso borrado"
 CLEAR_SHOW_PREFIX = "| "
 CLEAR_SHOW_MAX_CHARS = 24000
 MSG_CLEAR_SHOW_END = "Fin del contenido: %d lineas"
+# Fase 12, T4 (D50): `clear` (vista previa) y `clear show` imprimen, tras `Alcance:` y SIN prefijo, el estado del .gitignore de
+# .synclayer (lista cerrada; nunca su contenido). GITIGNORE_BODY es copia de usage_report.GITIGNORE_BODY, atada por prueba.
+GITIGNORE_LINE = "Gitignore de .synclayer: %s"
+GITIGNORE_STATES = ("exacto", "ausente", "distinto", "no verificable")
+GITIGNORE_BODY = b"*\n"
+GITIGNORE_NAME = ".gitignore"
+GITIGNORE_MAX_BYTES = 64
 MSG_CLEAR_SHOW_BIG = ("el archivo de traspaso es demasiado grande para entregarse (mas de 24000 caracteres ya renderizado): no "
                       "se entrega contenido ni huella; el usuario lo revisa o lo borra a mano")
 MSG_CLEAR_PREVIEW_BIG = ("Aviso: el archivo de traspaso es demasiado grande para entregarse (mas de 24000 caracteres ya "
@@ -2356,6 +2363,40 @@ def cmd_apply(args, target):
         return 1
 
 
+def _gitignore_state(folder):
+    """Estado de <folder>/.synclayer/.gitignore, de GITIGNORE_STATES (Fase 12, T4). Solo lectura, una lectura acotada
+    (GITIGNORE_MAX_BYTES) y las mismas comprobaciones de carpeta que _read_owned: `.synclayer` carpeta real sin reanalisis.
+    `ausente`: sin carpeta o sin archivo; `exacto`: los bytes son GITIGNORE_BODY; `distinto`: archivo regular con otro contenido;
+    `no verificable`: enlace, reanalisis, carpeta, mas de un enlace duro, sin identidad, ilegible o mas grande que el tope.
+    Nunca devuelve ni imprime el contenido. El tope duro de lectura es el de ui_config.read_bounded_file (CONFIG_MAX_BYTES + 1);
+    el de GITIGNORE_MAX_BYTES (64) es el que decide el estado. Un lstat que falla con algo distinto de "no existe"
+    (FileNotFoundError; NotADirectoryError para el archivo) es `no verificable`, no `ausente`."""
+    base = os.path.join(folder, HANDOFF_DIR)
+    try:
+        st = os.lstat(base)
+    except FileNotFoundError:
+        return "ausente"
+    except OSError:
+        return "no verificable"
+    if _reparse(st) or not stat.S_ISDIR(st.st_mode):
+        return "no verificable"
+    path = os.path.join(base, GITIGNORE_NAME)
+    try:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return "ausente"
+    except OSError:
+        return "no verificable"
+    if _reparse(st) or not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > GITIGNORE_MAX_BYTES:
+        return "no verificable"
+    status, raw, _stamp = ui_config.read_bounded_file(path, expect=st)
+    if status == "ausente":
+        return "ausente"
+    if status is not None or len(raw) > GITIGNORE_MAX_BYTES:
+        return "no verificable"
+    return "exacto" if raw == GITIGNORE_BODY else "distinto"
+
+
 def _clear_fingerprint(folder, digest):
     """La huella de `clear` (12 hex): dominio `clear` (distinto de plan, plan-project e inherit: una huella de otro dominio no
     la confirma), la carpeta (normcase), la ruta relativa del archivo y el hash canonico de su contenido."""
@@ -2419,6 +2460,8 @@ def cmd_clear(args, target):
         _say(PROJECT_MESSAGES[reason], sys.stderr)
         return 1
     _say("Alcance: proyecto %s" % visible_escapes(folder))
+    if args.confirm is None:
+        _say(GITIGNORE_LINE % _gitignore_state(folder))
     kind, digest, raw = _read_owned(folder, HANDOFF_DIR, HANDOFF_FILE)
     if kind == "missing":
         _say(MSG_CLEAR_NOTHING)

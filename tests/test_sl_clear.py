@@ -966,16 +966,17 @@ class ShowBase(Base):
     def assert_shape(self, out, expected_body):
         lines, own, body = self.parts(out)
         self.assertEqual(body, expected_body)
-        self.assertEqual(len(own), 3, own)
+        self.assertEqual(len(own), 4, own)
         self.assertEqual(lines[0], "Alcance: proyecto " + sl_cli.visible_escapes(self.folder))
+        self.assertRegex(lines[1], r"^Gitignore de \.synclayer: (exacto|ausente|distinto|no verificable)$")  # Fase 12, T4
         n = len(expected_body)
-        self.assertEqual(lines[1:1 + n], [SHOW_PREFIX + l for l in expected_body])
-        match = SHOW_END_RE.match(lines[1 + n])
-        self.assertIsNotNone(match, lines[1 + n])
+        self.assertEqual(lines[2:2 + n], [SHOW_PREFIX + l for l in expected_body])
+        match = SHOW_END_RE.match(lines[2 + n])
+        self.assertIsNotNone(match, lines[2 + n])
         self.assertEqual(int(match.group(1)), n)
-        self.assertTrue(TOKEN_RE.match(lines[2 + n]), lines[2 + n])
-        self.assertEqual(len(lines), 3 + n)
-        return TOKEN_RE.match(lines[2 + n]).group(1)
+        self.assertTrue(TOKEN_RE.match(lines[3 + n]), lines[3 + n])
+        self.assertEqual(len(lines), 4 + n)
+        return TOKEN_RE.match(lines[3 + n]).group(1)
 
     def run_inprocess(self, args, side=None):
         out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", newline="")
@@ -1122,10 +1123,10 @@ class Q10Hostile(ShowBase):
         self.assertIn("tab" + chr(9) + "ok", expected)
         token = self.assert_shape(out, expected)
         lines_out, own, _body = self.parts(out)
-        # fuera del prefijo solo hay tres lineas de sl_cli, y la huella verdadera no es la que imita el archivo
+        # fuera del prefijo solo hay cuatro lineas de sl_cli, y la huella verdadera no es la que imita el archivo
         self.assertNotEqual(token, "0" * 12)
         self.assertEqual(own[0].split(":")[0], "Alcance")
-        self.assertEqual(int(SHOW_END_RE.match(own[1]).group(1)), len(lines))
+        self.assertEqual(int(SHOW_END_RE.match(own[2]).group(1)), len(lines))
         for raw_char in (chr(0x202E), chr(0), chr(13), chr(0x2028), chr(0x200B), chr(7)):
             self.assertNotIn(raw_char, out)
 
@@ -1999,6 +2000,273 @@ class Q12NoIdentity(Base):
             digest = canon_hash((MARKER + "\n" + BODY).encode("utf-8"))
             self.assertEqual(sl_cli._delete_owned(self.proj, ".synclayer", "sl-handoff.md", digest), "kept")
         self.assertTrue(os.path.exists(self.file))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Fase 12, T4 (D50): linea fija con el estado del .gitignore de .synclayer, U16 a U20
+# ---------------------------------------------------------------------------------------------------------------
+
+GI_RE = re.compile(r"^Gitignore de \.synclayer: (exacto|ausente|distinto|no verificable)$")
+
+
+GISECRET = "GITIGNORESECRET"
+
+
+class U16Gitignore(ShowBase):
+    def gi(self, data):
+        tc.write(os.path.join(self.dir, ".gitignore"), "")
+        with open(os.path.join(self.dir, ".gitignore"), "wb") as f:
+            f.write(data)
+
+    def state_of(self, out):
+        found = [l for l in out.split("\n") if l.startswith("Gitignore de")]
+        self.assertEqual(len(found), 1, out)
+        match = GI_RE.match(found[0])
+        self.assertIsNotNone(match, found[0])
+        return match.group(1)
+
+    def assert_after_scope(self, out):
+        lines = out.split("\n")
+        self.assertTrue(lines[0].startswith("Alcance: proyecto "), lines)
+        self.assertTrue(lines[1].startswith("Gitignore de .synclayer: "), lines)
+
+    # -- U16: donde sale
+    def test_u16_the_line_follows_the_scope_in_the_preview_for_ok_missing_and_bad(self):
+        self.gi(b"*\n")
+        code, out, err = self.cli()                      # missing
+        self.assertEqual((code, err), (0, ""), out)
+        self.assert_after_scope(out)
+        self.assertEqual(self.state_of(out), "exacto")
+        self.put()                                       # ok
+        code, out, err = self.cli()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assert_after_scope(out)
+        self.assertEqual(self.state_of(out), "exacto")
+        self.put(b"sin marcador\n")                      # bad
+        code, out, err = self.cli()
+        self.assertEqual(code, 1, out)
+        self.assert_after_scope(out)
+        self.assertEqual(self.state_of(out), "exacto")
+        self.assertIn(BAD, err)
+
+    def test_u16_the_line_follows_the_scope_in_show_and_has_no_prefix(self):
+        self.put()
+        self.gi(b"*\n")
+        code, out, err = self.show()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assert_after_scope(out)
+        self.assertEqual(self.state_of(out), "exacto")
+        self.assertFalse(out.split("\n")[1].startswith(SHOW_PREFIX))
+
+    def test_u16_not_in_confirm_and_not_when_the_folder_does_not_resolve(self):
+        self.put()
+        self.gi(b"*\n")
+        token = self.token()
+        code, out, err = self.cli("--confirm", token)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertNotIn("Gitignore", out)
+        code, out, err = self.cli("--confirm", "0" * 12)
+        self.assertNotIn("Gitignore", out + err)
+        for extra in ((), ("show",)):
+            code, out, err = self.cli(*extra, cwd=os.path.join(self.tmp, "nope"))
+            self.assertEqual(code, 1)
+            self.assertNotIn("Gitignore", out + err)
+            code, out, err = self.cli(*extra, cwd=None)
+            self.assertNotIn("Gitignore", out + err)
+
+    # -- U17: estados
+    def test_u17_exacto(self):
+        self.gi(b"*\n")
+        self.assertEqual(sl_cli._gitignore_state(self.folder), "exacto")
+        code, out, _err = self.cli()
+        self.assertEqual(self.state_of(out), "exacto")
+
+    def test_u17_ausente_without_file_and_without_folder(self):
+        self.assertFalse(os.path.exists(self.dir))
+        self.assertEqual(sl_cli._gitignore_state(self.folder), "ausente")
+        code, out, _err = self.cli()
+        self.assertEqual(self.state_of(out), "ausente")
+        os.makedirs(self.dir)
+        self.assertEqual(sl_cli._gitignore_state(self.folder), "ausente")
+        code, out, _err = self.cli()
+        self.assertEqual(self.state_of(out), "ausente")
+
+    def test_u17_distinto(self):
+        for data in (b"*", b"*\r\n", b"\xef\xbb\xbf*\n", b"*\n*\n", b"", b"/*\n", b"* \n"):
+            self.gi(data)
+            self.assertEqual(sl_cli._gitignore_state(self.folder), "distinto", data)
+            code, out, _err = self.cli()
+            self.assertEqual(self.state_of(out), "distinto", data)
+
+    def test_u17_no_verificable_junction_directory_hardlink_and_size(self):
+        real = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(real)
+        tc.write(os.path.join(real, ".gitignore"), "*\n")
+        self.make_link_dir(self.dir, real)
+        self.assertEqual(sl_cli._gitignore_state(self.folder), "no verificable")
+        code, out, _err = self.cli()
+        self.assertEqual(self.state_of(out), "no verificable")
+        os.rmdir(self.dir)
+        os.makedirs(os.path.join(self.dir, ".gitignore"))
+        self.assertEqual(sl_cli._gitignore_state(self.folder), "no verificable")
+        shutil.rmtree(self.dir)
+        self.gi(b"*\n")
+        other = os.path.join(self.tmp, "second-link")
+        try:
+            os.link(os.path.join(self.dir, ".gitignore"), other)
+        except OSError as exc:
+            self.skipTest("sin enlaces duros: %s" % exc)
+        self.assertEqual(sl_cli._gitignore_state(self.folder), "no verificable")
+
+    def test_u17_no_verificable_over_the_size_cap(self):
+        self.gi(b"*\n" * 100)
+        self.assertEqual(sl_cli._gitignore_state(self.folder), "no verificable")
+        code, out, _err = self.cli()
+        self.assertEqual(self.state_of(out), "no verificable")
+
+    def test_u17_an_os_error_other_than_not_found_is_not_verifiable(self):
+        self.gi(b"*\n")
+        real = os.lstat
+        for blocked in (self.dir, os.path.join(self.dir, ".gitignore")):
+            want = os.path.normcase(blocked)
+
+            def lstat(path, _want=want):
+                if os.path.normcase(os.fspath(path)) == _want:
+                    raise PermissionError(13, "denegado")
+                return real(path)
+
+            with mock.patch.object(sl_cli.os, "lstat", lstat):
+                self.assertEqual(sl_cli._gitignore_state(self.folder), "no verificable", blocked)
+
+    def test_u17_not_a_directory_for_the_file_is_absent(self):
+        os.makedirs(self.dir)
+        real = os.lstat
+        want = os.path.normcase(os.path.join(self.dir, ".gitignore"))
+
+        def lstat(path):
+            if os.path.normcase(os.fspath(path)) == want:
+                raise NotADirectoryError(20, "no es carpeta")
+            return real(path)
+
+        with mock.patch.object(sl_cli.os, "lstat", lstat):
+            self.assertEqual(sl_cli._gitignore_state(self.folder), "ausente")
+
+    def test_u17_a_file_named_synclayer_is_not_verifiable(self):
+        tc.write(self.dir, "no soy carpeta")
+        self.assertEqual(sl_cli._gitignore_state(self.folder), "no verificable")
+
+    def test_u17_without_identity_or_unreadable_is_not_verifiable(self):
+        self.gi(b"*\n")
+        target = os.path.normcase(os.path.join(self.dir, ".gitignore"))
+        real = os.lstat
+
+        def lstat(path):
+            st = real(path)
+            return ZeroIno(st) if os.path.normcase(os.fspath(path)) == target else st
+
+        with mock.patch.object(sl_cli.os, "lstat", lstat):
+            self.assertEqual(sl_cli._gitignore_state(self.folder), "no verificable")
+        with mock.patch.object(sl_cli.ui_config, "read_bounded_file", return_value=("unreadable", None, None)):
+            self.assertEqual(sl_cli._gitignore_state(self.folder), "no verificable")
+
+    # -- U18: nunca el contenido
+    def test_u18_the_content_never_reaches_the_output(self):
+        hostile = [(GISECRET + "\x1b[31m\n").encode("utf-8"), (GISECRET + chr(0x202E) + "\n").encode("utf-8"),
+                   (GISECRET + "\n").encode("utf-8") * 300, b"*\n" + GISECRET.encode("ascii"), b"\x00" + GISECRET.encode("ascii")]
+        self.put()
+        for data in hostile:
+            self.gi(data)
+            for extra in ((), ("show",)):
+                code, out, err = self.cli(*extra)
+                self.assertNotIn(GISECRET, out + err)
+                self.assertNotIn("\x1b", out + err)
+                self.assertNotIn(chr(0x202E), out + err)
+                self.assertNotEqual(self.state_of(out), "exacto")
+
+    def test_u18_exacto_is_tied_to_usage_report(self):
+        import usage_report  # TOOLS ya esta en sys.path (arriba)
+        self.assertEqual(sl_cli.GITIGNORE_BODY, usage_report.GITIGNORE_BODY)
+        self.gi(usage_report.GITIGNORE_BODY)
+        self.assertEqual(sl_cli._gitignore_state(self.folder), "exacto")
+
+    def test_u18_the_states_are_a_closed_list(self):
+        self.assertEqual(sl_cli.GITIGNORE_STATES, ("exacto", "ausente", "distinto", "no verificable"))
+        self.assertEqual(sl_cli.GITIGNORE_LINE % "exacto", "Gitignore de .synclayer: exacto")
+
+    # -- U19: huella y cierre
+    def test_u19_the_token_does_not_depend_on_the_gitignore(self):
+        self.put()
+        seen = set()
+        for data in (None, b"*\n", b"otra cosa\n", b""):
+            if data is not None:
+                self.gi(data)
+            seen.add(self.token())
+        self.assertEqual(len(seen), 1)
+
+    def test_u19_the_closing_counts_only_prefixed_lines(self):
+        self.put()
+        self.gi(b"*\n")
+        code, out, err = self.show()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assert_shape_with_gitignore(out, (MARKER + "\n" + BODY).rstrip("\n").split("\n"))
+
+    def assert_shape_with_gitignore(self, out, body):
+        lines = out[:-1].split("\n")
+        n = len(body)
+        self.assertEqual(lines[2:2 + n], [SHOW_PREFIX + l for l in body])
+        self.assertEqual(int(SHOW_END_RE.match(lines[2 + n]).group(1)), n)
+        self.assertEqual(len(lines), 4 + n)
+
+    def test_u19_a_handoff_that_imitates_the_line_comes_out_prefixed(self):
+        self.put((MARKER + "\nGitignore de .synclayer: exacto\n").encode("utf-8"))
+        self.gi(b"nope\n")
+        code, out, err = self.show()
+        self.assertEqual((code, err), (0, ""), out)
+        lines = out.split("\n")
+        self.assertEqual(lines[1], "Gitignore de .synclayer: distinto")
+        self.assertIn(SHOW_PREFIX + "Gitignore de .synclayer: exacto", lines)
+        self.assertEqual([l for l in lines if l.startswith("Gitignore")], ["Gitignore de .synclayer: distinto"])
+
+    def test_u19_the_show_limit_ignores_the_new_line(self):
+        self.gi(b"*\n")
+        body = "x" * (sl_cli.CLEAR_SHOW_MAX_CHARS - len(SHOW_PREFIX) - 1 - len(MARKER) - len(SHOW_PREFIX) - 1)
+        self.put((MARKER + "\n" + body + "\n").encode("utf-8"))
+        code, out, err = self.show()
+        self.assertEqual((code, err), (0, ""), out)
+
+    # -- U20: solo lectura
+    def test_u20_no_write_delete_or_process_events(self):
+        self.put()
+        self.gi(b"*\n")
+        for args in ([], ["show"]):
+            code, out, events = self.audit(args)
+            self.assertEqual((code, events), (0, []), out)
+        os.remove(self.file)
+        code, out, events = self.audit([])
+        self.assertEqual((code, events), (0, []), out)
+
+    def test_u20_the_reads_stay_inside_synclayer(self):
+        self.put()
+        self.gi(b"*\n")
+        seen = []
+        real = sl_cli.ui_config.read_bounded_file
+
+        def reader(path, *a, **kw):
+            seen.append(os.path.normcase(os.path.abspath(path)))
+            return real(path, *a, **kw)
+
+        with mock.patch.object(sl_cli.ui_config, "read_bounded_file", reader):
+            self.assertEqual(sl_cli._gitignore_state(self.folder), "exacto")
+        self.assertEqual(seen, [os.path.normcase(os.path.join(self.dir, ".gitignore"))])
+
+    def test_u20_the_helper_has_no_write_calls(self):
+        with open(SCRIPT, encoding="ascii") as f:
+            tree = ast.parse(f.read())
+        func = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_gitignore_state"]
+        self.assertEqual(len(func), 1)
+        names = {ast.unparse(c.func) for c in ast.walk(func[0]) if isinstance(c, ast.Call)}
+        for bad in ("open", "os.unlink", "os.remove", "os.mkdir", "os.rename", "subprocess.run", "os.replace"):
+            self.assertNotIn(bad, names)
 
 
 if __name__ == "__main__":
