@@ -446,6 +446,15 @@ Estado: candidata sin desglosar y sin plan. No hay código ni plan escrito, y no
 - Cómo convive el avance por fases de `PLAN.md` con los sprints.
 - Esquema de versiones. Propuesta: SemVer.
 
+### Decisiones del propietario (2026-12-09)
+
+- **Estructura:** el flujo de producto se implementa dentro de SyncLayer. Los bucles son un paquete opcional aparte (ver la candidata «Sprints en bucle»).
+- **Fuente de verdad:** un archivo Markdown por tarjeta en `docs/product/cards/<ID>.md` dentro de cada proyecto. El estado y las columnas los escribe solo la sesión orquestadora, no las ramas de trabajo. Así se evitan conflictos con worktrees paralelos y el estado se revisa en git.
+- **Agente:** `atlas` ampliado escribe el PRD y el backlog tras la aprobación del usuario; `shakespeare` escribe las notas de release. No se agrega un décimo agente (los nueve están fijados en instalador, alias, niveles, manifiesto, pruebas y marca).
+- **Capacidad:** puntos Fibonacci más tokens y tiempo reales por tarjeta; la velocidad se calcula con datos medidos y el sprint se corta por presupuesto, con el tiempo como tope. Dato de partida: la unidad T4 de la Fase 12 costó unos 700 mil tokens entre `sindri`, `salomon`, `hector` y `shakespeare`.
+- **Backlog actual:** este archivo queda como el backlog técnico de SyncLayer; el flujo nuevo vive en `docs/product/` de cada proyecto. `PLAN.md` sigue siendo el avance de SyncLayer mismo.
+- **A tener en cuenta al desglosar:** la configuración de proyecto de hoy (`<proyecto>/.claude/synclayer-config.json`) acepta solo `level`; aliases o `plans_dir` dan exit 1. La activación por proyecto debe ir en un archivo aparte (por ejemplo `.synclayer/product.json`) y no en ese archivo.
+
 ### Notas para quien la desglose
 
 - Un release es una acción hacia afuera: publicar exige la confirmación explícita del propietario cada vez, con `AskUserQuestion`; la aprobación de un sprint no la extiende a otro.
@@ -492,6 +501,14 @@ Que cada sprint se ejecute en bucle: tomar la tarjeta prioritaria lista, impleme
   - los comandos `/sl-*` que cambian configuración o instalan los invoca solo el usuario (un bucle no puede ejecutarlos por su cuenta);
   - ningún agente corre la suite completa salvo encargo, y `hector` no ejecuta nada.
 - Proponer una primera versión mínima (por ejemplo, modo semiautomático con una sola tarjeta a la vez, un worktree, y parada tras el primer fallo repetido, antes de abrir paralelismo o modo automático).
+
+### Decisiones del propietario (2026-12-09)
+
+- **Estructura:** los bucles son un paquete opcional separado de SyncLayer, que depende de un contrato estable con él. Motivo: cambian la clase de riesgo (actúan sin el usuario), no deben cargar al instalador y su ritmo de cambio es distinto. El formato del paquete (plugin de Claude Code, repositorio con instalador propio u otro) se decide al planificar, verificándolo con `hermes`. SyncLayer hoy es un instalador de archivos, no un plugin empaquetado (sin verificar el empaquetado vigente).
+- **Tarea previa al planificar:** definir el contrato entre ambos: nombres de agentes resueltos por los alias del estado instalado, formato de las tarjetas, estado del sprint y reglas de `rules/agentes.md`. El paquete declara la versión mínima de SyncLayer que necesita. Un bucle no puede ejecutar los comandos `/sl-*` que cambian configuración o instalan: son solo del usuario.
+- **Primera versión:** semiautomática dentro de una sesión abierta (`/loop` o cron de sesión), una tarjeta a la vez, un worktree, parada ante el primer fallo repetido y `AskUserQuestion` en cada punto de aprobación. `claude -p` con el Programador de tareas y las tareas en la nube quedan para después.
+- **Aprobaciones sin supervisión:** en `claude -p` no hay `AskUserQuestion`, así que las aprobaciones deben ser asíncronas (tarjeta en «Esperando aprobación» más aviso) y la salida, solo ramas o PR en borrador, nunca `main`. Qué hace una regla `permissions.ask` en ese modo está sin verificar (G1).
+- **Capacidad y suite:** el sprint se corta por presupuesto de tokens, con el tiempo como tope; la suite completa corre una vez por sprint y no por tarjeta (tarda de 78 a 113 minutos).
 
 ### Notas
 
