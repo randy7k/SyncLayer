@@ -66,7 +66,7 @@ PHASE11_UNITS = 8
 # Fase 12 (backlog abierto y verificacion en real, alta el 2026-12-08): PHASE12_DONE es el UNICO valor que sube en cada cierre de
 # unidad (0 a 8). Los frentes (A 5 unidades, B 2, C 1) y el global salen de el: global = (GLOBAL_DONE + 100 x k / n) / GLOBAL_PHASES,
 # con GLOBAL_DONE las once fases cerradas (11 x 100). El texto de once fases queda aceptado como historico (no se mira).
-PHASE12_DONE = 5
+PHASE12_DONE = 6
 PHASE12_UNITS = 8
 FRONTS12 = (5, 2, 1)
 GLOBAL_PHASES = 12

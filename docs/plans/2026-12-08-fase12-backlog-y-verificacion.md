@@ -676,6 +676,21 @@ revisa los procedimientos. Un solo agente que escribe a la vez.
 - **Dependencias:** T5 (la guía describe el comportamiento final) y el reporte de `hermes`.
   **Revisa:** `salomon` y `hector` (procedimientos sobre la instalación real y sobre
   `settings.json`; que ningún paso debilite permisos sin decir cómo revertirlo).
+- **Notas de revisión de T6 (hecha, 2026-12-09; 6 de 8):** entregado `docs/verificacion-en-real.md`
+  (preparación, las doce reglas `permissions.ask` con sus pasos de verificación y los bloques G1 por
+  fase; V7, V6 y «Despues» siguen para T7), `tests/test_phase12_verif.py` y la línea de `PARAMETRIZED`
+  (113 pruebas con `tests.test_rename`, OK, por módulo). `salomon` y `hector` en tres rondas: ronda 1,
+  3 Important y 5 Medium; ronda 2, 2 Important y 2 Medium; ronda 3, `salomon` aprobado con
+  observaciones (sin Critical ni Important, 8 Minor) y `hector` sin Critical, High ni Medium (4 Low);
+  `sindri` corrigió todo.
+  - Hallazgo: `/sl-status` imprime `Proyecto:` y nunca `Alcance:`; la guía exige `Alcance:` en
+    `/sl-level`, `/sl-dryrun` y `/sl-apply`, y las frases de la prueba salen de
+    `sl_cli._project_line` y `_scope_line` (T7 debe seguir citando de ahí).
+  - Límites: los comandos de PowerShell de la guía no se ejecutaron contra el `~/.claude` real (sólo
+    bloques de rondas anteriores contra un home falso, por `salomon`); las pruebas son de presencia y
+    orden de frases, no de comportamiento; el efecto de las reglas `ask`, de `bypassPermissions` y de
+    «no volver a preguntar» en Claude Code real NO está verificado (G1); `~/.claude.json` como sitio de
+    la regla `allow` es POSIBLE, no verificado.
 
 #### T7. Guía: V7 (reinstalación) y V6 (`/sl-clear` con `/clear`) — tamaño M — revisión de seguridad
 
