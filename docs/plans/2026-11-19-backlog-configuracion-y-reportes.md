@@ -452,6 +452,53 @@ Estado: candidata sin desglosar y sin plan. No hay código ni plan escrito, y no
 - La integración con Trello o Microsoft Planner sube datos a un servicio externo: antes de planificarla hay que decidir qué campos se envían y evaluar autenticación y manejo de secretos con `hector`.
 - Esta candidata no cambia el comportamiento actual de SyncLayer ni los archivos gestionados.
 
+## Candidata nueva (2026-12-09): sprints en bucle (ingeniería de bucles)
+
+Estado: candidata sin desglosar y sin plan. No hay código ni plan escrito, y no entra en el avance por fases hasta que `atlas` la desglose y el propietario la apruebe. **Depende de la candidata «Flujo de producto: PRD, backlog, sprints y releases» (sección anterior) y se implementa después de ella.** Se registra tal como la pidió el propietario.
+
+### Objetivo
+
+Que cada sprint se ejecute en bucle: tomar la tarjeta prioritaria lista, implementar, probar, revisar, corregir, actualizar su estado y seguir, hasta cumplir el objetivo del sprint o una condición de parada.
+
+### Requisitos pedidos por el propietario
+
+1. **Automatizaciones en segundo plano**, sin que el usuario escriba nada. Comparar `/loop`, `/goal`, hooks, tareas de escritorio, tareas en la nube y `claude -p` con el Programador de tareas de Windows.
+2. **Un worktree y una rama por tarjeta.**
+   - En paralelo solo si las tarjetas no tienen dependencias ni archivos en común.
+   - Definir integración, conflictos y limpieza.
+3. **Reutilizar** agentes, reglas, hook, niveles y comandos de SyncLayer. Quien implementa no aprueba su propio trabajo.
+4. **Estado persistente en el repositorio** para retomar tras un corte sin repetir ni perder trabajo.
+5. **Activación separada y por proyecto, desactivada por defecto.** El flujo de producto y los bucles se activan por separado. El usuario elige en qué proyectos y cómo:
+   - modo (manual, semiautomático, automático);
+   - frecuencia;
+   - duración del sprint;
+   - máximo de agentes en paralelo;
+   - presupuesto;
+   - puntos de aprobación.
+6. **Límites.**
+   - Máximo de iteraciones, reintentos, tiempo y consumo.
+   - Detenerse ante fallos repetidos o ambigüedad.
+   - Forma de pausar y de detener todo.
+   - Registro de cada ejecución y aviso al usuario.
+7. **Sin confirmación del propietario no hay** merge a `main`, push, release, borrados, instalaciones ni cambios de alcance.
+8. **Cada sprint termina con** algo demostrable, revisión, medición de capacidad y la pregunta de release.
+
+### Al planificar
+
+- Verificar la documentación oficial vigente con `hermes` (comparación de los mecanismos del requisito 1, permisos y límites de cada uno).
+- Revisar el choque con las reglas actuales de `rules/agentes.md`:
+  - un solo agente que escribe por checkout (los worktrees por tarjeta lo permiten solo con tareas disjuntas, como ya dice la regla de dos `sindri` en paralelo);
+  - sin sondeo ni bucles con `sleep`, y toda tarea de fondo con tope duro (un bucle que se reprograma a sí mismo choca con esto salvo que cada ejecución sea acotada);
+  - los comandos `/sl-*` que cambian configuración o instalan los invoca solo el usuario (un bucle no puede ejecutarlos por su cuenta);
+  - ningún agente corre la suite completa salvo encargo, y `hector` no ejecuta nada.
+- Proponer una primera versión mínima (por ejemplo, modo semiautomático con una sola tarjeta a la vez, un worktree, y parada tras el primer fallo repetido, antes de abrir paralelismo o modo automático).
+
+### Notas
+
+- El modo automático es la parte de mayor riesgo: ejecuta cambios sin que el usuario esté presente. Los puntos de aprobación del requisito 7 deben ser barreras reales (permisos de la herramienta y confirmación con `AskUserQuestion`), no solo texto de una skill; recuerda que la barrera real de SyncLayer hoy es el permiso de la herramienta, y las reglas `permissions.ask` no están verificadas (G1).
+- Un bucle sin supervisión que consume cuota o hace llamadas a servicios externos necesita presupuesto y topes antes de existir; evaluarlo con `hector` al planificar.
+- Esta candidata no cambia el comportamiento actual de SyncLayer ni los archivos gestionados.
+
 ## Orden sugerido
 
 1. Terminar el instalador (la configuración se apoya en él).
