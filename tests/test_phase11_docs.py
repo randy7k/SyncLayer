@@ -541,10 +541,10 @@ def guide_global_problems(md):
 
 
 def progress_problems():
+    """La fase 11 esta cerrada: 8 de 8 en tests/test_phase9_docs.py (el avance vigente es el de la fase 12, PHASE12_DONE)."""
     k, n = p9.PHASE11_DONE, p9.PHASE11_UNITS
     if (k, n) != (8, 8):
-        return ["avance: PHASE11_DONE de tests/test_phase9_docs.py dice %d de %d; el cierre lo pasa a 8 de 8 (fase 100 %%, global 100 %%)"
-                % (k, n)]
+        return ["avance: PHASE11_DONE de tests/test_phase9_docs.py dice %d de %d; la fase 11 esta cerrada (8 de 8)" % (k, n)]
     return []
 
 
@@ -570,7 +570,7 @@ class RealDocuments(unittest.TestCase):
         self.assertEqual(guide_global_problems(read_text(GUIDE)), [])
 
     def test_the_progress_reference_is_the_closing_one(self):
-        """PHASE11_DONE de tests/test_phase9_docs.py pasa a 8 en el cierre; entonces test_phase9_docs exige la aritmetica."""
+        """La fase 11 sigue en 8 de 8 en tests/test_phase9_docs.py; el avance que sube es PHASE12_DONE."""
         self.assertEqual(progress_problems(), [])
 
 

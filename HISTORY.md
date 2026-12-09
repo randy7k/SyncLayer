@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 12, alta)
+
+- Alta de la Fase 12, backlog abierto de la Fase 11 y guía de verificación en real (plan `docs/plans/2026-12-08-fase12-backlog-y-verificacion.md`, rama `feat/backlog-y-verificacion`, decisiones D46 a D54): 8 unidades (T1 a T7 y el cierre), 0 de 8. Decididas por el propietario: D48 (`sl_cli` acepta un subconjunto), D49 (`/sl-clear` se detiene y remite si el archivo ya existe), D50 (línea fija del `.gitignore` en `sl_cli`) y D51 (opción C, borrar por handle, descartada); D46, D47 y D52 a D54 con las propuestas del plan.
+- Avance: 0 de 8 unidades de la Fase 12; el global baja de 100 % a 92 % al sumar la fase (aritmética en `PLAN.md`: (1100 + 100 × 0 ÷ 8) ÷ 12 = 1100 ÷ 12 = 91,67 %, 92 %, 9 cuadros).
+- Corrección de dato: la Fase 11 está integrada en `main` y subida (fast-forward, push 5c04be7..5d1f17c, 2026-12-08); `PLAN.md` y el README decían que faltaba integrarla.
+
 ### Añadido (Fase 11, T1 a T7 y cierre)
 
 - Fase 11, depuración del backlog (plan `docs/plans/2026-12-08-fase11-depuracion-backlog.md`, rama `feat/depuracion-backlog`, decisiones D37 a D45): 8 de 8 unidades (T1 a T7 y el cierre). Avance: 8 de 8 unidades de la Fase 11 (aritmética en `PLAN.md`: (1000 + 100 × 8 ÷ 8) ÷ 11 = 1100 ÷ 11, el proyecto completo con las once fases cerradas).
