@@ -1293,13 +1293,17 @@ class Revision12(unittest.TestCase):
                                    # Fase 9: el alcance de proyecto repite estas piezas en otros parrafos, a proposito
                                    "--show-paths", "nunca usa -Force",
                                    # Fase 11: `clear show` y `/sl-clear` repiten estas piezas, a proposito
-                                   "alfabeto de los argumentos", "handoff: sin lanzador")),
+                                   "alfabeto de los argumentos", "handoff: sin lanzador",
+                                   # Fase 12, T5: la preparacion de `/sl-clear` repite esta pieza, a proposito
+                                   "lanzador launcher.py")),
         LIMITS_TITLE: frozenset(("disable-model-invocation", "propietario", "modelo de amenazas",
                                  # Fase 9: los bullets de nivel por proyecto repiten estos temas, a proposito
                                  "Ctrl+C", "origen estricto: unidad no fija", "subagentes y segundo plano", "OneDrive",
                                  # Fase 11: V7, `clear show` y la entrada no confiable repiten estos temas, a proposito
                                  "reinstalar desde el clon", "PowerShell 7 sin verificar", "handoff: entrada no confiable",
-                                 "aprobar solo si la huella coincide")),
+                                 "aprobar solo si la huella coincide",
+                                 # Fase 12, T5: el bullet de la skill de `/sl-clear` repite estos temas, a proposito
+                                 "handoff: enlaces", "ACL del clon")),
         INSTALLER_LIMITS_TITLE: frozenset(),
     }
     TABLES = ((COMMANDS_TITLE, COMMANDS_REQUIRED), (LIMITS_TITLE, LIMITS_REQUIRED), (INSTALLER_LIMITS_TITLE, INSTALLER_REQUIRED))
