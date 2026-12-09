@@ -412,6 +412,46 @@ Lo que queda abierto tras T1 a T7 y la documentación del cierre (plan `docs/pla
 - **De T5 (baja prioridad).** La huella de `clear` es de 12 hex (L3 de `hector`); `visible_escapes` no escapa U+3164, U+115F, U+1160, U+FFA0 y U+2800 (salen tal cual en `clear show`).
 - **Sin verificar (sección 7 del plan).** Unidades de red mapeadas, `subst`, discos extraíbles y RAM reales (las pruebas falsean el tipo de unidad); OneDrive con archivos a petición; enlaces simbólicos reales sin privilegio; la rama POSIX; PowerShell 7; las reglas `permissions.ask`; y el efecto en Claude Code real de la skill nueva.
 
+## Candidata nueva (2026-12-08): flujo de producto, PRD, backlog, sprints y releases
+
+Estado: candidata sin desglosar y sin plan. No hay código ni plan escrito, y no entra en el avance por fases hasta que `atlas` la desglose y el propietario la apruebe. Se registra tal como la pidió el propietario; las preguntas abiertas se resuelven al planificarla.
+
+### Requisitos pedidos por el propietario
+
+1. **PRD.**
+   - Así como se crea `PLAN.md`, se crea `PRD.md` con objetivo, usuarios, requisitos funcionales y no funcionales, alcance, fuera de alcance, condiciones, supuestos y criterios de aceptación.
+   - El usuario aprueba el PRD antes de generar el backlog.
+2. **Backlog.**
+   - Se genera desde el PRD con todas las tasks necesarias para el producto, divididas en unidades pequeñas y ordenadas por prioridad.
+   - Cada task es una tarjeta con: ID, título, descripción, requisito del PRD, criterios de aceptación, prioridad, estimación, dependencias, sprint y estado.
+   - Columnas: Backlog, To Do, In Progress, Done.
+3. **Sprints.**
+   - Se toman las tarjetas de mayor prioridad para un sprint (por ejemplo, de una semana).
+   - Cada tarjeta se estima por esfuerzo con Fibonacci (1, 2, 3, 5, 8, 13).
+   - Cada sprint entrega algo que se pueda mostrar o probar.
+   - Al cierre: revisión, puntos terminados contra comprometidos y capacidad para calcular cuánto cabe en el siguiente.
+   - Según pruebas, revisiones y feedback se reordena, se re-prioriza o se agregan tasks.
+4. **Releases.**
+   - Al cerrar un sprint con fases, features o partes funcionales, preguntar al propietario si quiere hacer un release. Nunca publicar sin su confirmación.
+   - Llevar versión y notas de cambios.
+5. **Integración (posterior y opcional).**
+   - Ver las tarjetas en Trello o Microsoft Planner.
+   - Evaluar cuál va primero, la autenticación, el manejo de secretos y el sentido de la sincronización.
+
+### Preguntas abiertas para cuando se planifique
+
+- Fuente de verdad de las tarjetas. Propuesta: archivos del repositorio.
+- Cómo distinguir este backlog de producto del backlog actual (este archivo, que es el de configuración y reportes de SyncLayer).
+- Qué agente escribe el PRD y el backlog, y qué comandos `/sl-*` harían falta.
+- Cómo convive el avance por fases de `PLAN.md` con los sprints.
+- Esquema de versiones. Propuesta: SemVer.
+
+### Notas para quien la desglose
+
+- Un release es una acción hacia afuera: publicar exige la confirmación explícita del propietario cada vez, con `AskUserQuestion`; la aprobación de un sprint no la extiende a otro.
+- La integración con Trello o Microsoft Planner sube datos a un servicio externo: antes de planificarla hay que decidir qué campos se envían y evaluar autenticación y manejo de secretos con `hector`.
+- Esta candidata no cambia el comportamiento actual de SyncLayer ni los archivos gestionados.
+
 ## Orden sugerido
 
 1. Terminar el instalador (la configuración se apoya en él).
