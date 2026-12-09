@@ -2,6 +2,14 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 12, T7)
+
+- Fase 12, T7: `docs/verificacion-en-real.md` suma las secciones V7 (reinstalación, V7-1 a V7-3), V6 (`/sl-clear` con `/clear`, V6-1 a V6-8) y «Después», con 11 filas vacías en el registro. Incluye `/sl-status` con nivel propio (mirando `STATUS_VERSION_LINES` y las filas esperadas del ensayo), el traspaso previo que crea V6-2 y, en V6-5, la detección y la restauración de los cuatro archivos de ajustes tras el archivo hostil.
+- Pruebas: clase `Case28To29V7V6` (U28 y U29) en `tests/test_phase12_verif.py`; 143 pruebas, OK, junto con `tests.test_rename` y `NoHiddenChars`, por módulo y no con otra suite completa. Son pruebas de presencia y orden de frases, no de comportamiento.
+- Revisión: `salomon` y `hector` en UNA ronda. `salomon` CAMBIOS REQUERIDOS (2 Important: faltaba `/sl-status` con nivel propio; V6-2 no creaba el traspaso previo; 7 Minor). `hector` CON OBSERVACIONES (1 Medium en V6-5; 4 Low). `sindri` corrigió los 12 hallazgos. Por decisión del propietario NO hubo re-revisión de esa corrección: los pasos nuevos de V6-5 y V7-3 no los revisó ningún agente. Las citas de `sl_cli` e `install.ps1` de la guía las ejecutó `salomon` contra destinos temporales (correctas, antes de la corrección).
+- Límites declarados: ningún bloque de la guía se ejecutó contra el `~/.claude` real; el efecto en Claude Code real, el Agent map tras `/clear`, el aviso de permiso y el recorte de espacios por la shell NO están verificados (V6 y V7 del propietario). Ningún archivo gestionado cambia.
+- Avance: 7 de 8 unidades de la Fase 12 (frente A, 5 ÷ 5 = 100 %; frente B, 2 ÷ 2 = 100 %); global (1100 + 100 × 7 ÷ 8) ÷ 12 = (1100 + 87,5) ÷ 12 = 1187,5 ÷ 12 = 98,96 % (99 %, 10 cuadros: 9,9 redondea a 10); fase 12: 7 ÷ 8 = 87,5 % (9 cuadros: 8,75 redondea a 9).
+
 ### Añadido (Fase 12, T6)
 
 - Fase 12, T6: guía de verificación en real, `docs/verificacion-en-real.md` (nueva), para que el propietario compruebe en Claude Code real lo que las pruebas no pueden. Trae la preparación (copia de `~/.claude` fuera de ella; los comandos de PowerShell van en bloques atómicos `& { $ErrorActionPreference='Stop' ... }`), las doce reglas `permissions.ask` (seis exactas y seis opcionales, iguales a las del README) con sus pasos de verificación y los bloques G1 por fase. Las secciones V7, V6 y «Despues» siguen pendientes (T7).

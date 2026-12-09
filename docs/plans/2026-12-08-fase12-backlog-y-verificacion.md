@@ -710,6 +710,23 @@ revisa los procedimientos. Un solo agente que escribe a la vez.
   - las líneas y frases citadas de `sl_cli` están atadas por prueba;
   - el registro no trae ningún resultado.
 - **Dependencias:** T6 (mismo archivo). **Revisa:** `salomon` y `hector`.
+- **Notas de revisión de T7 (hecha, 2026-12-09; 7 de 8):** entregadas en `docs/verificacion-en-real.md`
+  las secciones V7 (reinstalación, V7-1 a V7-3), V6 (`/sl-clear` con `/clear`, V6-1 a V6-8) y
+  «Después», con 11 filas vacías en el registro, y la clase `Case28To29V7V6` (U28 y U29) en
+  `tests/test_phase12_verif.py` (143 pruebas, OK, con `tests.test_rename` y `NoHiddenChars`, por
+  módulo). `salomon` y `hector` en UNA ronda: `salomon` CAMBIOS REQUERIDOS (2 Important: faltaba
+  `/sl-status` con nivel propio mirando `STATUS_VERSION_LINES` y las filas esperadas del ensayo; V6-2
+  no creaba el traspaso previo; 7 Minor); `hector` CON OBSERVACIONES (1 Medium: V6-5, detección y
+  restauración de los cuatro archivos de ajustes tras el archivo hostil; 4 Low). `sindri` corrigió
+  los 12 hallazgos.
+  - DECISIÓN DEL PROPIETARIO: NO hubo re-revisión de esa corrección por `salomon` ni `hector`. Los
+    pasos nuevos de V6-5 y V7-3 no los revisó ningún agente.
+  - Las citas de `sl_cli` y de `install.ps1` de la guía las ejecutó `salomon` contra destinos
+    temporales (correctas, antes de la corrección).
+  - Límites: ningún bloque de la guía se ejecutó contra el `~/.claude` real; las pruebas son de
+    presencia y orden de frases, no de comportamiento; el efecto en Claude Code real, el Agent map
+    tras `/clear`, el aviso de permiso y el recorte de espacios por la shell NO están verificados
+    (V6 y V7 del propietario, G1).
 
 ### Cierre (lo coordina la sesión principal; cuenta como una unidad)
 
