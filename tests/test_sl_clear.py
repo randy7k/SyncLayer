@@ -2012,6 +2012,98 @@ GI_RE = re.compile(r"^Gitignore de \.synclayer: (exacto|ausente|distinto|no veri
 GISECRET = "GITIGNORESECRET"
 
 
+class Q13Unverifiable(Base):
+    """Fase 12 (backlog de la Fase 12): un fallo de lstat distinto de "no existe" (p. ej. permiso denegado por una ACL) NO es
+    "nada que borrar": clear y clear show salen 1 con un mensaje fijo, sin ruta ni contenido ni huella. Solo FileNotFoundError y
+    NotADirectoryError son ausencia."""
+
+    go = Q12NoIdentity.go
+
+    def deny(self, *paths, exc=PermissionError):
+        real = os.lstat
+        wanted = {os.path.normcase(p) for p in paths}
+
+        def lstat(path, *a, **k):
+            if os.path.normcase(os.fspath(path)) in wanted:
+                raise exc(13, "denegado")
+            return real(path, *a, **k)
+
+        return mock.patch.object(os, "lstat", lstat)
+
+    def assert_unverifiable(self, code, out, err):
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_CLEAR_UNVERIFIABLE, err)
+        self.assertNotIn(sl_cli.MSG_CLEAR_NOTHING, out + err)
+        self.assertNotIn(BAD, err)
+        self.assertNotIn("Huella del borrado", out)
+        self.assertNotIn(SECRET, out + err)
+        self.assertNotIn(self.file, err)
+        self.assertTrue(os.path.exists(self.file))
+
+    def test_u21_the_preview_with_an_unreadable_file_is_not_nothing_to_delete(self):
+        self.put()
+        code, out, err = self.go([], self.deny(self.file))
+        self.assert_unverifiable(code, out, err)
+
+    def test_u21_show_with_an_unreadable_file_gives_no_content(self):
+        self.put()
+        code, out, err = self.go(["show"], self.deny(self.file))
+        self.assert_unverifiable(code, out, err)
+        self.assertNotIn(SHOW_PREFIX, out)
+
+    def test_u21_an_unreadable_folder_is_the_same(self):
+        self.put()
+        code, out, err = self.go([], self.deny(self.dir))
+        self.assert_unverifiable(code, out, err)
+
+    def test_u21_the_confirm_with_an_unreadable_file_deletes_nothing(self):
+        self.put()
+        code, out, err = self.go([])
+        token = TOKEN_RE.search(out).group(1)
+        code, out, err = self.go(["--confirm", token], self.deny(self.file))
+        self.assert_unverifiable(code, out, err)
+
+    def test_u21_the_second_check_of_the_confirm_is_unverifiable_too(self):
+        """Solo la SEGUNDA comprobacion (la de justo antes de borrar) falla: no es "cambio" ni "nada que borrar"."""
+        self.put()
+        code, out, err = self.go([])
+        token = TOKEN_RE.search(out).group(1)
+        state = {"on": False}
+        real_fp = sl_cli._clear_fingerprint
+        real = os.lstat
+        wanted = os.path.normcase(self.file)
+
+        def fp(*a, **k):
+            result = real_fp(*a, **k)
+            state["on"] = True
+            return result
+
+        def lstat(path, *a, **k):
+            if state["on"] and os.path.normcase(os.fspath(path)) == wanted:
+                raise PermissionError(13, "denegado")
+            return real(path, *a, **k)
+
+        code, out, err = self.go(["--confirm", token], mock.patch.object(sl_cli, "_clear_fingerprint", fp),
+                                 mock.patch.object(os, "lstat", lstat))
+        self.assert_unverifiable(code, out, err)
+        self.assertNotIn(CHANGED, err)
+
+    def test_u21_the_two_absence_errors_stay_nothing_to_delete(self):
+        self.put()
+        for exc in (FileNotFoundError, NotADirectoryError):
+            with self.subTest(exc.__name__):
+                code, out, err = self.go([], self.deny(self.file, exc=exc))
+                self.assertEqual((code, err), (0, ""), out)
+                self.assertIn(sl_cli.MSG_CLEAR_NOTHING, out)
+
+    def test_u21_the_read_class_is_unverifiable_and_the_delete_keeps(self):
+        self.put()
+        with self.deny(self.file):
+            self.assertEqual(sl_cli._read_owned(self.proj, ".synclayer", "sl-handoff.md"), ("unverifiable", None, None))
+            self.assertEqual(sl_cli._delete_owned(self.proj, ".synclayer", "sl-handoff.md", "0" * 64), "kept")
+        self.assertTrue(os.path.exists(self.file))
+
+
 class U16Gitignore(ShowBase):
     def gi(self, data):
         tc.write(os.path.join(self.dir, ".gitignore"), "")

@@ -202,6 +202,16 @@ MSG_INHERIT_CHANGED = ("el borrado cambio desde que se mostro: no se borro nada.
                        "escribir /sl-level --inherit")
 MSG_OLD_ALIAS = " (alias anterior)"
 MSG_UNLISTED_COPY = "Se deja (no figura en el estado del proyecto): %s/%s"
+MSG_CLEAR_UNVERIFIABLE = ("no se pudo comprobar el archivo de traspaso (por ejemplo, un permiso denegado): no se hizo nada. "
+                          "El usuario revisa a mano la carpeta .synclayer")
+MSG_INHERIT_UNVERIFIABLE_COPY = ("no se borro nada: una copia de .claude/agents no se pudo comprobar (por ejemplo, un permiso "
+                                 "denegado). El usuario la revisa a mano y vuelve a escribir /sl-level --inherit")
+MSG_INHERIT_UNVERIFIABLE_CONFIG = ("no se borro nada: .claude/synclayer-config.json del proyecto no se pudo comprobar (por "
+                                   "ejemplo, un permiso denegado). El usuario lo revisa a mano y vuelve a escribir "
+                                   "/sl-level --inherit")
+MSG_INHERIT_UNVERIFIABLE_STATE = ("no se borro nada: .claude/synclayer-manifest.json del proyecto no se pudo comprobar (por "
+                                  "ejemplo, un permiso denegado). El usuario lo revisa a mano y vuelve a escribir "
+                                  "/sl-level --inherit")
 MSG_UNVERIFIABLE_COPY = "Se deja (no se pudo verificar): %s/%s"
 MSG_PROJECT_REJECTED = ("la carpeta de trabajo tiene .claude/synclayer-config.json pero no se usa como proyecto (%s): se "
                         "trabaja con la global")
@@ -549,7 +559,8 @@ def _read_state_file(target):
     if status is not None or len(raw) > STATE_MAX_BYTES:
         return "invalido", None
     try:
-        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_dup_free, parse_constant=_no_constant)
+        # El BOM inicial se quita, como hace Read-State (TrimStart) y _strict_state.
+        data = json.loads(raw.decode("utf-8").lstrip(chr(0xFEFF)), object_pairs_hook=_dup_free, parse_constant=_no_constant)
     except (ValueError, RecursionError):
         return "invalido", None
     if type(data) is not dict or data.get("schema") not in (1, 2, 3) or type(data.get("schema")) is not int:
@@ -636,6 +647,18 @@ def _lstat(path):
         return os.lstat(path)
     except OSError:
         return None
+
+
+def _lstat_status(path):
+    """(lstat o None, estado): `ok`, `absent` (FileNotFoundError o NotADirectoryError) o `unverifiable` (cualquier otro OSError,
+    p. ej. permiso denegado por una ACL). Solo lectura; la diferencia con _lstat es que un fallo que no es ausencia no se
+    confunde con ella."""
+    st = _lstat(path)
+    if st is not None:
+        return st, "ok"
+    # _lstat se traga el error: se vuelve a mirar para distinguirlo (si ahora existe, fallo cerrado: no verificable)
+    kind = _lstat_kind(path)
+    return None, "absent" if kind == "absent" else "unverifiable"
 
 
 def _lstat_kind(path):
@@ -819,7 +842,11 @@ def _project_state_ok(state, roles, read, global_state, guarded):
     """Un estado de PROYECTO solo vale si lista, con esquema 2 o 3 y sin repetir rutas, SOLO agents/<rol>.md de los roles de
     las copias (los de `roles` que no estan en `guarded`: D21) y cada `dest` es agents/<rol>.md o el alias vigente de ese
     rol (el configurado o el instalado de la global). Un rol con guarda nunca vale; cualquier otra ruta, un esquema 1 o un
-    alias que no es el vigente lo invalida. El estado es entrada no confiable (un repositorio puede traerlo preparado)."""
+    alias que no es el vigente lo invalida. El estado es entrada no confiable (un repositorio puede traerlo preparado).
+    A PROPOSITO es mas estricta que Read-State (install.ps1) y que _strict_state: exige el alias VIGENTE y no cualquier alias
+    valido, para que un estado falso del repositorio no exima de la lista de agentes ajenos un archivo que no es una copia.
+    Mira solo lo que lista; la forma del archivo (claves, hashes, nivel) la comprueba _strict_state, y _project_installed exige
+    las dos cosas: todo estado que acepta _project_installed lo acepta _strict_state (Fase 12, tarea B)."""
     levels, dests, paths, schema = state
     copy_roles = set(_copy_roles(roles, guarded))
     if schema not in (2, 3) or not paths or len(set(paths)) != len(paths):
@@ -840,16 +867,26 @@ def _project_state_ok(state, roles, read, global_state, guarded):
     return True
 
 
-def _project_installed(root, roles, read, global_state, guarded):
+def _project_installed(root, roles, read, global_state, guarded, paths=None):
     """(texto, estado, nombres): `sin copias` (sin estado o sin ninguna copia), el nivel (o `mezclado`) o
     PROJECT_STATE_UNKNOWN. `estado` es 'ausente' (sin archivo de estado), 'sin_copias' (estado valido sin ninguna
     copia), 'invalido' o 'copias' (estado valido con al menos una copia).
     `nombres` es el conjunto de nombres de archivo (rol o alias) que figuran en un estado de proyecto VALIDO (vacio si no
-    hay estado valido)."""
-    status, state = _read_state_file(os.path.join(root, PROJECT_DIR))
+    hay estado valido). Limite informativo (no es un control): el estado se lee dos veces (_read_state_file y _strict_state) y el
+    manifiesto una vez mas si `paths` es None; un cambio entre lecturas solo afecta a lo que `status` muestra."""
+    claude = os.path.join(root, PROJECT_DIR)
+    status, state = _read_state_file(claude)
     if status == "ausente":
         return "sin copias", "ausente", frozenset()
     if status == "invalido" or not _project_state_ok(state, roles, read, global_state, guarded):
+        return PROJECT_STATE_UNKNOWN, "invalido", frozenset()
+    # La misma validacion de forma que usa `level --inherit` y que aplica Read-State del instalador (Fase 12, tarea B).
+    if paths is None:
+        try:
+            paths = ui_config.read_manifest()[1]
+        except (OSError, ValueError):
+            return PROJECT_STATE_UNKNOWN, "invalido", frozenset()
+    if _strict_state(claude, roles, paths, _copy_roles(roles, guarded))[0] != "valido":
         return PROJECT_STATE_UNKNOWN, "invalido", frozenset()
     names = frozenset(dest[len("agents/"):-len(".md")] for dest in state[1].values())
     if _project_copies(root, state) == 0:
@@ -1292,14 +1329,19 @@ def _strict_state(claude, roles, paths, copy_roles):
     a 5 y, con esquema 3, un `dest` agents/<nombre>.md cuyo nombre es el rol o un alias valido (ui_config.validate_config,
     sin repetirse entre las entradas); no se exige que sea el alias vigente (un alias cambiado despues de aplicar sigue
     siendo borrable: la proteccion es el hash igual a `written` y una ruta de la lista cerrada bajo la raiz validada). El
-    nombre solo se usa para armar una ruta de la lista cerrada, nunca tal cual."""
+    nombre solo se usa para armar una ruta de la lista cerrada, nunca tal cual.
+    Misma regla de forma y de `dest` que Read-State del instalador en modo proyecto (corpus compartido de pruebas, Fase 12, tarea B).
+    La unica diferencia medida por el corpus y a proposito: una clave repetida en el JSON se rechaza aqui y el instalador
+    (PowerShell 5.1, gana la ultima) la acepta; este lector decide un borrado y es el lado seguro. No medidas: el UTF-8 no
+    estricto y el JSON laxo de PowerShell 5.1 tambien pueden diferir."""
     status, raw, _stamp = ui_config.read_bounded_file(os.path.join(claude, STATE_NAME))
     if status == "ausente":
         return "ausente", None
     if status is not None or len(raw) > STATE_MAX_BYTES:
         return "invalido", None
     try:
-        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_dup_free, parse_constant=_no_constant)
+        # El BOM inicial se quita, como hace Read-State (TrimStart); las claves repetidas siguen rechazandose a proposito (ver docstring).
+        data = json.loads(raw.decode("utf-8").lstrip(chr(0xFEFF)), object_pairs_hook=_dup_free, parse_constant=_no_constant)
     except (ValueError, RecursionError):
         return "invalido", None
     if type(data) is not dict or sorted(data) != sorted(STATE_KEYS):
@@ -1358,7 +1400,9 @@ def _inspect_owned(root, area, rel):
 
 
 def _read_owned(root, area, rel):
-    """(clase, hash, bytes): clase `missing` (no existe), `ok` (archivo regular con UN solo enlace, sin enlaces ni reanalisis en
+    """(clase, hash, bytes): clase `missing` (no existe: FileNotFoundError o NotADirectoryError en el lstat), `unverifiable` (un
+    lstat de la carpeta o del archivo fallo por otra razon, p. ej. permiso denegado: NO es ausencia, los llamadores no lo tratan
+    como "nada que borrar" y nunca se borra), `ok` (archivo regular con UN solo enlace, sin enlaces ni reanalisis en
     sus carpetas, de a lo mas CONFIG_MAX_BYTES) o `bad` (cualquier otra cosa o ruta fuera de la lista cerrada); hash es el
     SHA-256 canonico (CRLF a LF) del contenido cuando es `ok`. `root` es la carpeta (raiz del proyecto o --cwd) y `area` es
     un parametro EXPLICITO de la lista cerrada _DELETE_RULES (PROJECT_DIR o HANDOFF_DIR; la base se arma aqui como
@@ -1373,13 +1417,17 @@ def _read_owned(root, area, rel):
         return "bad", None, None
     base = os.path.join(root, area)
     for folder in _owned_folders(root, area, rel):
-        st = _lstat(folder)
+        st, status = _lstat_status(folder)
+        if status == "unverifiable":
+            return "unverifiable", None, None
         if st is None:
             return "missing", None, None
         if _reparse(st) or not stat.S_ISDIR(st.st_mode):
             return "bad", None, None
     path = os.path.join(base, *rel.split("/"))
-    st = _lstat(path)
+    st, status = _lstat_status(path)
+    if status == "unverifiable":
+        return "unverifiable", None, None
     if st is None:
         return "missing", None, None
     if _reparse(st) or not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
@@ -1611,6 +1659,19 @@ def _global_context(target):
     return read, read_state(target)
 
 
+def _unverifiable_plan(msg):
+    """Plan `state` porque un archivo de la lista cerrada no se pudo comprobar (un lstat fallo por otra razon que "no existe"):
+    `unverifiable` marca el caso; no se borra nada y sale 1."""
+    return {"kind": "state", "unverifiable": True, "msg": msg}
+
+
+def _config_unreadable(pread):
+    """La configuracion del proyecto existe pero no se pudo abrir ni leer (p. ej. una ACL que niega la lectura: el lstat da
+    identidad real y la apertura falla): read_config da `invalido` con motivo `unreadable`. No es "configuracion que SyncLayer
+    deja": no se sabe que hay dentro."""
+    return pread.status == "invalido" and pread.reason == "unreadable"
+
+
 def _no_identity_plan(rel):
     """Plan `state` por falta de identidad en `rel` (ruta relativa de la lista cerrada, bajo .claude): `noid` marca el caso."""
     return {"kind": "state", "noid": True, "msg": MSG_NO_IDENTITY_INHERIT % ("%s/%s" % (PROJECT_DIR, rel))}
@@ -1623,10 +1684,12 @@ def _inherit_absent(root, claude, pread, copy_roles, vigent, foreign_left):
     orphans = False
     for role in copy_roles:
         for name in vigent.get(role, (role,)):
-            if _lstat(os.path.join(claude, "agents", name + ".md")) is not None:
+            if _lstat_kind(os.path.join(claude, "agents", name + ".md")) != "absent":
                 orphans = True
     if pread.status == "ausente":
         return {"kind": "nothing", "orphans": orphans}
+    if _config_unreadable(pread):
+        return _unverifiable_plan(MSG_INHERIT_UNVERIFIABLE_CONFIG)
     if orphans or foreign_left():
         return {"kind": "state", "msg": MSG_INHERIT_ORPHANS}
     kind, digest = ("bad", None)
@@ -1650,12 +1713,19 @@ def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
     claude = os.path.join(root, PROJECT_DIR)
     copy_roles = _copy_roles(roles, guarded)
     pread = _project_config(root)
+    if _lstat_kind(os.path.join(claude, ui_config.CONFIG_NAME)) == "unverifiable" or _config_unreadable(pread):
+        # sin poder comprobar la configuracion (lstat o apertura denegados) no se sabe si queda algo: no se borra NADA
+        return _unverifiable_plan(MSG_INHERIT_UNVERIFIABLE_CONFIG)
+    if _lstat_kind(os.path.join(claude, STATE_NAME)) == "unverifiable":
+        return _unverifiable_plan(MSG_INHERIT_UNVERIFIABLE_STATE)
     status, entries = _strict_state(claude, roles, paths, copy_roles)
     if status == "ausente":
         return _inherit_absent(root, claude, pread, copy_roles, vigent, foreign_left)
     if status != "valido":
         return {"kind": "state"}
     state_kind, state_digest = _inspect_owned(root, PROJECT_DIR, STATE_NAME)
+    if state_kind == "unverifiable":
+        return _unverifiable_plan(MSG_INHERIT_UNVERIFIABLE_STATE)
     if state_kind != "ok":
         if state_kind == "bad" and _lacks_identity(root, PROJECT_DIR, STATE_NAME):
             return _no_identity_plan(STATE_NAME)
@@ -1675,6 +1745,9 @@ def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
             if _lacks_identity(root, PROJECT_DIR, rel):
                 return _no_identity_plan(rel)
             return {"kind": "state", "msg": MSG_INHERIT_BAD_COPY}
+        if kind == "unverifiable":
+            # un lstat que fallo por otra razon que "no existe": no se borra NADA y no se llama "ya no existe"
+            return _unverifiable_plan(MSG_INHERIT_UNVERIFIABLE_COPY)
         if kind == "missing":
             lines.append("Ya no existe: %s/%s%s" % (PROJECT_DIR, rel, old))
         elif kind == "ok" and digest == written:
@@ -1714,6 +1787,8 @@ def _inherit_plan(root, roles, paths, guarded, vigent, foreign_left):
     config_digest = None
     if pread.status == "valido":
         kind, config_digest = _inspect_owned(root, PROJECT_DIR, ui_config.CONFIG_NAME)
+        if kind == "unverifiable":
+            return _unverifiable_plan(MSG_INHERIT_UNVERIFIABLE_CONFIG)
         if kind == "bad" and _lacks_identity(root, PROJECT_DIR, ui_config.CONFIG_NAME):
             return _no_identity_plan(ui_config.CONFIG_NAME)
         config = "delete" if kind == "ok" else "kept"
@@ -1837,7 +1912,7 @@ def _level_inherit(args, target):
         return 1
     # Justo antes de borrar: se vuelve a leer todo y la huella debe seguir siendo la que el usuario vio.
     again = _inherit_plan(root, roles, paths, guarded, vigent, foreign_left)
-    if again.get("noid"):
+    if again.get("noid") or again.get("unverifiable"):
         _say(again["msg"], sys.stderr)
         return 1
     if again["kind"] not in ("plan", "config") or _inherit_fingerprint(again) != token:
@@ -2491,6 +2566,9 @@ def cmd_clear(args, target):
     if kind == "missing":
         _say(MSG_CLEAR_NOTHING)
         return 0
+    if kind == "unverifiable":
+        _say(MSG_CLEAR_UNVERIFIABLE, sys.stderr)
+        return 1
     if kind != "ok":
         _say(MSG_NO_IDENTITY if _lacks_identity(folder, HANDOFF_DIR, HANDOFF_FILE) else MSG_CLEAR_BAD, sys.stderr)
         return 1
@@ -2511,6 +2589,9 @@ def cmd_clear(args, target):
     if kind == "missing":
         _say(MSG_CLEAR_NOTHING)
         return 0
+    if kind == "unverifiable":
+        _say(MSG_CLEAR_UNVERIFIABLE, sys.stderr)
+        return 1
     if kind == "bad" and _lacks_identity(folder, HANDOFF_DIR, HANDOFF_FILE):
         _say(MSG_NO_IDENTITY, sys.stderr)
         return 1

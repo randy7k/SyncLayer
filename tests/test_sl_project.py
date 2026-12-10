@@ -32,6 +32,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, TOOLS)
 
 import names as nm  # noqa: E402
+import state_dest_ref as sdr  # noqa: E402
 import test_sl_cli as tc  # noqa: E402
 import ui_config  # noqa: E402
 
@@ -2597,6 +2598,78 @@ class InheritPartialState(InheritBase):
                 installer_uses_it = reason not in out + err
                 self.assertEqual(installer_uses_it, self.strict_valid(obj), (label, code, out, err))
 
+    # ---- Fase 12, tarea B: corpus compartido (tests/state_dest_ref.py), esquemas 2 y 3 ----
+    def shared_corpus(self):
+        return sdr.corpus(COPY_ROLES, nm.QA, nm.REVIEWER)
+
+    def write_state_raw(self, raw):
+        os.makedirs(self.claude, exist_ok=True)
+        with open(os.path.join(self.claude, STATE_NAME), "wb") as f:
+            f.write(raw)
+
+    def strict_valid_raw(self, raw):
+        import sl_cli
+        self.write_state_raw(raw)
+        copy_roles = sl_cli._copy_roles(ROLES, sl_cli._guarded_roles(ROLES))
+        return sl_cli._strict_state(self.claude, ROLES, _PATHS, copy_roles)[0] == "valido"
+
+    def status_valid_raw(self, raw, aliases=None, global_state=None):
+        """Veredicto de status (`_project_installed`: `_project_state_ok` mas la forma de `_strict_state`) con la configuracion
+        global dada (aliases vigentes)."""
+        import sl_cli
+        self.write_state_raw(raw)
+        guarded = sl_cli._guarded_roles(ROLES)
+        read = ui_config.ConfigRead("valido", {"aliases": aliases} if aliases else {}, None, "e", ())
+        return sl_cli._project_installed(self.proj, ROLES, read, global_state, guarded)[1] not in ("invalido", "ausente")
+
+    def test_b1_the_shared_corpus_has_the_expected_verdicts_for_the_strict_reader(self):
+        got = {label for label, raw in self.shared_corpus().items() if self.strict_valid_raw(raw)}
+        self.assertEqual(got, sdr.valid_labels(COPY_ROLES))
+
+    @unittest.skipUnless(tc.POWERSHELL, tc.NO_POWERSHELL)
+    def test_b2_read_state_and_the_strict_reader_agree_over_the_shared_corpus(self):
+        reason = "motivo no mostrado en modo proyecto"
+        self.assertEqual(self.cli("level", "5")[0], 0)
+        code, out, err = self.cli("apply")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.cli("apply", "--confirm", tc.TOKEN_RE.search(out).group(1))
+        self.assertEqual(code, 0, out + err)
+        for label, raw in self.shared_corpus().items():
+            with self.subTest(case=label):
+                self.write_state_raw(raw)
+                code, out, err = self.cli("dryrun")
+                installer_uses_it = reason not in out + err
+                self.assertEqual(installer_uses_it, self.strict_valid_raw(raw), (label, code, out, err))
+                self.assertEqual(installer_uses_it, label in sdr.valid_labels(COPY_ROLES), label)
+        # La unica medida por el corpus, y a proposito: clave repetida (el instalador la acepta, el lector estricto no).
+        for label, raw in sdr.known_asymmetries(COPY_ROLES).items():
+            with self.subTest(case=label):
+                self.write_state_raw(raw)
+                code, out, err = self.cli("dryrun")
+                self.assertNotIn(reason, out + err, label)
+                self.assertFalse(self.strict_valid_raw(raw), label)
+
+    def test_b3_status_is_a_subset_of_the_strict_reader_and_stricter_on_purpose(self):
+        """`_project_state_ok` acepta solo el alias VIGENTE: todo lo que acepta lo acepta `_strict_state`, y un alias valido que no
+        es el vigente lo rechaza (un estado falso del repositorio no exime agentes ajenos)."""
+        accepted_somewhere = set()
+        for label, raw in self.shared_corpus().items():
+            with self.subTest(case=label):
+                strict = self.strict_valid_raw(raw)
+                for aliases in (None, {COPY_ROLES[0]: "mapa-x"},
+                                {r: "alias-%d" % i for i, r in enumerate(COPY_ROLES)}):
+                    if self.status_valid_raw(raw, aliases):
+                        accepted_somewhere.add(label)
+                        self.assertTrue(strict, (label, aliases))
+        self.assertTrue(accepted_somewhere)
+        # Estrictamente mas estricto: un alias valido y no vigente es valido para `_strict_state` y no para status.
+        raw = self.shared_corpus()["s3 un alias"]
+        self.assertTrue(self.strict_valid_raw(raw))
+        self.assertFalse(self.status_valid_raw(raw))
+        self.assertFalse(self.status_valid_raw(raw, {COPY_ROLES[0]: "otro-alias"}))
+        self.assertTrue(self.status_valid_raw(raw, {COPY_ROLES[0]: "mapa-x"}))
+
+
 
 class InheritLinks(InheritBase):
     def refuses_everything(self, label):
@@ -2916,6 +2989,222 @@ class InheritNoIdentity(InheritBase):
         self.assertEqual(code, 1)
         self.assertIn(sl_cli.MSG_INHERIT_BAD_COPY, err)
         self.assertNotIn(sl_cli.MSG_NO_IDENTITY, err)
+
+
+class StateFileBom(unittest.TestCase):
+    """Fase 12 (revision de seguridad, Low): el lector informativo `_read_state_file` quita el BOM inicial, como `_strict_state` y Read-State."""
+
+    def test_a_state_with_a_bom_is_read_like_one_without(self):
+        import sl_cli
+        body = json.dumps({"schema": 2, "algorithm": "sha256", "eol": "lf",
+                           "files": [{"path": "agents/%s.md" % COPY_ROLES[0], "sha256": "0" * 64, "written": "0" * 64,
+                                      "level": 5}]}).encode("ascii")
+        with tempfile.TemporaryDirectory() as folder:
+            results = []
+            for prefix in (b"", bytes([0xEF, 0xBB, 0xBF])):
+                with open(os.path.join(folder, STATE_NAME), "wb") as f:
+                    f.write(prefix + body)
+                results.append(sl_cli._read_state_file(folder))
+        self.assertEqual(results[0][0], "valido")
+        self.assertEqual(results[0], results[1])
+
+
+class InheritUnverifiable(InheritBase):
+    """Fase 12 (backlog de la Fase 12): un fallo de lstat distinto de "no existe" no es ausencia: `level --inherit` no borra nada,
+    sale 1 y no trata el archivo como "ya no existe"."""
+
+    def deny(self, *paths):
+        real = os.lstat
+        wanted = {os.path.normcase(p) for p in paths}
+
+        def lstat(path, *a, **k):
+            if os.path.normcase(os.fspath(path)) in wanted:
+                raise PermissionError(13, "denegado")
+            return real(path, *a, **k)
+
+        return mock.patch.object(os, "lstat", lstat)
+
+    def refuse_unverifiable(self, path):
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit(patches=(self.deny(path),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertNotIn("Ya no existe", out)
+        self.assertNotIn("Huella del borrado", out)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+        return out, err
+
+    def test_u22_a_copy_that_cannot_be_checked_is_left_and_nothing_is_deleted(self):
+        import sl_cli
+        self.make_applied()
+        out, err = self.refuse_unverifiable(self.copy_paths[COPY_ROLES[0]])
+        self.assertIn(sl_cli.MSG_INHERIT_UNVERIFIABLE_COPY, err)
+
+    def test_u22_the_state_that_cannot_be_checked_deletes_nothing(self):
+        import sl_cli
+        self.make_applied()
+        out, err = self.refuse_unverifiable(os.path.join(self.claude, STATE_NAME))
+        self.assertIn(sl_cli.MSG_INHERIT_UNVERIFIABLE_STATE, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_STATE, err)
+
+    def deny_open(self, *paths):
+        """Falla la APERTURA (os.open) de `paths` con permiso denegado; el lstat sigue dando la identidad real (una ACL de lectura)."""
+        real = os.open
+        wanted = {os.path.normcase(p) for p in paths}
+
+        def opener(path, *a, **k):
+            if os.path.normcase(os.fspath(path)) in wanted:
+                raise PermissionError(13, "denegado")
+            return real(path, *a, **k)
+
+        return mock.patch.object(os, "open", opener)
+
+    def test_u22_a_configuration_that_cannot_be_opened_deletes_nothing_and_exits_1(self):
+        import sl_cli
+        self.make_applied()
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit(patches=(self.deny_open(os.path.join(self.claude, CONFIG)),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_UNVERIFIABLE_CONFIG, err)
+        self.assertNotIn("Se borraria", out)
+        self.assertNotIn("Huella del borrado", out)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_u22_inherit_absent_does_not_keep_a_configuration_that_cannot_be_opened(self):
+        """`_inherit_absent` por si solo (el primer control de `_inherit_plan` lo cubre antes en el uso normal)."""
+        import sl_cli
+        pread = sl_cli.ui_config.ConfigRead("invalido", None, "unreadable", sl_cli.ui_config.ETAG_UNREADABLE, ())
+        plan = sl_cli._inherit_absent(self.proj, self.claude, pread, COPY_ROLES, {}, lambda: False)
+        self.assertEqual((plan["kind"], plan.get("unverifiable"), plan["msg"]),
+                         ("state", True, sl_cli.MSG_INHERIT_UNVERIFIABLE_CONFIG))
+
+    def test_u22_a_state_that_fails_in_the_second_look_deletes_nothing(self):
+        """Un `_read_owned` no comprobable tras pasar el lstat previo (carrera): motivo propio, no `MSG_INHERIT_STATE`."""
+        import sl_cli
+        self.make_applied()
+        real = sl_cli._inspect_owned
+
+        def inspect(root, area, rel):
+            if rel == STATE_NAME:
+                return "unverifiable", None
+            return real(root, area, rel)
+
+        with mock.patch.object(sl_cli, "_inspect_owned", inspect):
+            roles, paths = sl_cli.ui_config.read_manifest()
+            plan = sl_cli._inherit_plan(self.proj, roles, paths, sl_cli._guarded_roles(roles), {}, lambda: False)
+        self.assertEqual((plan["kind"], plan.get("unverifiable"), plan["msg"]),
+                         ("state", True, sl_cli.MSG_INHERIT_UNVERIFIABLE_STATE))
+
+    def test_u22_a_configuration_that_cannot_be_opened_without_state_deletes_nothing(self):
+        import sl_cli
+        self.make_applied(state=False, copies=False)
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit(patches=(self.deny_open(os.path.join(self.claude, CONFIG)),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_UNVERIFIABLE_CONFIG, err)
+        self.assertNotIn("Huella del borrado", out)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_u22_the_configuration_that_cannot_be_checked_deletes_nothing_and_exits_1(self):
+        import sl_cli
+        self.make_applied()
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit(patches=(self.deny(os.path.join(self.claude, CONFIG)),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_UNVERIFIABLE_CONFIG, err)
+        self.assertNotIn("Se borraria", out)
+        self.assertNotIn("Huella del borrado", out)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_u22_the_confirm_with_a_configuration_that_cannot_be_checked_deletes_nothing(self):
+        import sl_cli
+        self.make_applied()
+        token = self.preview_token()
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit("--confirm", token, patches=(self.deny(os.path.join(self.claude, CONFIG)),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_UNVERIFIABLE_CONFIG, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_CHANGED, err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def deny_on_the_second_plan(self, path, function=None):
+        """Niega el lstat (o, con `function` = "open", la apertura) de `path` solo DESPUES de que termino el primer `_inherit_plan`
+        (el de la vista previa del confirm)."""
+        import sl_cli
+        state = {"on": False}
+        real_plan = sl_cli._inherit_plan
+        name = "open" if function == "open" else "lstat"
+        real = getattr(os, name)
+        wanted = os.path.normcase(path)
+
+        def plan(*a, **k):
+            result = real_plan(*a, **k)
+            state["on"] = True
+            return result
+
+        def denied(p, *a, **k):
+            if state["on"] and os.path.normcase(os.fspath(p)) == wanted:
+                raise PermissionError(13, "denegado")
+            return real(p, *a, **k)
+
+        @contextlib.contextmanager
+        def both():
+            with mock.patch.object(sl_cli, "_inherit_plan", plan), mock.patch.object(os, name, denied):
+                yield
+
+        return both()
+
+    def test_u22_the_confirm_with_a_configuration_that_cannot_be_opened_deletes_nothing(self):
+        import sl_cli
+        self.make_applied()
+        token = self.preview_token()
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit("--confirm", token, patches=(
+            self.deny_on_the_second_plan(os.path.join(self.claude, CONFIG), "open"),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_UNVERIFIABLE_CONFIG, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_CHANGED, err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_u22_the_confirm_with_a_state_that_cannot_be_checked_deletes_nothing(self):
+        import sl_cli
+        self.make_applied()
+        token = self.preview_token()
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit("--confirm", token, patches=(
+            self.deny_on_the_second_plan(os.path.join(self.claude, STATE_NAME)),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_UNVERIFIABLE_STATE, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_CHANGED, err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_u22_the_confirm_with_a_copy_that_cannot_be_checked_deletes_nothing(self):
+        import sl_cli
+        self.make_applied()
+        token = self.preview_token()
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.inherit("--confirm", token,
+                                      patches=(self.deny_on_the_second_plan(self.copy_paths[COPY_ROLES[0]]),))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_UNVERIFIABLE_COPY, err)
+        self.assertNotIn(sl_cli.MSG_INHERIT_CHANGED, err)
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_u22_an_unreadable_agent_without_state_is_not_absent(self):
+        import sl_cli
+        self.make_applied(state=False, copies=False)
+        agents = os.path.join(self.claude, "agents")
+        os.makedirs(agents, exist_ok=True)
+        path = os.path.join(agents, COPY_ROLES[0] + ".md")
+        with open(path, "wb") as f:
+            f.write(b"x")
+        before = tc.tree_hash(self.proj)
+        # `foreign_left` no debe decidir el caso: se anula, y solo `_inherit_absent` puede dar el motivo
+        no_foreign = mock.patch.object(sl_cli, "_foreign_agents", return_value=((), False))
+        code, out, err = self.inherit(patches=(self.deny(path), no_foreign))
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn(sl_cli.MSG_INHERIT_ORPHANS, err)
+        self.assertNotIn("Huella del borrado", out)
+        self.assertEqual(tc.tree_hash(self.proj), before)
 
 
 class InheritMutation(InheritBase):
