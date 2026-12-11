@@ -12,10 +12,12 @@ Solo biblioteca estandar, ASCII.
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] dryrun [--global]
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] apply [--global] [--confirm TOKEN]
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] clear [--confirm TOKEN]
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] prd [approve [--confirm TOKEN]]
 
-La UNICA escritura de este modulo es ui_config.write_config(target, data, etag) (T7), sin el parametro de
-reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el usuario, a mano o con la UI). No abre
-ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
+Este modulo tiene DOS escrituras, cada una con su funcion unica: (1) la configuracion, ui_config.write_config(target, data, etag)
+(T7, en _commit), sin el parametro de reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el
+usuario, a mano o con la UI); (2) la aprobacion del PRD (Fase 13A, T3), sl_product.write_area_file sobre
+docs/product/product.json, solo desde _prd_write (que solo llama _prd_approve). No abre ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
 llaman _inherit_run (level --inherit) y _clear_run (clear, Fase 10): nunca borra carpetas. El UNICO camino a un proceso hijo es ui_jobs.run_job (T8), en dos funciones
 fijas: _run_ensayo (install.ps1 con -DryRun, ui_jobs.build_dryrun_argv) y _run_install (la instalacion real,
 build_apply_argv de este modulo: sin -DryRun y sin ningun otro parametro posible), con el entorno minimo de la UI local
@@ -92,6 +94,16 @@ muestra `Alcance:`, `Se borraria:` y la huella; con --confirm HUELLA recalcula, 
 (exit 2), no lanza procesos y no escribe ni crea nada. Solo la forma `clear show` imprime el contenido del archivo (cada linea con
 prefijo y escapada, con su cierre y un tope en unidades UTF-16); `clear` y `clear --confirm` nunca lo imprimen.
 
+`prd` (Fase 13A, T3) muestra el estado del PRD del producto del proyecto actual (<proyecto>/docs/product/PRD.md) y `prd approve` lo
+aprueba. El proyecto sale de _resolve_project(--cwd), como en `level`; el PRD y product.json se leen SOLO con las funciones de
+lectura de tools/sl_product.py (tope, sin enlaces ni reanalisis, un solo enlace duro, UTF-8 estricto) y la UNICA escritura es
+sl_product.write_area_file sobre product.json, con el etag leido (un conflicto, un enlace o un archivo no valido no se reemplaza).
+La aprobacion es el hash canonico (CRLF a LF) del PRD en product.json: editar el PRD despues la deshace. Sin argumento solo lee y
+dice el estado (sin PRD, Draft o Approved) con el hash de su contenido. `prd approve` va en dos pasos con huella (dominio `prd` de
+_digest: ata el proyecto, el hash del PRD y el etag de product.json; una huella de otro dominio no la confirma): sin --confirm no
+toca nada y muestra el plan y la huella; con --confirm HUELLA recalcula, y solo si coincide lee todo otra vez y escribe. Nunca
+imprime el cuerpo ni el titulo del PRD, no lanza procesos y los codigos de salida son 0 y 1 (uso incorrecto, 2).
+
 Fijar el valor que el archivo valido ya tiene no escribe (`Sin cambios: ...`, exit 0); no canonicaliza un archivo ya
 valido. `Sin cambios` tampoco mira el tipo de archivo (limite aceptado): con enlace duro, quitar lo que no esta o fijar
 el mismo valor sale 0 sin escribir; el exit 1 uniforme de un destino que no se puede escribir (enlace, enlace duro,
@@ -118,6 +130,7 @@ import hashlib
 import json
 import os
 import re
+import datetime
 import stat
 import sys
 import unicodedata
@@ -157,6 +170,7 @@ try:
     import ui_config  # noqa: E402
     import ui_jobs  # noqa: E402
     import ui_server  # noqa: E402
+    import sl_product  # noqa: E402
 
     _ALIAS_RE = re.compile(ui_config.ALIAS_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
     _PLANS_RE = re.compile(ui_config.PLANS_DIR_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
@@ -259,6 +273,26 @@ MSG_CLEAR_SHOW_BIG = ("el archivo de traspaso es demasiado grande para entregars
                       "se entrega contenido ni huella; el usuario lo revisa o lo borra a mano")
 MSG_CLEAR_PREVIEW_BIG = ("Aviso: el archivo de traspaso es demasiado grande para entregarse (mas de 24000 caracteres ya "
                          "renderizado): /sl-clear resume no podria leerlo; no hagas /clear")
+# Fase 13A, T3: `prd` y `prd approve` (el PRD del producto, <proyecto>/docs/product/PRD.md). La aprobacion va en product.json con el
+# hash canonico del PRD; la huella (dominio `prd` de _digest) ata el proyecto, ese hash y el etag de product.json.
+PRD_REL = "PRD.md"
+STATE_REL = "product.json"
+PRD_LABEL = "PRD.md"
+STATE_LABEL = "product.json"
+PRD_SHA_SHOWN = 12
+MSG_PRD_TOKEN = ("Huella del plan de producto: %s. Aprobarlo es decision del usuario: hace falta su respuesta afirmativa a la "
+                 "pregunta de confirmacion de /sl-prd approve.")
+MSG_PRD_CHANGED = ("la aprobacion cambio desde que se mostro: no se escribio nada. Para ver el plan nuevo, el usuario vuelve a "
+                   "ejecutar /sl-prd approve")
+MSG_PRD_NONE = "no hay docs/product/PRD.md: no hay nada que aprobar"
+# Un PRD ya aprobado: no se promete que el contenido sea el que el usuario vio (solo se conoce el hash del estado actual).
+MSG_PRD_NOTHING = ("Sin cambios: el PRD ya esta aprobado (hash %s); el usuario compara ese hash con la vista previa que vio y no se "
+                   "escribio nada")
+# Lo unico que acredita la aprobacion: un hash en product.json del repositorio (no dice quien lo escribio).
+MSG_PRD_APPROVED_STATUS = "Estado del PRD: Approved (segun product.json del repositorio; no prueba quien lo aprobo)"
+MSG_PRD_EDITED = "Aviso: el PRD cambio despues de aprobarse: hace falta aprobarlo otra vez"
+MSG_PRD_SAVED_NOTE = ("Pendiente del usuario: docs/product/product.json cambio; versionarlo es decision suya (SyncLayer no toca "
+                      "el control de versiones)")
 # Motivos fijos (sin ruta ni eco) por los que no hay proyecto actual.
 PROJECT_MESSAGES = {
     "no_dir": "no se indico el directorio de trabajo: no hay proyecto aqui",
@@ -450,6 +484,12 @@ def _clear_mode_arg(value):
     raise argparse.ArgumentTypeError(MSG_USAGE)
 
 
+def _prd_mode_arg(value):
+    if value == "approve":
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
 def _token_arg(value):
     if isinstance(value, str) and _TOKEN_RE.match(value):
         return value
@@ -525,6 +565,11 @@ def build_parser():
     p = sub.add_parser("clear", allow_abbrev=False, parents=[common], help="borra el archivo de traspaso de /sl-clear")
     p.add_argument("mode", nargs="?", default=None, type=_clear_mode_arg, metavar="show",
                    help="show: entrega el contenido validado del archivo de traspaso")
+    p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
+    # `prd` (Fase 13A, T3): sin argumento muestra el estado del PRD; `approve` lo aprueba (--confirm se acepta pero no sale en el uso).
+    p = sub.add_parser("prd", allow_abbrev=False, parents=[common], help="estado y aprobacion del PRD del producto")
+    p.add_argument("mode", nargs="?", default=None, type=_prd_mode_arg, metavar="approve",
+                   help="approve: aprueba el PRD (en dos pasos, con huella)")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
 
@@ -2601,8 +2646,148 @@ def cmd_clear(args, target):
     return _clear_run(folder, digest)
 
 
+def _utc_now():
+    """El instante actual en UTC, `AAAA-MM-DDTHH:MM:SSZ` (el reloj de `prd approve`; las pruebas lo sustituyen)."""
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _prd_error(label, exc):
+    """Un ProductError (motivo y mensaje fijos, sin ruta ni valor recibido) por stderr, con la etiqueta del archivo; si es un estado
+    no valido, ademas los pares campo y motivo (nombres del esquema, de lista cerrada)."""
+    _say("%s: %s" % (label, visible_escapes(str(exc))), sys.stderr)
+    if exc.reason == "invalid_state":
+        for field, why in exc.problems[:10]:
+            _say("  %s: %s" % (visible_escapes(str(field)), visible_escapes(str(why))), sys.stderr)
+
+
+def _prd_load(root):
+    """El PRD y el estado del producto de <root>/docs/product/, leidos SOLO con las funciones de lectura de sl_product: devuelve un
+    dict (prd: el analisis del PRD o None, sha: su hash canonico o None, state: el estado o None, state_etag: el etag de
+    product.json o ETAG_ABSENT, status: draft, approved o changed, o None sin PRD) o None tras un mensaje fijo por stderr (un archivo
+    ilegible, con enlace, demasiado grande o no valido). No escribe nada; el texto del PRD nunca sale de aqui."""
+    info = {"prd": None, "sha": None, "state": None, "state_etag": sl_product.ETAG_ABSENT, "status": None}
+    try:
+        prd_file = sl_product.read_area_file(root, PRD_REL)
+        if prd_file is not None:
+            info["prd"] = sl_product.parse_prd(prd_file.text)
+            info["sha"] = sl_product.canonical_sha256(prd_file.text)
+    except sl_product.ProductError as exc:
+        _prd_error(PRD_LABEL, exc)
+        return None
+    try:
+        state_file = sl_product.read_area_file(root, STATE_REL)
+        if state_file is not None:
+            info["state"] = sl_product.parse_state(state_file.text)
+            info["state_etag"] = state_file.etag
+    except sl_product.ProductError as exc:
+        _prd_error(STATE_LABEL, exc)
+        return None
+    if info["sha"] is not None:
+        try:
+            info["status"] = sl_product.prd_status(info["state"], info["sha"])
+        except sl_product.ProductError as exc:
+            _prd_error(STATE_LABEL, exc)
+            return None
+    return info
+
+
+def _prd_lines(info):
+    """Las lineas de estado del PRD (solo numeros, un hash corto y un instante validado; ningun texto del archivo)."""
+    if info["prd"] is None:
+        return ["Estado del PRD: sin PRD"]
+    status = info["status"]
+    lines = [MSG_PRD_APPROVED_STATUS if status == "approved" else "Estado del PRD: Draft"]
+    if status == "changed":
+        lines.append(MSG_PRD_EDITED)
+    if status == "approved":
+        lines.append("Aprobado: %s" % visible_escapes(info["state"]["prd"]["approved"]))
+    lines.append("Contenido del PRD (sha256, %d hex): %s" % (PRD_SHA_SHOWN, info["sha"][:PRD_SHA_SHOWN]))
+    lines.append("Requisitos: FR=%d NFR=%d AC=%d" % (len(info["prd"]["fr"]), len(info["prd"]["nfr"]), len(info["prd"]["ac"])))
+    return lines
+
+
+def _prd_fingerprint(root, info):
+    """La huella de `prd approve` (12 hex): dominio `prd` (distinto de plan, plan-project, inherit y clear: una huella de otro
+    dominio no la confirma), el proyecto (normcase), el hash canonico del PRD y el etag de product.json."""
+    return _digest("prd", os.path.normcase(root), info["sha"], info["state_etag"])[:12]
+
+
+def _prd_write(root, text, etag):
+    """La UNICA escritura de `prd approve`: sl_product.write_area_file sobre product.json, con el etag leido (ETAG_ABSENT si no existia)
+    y sin reemplazar un archivo no valido. Devuelve True si escribio; ante un ProductError (conflicto, enlace, mas de un enlace duro...)
+    imprime su mensaje fijo y devuelve False."""
+    try:
+        sl_product.write_area_file(root, STATE_REL, text, etag)
+    except sl_product.ProductError as exc:
+        _prd_error(STATE_LABEL, exc)
+        return False
+    return True
+
+
+def _prd_approve(root, confirm, info):
+    """`prd approve [--confirm HUELLA]` sobre el estado ya leido `info`. Sin --confirm solo muestra el plan y la huella. Con
+    --confirm: si la huella no es la vigente, exit 1 sin escribir; si coincide, vuelve a leer todo, repite la comprobacion y recien
+    entonces escribe. Un PRD ya aprobado sale con 0 y sin escribir (con o sin --confirm): dice el hash corto y no afirma que sea el
+    contenido que el usuario vio."""
+    if info["prd"] is None:
+        _say(MSG_PRD_NONE, sys.stderr)
+        return 1
+    for line in _prd_lines(info):
+        _say(line)
+    if info["status"] == "approved":
+        _say(MSG_PRD_NOTHING % info["sha"][:PRD_SHA_SHOWN])
+        return 0
+    token = _prd_fingerprint(root, info)
+    if confirm is None:
+        _say("Se guardaria la aprobacion en: docs/%s/%s (%s)" % ("product", STATE_REL,
+                                                                  "se creara" if info["state"] is None else "se actualizara"))
+        _say(MSG_PRD_TOKEN % token)
+        return 0
+    if confirm != token:
+        _say(MSG_PRD_CHANGED, sys.stderr)
+        return 1
+    # Justo antes de escribir: se vuelve a leer todo y la huella debe seguir siendo la que el usuario vio.
+    again = _prd_load(root)
+    if again is None:
+        return 1
+    if again["prd"] is None or again["status"] == "approved" or _prd_fingerprint(root, again) != token:
+        _say(MSG_PRD_CHANGED, sys.stderr)
+        return 1
+    try:
+        state = again["state"] if again["state"] is not None else sl_product.initial_state()
+        text = sl_product.serialize_state(sl_product.approve_prd(state, again["sha"], _utc_now()))
+    except sl_product.ProductError as exc:
+        _prd_error(STATE_LABEL, exc)
+        return 1
+    if not _prd_write(root, text, again["state_etag"]):
+        return 1
+    _say("PRD aprobado: docs/product/%s" % PRD_REL)
+    _say("Guardado: docs/product/%s" % STATE_REL)
+    _say(MSG_PRD_SAVED_NOTE)
+    return 0
+
+
+def cmd_prd(args, target):
+    """`prd [approve [--confirm HUELLA]]` (Fase 13A, T3). El proyecto es el de _resolve_project(--cwd). Sin argumento: el estado del
+    PRD, solo lectura. `approve`: ver _prd_approve. No lanza procesos, no crea carpetas por su cuenta (las que falten bajo el proyecto
+    las crea sl_product.write_area_file, de una en una) y nunca imprime el cuerpo ni el titulo del PRD."""
+    root, reason = _resolve_project(args.cwd, target)
+    if root is None:
+        _say(PROJECT_MESSAGES[reason], sys.stderr)
+        return 1
+    _say("Alcance: proyecto %s" % visible_escapes(root))
+    info = _prd_load(root)
+    if info is None:
+        return 1
+    if args.mode is None:
+        for line in _prd_lines(info):
+            _say(line)
+        return 0
+    return _prd_approve(root, args.confirm, info)
+
+
 COMMANDS = {"status": cmd_status, "level": cmd_level, "alias": cmd_alias, "plans": cmd_plans,
-            "dryrun": cmd_dryrun, "apply": cmd_apply, "clear": cmd_clear}
+            "dryrun": cmd_dryrun, "apply": cmd_apply, "clear": cmd_clear, "prd": cmd_prd}
 
 
 def main(argv=None):
@@ -2617,6 +2802,8 @@ def main(argv=None):
                 parser.error(MSG_USAGE)
         if args.command == "clear" and args.mode is not None and args.confirm is not None:
             parser.error(MSG_USAGE)   # `clear show` no lleva --confirm
+        if args.command == "prd" and args.mode is None and args.confirm is not None:
+            parser.error(MSG_USAGE)   # --confirm solo vale con `prd approve`
         try:
             target = ui_config.check_target(args.target, allow_user_dir=True)
         except ui_config.TargetError as exc:

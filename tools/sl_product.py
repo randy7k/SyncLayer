@@ -1209,6 +1209,55 @@ def next_state(state, action, *, key=None, to=None, now=None, cards=None, deps=N
     return new
 
 
+# --- aprobacion del PRD (T3, puras): estado inicial, estado de la aprobacion y aprobar ---
+
+PRD_STATUSES = ("draft", "approved", "changed")
+
+
+def initial_state():
+    """Estado inicial de un producto (esquema 1, version 0.0.0, sin PRD aprobado, sin tarjetas, sprints ni releases): el
+    que crea `prd approve` cuando todavia no existe product.json. Siempre valido."""
+    return {"schema": SCHEMA, "version": "0.0.0", "prd": None,
+            "config": {"budget_tokens": None, "cap_days": None, "integration_branch": None},
+            "cards": {}, "sprints": [], "releases": []}
+
+
+def prd_status(state, sha256):
+    """Estado de la aprobacion del PRD frente a su hash canonico actual: `approved` si el estado trae un PRD aprobado con
+    ese hash, `changed` si trae uno aprobado con OTRO hash (el PRD se edito despues: deja de estar aprobado, 3.3) y
+    `draft` si no hay estado o el estado no tiene PRD aprobado. `state` es None o un estado ya validado; `sha256` son 64
+    hex en minuscula (si no, bad_value)."""
+    if type(sha256) is not str or SHA_RE.fullmatch(sha256) is None:
+        _fail("bad_value")
+    if state is None:
+        return "draft"
+    problems = validate_state(state)
+    if problems:
+        _fail("invalid_state", problems)
+    if state["prd"] is None:
+        return "draft"
+    return "approved" if state["prd"]["sha256"] == sha256 else "changed"
+
+
+def approve_prd(state, sha256, now):
+    """Copia del estado con el PRD aprobado: {"sha256": <hash canonico>, "approved": <instante UTC>}. El resto del estado
+    (tarjetas, sprints, configuracion, version) queda igual. `sha256` son 64 hex en minuscula y `now` un instante
+    `AAAA-MM-DDTHH:MM:SSZ` valido (bad_value o bad_timestamp si no). El estado de entrada se valida y no se muta; el
+    resultado tambien se valida."""
+    if type(sha256) is not str or SHA_RE.fullmatch(sha256) is None:
+        _fail("bad_value")
+    _require_timestamp(now)
+    problems = validate_state(state)
+    if problems:
+        _fail("invalid_state", problems)
+    new = copy.deepcopy(state)
+    new["prd"] = {"sha256": sha256, "approved": now}
+    problems = validate_state(new)
+    if problems:
+        _fail("invalid_state", problems)
+    return new
+
+
 # --- area docs/product/ (T2): rutas de lista cerrada y reescritura de las lineas espejo (puras) ---
 
 ETAG_ABSENT = "absent"

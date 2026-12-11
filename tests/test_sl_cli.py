@@ -1264,9 +1264,10 @@ WRITE_ATTRS = ("write_text", "write_bytes", "touch", "mkdir", "unlink", "rmdir",
 
 def write_problems(text):
     """Ninguna llamada abre para escribir ni cambia el disco (AST: comillas simples o dobles, mode= por nombre,
-    Path.open, pathlib.write_*). Ajuste de T7: la unica escritura permitida es ui_config.write_config, que ESTE
+    Path.open, pathlib.write_*). Ajuste de T7: una escritura permitida es ui_config.write_config, que ESTE
     verificador no ve (no es open, ni os.open, ni un metodo de pathlib: no abre nada por su cuenta); de ella se
-    ocupa write_config_problems, que fija una sola llamada con tres argumentos y sin replace_invalid. Todo lo demas
+    ocupa write_config_problems, que fija una sola llamada con tres argumentos y sin replace_invalid. La otra, de la
+    Fase 13A (T3), es sl_product.write_area_file, que tampoco ve: la fija product_problems de tests/test_sl_prd.py. Todo lo demas
     sigue prohibido (open con modo de escritura, os.open, pathlib). Cada problema es (clase, detalle, linea). Lista
     vacia = correcto."""
     problems = []
@@ -1382,7 +1383,8 @@ def scandir_problems(text):
 
 
 def write_config_problems(text):
-    """T7: la UNICA escritura de sl_cli es ui_config.write_config(target, data, etag) y replace_invalid nunca
+    """T7: la UNICA escritura de configuracion de sl_cli es ui_config.write_config(target, data, etag) (la otra, la del producto, la
+    fija product_problems de tests/test_sl_prd.py) y replace_invalid nunca
     existe. Exige exactamente una llamada (por ui_config.write_config o write_config) con tres argumentos
     posicionales (el primero `target`, el tercero un etag: un nombre o atributo que termina en `etag`) y ninguna
     palabra clave; ninguna otra mencion de write_config (un alias o una referencia que no sea la llamada); ninguna
@@ -2417,7 +2419,7 @@ class MainRobustness(Base):
         os.makedirs(os.path.join(repo, "tools"))
         shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
         shutil.copy(SCRIPT, os.path.join(repo, "tools"))
-        for name in ("ui_jobs.py", "ui_server.py"):
+        for name in ("ui_jobs.py", "ui_server.py", "sl_product.py"):
             shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
         write(os.path.join(repo, "tools", "ui_config.py"), ui_config_text)
         return os.path.join(repo, "tools", "sl_cli.py")
@@ -2435,7 +2437,7 @@ class MainRobustness(Base):
             os.makedirs(os.path.join(repo, "tools"))
             shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
             write(os.path.join(repo, "tools", "ui_config.py"), real_ui_config)
-            for name in ("ui_jobs.py", "ui_server.py"):
+            for name in ("ui_jobs.py", "ui_server.py", "sl_product.py"):
                 shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
             write(os.path.join(repo, "tools", "sl_cli.py"), body)
             results[label] = run(["--target", self.target, "status"], cwd=self.other, home=self.home,
