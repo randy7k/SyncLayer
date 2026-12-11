@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 13A, T1)
+
+- 2026-12-11: T1 de la Fase 13A cerrada, módulo puro `tools/sl_product.py` (solo biblioteca estándar, sin E/S ni git) con el modelo de datos y las transiciones del producto (PRD, tarjetas, backlog y sprints); referencia `tests/product_ref.py` y pruebas `tests/test_sl_product.py`, criterios A1 a A5. Revisada; sin commitear al cerrar el avance.
+- Decisiones propias declaradas: esquema de `measure`, `intervals` y `releases` con `cards`; `doubtful` entero; API obligatoria de `next_state`; invariantes de `validate_state`; motivo `dependency_cancelled`.
+- Pendientes: hallazgo Low 6 de `hector`; decisión del propietario sobre una tarjeta Done con `- [x]` y ningún `- [ ]`; las acciones `prd approve`, `measure` y `release` de `next_state` (T3, T7 y la 13B); versiones duplicadas en `releases`; hueco de 7 caracteres invisibles en `sl_cli`; `start` con `now` anterior al cierre del sprint previo.
+- Avance: 1 de 18 en la 13A; global (1100 + 100 × 7 ÷ 8 + 100 × 1 ÷ 18) ÷ 13 = 1193,06 ÷ 13 = 91,77 % (92 %, 9 cuadros); fase 13A: 5,56 % (1 cuadro).
+
 ### Añadido (Fase 13A, alta)
 
 - 2026-12-11: alta de la Fase 13A, PRD, tarjetas, backlog y sprints (plan `docs/plans/2026-12-10-fase13-prd-y-flujo-del-producto.md`, rama `feat/producto-prd-sprints`). Aprobada por el propietario el 2026-12-10, con las decisiones PA a PD, PH, PI, PE, PF, PG, PJ, PK y PL según la recomendación de `atlas`. 18 unidades, 0 cerradas; T1 no está lanzada. La Fase 13B no está aprobada y no cuenta. Sólo documentación: se actualizan `PLAN.md` y la sección «Línea de tiempo y avance» del README.

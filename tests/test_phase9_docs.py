@@ -71,7 +71,7 @@ PHASE12_UNITS = 8
 FRONTS12 = (5, 2, 1)
 # Fase 13A (PRD, tarjetas, backlog y sprints, alta el 2026-12-11): PHASE13A_DONE es el valor que sube en cada cierre de unidad (0 a 18).
 # La 13B no esta aprobada y no cuenta. Global = (GLOBAL_DONE + 100 x PHASE12_DONE / 8 + 100 x PHASE13A_DONE / 18) / GLOBAL_PHASES.
-PHASE13A_DONE = 0
+PHASE13A_DONE = 1
 PHASE13A_UNITS = 18
 GLOBAL_PHASES = 13
 GLOBAL_DONE = 1100
@@ -117,7 +117,7 @@ def phase12_pct():
 def phase13a_pct():
     """Porcentaje exacto de la fase 13A (Fraction) y su texto como lo escriben las filas."""
     p = Fraction(100 * PHASE13A_DONE, PHASE13A_UNITS)
-    return p, dec_text(p)
+    return p, dec_text(p, 2)
 
 
 def fronts12(k=None):
@@ -310,10 +310,10 @@ def arithmetic_forms():
     # PLAN.md: (1100 + 100 x k / n + 100 x j / m) / 13 = total / 13 = pct %
     general = ["(%d %s 100 + 100 %s %d %s %d + 100 %s %d %s %d) %s %d =" % (GLOBAL_DONE // 100, TIMES, TIMES, k, DIV, n, TIMES, j, DIV, m, DIV, GLOBAL_PHASES),
                "(%d + 100 %s %d %s %d + 100 %s %d %s %d) %s %d =" % (GLOBAL_DONE, TIMES, k, DIV, n, TIMES, j, DIV, m, DIV, GLOBAL_PHASES)]
-    tail = ["(%d + %s + %s) %s %d = %s %s %d = %s %%" % (GLOBAL_DONE, dec_text(share12), dec_text(share13), DIV, GLOBAL_PHASES, dec_text(total), DIV,
+    tail = ["(%d + %s + %s) %s %d = %s %s %d = %s %%" % (GLOBAL_DONE, dec_text(share12), dec_text(share13, 2), DIV, GLOBAL_PHASES, dec_text(total, 2), DIV,
                                                          GLOBAL_PHASES, pct),
             "(%d + 100 %s %d %s %d + 100 %s %d %s %d) %s %d = %s %s %d = %s %%" % (GLOBAL_DONE, TIMES, k, DIV, n, TIMES, j, DIV, m, DIV, GLOBAL_PHASES,
-                                                                                   dec_text(total), DIV, GLOBAL_PHASES, pct)]
+                                                                                   dec_text(total, 2), DIV, GLOBAL_PHASES, pct)]
     return general, tail
 
 

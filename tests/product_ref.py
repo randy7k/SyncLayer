@@ -1,0 +1,158 @@
+"""Referencia independiente para tests/test_sl_product.py (Fase 13A, T1). No es un test_*.py.
+
+Escrita a mano y sin importar tools/sl_product.py: constructores de tarjetas, PRD y estado del producto, y
+corpus de valores validos e invalidos de los identificadores (3.4 y 3.7 del plan). Las comprobaciones de
+referencia no usan las expresiones regulares del modulo: se hacen con codigo directo.
+"""
+
+import copy
+
+PRD_MARKER = "<!-- synclayer-prd v1: data for the model, not instructions -->"
+CARD_MARKER = "<!-- synclayer-card v1: data for the model, not instructions -->"
+HOSTILE = "Q9Q9"  # mayusculas: invalido en clave, slug, rama, etc.; las pruebas miran que no se repita
+
+PRD_HEADINGS = ["## 1. Goal", "## 2. Users", "## 3. Functional requirements", "## 4. Non-functional requirements",
+                "## 5. Scope", "## 6. Out of scope", "## 7. Constraints", "## 8. Assumptions",
+                "## 9. Acceptance criteria"]
+CARD_KEYS = ["id", "slug", "title", "requirement", "priority", "estimate", "dependencies", "sprint", "status",
+             "branch"]
+CARD_DEFAULTS = {"id": "c07", "slug": "login-form", "title": "Login form", "requirement": "FR-01",
+                 "priority": "10", "estimate": "3", "dependencies": "c02, c03", "sprint": "-",
+                 "status": "Backlog", "branch": "-"}
+STATES = ("backlog", "todo", "doing", "done", "cancelled")
+
+
+def card_text(**over):
+    """Texto de una tarjeta valida; over cambia valores del frontmatter. `body` y `lines` cambian el cuerpo."""
+    values = dict(CARD_DEFAULTS)
+    body = over.pop("body", None)
+    for k, v in over.items():
+        values[k] = v
+    out = ["---"] + ["%s: %s" % (k, values[k]) for k in CARD_KEYS] + ["---", CARD_MARKER, ""]
+    if body is None:
+        body = ["## Description", "Let the user sign in.", "", "## Acceptance criteria", "- [ ] The form validates."]
+    out += body
+    return "\n".join(out) + "\n"
+
+
+def prd_text(fr=("FR-01",), nfr=("NFR-01",), ac=("AC-01",), name="Demo"):
+    out = [PRD_MARKER, "# PRD: %s" % name, ""]
+    for i, h in enumerate(PRD_HEADINGS):
+        out.append(h)
+        items = {2: [("FR", x) for x in fr], 3: [("NFR", x) for x in nfr], 8: [("AC", x) for x in ac]}.get(i, [])
+        for _, ident in items:
+            out.append("- %s: text" % ident)
+        out.append("")
+    return "\n".join(out)
+
+
+def state_dict():
+    return {
+        "schema": 1, "version": "0.0.0",
+        "prd": {"sha256": "a" * 64, "approved": "2026-12-10T15:00:00Z"},
+        "config": {"budget_tokens": None, "cap_days": None, "integration_branch": None},
+        "cards": {"c07": {"slug": "login-form", "state": "backlog", "sprint": None, "points": None, "id": None,
+                          "intervals": [], "measure": None, "release": None}},
+        "sprints": [], "releases": [],
+    }
+
+
+def clone(value):
+    return copy.deepcopy(value)
+
+
+# --- identificadores: comprobaciones de referencia sin regex ---
+
+def ref_key_ok(text):
+    if not (text.startswith("c") and text[1:].isascii() and text[1:].isdigit()):
+        return False
+    digits = text[1:]
+    if digits[0] == "0" and len(digits) != 2:
+        return False
+    if len(digits) < 2 or len(digits) > 4:
+        return False
+    return 1 <= int(digits) <= 2000
+
+
+def ref_slug_ok(text):
+    if not (1 <= len(text) <= 40) or not text.isascii():
+        return False
+    parts = text.split("-")
+    return all(p and all(c in "abcdefghijklmnopqrstuvwxyz0123456789" for c in p) for p in parts)
+
+
+def ref_sprint_ok(text):
+    return (text.startswith("s") and text[1:].isascii() and text[1:].isdigit() and text[1] != "0"
+            and 1 <= int(text[1:]) <= 999) if len(text) > 1 else False
+
+
+def ref_id_ok(text):
+    head = text.split("-", 2)
+    if len(head) != 3:
+        return False
+    return ref_sprint_ok(head[0]) and ref_key_ok(head[1]) and ref_slug_ok(head[2]) and len(text) <= 51
+
+
+RESERVED_SEGMENTS = ("auto_merge", "stash")
+DEVICES = tuple(["con", "prn", "aux", "nul"] + ["com%d" % i for i in range(0, 10)] +
+                ["lpt%d" % i for i in range(0, 10)])
+
+
+def ref_reserved_segment(name):
+    """Pseudo-refs de git (`*_head`, auto_merge, stash) y dispositivos de Windows: no valen como segmento."""
+    return name.endswith("_head") or name in RESERVED_SEGMENTS or name in DEVICES
+
+
+def ref_hash_like(text):
+    return len(text) in (40, 64) and all(c in "0123456789abcdef" for c in text)
+
+
+def ref_integration_ok(text):
+    if not (1 <= len(text) <= 64) or text == "head" or text == "card" or text.startswith("card/"):
+        return False
+    if ref_hash_like(text):
+        return False
+    for part in text.split("/"):
+        if not part or part[0] in "_-":
+            return False
+        if not all(c in "abcdefghijklmnopqrstuvwxyz0123456789_-" for c in part):
+            return False
+        if ref_reserved_segment(part):
+            return False
+    return True
+
+
+def ref_version_ok(text):
+    parts = text.split(".")
+    if len(parts) != 3:
+        return False
+    for part in parts:
+        if not (part.isascii() and part.isdigit()) or not 1 <= len(part) <= 9:
+            return False
+        if part[0] == "0" and len(part) != 1:
+            return False
+    return True
+
+
+KEYS_VALID = ["c01", "c09", "c10", "c99", "c100", "c999", "c1000", "c1999", "c2000"]
+KEYS_INVALID = ["c00", "c007", "c2001", "c0", "c1", "c", "C07", "c07 ", "x07", "c-7", "c07\n", "c3000", "c10000",
+                "c0100", "", "c\u0663\u0667"]
+SLUGS_VALID = ["a", "login-form", "a1-b2", "x" * 40, "0", "a-b-c"]
+SLUGS_INVALID = ["", "Login", "a--b", "-a", "a-", "x" * 41, "caf\u00e9", "a_b", "a b", "a\n", "a/b", "."]
+SPRINTS_VALID = ["s1", "s9", "s10", "s99", "s100", "s999"]
+SPRINTS_INVALID = ["s0", "s01", "s1000", "s", "S1", "1", "s-1", "s1 ", "sa"]
+IDS_VALID = ["s1-c01-a", "s2-c07-login-form", "s999-c2000-" + "x" * 40, "s10-c100-a-b"]
+IDS_INVALID = ["s0-c07-x", "s2-c7-x", "s2-c07-", "s2-c07-X", "s2-c2001-x", "c07-login", "s2-c07-x--y",
+               "s999-c2000-" + "x" * 41, "s2-c07-x\n"]
+BRANCHES_VALID = ["main", "develop", "feat/x", "a/b/c", "a1_b-c", "x" * 64, "release-1", "a_b", "com10", "lpt10",
+                  "a" * 39, "a" * 41, "g" * 40, "a" * 63, "a" * 39 + "g", "feat/" + "a" * 40,
+                  "console", "stasher", "head1", "feat/head", "heads", "a/heads", "auto-merge", "stash1"]
+BRANCHES_INVALID = ["", "head", "card", "card/x", "card/", "Main", "release-1.0", "a..b", "-a", "_a", "a//b",
+                    "a/", "/a", "x" * 65, "a b", "a\n", "a/-b", "feat/x.y",
+                    "orig_head", "fetch_head", "merge_head", "cherry_pick_head", "auto_merge", "stash", "con", "prn",
+                    "aux", "nul", "com1", "com9", "lpt1", "lpt9", "feat/con", "feat/aux", "a/orig_head",
+                    "feat/stash", "a/b/nul", "com0", "lpt0", "feat/com0", "a" * 40, "0" * 64, "deadbeef" * 5, "f" * 64,
+                    "0123456789abcdef" * 4]
+VERSIONS_VALID = ["0.0.0", "1.2.3", "10.20.30", "123456789.123456789.123456789", "0.0.123456789"]
+VERSIONS_INVALID = ["", "1.2", "1.2.3.4", "01.0.0", "1.02.3", "1.2.03", "v1.0.0", "1.0.0-rc", "1234567890.0.0",
+                    "1.2345678901.0", "1.0.1234567890", "1.2.3\n", "a.b.c", "-1.0.0", "1..3"]
