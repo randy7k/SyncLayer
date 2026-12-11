@@ -71,7 +71,7 @@ PHASE12_UNITS = 8
 FRONTS12 = (5, 2, 1)
 # Fase 13A (PRD, tarjetas, backlog y sprints, alta el 2026-12-11): PHASE13A_DONE es el valor que sube en cada cierre de unidad (0 a 18).
 # La 13B no esta aprobada y no cuenta. Global = (GLOBAL_DONE + 100 x PHASE12_DONE / 8 + 100 x PHASE13A_DONE / 18) / GLOBAL_PHASES.
-PHASE13A_DONE = 1
+PHASE13A_DONE = 2
 PHASE13A_UNITS = 18
 GLOBAL_PHASES = 13
 GLOBAL_DONE = 1100

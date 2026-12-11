@@ -1,28 +1,44 @@
-"""Modelo del producto de SyncLayer (Fase 13A, T1): tarjetas, PRD, estado y transiciones, todo PURO.
+"""Modelo del producto de SyncLayer (Fase 13A, T1 y T2): tarjetas, PRD, estado y transiciones, y la E/S del area
+docs/product/ del proyecto.
 
-Solo biblioteca estandar, ASCII. Sin E/S: no abre archivos, no lanza procesos y no lee el entorno; recibe texto y
-devuelve estructuras o lanza ProductError. Los errores llevan un motivo de lista cerrada (REASONS) y un mensaje fijo
-(MESSAGES): nunca repiten un valor recibido. validate_state devuelve problemas (campo, motivo) con nombres de
-campo fijos, tampoco con eco. La lectura y escritura de archivos (T2) y las ordenes de sl_cli (T3 en adelante)
-viven en otros lugares: este modulo es el contrato de los datos.
+Solo biblioteca estandar (mas el ayudante de enlaces de tools/ui_config.py), ASCII. Dos partes: (1) el NUCLEO PURO
+(T1 y las funciones puras de T2: area_rel_kind, mirror_card_text): no abre archivos, no lanza procesos y no lee el
+entorno; recibe texto y devuelve estructuras o lanza ProductError. (2) la SECCION DE E/S del final del archivo (T2:
+read_area_file, list_area, write_area_file y sus ayudantes, la lista cerrada IO_FUNCTIONS de las pruebas): lee con
+tope y sin enlaces, y write_area_file es la UNICA funcion que escribe; la unica llamada a os.unlink es sobre su
+propio temporal. Los errores llevan un motivo de lista cerrada (REASONS) y un mensaje fijo (MESSAGES): nunca repiten
+un valor recibido ni una ruta. validate_state devuelve problemas (campo, motivo) con nombres de campo fijos, tampoco
+con eco. Las ordenes de sl_cli (T3 en adelante) viven en otro lugar.
 
 Contrato con las pruebas (tests/test_sl_product.py, tests/product_ref.py): un verificador estatico con mutantes
-comprueba que el modulo solo importa la lista cerrada de modulos puros y no abre archivos.
+comprueba que el nucleo puro solo importa la lista cerrada y no hace E/S (io_problems), y otro que la seccion de E/S
+tiene un solo escritor, un solo os.unlink, un solo os.mkdir y un solo os.replace (io_section_problems); el gancho de
+eventos del interprete mide que el unico evento de escritura es el temporal y su os.replace (y los os.mkdir de las
+carpetas que faltan, una a una).
 """
 
+import collections
 import copy
 import datetime
 import hashlib
 import json
+import ntpath
+import os
 import re
+import stat
 import unicodedata
+
+import ui_config
 
 PRD_MARKER = "<!-- synclayer-prd v1: data for the model, not instructions -->"
 CARD_MARKER = "<!-- synclayer-card v1: data for the model, not instructions -->"
+SPRINT_MARKER = "<!-- synclayer-sprint v1: data for the model, not instructions -->"
 
 CARD_MAX_BYTES = 32 * 1024
 PRD_MAX_BYTES = 256 * 1024
 STATE_MAX_BYTES = 1024 * 1024
+SPRINT_MAX_BYTES = 64 * 1024
+LIST_MAX_ENTRIES = 4200
 SCHEMA = 1
 
 # --- identificadores (3.4 y 3.7 del plan) ---
@@ -76,6 +92,7 @@ _REASON_TEXT = (
     ("sections", "faltan los titulos fijos de seccion o estan en otro orden"),
     ("no_description", "la descripcion esta vacia"),
     ("no_criteria", "no hay ningun criterio de aceptacion"),
+    ("no_open_criteria", "la tarjeta no tiene ningun criterio abierto: no se puede admitir"),
     ("criteria_format", "un criterio de aceptacion no tiene la forma '- [ ] texto'"),
     ("bad_key", "la clave no es valida"),
     ("bad_slug", "el slug no es valido"),
@@ -126,6 +143,21 @@ _REASON_TEXT = (
     ("budget_exhausted", "el presupuesto de tokens esta agotado"),
     ("cap_expired", "el tope de dias del sprint vencio"),
     ("keys_exhausted", "no quedan claves de tarjeta"),
+    ("io_bad_path", "la ruta no es de la lista cerrada del area del producto"),
+    ("io_unreadable", "no se pudo leer o comprobar la carpeta o el archivo"),
+    ("io_link", "hay un enlace, una junction o un punto de reanalisis"),
+    ("io_not_dir", "se esperaba una carpeta"),
+    ("io_not_file", "se esperaba un archivo normal"),
+    ("io_hardlink", "el archivo tiene mas de un enlace duro"),
+    ("io_not_utf8", "el archivo no es UTF-8"),
+    ("io_changed", "la carpeta o el archivo cambio mientras se leia o escribia"),
+    ("io_conflict", "el archivo no es el esperado: cambio o ya existe"),
+    ("io_invalid_file", "el archivo actual no es valido para su clase: no se reemplaza"),
+    ("io_mkdir", "no se pudo crear una carpeta"),
+    ("io_tmp_create", "no se pudo crear el archivo temporal"),
+    ("io_write", "no se pudo escribir el archivo temporal"),
+    ("io_replace", "no se pudo reemplazar el archivo"),
+    ("io_too_many", "la carpeta tiene demasiadas entradas"),
 )
 REASONS = tuple(name for name, _ in _REASON_TEXT)
 MESSAGES = dict(_REASON_TEXT)
@@ -346,7 +378,8 @@ _LIST_LIKE_RE = re.compile(r" {0,3}([-*+]|[0-9]{1,9}[.)])[ \t]")
 def parse_card(text, filename):
     """Analiza una tarjeta. `filename` es obligatorio: debe ser `<clave>-<slug>.md` y, si no es texto o no
     coincide, es `name_mismatch`. Devuelve un dict (id, slug, title, requirement, priority, estimate, dependencies,
-    sprint, status, branch, description, criteria). Lanza ProductError con un motivo de lista cerrada."""
+    sprint, status, branch, description, criteria, open_criteria: cuantos `- [ ]`). Exige al menos un criterio, abierto o
+    marcado, en cualquier estado (si no, no_criteria). Lanza ProductError con un motivo de lista cerrada."""
     text = _check_text(text, CARD_MAX_BYTES, False)
     lines = text.split("\n")
     if len(lines) < 14 or lines[0] != "---" or lines[11] != "---":
@@ -427,12 +460,14 @@ def parse_card(text, filename):
         if match is None:
             _fail("criteria_format")
         criteria.append((match.group(1) == "x", match.group(2)))
-    if not any(not done for done, _ in criteria):
+    # decision del propietario (2026-12-11): en cualquier estado basta AL MENOS UN criterio (`- [ ]` o `- [x]`); el
+    # "al menos uno abierto" se exige al ADMITIR (next_state "admit", `open_criteria`), no al analizar
+    if not criteria:
         _fail("no_criteria")
     return {"id": key, "slug": slug, "title": title, "requirement": raw["requirement"],
             "priority": int(raw["priority"]), "estimate": int(raw["estimate"]), "dependencies": deps,
             "sprint": sprint, "status": raw["status"], "branch": branch, "description": description,
-            "criteria": tuple(criteria)}
+            "criteria": tuple(criteria), "open_criteria": sum(1 for done, _ in criteria if not done)}
 
 
 # --- PRD (3.3) ---
@@ -867,6 +902,7 @@ def _close_interval(entry, now):
 def _card_input_ok(card):
     return (type(card) is dict and valid_key(card.get("id")) and valid_slug(card.get("slug"))
             and "status" in card and "sprint" in card and "branch" in card
+            and type(card.get("open_criteria")) is int and card["open_criteria"] >= 0
             and type(card.get("dependencies")) in (list, tuple)
             and all(valid_key(d) for d in card["dependencies"]))
 
@@ -892,6 +928,8 @@ def _admit(state, cards, deps, prd_sha256):
             _fail("card_known")
         if card["status"] != "Backlog" or card["sprint"] is not None or card["branch"] is not None:
             _fail("card_not_new")
+        if card["open_criteria"] < 1:
+            _fail("no_open_criteria")
         if card["slug"] in slugs:
             clashes.append((key, slugs[card["slug"]]))
         else:
@@ -1169,3 +1207,538 @@ def next_state(state, action, *, key=None, to=None, now=None, cards=None, deps=N
     if problems:
         _fail("invalid_state", problems)
     return new
+
+
+# --- area docs/product/ (T2): rutas de lista cerrada y reescritura de las lineas espejo (puras) ---
+
+ETAG_ABSENT = "absent"
+AREA_FOLDERS = ("docs", "product")
+AREA_SUBS = ("cards", "sprints")
+_CARD_NAME_RE = re.compile("(?P<key>" + KEY_PATTERN + ")-(?=[a-z0-9-]{1,40}\\.md\\Z)(?P<slug>" + SLUG_PATTERN +
+                           ")\\.md\\Z")
+_SPRINT_NAME_RE = re.compile(SPRINT_PATTERN + "\\.md\\Z")
+_OWN_TMP = re.compile("\\.[A-Za-z0-9._-]{1,80}\\.[0-9a-f]{16}\\.tmp\\Z")
+AREA_LIMITS = {"state": STATE_MAX_BYTES, "prd": PRD_MAX_BYTES, "card": CARD_MAX_BYTES, "sprint": SPRINT_MAX_BYTES}
+AreaFile = collections.namedtuple("AreaFile", "text etag")
+
+
+def area_rel_kind(rel):
+    """Ruta relativa a docs/product/ -> (clase, partes). Lista cerrada: `product.json`, `PRD.md`,
+    `cards/<clave>-<slug>.md` y `sprints/s<N>.md`; cualquier otra cosa (tambien una ruta con `..`, barra invertida,
+    NUL o salto de linea) es io_bad_path. Ningun argumento de una orden es una ruta: la clave y el slug salen de
+    regex cerradas."""
+    if type(rel) is not str:
+        _fail("io_bad_path")
+    if rel == "product.json":
+        return "state", (rel,)
+    if rel == "PRD.md":
+        return "prd", (rel,)
+    parts = tuple(rel.split("/"))
+    if len(parts) == 2:
+        if parts[0] == "cards" and _CARD_NAME_RE.fullmatch(parts[1]) is not None:
+            return "card", parts
+        if parts[0] == "sprints" and _SPRINT_NAME_RE.fullmatch(parts[1]) is not None:
+            return "sprint", parts
+    _fail("io_bad_path")
+
+
+def _validate_area_text(kind, parts, text):
+    """Valida el contenido a escribir con el analizador de su clase (los mismos que usa la lectura)."""
+    if kind == "state":
+        parse_state(text)
+    elif kind == "prd":
+        parse_prd(text)
+    elif kind == "card":
+        parse_card(text, parts[1])
+    else:
+        checked = _check_text(text, SPRINT_MAX_BYTES, False)
+        if checked.split("\n", 1)[0] != SPRINT_MARKER:
+            _fail("marker")
+
+
+def mirror_card_text(text, filename, sprint, status, branch):
+    """Reescribe SOLO las tres lineas espejo de una tarjeta (`sprint:`, `status:` y `branch:`, lineas 9 a 11 del
+    texto) y devuelve el texto nuevo; el resto queda byte a byte. `sprint` es None o un entero de 1 a 999; `status`
+    uno de STATUSES; `branch` None o `card/<ID>`. El original y el resultado se validan con parse_card (con el nombre
+    de archivo): una tarjeta de archivo invalido, o un resultado invalido, lanza ProductError con el motivo de
+    parse_card. Una tarjeta con todos los criterios marcados se puede mover entre estados (In Progress a Done, Done a
+    To Do): parse_card exige al menos un criterio, no uno abierto (eso se comprueba al admitir)."""
+    parse_card(text, filename)
+    if sprint is not None and (type(sprint) is not int or not 1 <= sprint <= 999):
+        _fail("bad_sprint")
+    if type(status) is not str or status not in STATUSES:
+        _fail("bad_status")
+    if branch is not None and (type(branch) is not str or not branch.startswith(BRANCH_PREFIX)
+                               or not valid_id(branch[len(BRANCH_PREFIX):])):
+        _fail("bad_branch")
+    lines = text.split("\n")
+    lines[8] = "sprint: " + ("-" if sprint is None else "s%d" % sprint)
+    lines[9] = "status: " + status
+    lines[10] = "branch: " + ("-" if branch is None else branch)
+    new = "\n".join(lines)
+    parse_card(new, filename)
+    return new
+
+
+def _to_lf(kind, text):
+    """Texto de un archivo del area con CRLF convertido a LF para las clases tarjeta, estado y sprint (el PRD ya tiene su
+    hash canonico y sus analizadores admiten CRLF, asi que se devuelve tal cual). Un retorno de carro suelto se deja: lo
+    rechaza el analizador."""
+    if kind in ("state", "card", "sprint"):
+        return text.replace("\r\n", "\n")
+    return text
+
+
+def _etag_of(raw):
+    """Etag de unos bytes leidos (SHA-256) o ETAG_ABSENT si no hay archivo (raw es None)."""
+    if raw is None:
+        return ETAG_ABSENT
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _current_is_valid(kind, parts, raw):
+    """True si los bytes del archivo ACTUAL pasan el analizador de su clase (tras normalizar CRLF a LF en tarjeta,
+    estado y sprint). Sirve para no reemplazar sin querer un archivo que ya era invalido."""
+    ok = False
+    try:
+        _validate_area_text(kind, parts, _to_lf(kind, raw.decode("utf-8")))
+        ok = True
+    except (UnicodeError, ProductError):
+        pass
+    return ok
+
+
+# --- SECCION DE E/S (T2) ---
+# Todo lo que usa `os`, `stat`, `ntpath` o `ui_config` vive en las funciones de IO_FUNCTIONS (tests/test_sl_product.py).
+# Un error se lanza siempre fuera de todo `except` para que su __context__ quede vacio (sin texto del sistema).
+# Lectura: el texto de una tarjeta, del estado y de un sprint sale con CRLF convertido a LF (un checkout con
+# core.autocrlf los deja en CRLF); el etag es SIEMPRE el SHA-256 de los bytes CRUDOS leidos. Escritura: los bytes que se
+# graban son LF (el archivo pasa a LF), asi que el espejo ya no es byte a byte sobre un CRLF de entrada, solo sobre el
+# texto normalizado; el PRD se devuelve y se graba tal cual.
+# LIMITES aceptados (sin dir_fd en Windows no se pueden cerrar del todo; no se usa _pin_folders):
+#  - queda una ventana residual entre el ultimo lstat/_recheck y el renombrado; si una carpeta se cambia por otra en ese
+#    intervalo, _recheck lo detecta (io_changed), pero el temporal se borra por ruta, en la carpeta nueva, y el de la
+#    carpeta movida queda abandonado;
+#  - en Windows un Ctrl+C entre el retorno de os.open y la asignacion del descriptor puede dejar un temporal sin dueno;
+#  - _ensure_folders: si una carpeta padre se cambia por una junction entre comprobarla y el mkdir, se crea UNA carpeta
+#    vacia fuera del area (el _recheck posterior aborta la escritura, pero la carpeta vacia queda);
+#  - con ETAG_ABSENT el archivo nuevo se publica sin pisar (os.rename en Windows, que falla si el destino existe; os.link
+#    y borrado del temporal propio en POSIX, rama sin verificar); un archivo que aparece justo antes no se pisa (io_replace);
+#  - un volumen sin identidad estable (st_ino 0) falla cerrado (io_changed) al comparar carpetas y archivos;
+#  - el archivo ya existente se analiza con el analizador de su clase antes de reemplazarlo (io_invalid_file) salvo
+#    replace_invalid=True; entre ese analisis y el reemplazo queda la misma ventana residual que arriba;
+#  - un enlace duro creado sobre el archivo despues de la comprobacion final no se detecta; el rastro (nlink mayor que 1)
+#    lo rechaza la siguiente lectura;
+#  - el `root` (carpeta del proyecto) lo valida quien llama (sl_cli._resolve_project): aqui solo se exige texto absoluto
+#    sin controles ni `..` (en Windows, con unidad y sin prefijos de dispositivo ni UNC), de a lo sumo MAX_ROOT_CHARS, y
+#    que sea una carpeta real y sin enlace.
+
+MAX_ROOT_CHARS = 1024
+
+
+def _root_text_ok(root):
+    """Reglas de TEXTO de `root`, las mismas que sl_cli._resolve_project: texto absoluto sin controles ni componente
+    `..`; en Windows con unidad (`X:` y una barra), sin UNC, sin prefijos de dispositivo (dos barras invertidas y `?` o
+    `.`) y sin `:` tras la unidad; en POSIX con una sola barra inicial."""
+    if type(root) is not str or not root or len(root) > MAX_ROOT_CHARS:
+        return False
+    if has_hidden_chars(root) or "\n" in root or "\t" in root:
+        return False
+    flat = "/".join(root.split(chr(92)))
+    if ".." in flat.split("/") or not os.path.isabs(root):
+        return False
+    if os.name == "nt":
+        drive = ntpath.splitdrive(root)[0]
+        return (len(drive) == 2 and drive[1] == ":" and drive[0].isascii() and drive[0].isalpha()
+                and ":" not in root[2:] and flat[2:3] == "/")
+    return root.startswith("/") and not root.startswith("//")
+
+
+def _lstat_folder(path):
+    """lstat de una carpeta: None si no existe; ProductError si es un enlace o punto de reanalisis, si no es una
+    carpeta o si no se puede mirar."""
+    failure = None
+    st = None
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        failure = "io_unreadable"
+    if failure is None:
+        if ui_config.is_link(st):
+            failure = "io_link"
+        elif not stat.S_ISDIR(st.st_mode):
+            failure = "io_not_dir"
+    if failure is not None:
+        _fail(failure)
+    return st
+
+
+def _walk_folders(root, subs):
+    """Comprueba `root` y cada carpeta de `subs` por debajo (una a una, con lstat). Devuelve (cadena, completa): la
+    cadena de (ruta, lstat) de las que existen, la raiz primero, y si existen todas."""
+    if not _root_text_ok(root):
+        _fail("io_unreadable")
+    st = _lstat_folder(root)
+    if st is None:
+        _fail("io_unreadable")
+    chain = [(root, st)]
+    path = root
+    for name in subs:
+        path = os.path.join(path, name)
+        st = _lstat_folder(path)
+        if st is None:
+            return chain, False
+        chain.append((path, st))
+    return chain, True
+
+
+def _chain_unchanged(chain):
+    """Repite el lstat de cada carpeta de la cadena y compara su identidad con la de antes. Falla cerrado (io_changed)
+    si una carpeta desaparecio, cambio de identidad o alguna de las dos mediciones no trae identidad (st_ino 0)."""
+    for path, before in chain:
+        now = _lstat_folder(path)
+        if now is None or before.st_ino == 0 or now.st_ino == 0 or not ui_config.same_identity(before, now):
+            _fail("io_changed")
+
+
+def _open_for_read(path, st, limit):
+    """Abre `path` de solo lectura (sin seguir enlaces donde el sistema lo permite) y lee como mucho limit + 1 bytes.
+    La identidad del archivo ABIERTO debe ser la del lstat previo `st` (estricta: sin st_ino, io_changed) y debe tener
+    un solo enlace duro. Devuelve (bytes, motivo): motivo None si se leyo."""
+    flags = os.O_RDONLY
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    if hasattr(os, "O_NONBLOCK"):
+        flags |= os.O_NONBLOCK
+    try:
+        fd = os.open(path, flags)
+    except (OSError, ValueError):
+        return None, "io_unreadable"
+    raw = None
+    failure = "io_unreadable"
+    try:
+        try:
+            now = os.fstat(fd)
+            if not stat.S_ISREG(now.st_mode):
+                failure = "io_changed"
+            elif now.st_nlink > 1:
+                failure = "io_hardlink"
+            elif not ui_config.strict_same_file(st, now):
+                failure = "io_changed"
+            else:
+                chunks = []
+                total = 0
+                while total <= limit:
+                    chunk = os.read(fd, limit + 1 - total)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                raw = b"".join(chunks)
+                failure = None
+        except OSError:
+            pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            raw = None
+            failure = "io_unreadable"
+    return raw, failure
+
+
+def _read_regular(path, limit):
+    """Bytes de un archivo normal con un solo enlace duro (como mucho limit + 1), o None si no existe."""
+    failure = None
+    st = None
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        failure = "io_unreadable"
+    if failure is None:
+        if ui_config.is_link(st):
+            failure = "io_link"
+        elif not stat.S_ISREG(st.st_mode):
+            failure = "io_not_file"
+        elif st.st_nlink > 1:
+            failure = "io_hardlink"
+    raw = None
+    if failure is None:
+        raw, failure = _open_for_read(path, st, limit)
+    if failure is not None:
+        _fail(failure)
+    return raw
+
+
+def _current_bytes(dest, limit):
+    """Bytes del archivo actual (tope `limit`; si lo supera, too_big), o None si no existe."""
+    raw = _read_regular(dest, limit)
+    if raw is not None and len(raw) > limit:
+        _fail("too_big")
+    return raw
+
+
+def read_area_file(root, rel):
+    """Lee `rel` (lista cerrada, ver area_rel_kind) bajo `<root>/docs/product/`. Devuelve AreaFile(text, etag) con el
+    texto UTF-8 (BOM incluido: lo juzgan los analizadores; CRLF convertido a LF en tarjeta, estado y sprint, y tal
+    cual en el PRD) y el etag (SHA-256 de los bytes CRUDOS leidos), o None si el archivo o alguna de sus carpetas no
+    existe. Tope por clase (AREA_LIMITS) sobre lo leido; un enlace, junction, carpeta con el nombre del archivo, mas de
+    un enlace duro, UTF-8 invalido o un tope superado lanzan ProductError (io_*, too_big). Tras leer repite el lstat de
+    la cadena de carpetas (io_changed si alguna cambio de identidad, tambien cuando no hay archivo). No escribe nada.
+    AVISO: el texto devuelto NO esta saneado (puede traer controles, bidi o ancho cero): quien lo muestre (T3) debe
+    sacarlo con visible_escapes y nunca crudo."""
+    kind, parts = area_rel_kind(rel)
+    chain, complete = _walk_folders(root, AREA_FOLDERS + parts[:-1])
+    if not complete:
+        return None
+    limit = AREA_LIMITS[kind]
+    raw = _read_regular(os.path.join(chain[-1][0], parts[-1]), limit)
+    _chain_unchanged(chain)   # tambien si no hay archivo: una carpeta cambiada durante la lectura no se da por buena
+    if raw is None:
+        return None
+    if len(raw) > limit:
+        _fail("too_big")
+    text = None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError:
+        pass
+    if text is None:
+        _fail("io_not_utf8")
+    return AreaFile(_to_lf(kind, text), hashlib.sha256(raw).hexdigest())
+
+
+def list_area(root, sub):
+    """Nombres de `cards` o `sprints` que casan con la forma cerrada, ordenados, y cuantas entradas se ignoraron
+    (otros nombres). Una carpeta que falta da ((), 0). No sigue enlaces ni mira el contenido; tope LIST_MAX_ENTRIES
+    entradas (io_too_many). Tras recorrer la carpeta repite el lstat de la cadena y compara identidades (io_changed)."""
+    if type(sub) is not str or sub not in AREA_SUBS:
+        _fail("io_bad_path")
+    chain, complete = _walk_folders(root, AREA_FOLDERS + (sub,))
+    if not complete:
+        return (), 0
+    pattern = _CARD_NAME_RE if sub == "cards" else _SPRINT_NAME_RE
+    names = []
+    ignored = 0
+    count = 0
+    failure = None
+    try:
+        with os.scandir(chain[-1][0]) as entries:
+            for entry in entries:
+                count += 1
+                if count > LIST_MAX_ENTRIES:
+                    failure = "io_too_many"
+                    break
+                if pattern.fullmatch(entry.name) is not None:
+                    names.append(entry.name)
+                else:
+                    ignored += 1
+    except (OSError, ValueError):
+        failure = "io_unreadable"
+    if failure is not None:
+        _fail(failure)
+    _chain_unchanged(chain)
+    return tuple(sorted(names)), ignored
+
+
+def _temporary_name(folder, base):
+    """Ruta de un temporal aleatorio `.<nombre>.<16 hex>.tmp` en la misma carpeta."""
+    return os.path.join(folder, "." + base + "." + os.urandom(8).hex() + ".tmp")
+
+
+def _open_temporary(path):
+    """Crea el temporal (O_EXCL, 0600). Devuelve el descriptor, o None si no se pudo (el nombre ya existia: no es
+    nuestro y no se toca)."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        return os.open(path, flags, 0o600)
+    except OSError:
+        return None
+
+
+def _fill_temporary(fd, data):
+    """Graba `data` en el descriptor, lo sincroniza si el sistema puede y lo cierra. False ante un fallo, tambien si
+    falla el cierre."""
+    ok = False
+    try:
+        try:
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            view = memoryview(data)
+            while len(view):
+                view = view[os.write(fd, view):]
+            try:
+                os.fsync(fd)
+            except OSError:
+                pass
+            ok = True
+        except OSError:
+            pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            ok = False
+    return ok
+
+
+def _close_fd(fd):
+    """Cierra un descriptor; un fallo (por ejemplo, ya estaba cerrado) se ignora. True si lo cerro."""
+    try:
+        os.close(fd)
+    except OSError:
+        return False
+    return True
+
+
+def _replace_file(src, dst):
+    try:
+        os.replace(src, dst)
+    except OSError:
+        return False
+    return True
+
+
+def _publish_new(src, dst):
+    """Publica `src` como `dst` SIN pisar un destino que ya exista (el archivo nuevo, con ETAG_ABSENT). Windows:
+    os.rename, que falla si el destino existe. POSIX: os.link (falla si existe); el temporal queda enlazado y lo borra
+    quien llama. Devuelve "renamed", "linked" o None si no se pudo (tambien si el destino aparecio)."""
+    how = None
+    try:
+        if os.name == "nt":
+            os.rename(src, dst)
+            how = "renamed"
+        else:
+            os.link(src, dst)
+            how = "linked"
+    except OSError:
+        how = None
+    return how
+
+
+def _make_folder(path):
+    """Crea UNA carpeta (os.mkdir, nunca makedirs). True si la creo o ya existia (la comprueba quien llama)."""
+    try:
+        os.mkdir(path)
+    except FileExistsError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _unlink_temporary(path):
+    """La unica llamada a os.unlink del modulo: borra SOLO un temporal con la forma de los propios (`_OWN_TMP`) y
+    solo la llama write_area_file sobre el que creo. Ante cualquier otro nombre no hace nada (False). True si el
+    temporal ya no existe (lo borro o no estaba); False si no se pudo borrar o el nombre no es de un temporal propio."""
+    if type(path) is not str or _OWN_TMP.fullmatch(os.path.basename(path)) is None:
+        return False
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _ensure_folders(chain, subs):
+    """Crea, de una en una y comprobando cada una, las carpetas de `subs` que faltan tras la cadena existente."""
+    path = chain[-1][0]
+    for name in subs[len(chain) - 1:]:
+        path = os.path.join(path, name)
+        if not _make_folder(path):
+            _fail("io_mkdir")
+        st = _lstat_folder(path)
+        if st is None:
+            _fail("io_mkdir")
+        chain.append((path, st))
+    return chain
+
+
+def _recheck(chain, dest, etag, limit, kind, parts, replace_invalid):
+    """Repite, justo antes de publicar, las comprobaciones: identidad de cada carpeta de la cadena, etag actual y,
+    salvo replace_invalid, que el archivo actual siga siendo valido para su clase."""
+    _chain_unchanged(chain)
+    raw = _current_bytes(dest, limit)
+    if _etag_of(raw) != etag:
+        _fail("io_conflict")
+    if raw is not None and not replace_invalid and not _current_is_valid(kind, parts, raw):
+        _fail("io_invalid_file")
+
+
+def write_area_file(root, rel, text, etag, replace_invalid=False):
+    """UNICA funcion que escribe en el area del producto. Valida `rel` (lista cerrada) y `text` (con el analizador de
+    su clase) ANTES de tocar el disco; despues graba un temporal aleatorio (O_EXCL, 0600) en la misma carpeta,
+    repite las comprobaciones (carpetas por identidad, etag del archivo actual) y lo publica: os.replace si el archivo
+    existe, o un renombrado que no pisa (os.rename en Windows, os.link en POSIX) con ETAG_ABSENT. `etag` es el de
+    read_area_file, o ETAG_ABSENT si el archivo no debe existir (solo entonces se crean las carpetas que falten, una a
+    una). Devuelve el etag nuevo (SHA-256 de los bytes grabados: el texto tal cual en UTF-8; para tarjeta, estado y
+    sprint son LF, el PRD se graba tal cual). Si el archivo actual existe pero no es valido para su clase (tras
+    normalizar CRLF a LF), no se reemplaza (io_invalid_file) salvo replace_invalid=True (parecido a
+    ui_config.write_config, pero no igual). replace_invalid NO sirve para un archivo mayor que el tope de su clase
+    (too_big, antes de comparar) y, para uno no UTF-8, solo si quien llama calcula el SHA-256 de los bytes crudos por su
+    cuenta (read_area_file no devuelve etag en ese caso: lanza io_not_utf8). Un enlace, junction, carpeta con el nombre del archivo o mas de un enlace duro no se
+    escribe; cualquier fallo, tambien Ctrl+C, cierra el descriptor propio y borra solo el temporal propio. Nunca borra
+    otra cosa. Para un registro que debe crearse una sola vez, ETAG_ABSENT: si existe, io_conflict (o io_replace si
+    aparece justo antes de publicar). Dependencia de enlaces duros (solo POSIX, sin verificar): la creacion publica con
+    os.link y borra despues el temporal; si ese borrado falla el destino ya existe con st_nlink 2, y se lanza io_replace
+    (no un exito) porque quien lo lea despues lo rechazaria por io_hardlink; el archivo publicado no se borra."""
+    kind, parts = area_rel_kind(rel)
+    if type(replace_invalid) is not bool:
+        _fail("bad_value")
+    _validate_area_text(kind, parts, text)
+    if type(etag) is not str or (etag != ETAG_ABSENT and SHA_RE.fullmatch(etag) is None):
+        _fail("io_conflict")
+    data = text.encode("utf-8")
+    subs = AREA_FOLDERS + parts[:-1]
+    chain, complete = _walk_folders(root, subs)
+    if not complete:
+        if etag != ETAG_ABSENT:
+            _fail("io_conflict")
+        chain = _ensure_folders(chain, subs)
+    limit = AREA_LIMITS[kind]
+    dest = os.path.join(chain[-1][0], parts[-1])
+    raw = _current_bytes(dest, limit)
+    if _etag_of(raw) != etag:
+        _fail("io_conflict")
+    if raw is not None and not replace_invalid and not _current_is_valid(kind, parts, raw):
+        _fail("io_invalid_file")
+    tmp = _temporary_name(chain[-1][0], parts[-1])
+    owned = True
+    fd = None
+    try:
+        fd = _open_temporary(tmp)
+        if fd is None:
+            owned = False
+            _fail("io_tmp_create")
+        handle, fd = fd, None   # _fill_temporary es dueno del descriptor y lo cierra siempre, tambien ante Ctrl+C
+        filled = _fill_temporary(handle, data)
+        if not filled:
+            _fail("io_write")
+        _recheck(chain, dest, etag, limit, kind, parts, replace_invalid)
+        if etag == ETAG_ABSENT:
+            how = _publish_new(tmp, dest)
+            if how is None:
+                _fail("io_replace")
+            if how == "linked" and not _unlink_temporary(tmp):
+                _fail("io_replace")   # el destino quedaria con dos enlaces duros: no es un exito
+        elif not _replace_file(tmp, dest):
+            _fail("io_replace")
+    except BaseException:
+        if fd is not None:
+            _close_fd(fd)
+        if owned:
+            _unlink_temporary(tmp)
+        raise
+    return hashlib.sha256(data).hexdigest()

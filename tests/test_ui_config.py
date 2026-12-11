@@ -1612,5 +1612,47 @@ class ReadBoundedFile(TmpCase):
         self.assertEqual(uc.read_bounded_file(self.target)[0], "not_file")
 
 
+class LinkAndIdentityAliases(TmpCase):
+    """Fase 13A T2: alias publicos de los ayudantes de enlace e identidad, para tools/sl_product.py."""
+
+    def test_public_aliases_are_the_existing_helpers(self):
+        self.assertIs(uc.is_link, uc._is_link)
+        self.assertIs(uc.same_identity, uc._same_identity)
+
+    def test_is_link_tells_a_folder_from_a_reparse_point(self):
+        self.assertFalse(uc.is_link(os.lstat(self.target)))
+        link = os.path.join(self.root, "enlace")
+        try:
+            os.symlink(self.target, link, target_is_directory=True)
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("no se pueden crear enlaces simbolicos sin privilegio")
+        self.assertTrue(uc.is_link(os.lstat(link)))
+
+    def test_is_link_is_true_for_a_junction(self):
+        link = os.path.join(self.root, "junction")
+        try:
+            import _winapi
+            _winapi.CreateJunction(self.target, link)   # sin privilegio
+        except (ImportError, AttributeError, OSError):
+            self.skipTest("no se pueden crear junctions")
+        self.assertTrue(uc.is_link(os.lstat(link)))
+        self.assertFalse(uc.is_link(os.lstat(self.target)))
+
+    def test_strict_same_file_is_the_existing_helper_and_fails_closed_without_identity(self):
+        self.assertIs(uc.strict_same_file, uc._strict_same_file)
+        st = os.lstat(self.root)
+        fake = mock.Mock(st_ino=0, st_dev=st.st_dev, st_nlink=1)
+        self.assertFalse(uc.strict_same_file(fake, fake))
+        real = mock.Mock(st_ino=7, st_dev=1, st_nlink=1)
+        self.assertTrue(uc.strict_same_file(real, real))
+        self.assertFalse(uc.strict_same_file(real, mock.Mock(st_ino=7, st_dev=1, st_nlink=2)))
+
+    def test_same_identity_compares_inode_and_device(self):
+        a = os.lstat(self.target)
+        b = os.lstat(self.root)
+        self.assertTrue(uc.same_identity(a, os.lstat(self.target)))
+        self.assertFalse(uc.same_identity(a, b))
+
+
 if __name__ == "__main__":
     unittest.main()

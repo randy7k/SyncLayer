@@ -1131,11 +1131,40 @@ class B1Review(unittest.TestCase):
         big = tuple("FR-%04d" % n for n in range(1, 4000))
         self.assertEqual(len(sp.parse_prd(pr.prd_text(fr=big))["fr"]), 3999)
 
-    def test_a_card_needs_at_least_one_open_criterion(self):
+    def test_a_card_needs_at_least_one_criterion_in_any_state(self):
+        # decision del propietario (2026-12-11): al analizar basta AL MENOS UN criterio, abierto o marcado, en cualquier
+        # estado; "al menos uno abierto" se exige al admitir (ver test_admit_needs_an_open_criterion)
         only_done = ["## Description", "d", "", "## Acceptance criteria", "- [x] done"]
-        self.assertEqual(card_error(pr.card_text(body=only_done)).reason, "no_criteria")
         both = ["## Description", "d", "", "## Acceptance criteria", "- [x] done", "- [ ] open"]
-        self.assertIsNone(card_error(pr.card_text(body=both)))
+        no_criteria = ["## Description", "d", "", "## Acceptance criteria"]
+        for status in sp.STATUSES:
+            self.assertIsNone(card_error(pr.card_text(status=status, body=only_done)), status)
+            self.assertIsNone(card_error(pr.card_text(status=status, body=both)), status)
+            self.assertEqual(card_error(pr.card_text(status=status, body=no_criteria)).reason, "no_criteria", status)
+
+    def test_open_criteria_counts_the_unchecked_ones_without_echo(self):
+        body = ["## Description", "d", "", "## Acceptance criteria", "- [x] a", "- [ ] b", "- [ ] c"]
+        self.assertEqual(sp.parse_card(pr.card_text(body=body), "c07-login-form.md")["open_criteria"], 2)
+        done = ["## Description", "d", "", "## Acceptance criteria", "- [x] a"]
+        self.assertEqual(sp.parse_card(pr.card_text(body=done), "c07-login-form.md")["open_criteria"], 0)
+
+    def test_admit_needs_an_open_criterion(self):
+        state, deps = planned_state()
+        done = ["## Description", "d", "", "## Acceptance criteria", "- [x] a"]
+        card = card_of(id="c09", slug="x9", dependencies="-", body=done)
+        exc = self.refuse("no_open_criteria", state, "admit", cards=[card], deps=deps, prd_sha256="a" * 64)
+        self.assertNotIn(pr.HOSTILE, err_text(exc))
+        ok = card_of(id="c09", slug="x9", dependencies="-")
+        new = sp.next_state(state, "admit", cards=[ok], deps=deps, prd_sha256="a" * 64)
+        self.assertEqual(new["cards"]["c09"]["state"], "backlog")
+        # sin el dato, o con un tipo incorrecto: fallo cerrado
+        for bad in (None, True, "1", -1):
+            broken = dict(ok)
+            if bad is None:
+                del broken["open_criteria"]
+            else:
+                broken["open_criteria"] = bad
+            self.refuse("bad_value", state, "admit", cards=[broken], deps=deps, prd_sha256="a" * 64)
 
     # S12 y L2
     def test_reserved_branch_names(self):
@@ -1454,7 +1483,14 @@ class C1SecondRound(unittest.TestCase):
 
 # --- verificador estatico: sin E/S ni procesos (defensa en profundidad; se esquiva) ---
 
-ALLOWED_IMPORTS = {"re", "json", "hashlib", "copy", "datetime", "unicodedata"}
+# Desde la T2 el modulo tiene una seccion de E/S (lista cerrada IO_FUNCTIONS). El nucleo puro (todo lo demas) sigue
+# sin E/S y se comprueba con io_problems; la seccion de E/S se comprueba con io_section_problems.
+EXPECTED_IMPORTS = ["collections", "copy", "datetime", "hashlib", "json", "ntpath", "os", "re", "stat", "ui_config",
+                    "unicodedata"]
+IO_FUNCTIONS = ("_root_text_ok", "_lstat_folder", "_open_for_read", "_read_regular", "_current_bytes", "_walk_folders",
+                "_chain_unchanged", "read_area_file", "list_area", "_temporary_name", "_open_temporary",
+                "_fill_temporary", "_close_fd", "_replace_file", "_publish_new", "_make_folder", "_unlink_temporary",
+                "_ensure_folders", "_recheck", "write_area_file")
 FORBIDDEN_CALLS = {"open", "exec", "eval", "compile", "__import__", "input", "breakpoint", "getattr", "setattr",
                    "globals", "vars"}
 FORBIDDEN_ATTRS = {"open", "read_text", "read_bytes", "write_text", "write_bytes", "system", "popen", "Popen",
@@ -1462,26 +1498,172 @@ FORBIDDEN_ATTRS = {"open", "read_text", "read_bytes", "write_text", "write_bytes
                    "lstat", "fdopen", "urlopen", "builtins", "__builtins__", "__import__", "sys", "os", "codecs",
                    "__dict__", "__globals__", "__subclasses__", "modules", "run", "__loader__", "__spec__", "get_data",
                    "exec_module", "load_module"}
+PURE_FORBIDDEN_NAMES = ("subprocess", "os", "sys", "io", "pathlib", "shutil", "stat", "ui_config", "ntpath",
+                        "__builtins__", "__loader__", "__spec__")
+
+
+def _io_nodes(tree):
+    return [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in IO_FUNCTIONS]
 
 
 def io_problems(source):
+    """Nucleo puro: todo salvo las funciones de IO_FUNCTIONS. Solo importa la lista cerrada, sin E/S ni procesos."""
+    tree = ast.parse(source)
     problems = []
-    for node in ast.walk(ast.parse(source)):
+    imports = []
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name.split(".")[0] not in ALLOWED_IMPORTS:
-                    problems.append("import %s" % alias.name)
+            imports.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            if node.level or (node.module or "").split(".")[0] not in ALLOWED_IMPORTS:
-                problems.append("from %s" % node.module)
-        elif isinstance(node, ast.Call):
+            problems.append("from %s" % node.module)
+    if sorted(imports) != EXPECTED_IMPORTS:
+        problems.append("imports %s" % sorted(imports))
+    skip = set()
+    for func in _io_nodes(tree):
+        skip.update(id(n) for n in ast.walk(func))
+    for node in ast.walk(tree):
+        if id(node) in skip:
+            continue
+        if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in FORBIDDEN_CALLS:
                 problems.append("call %s" % node.func.id)
         elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRS:
             problems.append("attr %s" % node.attr)
-        elif isinstance(node, ast.Name) and node.id in ("subprocess", "os", "sys", "io", "pathlib", "shutil",
-                                                         "__builtins__", "__loader__", "__spec__"):
+        elif isinstance(node, ast.Name) and node.id in PURE_FORBIDDEN_NAMES:
             problems.append("name %s" % node.id)
+        # el nucleo puro tampoco puede nombrar una funcion de E/S (ni como nombre ni como atributo)
+        if isinstance(node, ast.Name) and node.id in IO_FUNCTIONS:
+            problems.append("io function %s" % node.id)
+        elif isinstance(node, ast.Attribute) and node.attr in IO_FUNCTIONS:
+            problems.append("io function attr %s" % node.attr)
+    return problems
+
+
+OS_ALLOWED = {"lstat", "fstat", "open", "read", "write", "close", "fsync", "replace", "mkdir", "unlink", "urandom",
+              "scandir", "path", "O_RDONLY", "O_WRONLY", "O_CREAT", "O_EXCL", "O_BINARY", "O_NOFOLLOW", "O_NONBLOCK",
+              "fchmod", "rename", "link", "name"}
+OS_PATH_ALLOWED = {"join", "isabs", "basename", "dirname"}
+NTPATH_ALLOWED = {"splitdrive"}
+IO_DANGEROUS_ATTRS = {"read_text", "read_bytes", "write_text", "write_bytes", "system", "popen", "Popen", "check_call",
+                      "check_output", "fdopen", "urlopen", "builtins", "__builtins__", "__import__", "sys", "codecs",
+                      "__dict__", "__globals__", "__subclasses__", "modules", "run", "__loader__", "__spec__",
+                      "get_data", "exec_module", "load_module", "remove", "rmdir", "rename", "removedirs", "walk",
+                      "listdir", "makedirs", "link", "symlink", "chmod", "truncate", "utime", "ftruncate", "rmtree",
+                      "unlink", "mkdir", "replace", "scandir", "os"}
+GUARDED_MODULES = ("os", "ui_config", "stat", "ntpath")
+WRITE_FLAGS = {"O_WRONLY", "O_CREAT", "O_EXCL", "O_RDWR", "O_TRUNC", "O_APPEND"}
+ONLY_IN = {"unlink": "_unlink_temporary", "mkdir": "_make_folder", "replace": "_replace_file",
+           "write": "_fill_temporary", "fsync": "_fill_temporary", "scandir": "list_area", "rename": "_publish_new",
+           "link": "_publish_new"}
+ONCE = ("unlink", "mkdir", "replace", "rename", "link")
+WRITER_HELPERS = ("_open_temporary", "_fill_temporary", "_replace_file", "_make_folder", "_unlink_temporary",
+                  "_ensure_folders", "_publish_new", "_close_fd")
+
+
+def _flag_expr_ok(node):
+    """Una expresion de banderas de os.open: solo nombres os.O_* unidos con `|`."""
+    if isinstance(node, ast.Attribute):
+        return isinstance(node.value, ast.Name) and node.value.id == "os" and node.attr.startswith("O_")
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _flag_expr_ok(node.left) and _flag_expr_ok(node.right)
+    return False
+
+
+def open_flag_problems(func):
+    """El segundo argumento de cada os.open es un nombre cuyas asignaciones, todas, son solo os.O_* unidos con `|`."""
+    problems = []
+    for node in ast.walk(func):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "open"
+                and isinstance(node.func.value, ast.Name) and node.func.value.id == "os"):
+            if len(node.args) < 2 or not isinstance(node.args[1], ast.Name):
+                problems.append("os.open sin banderas por nombre en %s" % func.name)
+                continue
+            name = node.args[1].id
+            assigns = [n for n in ast.walk(func) if (isinstance(n, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == name for t in n.targets))
+                or (isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name) and n.target.id == name)]
+            if not assigns or not all(_flag_expr_ok(a.value) for a in assigns):
+                problems.append("las banderas de os.open en %s no son solo os.O_*" % func.name)
+    return problems
+
+
+def io_section_problems(source):
+    """Seccion de E/S: una sola funcion escribe (write_area_file), una sola llamada a os.unlink (y solo sobre un
+    temporal propio), un solo os.mkdir y un solo os.replace; el resto es lectura."""
+    tree = ast.parse(source)
+    problems = []
+    funcs = {n.name: n for n in _io_nodes(tree)}
+    for name in IO_FUNCTIONS:
+        if name not in funcs:
+            problems.append("falta %s" % name)
+    counts = {}
+    for name, func in funcs.items():
+        problems.extend(open_flag_problems(func))
+        for node in ast.walk(func):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                problems.append("import en %s" % name)
+            elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name):
+                    if node.func.id in FORBIDDEN_CALLS:
+                        problems.append("call %s en %s" % (node.func.id, name))
+                    if (node.func.id in WRITER_HELPERS and name != "write_area_file"
+                            and not (name == "_ensure_folders" and node.func.id == "_make_folder")):
+                        problems.append("%s llamada desde %s" % (node.func.id, name))
+            elif isinstance(node, ast.Attribute):
+                base = node.value
+                if isinstance(base, ast.Name) and base.id == "os":
+                    if node.attr not in OS_ALLOWED and not node.attr.startswith("O_"):
+                        problems.append("os.%s en %s" % (node.attr, name))
+                    if node.attr.startswith("O_") and node.attr in WRITE_FLAGS and name != "_open_temporary":
+                        problems.append("os.%s en %s" % (node.attr, name))
+                    if node.attr in ONLY_IN:
+                        counts[node.attr] = counts.get(node.attr, 0) + 1
+                        if name != ONLY_IN[node.attr]:
+                            problems.append("os.%s en %s" % (node.attr, name))
+                    if node.attr == "open" and name not in ("_open_for_read", "_open_temporary"):
+                        problems.append("os.open en %s" % name)
+                elif isinstance(base, ast.Name) and base.id == "ntpath":
+                    if node.attr not in NTPATH_ALLOWED:
+                        problems.append("ntpath.%s en %s" % (node.attr, name))
+                elif (isinstance(base, ast.Attribute) and base.attr == "path" and isinstance(base.value, ast.Name)
+                      and base.value.id == "os"):
+                    if node.attr not in OS_PATH_ALLOWED:
+                        problems.append("os.path.%s en %s" % (node.attr, name))
+                elif isinstance(base, ast.Name) and base.id == "stat":
+                    if not node.attr.startswith("S_IS"):
+                        problems.append("stat.%s en %s" % (node.attr, name))
+                elif isinstance(base, ast.Name) and base.id == "ui_config":
+                    if node.attr not in ("is_link", "same_identity", "strict_same_file"):
+                        problems.append("ui_config.%s en %s" % (node.attr, name))
+                elif node.attr in IO_DANGEROUS_ATTRS:
+                    problems.append("attr %s en %s" % (node.attr, name))
+    for name, func in funcs.items():
+        # un nombre de modulo solo vale como base de un atributo (os.x, ui_config.x...) o como primer argumento de
+        # hasattr: un alias (`x = os`) o pasarlo como valor esquivaria las listas de arriba
+        bases = {id(n.value) for n in ast.walk(func) if isinstance(n, ast.Attribute)}
+        probes = {id(n.args[0]) for n in ast.walk(func) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                  and n.func.id == "hasattr" and n.args}
+        for node in ast.walk(func):
+            if (isinstance(node, ast.Name) and node.id in GUARDED_MODULES and id(node) not in bases
+                    and id(node) not in probes):
+                problems.append("nombre de modulo %s suelto en %s" % (node.id, name))
+    for attr in ONCE:
+        if counts.get(attr, 0) != 1:
+            problems.append("os.%s debe aparecer una sola vez" % attr)
+    for name in ("write_area_file",):
+        called = [n.func.id for n in ast.walk(funcs[name]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)] \
+            if name in funcs else []
+        for helper in ("_open_temporary", "_fill_temporary", "_replace_file", "_publish_new", "_unlink_temporary",
+                       "_ensure_folders", "_close_fd"):
+            if helper not in called:
+                problems.append("write_area_file no usa %s" % helper)
+    if "_unlink_temporary" in funcs and not any(
+            isinstance(n, ast.Name) and n.id == "_OWN_TMP" for n in ast.walk(funcs["_unlink_temporary"])):
+        problems.append("_unlink_temporary no comprueba el nombre del temporal")
+    if "_open_temporary" in funcs:
+        names = {n.attr for n in ast.walk(funcs["_open_temporary"]) if isinstance(n, ast.Attribute)}
+        if not {"O_EXCL", "O_CREAT", "O_WRONLY"} <= names:
+            problems.append("_open_temporary no abre con O_EXCL")
     return problems
 
 
@@ -1537,6 +1719,15 @@ def corpus():
         attempt(sp.parse_card, card_text, None)
     attempt(sp.parse_prd, pr.prd_text())
     attempt(sp.parse_prd, pr.prd_text(fr=()))
+    for rel in ("product.json", "PRD.md", "cards/c07-login-form.md", "sprints/s1.md", "sprints/s0.md", "../x", "", None,
+                "cards/x", "product.json\n"):
+        attempt(sp.area_rel_kind, rel)
+    card_file = pr.card_text()
+    attempt(sp.mirror_card_text, card_file, "c07-login-form.md", 2, "In Progress", "card/s2-c07-login-form")
+    attempt(sp.mirror_card_text, card_file, "c07-login-form.md", None, "Backlog", None)
+    attempt(sp.mirror_card_text, card_file, "c07-login-form.md", 0, "nope", "main")
+    attempt(sp.mirror_card_text, card_file, "other.md", 1, "To Do", None)
+    attempt(sp.mirror_card_text, None, "c07-login-form.md", 1, "To Do", None)
     attempt(sp.validate_state, pr.state_dict())
     attempt(sp.validate_state, None)
     state = pr.state_dict()
@@ -1608,12 +1799,14 @@ class NoIO(unittest.TestCase):
         with open(MODULE_PATH, "rb") as handle:
             data = handle.read()
         self.assertTrue(data.isascii())
-        self.assertNotIn(b"\r", data)
+        # con core.autocrlf el checkout deja CRLF: se normaliza antes de buscar un retorno de carro suelto
+        self.assertNotIn(b"\r", data.replace(b"\r\n", b"\n"))
         self.assertNotIn(b"\x00", data)
 
     def test_the_module_namespace_has_no_io_modules(self):
         # el espacio de nombres del modulo no trae modulos de E/S (el comportamiento lo mide la prueba de eventos del interprete)
-        for name in ("subprocess", "os", "sys", "io", "pathlib", "shutil", "socket", "builtins"):
+        # desde la T2 `os`, `stat` y `ui_config` viven en el modulo solo para la seccion de E/S (IO_FUNCTIONS)
+        for name in ("subprocess", "sys", "io", "pathlib", "shutil", "socket", "builtins"):
             self.assertNotIn(name, sp.__dict__)
 
     def test_public_functions_produce_no_io_events(self):
@@ -1624,6 +1817,1415 @@ class NoIO(unittest.TestCase):
         self.assertEqual(data["events"], [])
         # control: el gancho ve una E/S de verdad
         self.assertGreaterEqual(data["control"], 1)
+
+
+# --- T2: lectura y escritura del area docs/product/ (casos A6 y A7) ---
+
+import hashlib  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+from unittest import mock  # noqa: E402
+
+CARD_FILE = "c07-login-form.md"
+CARD_REL = "cards/" + CARD_FILE
+TMP_RE = re.compile(r"\.[A-Za-z0-9._-]+\.[0-9a-f]{16}\.tmp\Z")
+E_ACUTE = chr(233)
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def make_junction(link, target):
+    try:
+        import _winapi
+        _winapi.CreateJunction(target, link)
+    except (ImportError, AttributeError, OSError):
+        return False
+    return True
+
+
+class Proj(unittest.TestCase):
+    """Proyecto temporal: `self.root` existe y esta vacio; `self.base` lo contiene."""
+
+    def setUp(self):
+        self.base = tempfile.mkdtemp(prefix="slprod-")
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.root = os.path.join(self.base, "proj")
+        os.mkdir(self.root)
+
+    def area(self, *parts):
+        return os.path.join(self.root, "docs", "product", *parts)
+
+    def make_area(self, *subs):
+        for sub in subs or ("cards", "sprints"):
+            os.makedirs(self.area(sub), exist_ok=True)
+        os.makedirs(self.area(), exist_ok=True)
+
+    def put(self, rel, data, binary=False):
+        path = self.area(*rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as handle:
+            handle.write(data if binary else data.encode("utf-8"))
+        return path
+
+    def snapshot(self):
+        out = {}
+        for folder, dirs, files in os.walk(self.base):
+            for name in dirs:
+                out[os.path.relpath(os.path.join(folder, name), self.base)] = None
+            for name in files:
+                path = os.path.join(folder, name)
+                with open(path, "rb") as handle:
+                    out[os.path.relpath(path, self.base)] = handle.read()
+        return out
+
+    def leftovers(self):
+        found = []
+        for _folder, _dirs, files in os.walk(self.base):
+            found += [f for f in files if f.endswith(".tmp")]
+        return found
+
+    def fail_with(self, reason, fn, *args):
+        with self.assertRaises(sp.ProductError) as cm:
+            fn(*args)
+        self.assertEqual(cm.exception.reason, reason)
+        self.assertNotIn(self.base, str(cm.exception) + repr(cm.exception.problems))
+        return cm.exception
+
+
+class A6Mirror(unittest.TestCase):
+    def test_only_the_three_mirror_lines_change(self):
+        text = pr.card_text()
+        combos = [(None, "Backlog", None), (2, "To Do", None), (2, "In Progress", "card/s2-c07-login-form"),
+                  (3, "Done", "card/s3-c07-login-form"), (None, "Cancelled", None),
+                  (999, "In Progress", "card/s999-c07-login-form")]
+        old = text.split("\n")
+        for sprint, status, branch in combos:
+            new = sp.mirror_card_text(text, CARD_FILE, sprint, status, branch).split("\n")
+            self.assertEqual(len(new), len(old))
+            changed = [i for i in range(len(old)) if old[i] != new[i]]
+            self.assertTrue(set(changed) <= {8, 9, 10}, changed)
+            self.assertEqual(new[8], "sprint: " + ("-" if sprint is None else "s%d" % sprint))
+            self.assertEqual(new[9], "status: " + status)
+            self.assertEqual(new[10], "branch: " + (branch or "-"))
+
+    def test_the_rest_is_kept_byte_for_byte(self):
+        body = ["## Description", "Trailing space  ", "\tTabbed line", "caf" + E_ACUTE + " " + chr(0x2014) + " text",
+                "", "", "## Acceptance criteria", "- [ ] one", "", "- [x] two"]
+        text = pr.card_text(body=body)
+        new = sp.mirror_card_text(text, CARD_FILE, 4, "To Do", None)
+        self.assertEqual(new.split("\n", 11)[11], text.split("\n", 11)[11])
+        self.assertEqual(new.split("\n", 8)[:8], text.split("\n", 8)[:8])
+        self.assertTrue(new.endswith("\n"))
+        self.assertEqual(new.encode("utf-8").split(b"\n", 11)[11], text.encode("utf-8").split(b"\n", 11)[11])
+
+    def test_it_is_idempotent_and_reversible(self):
+        text = pr.card_text()
+        self.assertEqual(sp.mirror_card_text(text, CARD_FILE, None, "Backlog", None), text)
+        there = sp.mirror_card_text(text, CARD_FILE, 2, "In Progress", "card/s2-c07-login-form")
+        self.assertEqual(sp.mirror_card_text(there, CARD_FILE, None, "Backlog", None), text)
+
+    def test_the_result_is_a_valid_card(self):
+        new = sp.mirror_card_text(pr.card_text(), CARD_FILE, 2, "In Progress", "card/s2-c07-login-form")
+        card = sp.parse_card(new, CARD_FILE)
+        self.assertEqual((card["sprint"], card["status"], card["branch"]), (2, "In Progress",
+                                                                           "card/s2-c07-login-form"))
+
+    def test_bad_values_are_refused_with_a_closed_reason(self):
+        text = pr.card_text()
+        cases = [((0, "To Do", None), "bad_sprint"), ((1000, "To Do", None), "bad_sprint"),
+                 ((True, "To Do", None), "bad_sprint"), (("s1", "To Do", None), "bad_sprint"),
+                 ((1.0, "To Do", None), "bad_sprint"),
+                 ((1, "todo", None), "bad_status"), ((1, None, None), "bad_status"),
+                 ((1, "Q9Q9", None), "bad_status"), ((1, "To Do\nx: y", None), "bad_status"),
+                 ((1, "In Progress", "card/s1-c08-login-form"), "bad_branch"),
+                 ((1, "In Progress", "card/s1-c07-other"), "bad_branch"),
+                 ((1, "In Progress", "main"), "bad_branch"), ((1, "In Progress", ""), "bad_branch"),
+                 ((1, "In Progress", 5), "bad_branch"),
+                 ((1, "In Progress", "card/s1-c07-login-form\nstatus: Done"), "bad_branch")]
+        for (sprint, status, branch), reason in cases:
+            with self.assertRaises(sp.ProductError) as cm:
+                sp.mirror_card_text(text, CARD_FILE, sprint, status, branch)
+            self.assertEqual(cm.exception.reason, reason, (sprint, status, branch))
+            self.assertNotIn("Q9Q9", str(cm.exception))
+
+    def test_an_invalid_original_or_a_wrong_name_is_refused(self):
+        with self.assertRaises(sp.ProductError) as cm:
+            sp.mirror_card_text(pr.card_text().replace("---\n", "", 1), CARD_FILE, 1, "To Do", None)
+        self.assertEqual(cm.exception.reason, "frontmatter")
+        with self.assertRaises(sp.ProductError) as cm:
+            sp.mirror_card_text(pr.card_text(), "c08-login-form.md", 1, "To Do", None)
+        self.assertEqual(cm.exception.reason, "name_mismatch")
+        with self.assertRaises(sp.ProductError) as cm:
+            sp.mirror_card_text(None, CARD_FILE, 1, "To Do", None)
+        self.assertEqual(cm.exception.reason, "not_text")
+
+    def test_a_done_card_with_all_criteria_checked_mirrors_fine(self):
+        text = pr.card_text(status="Done", sprint="s2", body=["## Description", "d", "", "## Acceptance criteria",
+                                                                "- [x] done"])
+        self.assertEqual(sp.mirror_card_text(text, CARD_FILE, 2, "Done", None).count("- [x] done"), 1)
+
+    def test_in_progress_to_done_and_done_to_todo_with_everything_checked(self):
+        body = ["## Description", "d", "", "## Acceptance criteria", "- [x] one", "- [x] two"]
+        doing = pr.card_text(status="In Progress", sprint="s2", branch="card/s2-c07-login-form", body=body)
+        done = sp.mirror_card_text(doing, CARD_FILE, 2, "Done", "card/s2-c07-login-form")
+        self.assertEqual(sp.parse_card(done, CARD_FILE)["status"], "Done")
+        back = sp.mirror_card_text(done, CARD_FILE, 2, "To Do", None)
+        card = sp.parse_card(back, CARD_FILE)
+        self.assertEqual((card["status"], card["open_criteria"]), ("To Do", 0))
+        for status in sp.STATUSES:
+            self.assertEqual(sp.parse_card(sp.mirror_card_text(back, CARD_FILE, None, status, None),
+                                           CARD_FILE)["status"], status)
+
+
+class A7Read(Proj):
+    def test_absent_file_and_absent_folders_are_none(self):
+        self.assertIsNone(sp.read_area_file(self.root, "product.json"))
+        self.make_area()
+        self.assertIsNone(sp.read_area_file(self.root, CARD_REL))
+        self.assertIsNone(sp.read_area_file(self.root, "PRD.md"))
+
+    def test_reads_text_and_a_byte_etag(self):
+        text = pr.card_text()
+        self.put(CARD_REL, text)
+        got = sp.read_area_file(self.root, CARD_REL)
+        self.assertEqual((got.text, got.etag), (text, sha(text)))
+
+    def test_crlf_and_bom_are_returned_as_they_are(self):
+        raw = b"\xef\xbb\xbfline\r\nnext\r\n"
+        self.put("PRD.md", raw, binary=True)
+        got = sp.read_area_file(self.root, "PRD.md")
+        self.assertEqual(got.text, chr(0xFEFF) + "line\r\nnext\r\n")
+        self.assertEqual(got.etag, hashlib.sha256(raw).hexdigest())
+
+    def test_the_cap_is_per_kind_and_applies_to_what_was_read(self):
+        for rel, cap in ((CARD_REL, sp.CARD_MAX_BYTES), ("PRD.md", sp.PRD_MAX_BYTES),
+                         ("product.json", sp.STATE_MAX_BYTES), ("sprints/s1.md", sp.SPRINT_MAX_BYTES)):
+            self.put(rel, b"x" * cap, binary=True)
+            self.assertEqual(len(sp.read_area_file(self.root, rel).text), cap)
+            self.put(rel, b"x" * (cap + 1), binary=True)
+            self.fail_with("too_big", sp.read_area_file, self.root, rel)
+
+    def test_it_never_reads_more_than_the_cap_plus_one(self):
+        self.put(CARD_REL, b"x" * (sp.CARD_MAX_BYTES * 3), binary=True)
+        asked = []
+        real = os.read
+
+        def spy(fd, n):
+            asked.append(n)
+            return real(fd, n)
+
+        with mock.patch.object(sp.os, "read", spy):
+            self.fail_with("too_big", sp.read_area_file, self.root, CARD_REL)
+        self.assertLessEqual(sum(asked), sp.CARD_MAX_BYTES + 1)
+
+    def test_not_utf8_is_refused(self):
+        self.put(CARD_REL, b"\xff\xfe\x00bad", binary=True)
+        self.fail_with("io_not_utf8", sp.read_area_file, self.root, CARD_REL)
+
+    def test_a_folder_with_the_name_of_the_file_is_not_a_file(self):
+        os.makedirs(self.area(*CARD_REL.split("/")))
+        self.fail_with("io_not_file", sp.read_area_file, self.root, CARD_REL)
+
+    def test_two_hard_links_are_refused(self):
+        path = self.put(CARD_REL, pr.card_text())
+        try:
+            os.link(path, os.path.join(self.base, "other"))
+        except (OSError, NotImplementedError):
+            self.skipTest("no hay enlaces duros")
+        self.fail_with("io_hardlink", sp.read_area_file, self.root, CARD_REL)
+
+    def test_a_file_symlink_is_refused(self):
+        self.make_area()
+        real = os.path.join(self.base, "real.md")
+        with open(real, "w") as handle:
+            handle.write("x")
+        try:
+            os.symlink(real, self.area("PRD.md"))
+        except (OSError, NotImplementedError):
+            self.skipTest("no se pueden crear enlaces simbolicos sin privilegio")
+        self.fail_with("io_link", sp.read_area_file, self.root, "PRD.md")
+
+    def test_a_folder_symlink_in_the_chain_is_refused(self):
+        outside = os.path.join(self.base, "outside")
+        os.makedirs(os.path.join(outside, "cards"))
+        with open(os.path.join(outside, "cards", CARD_FILE), "w") as handle:
+            handle.write(pr.card_text())
+        for where in ("docs", "docs/product", "docs/product/cards"):
+            shutil.rmtree(os.path.join(self.root, "docs"), True)
+            self.make_area()
+            link = os.path.join(self.root, *where.split("/"))
+            shutil.rmtree(link)
+            target = outside if where != "docs/product/cards" else os.path.join(outside, "cards")
+            try:
+                os.symlink(target, link, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("no se pueden crear enlaces simbolicos sin privilegio")
+            self.fail_with("io_link", sp.read_area_file, self.root, CARD_REL)
+
+    def test_a_junction_in_the_chain_is_refused(self):
+        outside = os.path.join(self.base, "outside")
+        os.makedirs(os.path.join(outside, "cards"))
+        os.makedirs(os.path.join(self.root, "docs"))
+        if not make_junction(os.path.join(self.root, "docs", "product"), outside):
+            self.skipTest("no hay junctions")
+        self.fail_with("io_link", sp.read_area_file, self.root, CARD_REL)
+
+    def test_a_file_where_a_folder_should_be_is_refused(self):
+        os.makedirs(os.path.join(self.root, "docs"))
+        with open(os.path.join(self.root, "docs", "product"), "w") as handle:
+            handle.write("x")
+        self.fail_with("io_not_dir", sp.read_area_file, self.root, "product.json")
+
+    def test_a_bad_root_is_refused(self):
+        for bad in ("", "relative", os.path.join(self.base, "missing"), None, 5, self.root + "\0"):
+            with self.assertRaises(sp.ProductError) as cm:
+                sp.read_area_file(bad, "product.json")
+            self.assertIn(cm.exception.reason, ("io_unreadable", "io_not_dir"), repr(bad))
+        with open(os.path.join(self.base, "afile"), "w") as handle:
+            handle.write("x")
+        self.fail_with("io_not_dir", sp.read_area_file, os.path.join(self.base, "afile"), "product.json")
+
+    def test_the_path_is_a_closed_list(self):
+        for bad in ("", "../x", "product.json/", "cards/x.md", "cards/c07-Login.md", "sprints/s0.md",
+                    "docs/product/product.json", "other.txt", CARD_REL + "\n", "cards\\" + CARD_FILE, "prd.md",
+                    "PRD.MD", "cards/c00-x.md", "cards/c07-x.md/..", "/product.json", "sprints/s1000.md",
+                    "cards/c07-" + "x" * 41 + ".md", None, 5, b"product.json", "product.json\0"):
+            self.fail_with("io_bad_path", sp.read_area_file, self.root, bad)
+        for good in ("product.json", "PRD.md", CARD_REL, "sprints/s1.md", "sprints/s999.md",
+                     "cards/c2000-" + "x" * 40 + ".md"):
+            self.assertIsNone(sp.read_area_file(self.root, good))
+
+    def test_errors_do_not_chain_the_os_error(self):
+        self.put(CARD_REL, b"\xff", binary=True)
+        exc = self.fail_with("io_not_utf8", sp.read_area_file, self.root, CARD_REL)
+        self.assertIsNone(exc.__context__)
+        self.assertIsNone(exc.__cause__)
+
+    def test_a_file_that_changes_identity_between_lstat_and_open_is_refused(self):
+        self.put(CARD_REL, pr.card_text())
+        real_open = os.open
+        swapped = []
+
+        def swap(path, flags, *rest):
+            if not swapped and path.endswith(CARD_FILE):
+                swapped.append(1)
+                with open(path + ".other", "w") as handle:   # creado antes de borrar: otra identidad seguro
+                    handle.write("other")
+                os.replace(path + ".other", path)
+            return real_open(path, flags, *rest)
+
+        with mock.patch.object(sp.os, "open", swap):
+            self.fail_with("io_changed", sp.read_area_file, self.root, CARD_REL)
+
+
+class A7List(Proj):
+    def test_absent_is_empty(self):
+        self.assertEqual(sp.list_area(self.root, "cards"), ((), 0))
+        self.make_area("sprints")
+        self.assertEqual(sp.list_area(self.root, "cards"), ((), 0))
+
+    def test_lists_closed_names_sorted_and_counts_the_rest(self):
+        for name in ("c10-b.md", "c07-login-form.md", "c02-a.md"):
+            self.put("cards/" + name, "x")
+        for name in ("notes.txt", "c07-Login.md", "c7-x.md", ".DS_Store", "c07-x.md.bak", "c02-a.md.txt"):
+            self.put("cards/" + name, "x")
+        names, ignored = sp.list_area(self.root, "cards")
+        self.assertEqual(names, ("c02-a.md", "c07-login-form.md", "c10-b.md"))
+        self.assertEqual(ignored, 6)
+
+    def test_sprints_and_a_closed_sub(self):
+        for name in ("s2.md", "s10.md", "s1.md", "s0.md", "s01.md", "x.md"):
+            self.put("sprints/" + name, "x")
+        self.assertEqual(sp.list_area(self.root, "sprints"), (("s1.md", "s10.md", "s2.md"), 3))
+        for bad in ("", "docs", "..", "cards/", "Cards", None, 5):
+            self.fail_with("io_bad_path", sp.list_area, self.root, bad)
+
+    def test_a_folder_with_a_card_name_is_listed_and_fails_on_read(self):
+        os.makedirs(self.area("cards", "c07-x.md"))
+        self.assertEqual(sp.list_area(self.root, "cards"), (("c07-x.md",), 0))
+        self.fail_with("io_not_file", sp.read_area_file, self.root, "cards/c07-x.md")
+
+    def test_a_junction_folder_is_refused(self):
+        outside = os.path.join(self.base, "outside")
+        os.makedirs(outside)
+        self.make_area("sprints")
+        if not make_junction(self.area("cards"), outside):
+            self.skipTest("no hay junctions")
+        self.fail_with("io_link", sp.list_area, self.root, "cards")
+
+    def test_too_many_entries_fail_closed(self):
+        for number in range(1, 8):
+            self.put("cards/c%02d-x.md" % number, "x")
+        with mock.patch.object(sp, "LIST_MAX_ENTRIES", 5):
+            self.fail_with("io_too_many", sp.list_area, self.root, "cards")
+        self.assertEqual(len(sp.list_area(self.root, "cards")[0]), 7)
+
+
+class A7Write(Proj):
+    def test_creates_the_folders_one_by_one_and_writes_the_exact_bytes(self):
+        text = pr.card_text(body=["## Description", "caf" + E_ACUTE, "", "## Acceptance criteria", "- [ ] a"])
+        made = []
+        real = sp._make_folder
+
+        def spy(path):
+            made.append(os.path.relpath(path, self.root))
+            self.assertTrue(os.path.isdir(os.path.dirname(path)))
+            return real(path)
+
+        with mock.patch.object(sp, "_make_folder", spy):
+            etag = sp.write_area_file(self.root, CARD_REL, text, sp.ETAG_ABSENT)
+        self.assertEqual(made, ["docs", os.path.join("docs", "product"), os.path.join("docs", "product", "cards")])
+        with open(self.area("cards", CARD_FILE), "rb") as handle:
+            data = handle.read()
+        self.assertEqual(data, text.encode("utf-8"))
+        self.assertEqual(etag, hashlib.sha256(data).hexdigest())
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(sorted(os.listdir(self.area("cards"))), [CARD_FILE])
+
+    def test_every_kind_can_be_written(self):
+        state = sp.serialize_state(pr.state_dict())
+        sprint = sp.SPRINT_MARKER + "\n# Sprint s2\n"
+        for rel, text in (("product.json", state), ("PRD.md", pr.prd_text()), (CARD_REL, pr.card_text()),
+                          ("sprints/s2.md", sprint)):
+            etag = sp.write_area_file(self.root, rel, text, sp.ETAG_ABSENT)
+            self.assertEqual(sp.read_area_file(self.root, rel), (text, etag))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_replacing_needs_the_current_etag(self):
+        text = pr.card_text()
+        etag = sp.write_area_file(self.root, CARD_REL, text, sp.ETAG_ABSENT)
+        new = sp.mirror_card_text(text, CARD_FILE, 2, "To Do", None)
+        before = self.snapshot()
+        for bad in (sp.ETAG_ABSENT, "0" * 64, None, 5, "", sha(new)):
+            self.fail_with("io_conflict", sp.write_area_file, self.root, CARD_REL, new, bad)
+            self.assertEqual(self.snapshot(), before)
+        etag2 = sp.write_area_file(self.root, CARD_REL, new, etag)
+        self.assertEqual(sp.read_area_file(self.root, CARD_REL), (new, etag2))
+
+    def test_an_absent_etag_means_the_file_must_not_exist(self):
+        sp.write_area_file(self.root, "PRD.md", pr.prd_text(), sp.ETAG_ABSENT)
+        before = self.snapshot()
+        self.fail_with("io_conflict", sp.write_area_file, self.root, "PRD.md", pr.prd_text(name="Other"),
+                       sp.ETAG_ABSENT)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_missing_folders_are_created_only_for_a_new_file(self):
+        before = self.snapshot()
+        self.fail_with("io_conflict", sp.write_area_file, self.root, CARD_REL, pr.card_text(), "a" * 64)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_invalid_content_writes_nothing_not_even_folders(self):
+        before = self.snapshot()
+        cases = [(CARD_REL, pr.card_text(estimate="4"), "bad_estimate"),
+                 (CARD_REL, pr.card_text(id="c08"), "name_mismatch"),
+                 ("PRD.md", "x", "marker"), ("product.json", "{}", "invalid_state"),
+                 ("sprints/s1.md", "no marker\n", "marker"),
+                 (CARD_REL, "x" * (sp.CARD_MAX_BYTES + 1), "too_big"),
+                 (CARD_REL, pr.card_text().replace("\n", "\r\n"), "crlf"),
+                 (CARD_REL, b"bytes", "not_text"), (CARD_REL, None, "not_text")]
+        for rel, text, reason in cases:
+            self.fail_with(reason, sp.write_area_file, self.root, rel, text, sp.ETAG_ABSENT)
+            self.assertEqual(self.snapshot(), before)
+
+    def test_the_path_is_a_closed_list(self):
+        before = self.snapshot()
+        for bad in ("", "../x.md", "other.txt", "cards/x.md", "docs/product/product.json", None, 5,
+                    "cards/c07-login-form.md/..", "product.json\n"):
+            self.fail_with("io_bad_path", sp.write_area_file, self.root, bad, pr.card_text(), sp.ETAG_ABSENT)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_bad_root_changes_nothing(self):
+        for bad in ("", "relative", os.path.join(self.base, "missing"), None):
+            with self.assertRaises(sp.ProductError):
+                sp.write_area_file(bad, CARD_REL, pr.card_text(), sp.ETAG_ABSENT)
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_a_file_where_a_folder_should_be_is_refused_and_untouched(self):
+        os.makedirs(os.path.join(self.root, "docs"))
+        with open(os.path.join(self.root, "docs", "product"), "w") as handle:
+            handle.write("mine")
+        before = self.snapshot()
+        self.fail_with("io_not_dir", sp.write_area_file, self.root, CARD_REL, pr.card_text(), sp.ETAG_ABSENT)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_folder_with_the_name_of_the_file_is_refused(self):
+        os.makedirs(self.area("PRD.md"))
+        before = self.snapshot()
+        self.fail_with("io_not_file", sp.write_area_file, self.root, "PRD.md", pr.prd_text(), sp.ETAG_ABSENT)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_two_hard_links_are_not_written(self):
+        text = pr.card_text()
+        path = self.put(CARD_REL, text)
+        other = os.path.join(self.base, "other.md")
+        try:
+            os.link(path, other)
+        except (OSError, NotImplementedError):
+            self.skipTest("no hay enlaces duros")
+        before = self.snapshot()
+        new = sp.mirror_card_text(text, CARD_FILE, 2, "To Do", None)
+        self.fail_with("io_hardlink", sp.write_area_file, self.root, CARD_REL, new, sha(text))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_symlinked_file_or_folder_is_not_written(self):
+        outside = os.path.join(self.base, "outside")
+        os.makedirs(outside)
+        self.make_area()
+        probe = os.path.join(self.base, "probe")
+        try:
+            os.symlink(outside, probe, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("no se pueden crear enlaces simbolicos sin privilegio")
+        os.rmdir(probe)
+        victim = os.path.join(outside, "victim.md")
+        with open(victim, "w") as handle:
+            handle.write("victim")
+        os.symlink(victim, self.area("PRD.md"))
+        self.fail_with("io_link", sp.write_area_file, self.root, "PRD.md", pr.prd_text(), sha("victim"))
+        self.fail_with("io_link", sp.write_area_file, self.root, "PRD.md", pr.prd_text(), sp.ETAG_ABSENT)
+        with open(victim) as handle:
+            self.assertEqual(handle.read(), "victim")
+        shutil.rmtree(self.area("sprints"))
+        os.symlink(outside, self.area("sprints"), target_is_directory=True)
+        self.fail_with("io_link", sp.write_area_file, self.root, "sprints/s1.md", sp.SPRINT_MARKER + "\n",
+                       sp.ETAG_ABSENT)
+        self.assertEqual(sorted(os.listdir(outside)), ["victim.md"])
+
+    def test_a_junction_is_not_written_through(self):
+        outside = os.path.join(self.base, "outside")
+        os.makedirs(outside)
+        self.make_area("sprints")
+        os.rmdir(self.area("sprints"))
+        if not make_junction(self.area("sprints"), outside):
+            self.skipTest("no hay junctions")
+        self.fail_with("io_link", sp.write_area_file, self.root, "sprints/s1.md", sp.SPRINT_MARKER + "\n",
+                       sp.ETAG_ABSENT)
+        self.assertEqual(os.listdir(outside), [])
+
+    def test_the_temporary_disappears_on_every_failure(self):
+        text = pr.card_text()
+        sp.write_area_file(self.root, CARD_REL, text, sp.ETAG_ABSENT)
+        etag = sha(text)
+        new = sp.mirror_card_text(text, CARD_FILE, 2, "To Do", None)
+        before = self.snapshot()
+        with mock.patch.object(sp, "_fill_temporary", lambda fd, data: (os.close(fd), False)[1]):
+            self.fail_with("io_write", sp.write_area_file, self.root, CARD_REL, new, etag)
+        self.assertEqual(self.snapshot(), before)
+        with mock.patch.object(sp, "_replace_file", lambda src, dst: False):
+            self.fail_with("io_replace", sp.write_area_file, self.root, CARD_REL, new, etag)
+        self.assertEqual(self.snapshot(), before)
+        for exc in (KeyboardInterrupt, RuntimeError, MemoryError):
+            def boom(src, dst, exc=exc):
+                raise exc()
+            with mock.patch.object(sp, "_replace_file", boom):
+                with self.assertRaises(exc):
+                    sp.write_area_file(self.root, CARD_REL, new, etag)
+            self.assertEqual(self.snapshot(), before)
+        with mock.patch.object(sp, "_recheck", side_effect=sp.ProductError("io_changed")):
+            self.fail_with("io_changed", sp.write_area_file, self.root, CARD_REL, new, etag)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_change_made_between_the_temporary_and_the_replace_is_a_conflict(self):
+        text = pr.card_text()
+        sp.write_area_file(self.root, CARD_REL, text, sp.ETAG_ABSENT)
+        new = sp.mirror_card_text(text, CARD_FILE, 2, "To Do", None)
+        real = sp._fill_temporary
+
+        def fill_then_meddle(fd, data):
+            ok = real(fd, data)
+            with open(self.area("cards", CARD_FILE), "w") as handle:
+                handle.write("external edit")
+            return ok
+
+        with mock.patch.object(sp, "_fill_temporary", fill_then_meddle):
+            self.fail_with("io_conflict", sp.write_area_file, self.root, CARD_REL, new, sha(text))
+        with open(self.area("cards", CARD_FILE)) as handle:
+            self.assertEqual(handle.read(), "external edit")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_file_that_appears_when_none_was_expected_is_a_conflict(self):
+        real = sp._fill_temporary
+
+        def fill_then_meddle(fd, data):
+            ok = real(fd, data)
+            with open(self.area("PRD.md"), "w") as handle:
+                handle.write("appeared")
+            return ok
+
+        with mock.patch.object(sp, "_fill_temporary", fill_then_meddle):
+            self.fail_with("io_conflict", sp.write_area_file, self.root, "PRD.md", pr.prd_text(), sp.ETAG_ABSENT)
+        with open(self.area("PRD.md")) as handle:
+            self.assertEqual(handle.read(), "appeared")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_replaced_folder_is_detected(self):
+        text = pr.card_text()
+        sp.write_area_file(self.root, CARD_REL, text, sp.ETAG_ABSENT)
+        new = sp.mirror_card_text(text, CARD_FILE, 2, "To Do", None)
+        real = sp._fill_temporary
+
+        def fill_then_swap(fd, data):
+            ok = real(fd, data)
+            os.rename(self.area("cards"), self.area("cards.moved"))
+            os.mkdir(self.area("cards"))
+            shutil.copy(os.path.join(self.area("cards.moved"), CARD_FILE), self.area("cards", CARD_FILE))
+            return ok
+
+        with mock.patch.object(sp, "_fill_temporary", fill_then_swap):
+            self.fail_with("io_changed", sp.write_area_file, self.root, CARD_REL, new, sha(text))
+        with open(self.area("cards", CARD_FILE), encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), text)
+
+    def test_a_foreign_file_with_the_temporary_name_is_never_removed(self):
+        self.make_area()
+        name = ".c07-login-form.md." + "ab" * 8 + ".tmp"
+        foreign = self.put("cards/" + name, "not mine")
+        with mock.patch.object(sp, "_temporary_name", lambda folder, base: os.path.join(folder, name)):
+            self.fail_with("io_tmp_create", sp.write_area_file, self.root, CARD_REL, pr.card_text(), sp.ETAG_ABSENT)
+        with open(foreign) as handle:
+            self.assertEqual(handle.read(), "not mine")
+
+    def test_the_temporary_is_random_exclusive_and_in_the_same_folder(self):
+        seen = []
+        real = sp._temporary_name
+
+        def spy(folder, base):
+            name = real(folder, base)
+            seen.append(name)
+            return name
+
+        with mock.patch.object(sp, "_temporary_name", spy):
+            sp.write_area_file(self.root, CARD_REL, pr.card_text(), sp.ETAG_ABSENT)
+            sp.write_area_file(self.root, "PRD.md", pr.prd_text(), sp.ETAG_ABSENT)
+        self.assertEqual(os.path.dirname(seen[0]), self.area("cards"))
+        self.assertEqual(os.path.dirname(seen[1]), self.area())
+        self.assertNotEqual(seen[0], seen[1])
+        for name in seen:
+            self.assertRegex(os.path.basename(name), TMP_RE)
+
+    def test_unlink_only_removes_a_temporary_with_the_own_name(self):
+        self.make_area()
+        for index, name in enumerate(("PRD.md", "product.json", "x.tmp", ".x.tmp", "." + "a" * 16 + ".tmp")):
+            path = self.put("cards/keep%d-%s" % (index, name), "x")
+            sp._unlink_temporary(path)
+            self.assertTrue(os.path.exists(path), name)
+        sp._unlink_temporary(self.area("cards"))
+        self.assertTrue(os.path.isdir(self.area("cards")))
+        mine = self.put("cards/.c07-x.md." + "0f" * 8 + ".tmp", "x")
+        sp._unlink_temporary(mine)
+        self.assertFalse(os.path.exists(mine))
+        sp._unlink_temporary(mine)  # ya no existe: sin error
+
+    def test_the_other_files_of_the_area_are_not_touched(self):
+        self.put("PRD.md", pr.prd_text())
+        self.put("cards/c01-other.md", pr.card_text(id="c01", slug="other"))
+        self.put("notes.txt", "mine")
+        sp.write_area_file(self.root, CARD_REL, pr.card_text(), sp.ETAG_ABSENT)
+        before = self.snapshot()
+        sp.write_area_file(self.root, CARD_REL, sp.mirror_card_text(pr.card_text(), CARD_FILE, 1, "To Do", None),
+                           sha(pr.card_text()))
+        after = self.snapshot()
+        changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+        self.assertEqual(changed, {os.path.join("proj", "docs", "product", "cards", CARD_FILE)})
+
+    def test_errors_carry_no_context_and_no_paths(self):
+        os.makedirs(self.area("PRD.md"))
+        exc = self.fail_with("io_not_file", sp.write_area_file, self.root, "PRD.md", pr.prd_text(), sp.ETAG_ABSENT)
+        self.assertIsNone(exc.__context__)
+        self.assertNotIn("PRD", str(exc))
+
+    def test_a_failing_mkdir_stops_at_once(self):
+        with mock.patch.object(sp.os, "mkdir", side_effect=PermissionError("denied")):
+            self.fail_with("io_mkdir", sp.write_area_file, self.root, CARD_REL, pr.card_text(), sp.ETAG_ABSENT)
+        self.assertEqual(os.listdir(self.root), [])
+
+
+# --- revision de T2: identidad estricta, texto de la raiz, CRLF, archivo invalido, publicar sin pisar, fd ---
+
+import contextlib  # noqa: E402
+
+BACKSLASH = chr(92)
+
+
+def with_ino(st, ino):
+    """Copia (un SimpleNamespace con los mismos campos st_*) de un os.stat_result con st_ino cambiado (0: un volumen sin identidad estable)."""
+    import types
+    fields = {name: getattr(st, name) for name in dir(st) if name.startswith("st_")}
+    fields["st_ino"] = ino
+    return types.SimpleNamespace(**fields)
+
+
+class B2Identity(Proj):
+    def test_a_file_without_identity_fails_closed_on_read(self):
+        self.put(CARD_REL, pr.card_text())
+        real = os.fstat
+
+        def no_ino(fd):
+            return with_ino(real(fd), 0)
+
+        with mock.patch.object(sp.os, "fstat", no_ino):
+            self.fail_with("io_changed", sp.read_area_file, self.root, CARD_REL)
+
+    def test_a_before_lstat_without_identity_fails_closed_on_read(self):
+        self.put(CARD_REL, pr.card_text())
+        real = os.lstat
+
+        def no_ino(path, *a, **k):
+            st = real(path, *a, **k)
+            return with_ino(st, 0) if str(path).endswith(CARD_FILE) else st
+
+        with mock.patch.object(sp.os, "lstat", no_ino):
+            self.fail_with("io_changed", sp.read_area_file, self.root, CARD_REL)
+
+    def test_a_folder_without_identity_fails_closed_in_the_recheck(self):
+        text = pr.card_text()
+        self.put(CARD_REL, text)
+        new = sp.mirror_card_text(text, CARD_FILE, 2, "To Do", None)
+        real_lstat = os.lstat
+        real_fill = sp._fill_temporary
+        armed = []
+
+        def fill_then_arm(fd, data):
+            ok = real_fill(fd, data)
+            armed.append(1)
+            return ok
+
+        def no_ino(path, *a, **k):
+            st = real_lstat(path, *a, **k)
+            return with_ino(st, 0) if armed and stat_isdir(st) else st
+
+        before = self.snapshot()
+        with mock.patch.object(sp, "_fill_temporary", fill_then_arm), mock.patch.object(sp.os, "lstat", no_ino):
+            self.fail_with("io_changed", sp.write_area_file, self.root, CARD_REL, new, sha(text))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_list_area_fails_closed_without_identity_and_on_a_swapped_folder(self):
+        self.put("cards/c01-a.md", "x")
+        real_lstat = os.lstat
+        calls = []
+
+        def no_ino_second_time(path, *a, **k):
+            st = real_lstat(path, *a, **k)
+            if str(path).endswith("cards") and stat_isdir(st):
+                calls.append(1)
+                if len(calls) > 1:
+                    return with_ino(st, 0)
+            return st
+
+        with mock.patch.object(sp.os, "lstat", no_ino_second_time):
+            self.fail_with("io_changed", sp.list_area, self.root, "cards")
+        real_scandir = os.scandir
+
+        def scan_then_swap(path):
+            with real_scandir(path) as handle:
+                entries = list(handle)
+            os.rename(path, path + ".moved")
+            os.mkdir(path)
+            return contextlib.nullcontext(entries)
+
+        with mock.patch.object(sp.os, "scandir", scan_then_swap):
+            self.fail_with("io_changed", sp.list_area, self.root, "cards")
+
+    def test_the_strict_alias_is_the_ui_config_helper(self):
+        import ui_config
+        self.assertIs(sp.ui_config.strict_same_file, ui_config.strict_same_file)
+
+
+def stat_isdir(st):
+    import stat as _stat
+    return _stat.S_ISDIR(st.st_mode)
+
+
+class B2RootText(Proj):
+    def test_hostile_root_texts_are_refused(self):
+        bad = [self.root + os.sep + "..", self.root + "\t", self.root + "\n", "x" * (sp.MAX_ROOT_CHARS + 1),
+               self.root + chr(0x202E)]
+        if os.name == "nt":
+            drive = self.root[:2]
+            bad += [drive + "relative", BACKSLASH * 2 + "host" + BACKSLASH + "share" + BACKSLASH + "x",
+                    BACKSLASH * 2 + "?" + BACKSLASH + self.root, BACKSLASH * 2 + "." + BACKSLASH + self.root,
+                    BACKSLASH + "Users" + BACKSLASH + "x", drive + BACKSLASH + "a:b", "1:" + BACKSLASH + "x",
+                    "//host/share/x"]
+        else:
+            bad += ["//host/x"]
+        for root in bad:
+            for fn, args in ((sp.read_area_file, ("product.json",)), (sp.list_area, ("cards",)),
+                             (sp.write_area_file, ("PRD.md", pr.prd_text(), sp.ETAG_ABSENT))):
+                self.fail_with("io_unreadable", fn, root, *args)
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_a_normal_root_in_either_slash_style_is_fine(self):
+        self.assertIsNone(sp.read_area_file(self.root, "product.json"))
+        if os.name == "nt":
+            self.assertIsNone(sp.read_area_file(self.root.replace(BACKSLASH, "/"), "product.json"))
+
+    def test_a_value_error_from_the_system_is_a_closed_reason(self):
+        for fn, args in ((sp._lstat_folder, (self.root,)), (sp._read_regular, (os.path.join(self.root, "x"), 10))):
+            with mock.patch.object(sp.os, "lstat", side_effect=ValueError("embedded null byte")):
+                with self.assertRaises(sp.ProductError) as cm:
+                    fn(*args)
+            self.assertEqual(cm.exception.reason, "io_unreadable")
+            self.assertIsNone(cm.exception.__context__)
+        self.put(CARD_REL, pr.card_text())
+        with mock.patch.object(sp.os, "open", side_effect=ValueError("embedded null byte")):
+            self.fail_with("io_unreadable", sp.read_area_file, self.root, CARD_REL)
+
+
+class B2Crlf(Proj):
+    def crlf(self, text):
+        return text.replace("\n", "\r\n").encode("utf-8")
+
+    def test_card_state_and_sprint_are_read_as_lf_with_the_raw_etag(self):
+        sprint = sp.SPRINT_MARKER + "\n# Sprint s2\n"
+        state = sp.serialize_state(pr.state_dict())
+        for rel, text in ((CARD_REL, pr.card_text()), ("product.json", state), ("sprints/s2.md", sprint)):
+            raw = self.crlf(text)
+            self.put(rel, raw, binary=True)
+            got = sp.read_area_file(self.root, rel)
+            self.assertEqual(got.text, text, rel)
+            self.assertEqual(got.etag, hashlib.sha256(raw).hexdigest(), rel)
+        # los analizadores siguen rechazando CRLF directo
+        with self.assertRaises(sp.ProductError) as cm:
+            sp.parse_card(pr.card_text().replace("\n", "\r\n"), CARD_FILE)
+        self.assertEqual(cm.exception.reason, "crlf")
+
+    def test_the_prd_keeps_its_crlf(self):
+        raw = self.crlf(pr.prd_text())
+        self.put("PRD.md", raw, binary=True)
+        got = sp.read_area_file(self.root, "PRD.md")
+        self.assertEqual(got.text, pr.prd_text().replace("\n", "\r\n"))
+
+    def test_read_mirror_write_on_a_crlf_card_leaves_an_lf_file(self):
+        text = pr.card_text()
+        raw = self.crlf(text)
+        self.put(CARD_REL, raw, binary=True)
+        got = sp.read_area_file(self.root, CARD_REL)
+        new = sp.mirror_card_text(got.text, CARD_FILE, 2, "To Do", None)
+        etag = sp.write_area_file(self.root, CARD_REL, new, got.etag)
+        with open(self.area("cards", CARD_FILE), "rb") as handle:
+            data = handle.read()
+        self.assertNotIn(b"\r", data)
+        self.assertEqual(data, new.encode("utf-8"))
+        self.assertEqual(etag, hashlib.sha256(data).hexdigest())
+        self.assertEqual(sp.read_area_file(self.root, CARD_REL), (new, etag))
+
+    def test_a_crlf_card_is_not_taken_for_an_invalid_file(self):
+        raw = self.crlf(pr.card_text())
+        self.put(CARD_REL, raw, binary=True)
+        new = pr.card_text(sprint="s2", status="To Do")
+        sp.write_area_file(self.root, CARD_REL, new, hashlib.sha256(raw).hexdigest())
+
+    @unittest.skipUnless(shutil.which("git"), "no hay git en el PATH")
+    def test_with_git_autocrlf_the_checkout_is_crlf_and_the_flow_writes_lf(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+        home = os.path.join(self.base, "home")
+        os.mkdir(home)
+        env.update({"HOME": home, "USERPROFILE": home, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_TERMINAL_PROMPT": "0"})
+        repo = os.path.join(self.base, "repo")
+        os.mkdir(repo)
+        base = ["git", "-c", "core.autocrlf=true", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+
+        def git(*args, **kw):
+            proc = subprocess.run(base + list(args), cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return proc
+
+        git("init", "-q")
+        text = pr.card_text()
+        rel = os.path.join(repo, "docs", "product", "cards", CARD_FILE)
+        os.makedirs(os.path.dirname(rel))
+        with open(rel, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+        git("add", "-A")
+        git("commit", "-q", "-m", "card")
+        os.unlink(rel)
+        git("checkout", "--", "docs/product/cards/" + CARD_FILE)
+        with open(rel, "rb") as handle:
+            checked_out = handle.read()
+        self.assertIn(b"\r\n", checked_out)   # el checkout con autocrlf dejo CRLF
+        got = sp.read_area_file(repo, CARD_REL)
+        self.assertEqual(got.text, text)
+        self.assertEqual(got.etag, hashlib.sha256(checked_out).hexdigest())
+        new = sp.mirror_card_text(got.text, CARD_FILE, 1, "To Do", None)
+        sp.write_area_file(repo, CARD_REL, new, got.etag)
+        with open(rel, "rb") as handle:
+            self.assertEqual(handle.read(), new.encode("utf-8"))
+        self.assertEqual(sp.read_area_file(repo, CARD_REL).text, new)
+
+
+class B2InvalidCurrent(Proj):
+    CASES = (("cards/c07-login-form.md", "garbage", None), ("PRD.md", "garbage", None),
+             ("product.json", "garbage", None), ("sprints/s2.md", "garbage", None))
+
+    def new_text(self, rel):
+        return {CARD_REL: pr.card_text(), "PRD.md": pr.prd_text(), "product.json": sp.serialize_state(pr.state_dict()),
+                "sprints/s2.md": sp.SPRINT_MARKER + "\n# Sprint s2\n"}[rel]
+
+    def test_an_invalid_current_file_is_not_replaced_without_asking(self):
+        for rel, bad, _ in self.CASES:
+            self.put(rel, bad)
+            etag = sp.read_area_file(self.root, rel).etag
+            before = self.snapshot()
+            exc = self.fail_with("io_invalid_file", sp.write_area_file, self.root, rel, self.new_text(rel), etag)
+            self.assertIsNone(exc.__context__)
+            self.assertEqual(self.snapshot(), before)
+            self.assertEqual(self.leftovers(), [])
+            new_etag = sp.write_area_file(self.root, rel, self.new_text(rel), etag, replace_invalid=True)
+            self.assertEqual(sp.read_area_file(self.root, rel), (self.new_text(rel), new_etag))
+
+    def test_a_current_file_that_is_not_utf8_or_has_a_bom_is_invalid_too(self):
+        for raw in (b"\xff\xfe\x00bad", b"\xef\xbb\xbf" + pr.card_text().encode("utf-8")):
+            self.put(CARD_REL, raw, binary=True)
+            etag = hashlib.sha256(raw).hexdigest()
+            self.fail_with("io_invalid_file", sp.write_area_file, self.root, CARD_REL, pr.card_text(), etag)
+
+    def test_a_valid_current_file_is_replaced_as_always(self):
+        text = pr.card_text()
+        etag = sp.write_area_file(self.root, CARD_REL, text, sp.ETAG_ABSENT)
+        sp.write_area_file(self.root, CARD_REL, sp.mirror_card_text(text, CARD_FILE, 2, "To Do", None), etag)
+
+    def test_the_flag_must_be_a_real_bool(self):
+        for bad in ("yes", 1, None, 0):
+            self.fail_with("bad_value", sp.write_area_file, self.root, CARD_REL, pr.card_text(), sp.ETAG_ABSENT, bad)
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_the_recheck_refuses_a_file_that_turned_invalid(self):
+        text = pr.card_text()
+        etag = sp.write_area_file(self.root, CARD_REL, text, sp.ETAG_ABSENT)
+        new = sp.mirror_card_text(text, CARD_FILE, 2, "To Do", None)
+        answers = iter([True, False])
+        before = self.snapshot()
+        with mock.patch.object(sp, "_current_is_valid", lambda kind, parts, raw: next(answers)):
+            self.fail_with("io_invalid_file", sp.write_area_file, self.root, CARD_REL, new, etag)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.leftovers(), [])
+        # con replace_invalid el analisis no se hace
+        with mock.patch.object(sp, "_current_is_valid", side_effect=AssertionError("no debe analizar")):
+            sp.write_area_file(self.root, CARD_REL, new, etag, replace_invalid=True)
+
+
+class B2Publish(Proj):
+    def test_a_file_that_appears_right_after_the_recheck_is_not_overwritten(self):
+        real = sp._recheck
+
+        def recheck_then_meddle(*args):
+            real(*args)
+            with open(self.area("PRD.md"), "w") as handle:
+                handle.write("appeared")
+
+        with mock.patch.object(sp, "_recheck", recheck_then_meddle):
+            exc = self.fail_with("io_replace", sp.write_area_file, self.root, "PRD.md", pr.prd_text(), sp.ETAG_ABSENT)
+        self.assertIsNone(exc.__context__)
+        with open(self.area("PRD.md")) as handle:
+            self.assertEqual(handle.read(), "appeared")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_publish_new_never_overwrites(self):
+        self.make_area()
+        src = self.area("cards", ".c07-x.md." + "0f" * 8 + ".tmp")
+        dst = self.area("cards", CARD_FILE)
+        with open(src, "w") as handle:
+            handle.write("new")
+        with open(dst, "w") as handle:
+            handle.write("old")
+        self.assertIsNone(sp._publish_new(src, dst))
+        with open(dst) as handle:
+            self.assertEqual(handle.read(), "old")
+        os.unlink(dst)
+        self.assertEqual(sp._publish_new(src, dst), "renamed" if os.name == "nt" else "linked")
+        with open(dst) as handle:
+            self.assertEqual(handle.read(), "new")
+
+    def test_the_posix_branch_links_and_the_writer_removes_its_temporary(self):
+        # rama POSIX (sin verificar en un POSIX real): se simula el retorno "linked" con os.link
+        def link_new(src, dst):
+            os.link(src, dst)
+            return "linked"
+
+        with mock.patch.object(sp, "_publish_new", link_new):
+            etag = sp.write_area_file(self.root, "PRD.md", pr.prd_text(), sp.ETAG_ABSENT)
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(os.lstat(self.area("PRD.md")).st_nlink, 1)
+        self.assertEqual(sp.read_area_file(self.root, "PRD.md").etag, etag)
+        real_name = os.name
+        self.make_area()
+        src = self.area("cards", ".c07-x.md." + "0f" * 8 + ".tmp")
+        with open(src, "w") as handle:
+            handle.write("new")
+        os.name = "posix"
+        try:
+            how = sp._publish_new(src, self.area("cards", CARD_FILE))
+        finally:
+            os.name = real_name
+        self.assertEqual(how, "linked")
+        sp._unlink_temporary(src)
+        self.assertTrue(os.path.exists(self.area("cards", CARD_FILE)))
+        self.assertFalse(os.path.exists(src))
+
+
+class B2Descriptor(Proj):
+    def test_the_descriptor_is_closed_once_when_the_fill_is_interrupted(self):
+        # el _fill_temporary REAL cierra el descriptor en su finally: la propiedad pasa a el antes de llamarlo y el
+        # manejador de write_area_file no lo cierra otra vez (un segundo close podria cerrar el de otro hilo)
+        opened = []
+        closed = []
+        real = sp._open_temporary
+        real_close = os.close
+
+        def spy(path):
+            fd = real(path)
+            opened.append(fd)
+            return fd
+
+        def spy_close(fd):
+            closed.append(fd)
+            return real_close(fd)
+
+        def boom(fd, data):
+            raise KeyboardInterrupt()
+
+        with mock.patch.object(sp, "_open_temporary", spy), mock.patch.object(sp.os, "write", boom), \
+                mock.patch.object(sp.os, "close", spy_close):
+            with self.assertRaises(KeyboardInterrupt):
+                sp.write_area_file(self.root, CARD_REL, pr.card_text(), sp.ETAG_ABSENT)
+        self.assertEqual(len(opened), 1)
+        self.assertEqual(closed.count(opened[0]), 1)
+        with self.assertRaises(OSError):
+            os.fstat(opened[0])   # el descriptor ya no existe
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_descriptor_is_closed_on_a_failed_publish_too(self):
+        opened = []
+        real = sp._open_temporary
+
+        def spy(path):
+            fd = real(path)
+            opened.append(fd)
+            return fd
+
+        with mock.patch.object(sp, "_open_temporary", spy), mock.patch.object(sp, "_recheck",
+                                                                              side_effect=sp.ProductError("io_changed")):
+            self.fail_with("io_changed", sp.write_area_file, self.root, CARD_REL, pr.card_text(), sp.ETAG_ABSENT)
+        with self.assertRaises(OSError):
+            os.fstat(opened[0])
+        self.assertEqual(self.leftovers(), [])
+
+
+class C1PosixLinkCleanup(Proj):
+    def test_a_temporary_that_cannot_be_removed_after_the_link_is_a_failure(self):
+        # rama POSIX simulada: tras os.link el destino queda con st_nlink 2 si el temporal no se borra; no es un exito
+        def link_new(src, dst):
+            os.link(src, dst)
+            return "linked"
+
+        real_unlink = os.unlink
+
+        def deny(path):
+            raise PermissionError("denied")
+
+        with mock.patch.object(sp, "_publish_new", link_new), mock.patch.object(sp.os, "unlink", deny):
+            self.fail_with("io_replace", sp.write_area_file, self.root, "PRD.md", pr.prd_text(), sp.ETAG_ABSENT)
+        self.assertEqual(os.lstat(self.area("PRD.md")).st_nlink, 2)
+        for name in self.leftovers():
+            real_unlink(self.area(name))
+
+    def test_unlink_temporary_reports_whether_the_temporary_is_gone(self):
+        self.make_area()
+        mine = self.area("cards", ".c07-x.md." + "0f" * 8 + ".tmp")
+        with open(mine, "w") as handle:
+            handle.write("x")
+        self.assertTrue(sp._unlink_temporary(mine))
+        self.assertTrue(sp._unlink_temporary(mine))   # ya no existe: nada que borrar
+        self.assertFalse(sp._unlink_temporary(self.area("cards")))   # nombre ajeno: no se toca
+        with open(mine, "w") as handle:
+            handle.write("x")
+
+        def deny(path):
+            raise PermissionError("denied")
+
+        with mock.patch.object(sp.os, "unlink", deny):
+            self.assertFalse(sp._unlink_temporary(mine))
+
+
+class C1ReadRecheck(Proj):
+    def swap_cards(self):
+        cards = self.area("cards")
+        os.rename(cards, cards + ".moved")
+        os.mkdir(cards)
+
+    def test_a_folder_swapped_during_the_read_fails_closed(self):
+        self.put(CARD_REL, pr.card_text())
+        real = sp._read_regular
+
+        def read_then_swap(path, limit):
+            raw = real(path, limit)
+            self.swap_cards()
+            return raw
+
+        with mock.patch.object(sp, "_read_regular", read_then_swap):
+            self.fail_with("io_changed", sp.read_area_file, self.root, CARD_REL)
+
+    def test_a_folder_swapped_during_a_read_that_finds_nothing_fails_closed_too(self):
+        self.make_area()
+
+        def swap_then_nothing(path, limit):
+            self.swap_cards()
+            return None
+
+        with mock.patch.object(sp, "_read_regular", swap_then_nothing):
+            self.fail_with("io_changed", sp.read_area_file, self.root, CARD_REL)
+
+    def test_an_unchanged_read_still_works(self):
+        text = pr.card_text()
+        self.put(CARD_REL, text)
+        self.assertEqual(sp.read_area_file(self.root, CARD_REL).text, text)
+        self.assertIsNone(sp.read_area_file(self.root, "cards/c99-none.md"))
+
+
+class C1ChainIdentity(Proj):
+    def test_a_before_measure_without_identity_fails_closed(self):
+        self.make_area()
+        path = self.area("cards")
+        st = os.lstat(path)
+        sp._chain_unchanged([(path, st)])   # con identidad real y sin cambios: sin error
+        with self.assertRaises(sp.ProductError) as cm:
+            sp._chain_unchanged([(path, with_ino(st, 0))])
+        self.assertEqual(cm.exception.reason, "io_changed")
+
+    def test_a_missing_folder_fails_closed(self):
+        self.make_area()
+        path = self.area("cards")
+        st = os.lstat(path)
+        os.rmdir(path)
+        with self.assertRaises(sp.ProductError) as cm:
+            sp._chain_unchanged([(path, st)])
+        self.assertEqual(cm.exception.reason, "io_changed")
+
+
+class B2FolderCreation(Proj):
+    def test_a_parent_swapped_for_a_junction_before_mkdir_is_a_documented_limit(self):
+        # LIMITE documentado en la seccion de E/S: la carpeta padre cambiada por una junction entre comprobarla y el mkdir
+        # crea una carpeta vacia FUERA del area y el _recheck posterior aborta la escritura; no se pretende evitarlo
+        outside = os.path.join(self.base, "outside")
+        os.makedirs(outside)
+        real = sp._make_folder
+        swapped = []
+
+        def swap_then_make(path):
+            if not swapped and path.endswith(os.path.join("docs", "product")):
+                swapped.append(1)
+                os.rmdir(os.path.dirname(path))
+                if not make_junction(os.path.dirname(path), outside):
+                    swapped.append("nojunction")
+            return real(path)
+
+        with mock.patch.object(sp, "_make_folder", swap_then_make):
+            with self.assertRaises(sp.ProductError):
+                sp.write_area_file(self.root, CARD_REL, pr.card_text(), sp.ETAG_ABSENT)
+        if "nojunction" in swapped:
+            self.skipTest("no hay junctions")
+        # no se escribio ningun archivo en ningun sitio
+        written = [f for _d, _s, files in os.walk(self.base) for f in files]
+        self.assertEqual(written, [])
+        self.assertIn("docs", os.listdir(self.root))
+
+
+# --- verificadores de la seccion de E/S (defensa en profundidad; se esquivan) ---
+
+def _source():
+    with open(MODULE_PATH, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def mutate(source, func, statement=None, rename=None, drop_name=None):
+    """Mutante del modulo: inserta `statement` al inicio del cuerpo de `func`, cambia un nombre o quita una referencia."""
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == func:
+            if statement:
+                node.body.insert(0, ast.parse(statement).body[0])
+            if drop_name:
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Name) and sub.id == drop_name:
+                        sub.id = "_other_name"
+    if rename:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id == rename[0]:
+                node.id = rename[1]
+    return ast.unparse(tree)
+
+
+class IoSectionVerifier(unittest.TestCase):
+    def test_the_real_module_passes_both_verifiers(self):
+        self.assertEqual(io_problems(_source()), [])
+        self.assertEqual(io_section_problems(_source()), [])
+
+    def test_the_listed_functions_exist(self):
+        tree = ast.parse(_source())
+        names = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
+        self.assertTrue(set(IO_FUNCTIONS) <= names)
+
+    def test_the_section_verifier_catches_mutants(self):
+        base = _source()
+        self.assertEqual(io_section_problems(base), [])
+        mutants = {
+            "second unlink": mutate(base, "_unlink_temporary", "os.unlink(path)"),
+            "unlink elsewhere": mutate(base, "read_area_file", "os.unlink(root)"),
+            "remove": mutate(base, "write_area_file", "os.remove(root)"),
+            "rmdir": mutate(base, "write_area_file", "os.rmdir(root)"),
+            "rename": mutate(base, "write_area_file", "os.rename(root, root)"),
+            "makedirs": mutate(base, "_ensure_folders", "os.makedirs(root)"),
+            "mkdir elsewhere": mutate(base, "write_area_file", "os.mkdir(root)"),
+            "second mkdir": mutate(base, "_make_folder", "os.mkdir(path)"),
+            "replace elsewhere": mutate(base, "read_area_file", "os.replace(root, root)"),
+            "second replace": mutate(base, "_replace_file", "os.replace(src, dst)"),
+            "write flag in the reader": mutate(base, "_open_for_read", "x = os.O_WRONLY"),
+            "create flag in the reader": mutate(base, "_read_regular", "x = os.O_CREAT"),
+            "open elsewhere": mutate(base, "read_area_file", "os.open(root, 0)"),
+            "write elsewhere": mutate(base, "read_area_file", "os.write(1, b'')"),
+            "fsync elsewhere": mutate(base, "list_area", "os.fsync(1)"),
+            "scandir elsewhere": mutate(base, "read_area_file", "os.scandir(root)"),
+            "listdir": mutate(base, "list_area", "os.listdir(root)"),
+            "walk": mutate(base, "list_area", "os.walk(root)"),
+            "chmod": mutate(base, "write_area_file", "os.chmod(root, 0)"),
+            "symlink": mutate(base, "write_area_file", "os.symlink(root, root)"),
+            "link": mutate(base, "write_area_file", "os.link(root, root)"),
+            "system": mutate(base, "write_area_file", "os.system('x')"),
+            "open builtin": mutate(base, "read_area_file", "open(root)"),
+            "eval": mutate(base, "read_area_file", "eval('1')"),
+            "getattr": mutate(base, "read_area_file", "getattr(os, 'remove')"),
+            "import inside": mutate(base, "read_area_file", "import subprocess"),
+            "write helper from the reader": mutate(base, "read_area_file", "_unlink_temporary(root)"),
+            "write helper from list": mutate(base, "list_area", "_replace_file(root, root)"),
+            "mkdir helper from list": mutate(base, "list_area", "_make_folder(root)"),
+            "stat attr": mutate(base, "_lstat_folder", "stat.S_IMODE(1)"),
+            "ui_config attr": mutate(base, "_lstat_folder", "ui_config.read_config(root)"),
+            "temp without the name guard": mutate(base, "_unlink_temporary", drop_name="_OWN_TMP"),
+            "temp without O_EXCL": base.replace("os.O_EXCL", "os.O_RDONLY"),
+            "writer not used": mutate(base, "write_area_file", rename=("_replace_file", "_other_name")),
+            "missing function": base.replace("def _make_folder(", "def _make_folder_x("),
+            "rmtree": mutate(base, "write_area_file", "x.rmtree(root)"),
+            "write_text": mutate(base, "write_area_file", "x.write_text('a')"),
+            "os.path.os.unlink": mutate(base, "write_area_file", "os.path.os.unlink(root)"),
+            "x.os.unlink": mutate(base, "read_area_file", "x.os.unlink(root)"),
+            "os.path.exists": mutate(base, "read_area_file", "os.path.exists(root)"),
+            "os.path.realpath": mutate(base, "_walk_folders", "os.path.realpath(root)"),
+            "ntpath other": mutate(base, "_root_text_ok", "ntpath.realpath(root)"),
+            "open flags literal": base.replace("os.open(path, flags, 0o600)", "os.open(path, 577, 0o600)"),
+            "open flags assigned a literal": mutate(base, "_open_for_read", "flags = 1"),
+            "open flags with a call": mutate(base, "_open_temporary", "flags = int(3)"),
+            "open without flags": mutate(base, "_read_regular", "os.open(path)"),
+            "second rename": mutate(base, "_publish_new", "os.rename(src, dst)"),
+            "second link": mutate(base, "_publish_new", "os.link(src, dst)"),
+            "rename elsewhere": mutate(base, "_replace_file", "os.rename(src, dst)"),
+            "link elsewhere": mutate(base, "_make_folder", "os.link(path, path)"),
+            "publish does not rename": base.replace("os.rename(src, dst)", "os.replace(src, dst)"),
+            "writer not publishing": mutate(base, "write_area_file", rename=("_publish_new", "_other_name")),
+            "publish helper from the reader": mutate(base, "read_area_file", "_publish_new(root, root)"),
+            "close helper from the reader": mutate(base, "read_area_file", "_close_fd(1)"),
+            "os alias": mutate(mutate(base, "read_area_file", "x.open(root, 0)"), "read_area_file", "x = os"),
+            "ui_config alias": mutate(mutate(base, "read_area_file", "u.write_config(root, 0, 0)"),
+                                      "read_area_file", "u = ui_config"),
+            "stat alias": mutate(base, "_lstat_folder", "s = stat"),
+            "ntpath alias": mutate(base, "_root_text_ok", "n = ntpath"),
+            "os in a list": mutate(base, "list_area", "x = [os]"),
+            "os as an argument": mutate(base, "list_area", "x = id(os)"),
+        }
+        for label, source in mutants.items():
+            self.assertTrue(io_section_problems(source), label)
+
+    def test_the_pure_verifier_catches_io_in_the_pure_core(self):
+        base = _source()
+        mutants = [base + "\ndef evil(p):\n    return os.listdir(p)\n", base + "\nimport subprocess\n",
+                   base + "\nx = stat.S_ISDIR(1)\n", base + "\nx = ui_config.is_link\n",
+                   base + "\nimport os\n", base + "\nfrom os import path\n", base + "\nx = open('f')\n",
+                   mutate(base, "mirror_card_text", "import shutil"),
+                   mutate(base, "mirror_card_text", "os.listdir('.')"),
+                   mutate(base, "mirror_card_text", "stat.S_ISDIR(1)"),
+                   mutate(base, "area_rel_kind", "ui_config.is_link(1)"),
+                   # una funcion de E/S nombrada desde el nucleo puro (como llamada, nombre o atributo)
+                   mutate(base, "next_state", "_replace_file(state, action)"),
+                   mutate(base, "parse_card", "write_area_file(text, filename, text, text)"),
+                   mutate(base, "mirror_card_text", "_unlink_temporary(text)"),
+                   mutate(base, "area_rel_kind", "_make_folder(rel)"),
+                   mutate(base, "parse_state", "x = [_publish_new]"),
+                   mutate(base, "parse_state", "sp._close_fd(1)"),
+                   base + "\nimport ntpath\nx = ntpath.splitdrive\n",
+                   base.replace("import re\n", "import re\nimport socket\n", 1)]
+        for source in mutants:
+            self.assertTrue(io_problems(source), source[-80:])
+
+
+IO_AUDIT_SCRIPT = r"""
+import json
+import os
+import sys
+
+here, tools, root = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, here)
+sys.path.insert(0, tools)
+import product_ref as pr
+import sl_product as sp
+
+EVENTS = []
+ARMED = [False]
+WATCH = ("open", "os.", "subprocess.", "socket.", "shutil.", "ctypes.", "winreg.", "msvcrt.", "_winapi.", "exec",
+         "compile", "pty.", "fcntl.")
+
+
+def rel(value):
+    if isinstance(value, (str, bytes)):
+        text = value.decode() if isinstance(value, bytes) else value
+        if text.startswith(root):
+            return os.path.relpath(text, root).replace(os.sep, "/")
+        return text
+    return value
+
+
+def hook(name, args):
+    if not ARMED[0] or not name.startswith(WATCH):
+        return
+    item = {"name": name, "args": [rel(a) if isinstance(a, (str, bytes)) else a for a in args]}
+    if name == "os.mkdir":
+        item["parent_exists"] = os.path.isdir(os.path.dirname(args[0]))
+    EVENTS.append(item)
+
+
+sys.addaudithook(hook)
+CARD = pr.card_text()
+NEW = sp.mirror_card_text(CARD, "c07-login-form.md", 2, "To Do", None)
+ARMED[0] = True
+etag = sp.write_area_file(root, "cards/c07-login-form.md", CARD, sp.ETAG_ABSENT)
+etag = sp.write_area_file(root, "cards/c07-login-form.md", NEW, etag)
+sp.read_area_file(root, "cards/c07-login-form.md")
+sp.list_area(root, "cards")
+try:
+    sp.write_area_file(root, "cards/c07-login-form.md", CARD, "0" * 64)
+except sp.ProductError:
+    pass
+orig = sp._replace_file
+sp._replace_file = lambda a, b: False
+try:
+    sp.write_area_file(root, "cards/c07-login-form.md", CARD, etag)
+except sp.ProductError:
+    pass
+sp._replace_file = orig
+REASONS = {}
+# un fallo de mkdir: no se crea nada y el motivo es cerrado (el parche no emite evento de os.mkdir)
+real_mkdir = os.mkdir
+
+
+def broken_mkdir(path, *a):
+    raise PermissionError("denied")
+
+
+os.mkdir = broken_mkdir
+try:
+    sp.write_area_file(root, "sprints/s1.md", sp.SPRINT_MARKER + "\n", sp.ETAG_ABSENT)
+except sp.ProductError as exc:
+    REASONS["mkdir"] = exc.reason
+os.mkdir = real_mkdir
+REASONS["sprints_created"] = os.path.exists(os.path.join(root, "docs", "product", "sprints"))
+# io_changed: la carpeta se cambia entre el temporal y la comprobacion final (el cambio lo hace el guion, sin armar)
+real_fill = sp._fill_temporary
+
+
+def fill_then_swap(fd, data):
+    ok = real_fill(fd, data)
+    ARMED[0] = False
+    cards = os.path.join(root, "docs", "product", "cards")
+    os.rename(cards, cards + ".moved")
+    os.mkdir(cards)
+    ARMED[0] = True
+    return ok
+
+
+sp._fill_temporary = fill_then_swap
+try:
+    sp.write_area_file(root, "cards/c07-login-form.md", NEW, etag)
+except sp.ProductError as exc:
+    REASONS["changed"] = exc.reason
+sp._fill_temporary = real_fill
+ARMED[0] = False
+print(json.dumps({"events": EVENTS, "reasons": REASONS}))
+"""
+
+
+class IoAudit(Proj):
+    def run_script(self, script=IO_AUDIT_SCRIPT):
+        decoy = os.path.join(self.base, "decoy-home")
+        os.mkdir(decoy)
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+        env.update({"HOME": decoy, "USERPROFILE": decoy})
+        proc = subprocess.run([sys.executable, "-I", "-B", "-c", script, HERE, os.path.join(ROOT, "tools"),
+                               self.root], capture_output=True, text=True, timeout=120, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(os.listdir(decoy), [])
+        return json.loads(proc.stdout)
+
+    def test_the_only_write_events_are_the_temporary_its_replace_and_its_removal(self):
+        data = self.run_script()
+        events = data["events"]
+        # fallo de mkdir e io_changed (carpeta cambiada tras el temporal): motivos cerrados y nada creado
+        self.assertEqual(data["reasons"], {"mkdir": "io_mkdir", "sprints_created": False, "changed": "io_changed"})
+        write = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+        names = {e["name"] for e in events}
+        # Windows publica la creacion con os.rename; POSIX con os.link (y borra despues el temporal enlazado); en los dos
+        # el reemplazo es os.replace, que CPython audita como os.rename. La rama POSIX no se ha corrido (sin verificar).
+        posix = os.name != "nt"
+        allowed = {"open", "os.mkdir", "os.rename", "os.remove", "os.scandir", "os.listdir", "os.chmod"}
+        if posix:
+            allowed.add("os.link")
+        self.assertEqual(names - allowed, set())
+        links = [e for e in events if e["name"] == "os.link"]
+        self.assertEqual(len(links), 1 if posix else 0)
+        for e in links:
+            self.assertRegex(os.path.basename(e["args"][0]), TMP_RE)
+            self.assertEqual(e["args"][1], "docs/product/cards/c07-login-form.md")
+        mkdirs = [e for e in events if e["name"] == "os.mkdir"]
+        self.assertEqual([e["args"][0] for e in mkdirs], ["docs", "docs/product", "docs/product/cards"])
+        self.assertTrue(all(e["parent_exists"] for e in mkdirs))
+        opens = [e for e in events if e["name"] == "open" and isinstance(e["args"][2], int) and e["args"][2] & write]
+        for e in opens:
+            self.assertRegex(os.path.basename(e["args"][0]), TMP_RE)
+            self.assertTrue(e["args"][0].startswith("docs/product/cards/"))
+            self.assertTrue(e["args"][2] & os.O_EXCL)
+        # creacion, reemplazo, reemplazo fallido (el conflicto se ve antes del temporal) y la carpeta cambiada
+        self.assertEqual(len(opens), 4)
+        renames = [e for e in events if e["name"] == "os.rename"]
+        self.assertEqual(len(renames), 1 if posix else 2)  # Windows: la creacion y el reemplazo; POSIX: solo el reemplazo
+        for e in renames:
+            self.assertRegex(os.path.basename(e["args"][0]), TMP_RE)
+            self.assertEqual(e["args"][1], "docs/product/cards/c07-login-form.md")
+        removes = [e for e in events if e["name"] == "os.remove"]
+        # el reemplazo fallido y la carpeta cambiada borran solo su temporal; en POSIX tambien la creacion (temporal enlazado)
+        self.assertEqual(len(removes), 3 if posix else 2)
+        for e in removes:
+            self.assertRegex(os.path.basename(e["args"][0]), TMP_RE)
+
+    def test_no_process_network_or_native_events(self):
+        for e in self.run_script()["events"]:
+            self.assertFalse(e["name"].startswith(("subprocess.", "socket.", "ctypes.", "winreg.", "msvcrt.",
+                                                   "_winapi.", "shutil.", "exec", "compile")), e)
+            forbidden = ["os.system", "os.exec", "os.spawn", "os.symlink", "os.rmdir", "os.truncate", "os.utime"]
+            if os.name == "nt":
+                forbidden.append("os.link")   # en POSIX es la publicacion de un archivo nuevo (ver la prueba anterior)
+            self.assertNotIn(e["name"], forbidden)
+
+    def test_the_hook_sees_an_extra_write_control(self):
+        script = IO_AUDIT_SCRIPT.replace("ARMED[0] = False\nprint",
+                                         "os.mkdir(os.path.join(root, 'ctl'))\nARMED[0] = False\nprint")
+        self.assertIn("'ctl'", script)
+        events = self.run_script(script)["events"]
+        self.assertIn("ctl", [e["args"][0] for e in events if e["name"] == "os.mkdir"])
 
 
 if __name__ == "__main__":

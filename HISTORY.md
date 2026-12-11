@@ -2,6 +2,15 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 13A, T2)
+
+- 2026-12-11: T2 de la Fase 13A cerrada, E/S de `docs/product/` en `tools/sl_product.py` (sigue siendo solo biblioteca estándar; sin git ni procesos): lectura con tope por clase y sin seguir enlaces (`read_area_file`, `list_area`), única escritura con temporal `O_EXCL` y publicación sin pisar (`write_area_file`: `os.replace` si el archivo existe; `os.rename` en Windows y `os.link` en POSIX para un archivo nuevo) y líneas espejo de la tarjeta (`mirror_card_text`). `tools/ui_config.py` suma tres alias públicos de ayudantes de solo lectura (`is_link`, `same_identity`, `strict_same_file`). Pruebas en `tests/test_sl_product.py` y `tests/test_ui_config.py`. Revisada por segunda ronda; sin commitear al cerrar el avance.
+- Decisiones del propietario (2026-12-11): criterios: `parse_card` exige al menos un criterio de aceptación y `admit` exige uno abierto (`no_open_criteria`); la tabla 3.4 del plan («al menos un `- [ ]`») quedó reinterpretada: se exige al admitir, no al analizar. CRLF: los lectores normalizan a LF, el etag es el SHA-256 de los bytes crudos y se escribe LF.
+- Correcciones de la segunda ronda de revisión: `read_area_file` repite la comprobación de identidad de las carpetas tras leer; el descriptor del temporal se cede a `_fill_temporary` antes de llamarlo (se cierra una sola vez, también ante Ctrl+C); en POSIX, si el temporal no se puede borrar tras `os.link`, se lanza `io_replace` y no se da por éxito; el verificador estático de la sección de E/S rechaza alias de `os`, `ui_config`, `stat` y `ntpath`; la prueba de eventos del intérprete distingue Windows y POSIX; docstrings corregidos (`replace_invalid`, texto sin sanear que T3 debe pasar por `visible_escapes`, aviso de `same_identity`).
+- Límites: la rama POSIX no se ha corrido (sin verificar); las pruebas de enlaces simbólicos reales se saltan sin privilegio; quedan ventanas residuales entre la última comprobación y la publicación; una carpeta vacía puede quedar fuera del área si el padre se cambia por una junction justo antes de `mkdir` (la escritura aborta); los volúmenes sin identidad (`st_ino` 0) solo se probaron por inyección.
+- Pendientes: hallazgos Low abiertos de la revisión que no se corrigieron en esta unidad; los de T1 siguen abiertos (ver la entrada de T1).
+- Avance: 2 de 18 en la 13A; global (1100 + 100 × 7 ÷ 8 + 100 × 2 ÷ 18) ÷ 13 = (1100 + 87,5 + 11,11) ÷ 13 = 1198,61 ÷ 13 = 92,2 % (92 %, 9 cuadros); fase 13A: 11,11 % (1 cuadro).
+
 ### Añadido (Fase 13A, T1)
 
 - 2026-12-11: T1 de la Fase 13A cerrada, módulo puro `tools/sl_product.py` (solo biblioteca estándar, sin E/S ni git) con el modelo de datos y las transiciones del producto (PRD, tarjetas, backlog y sprints); referencia `tests/product_ref.py` y pruebas `tests/test_sl_product.py`, criterios A1 a A5. Revisada; sin commitear al cerrar el avance.

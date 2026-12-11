@@ -404,6 +404,15 @@ def _read_file(path, expect=None):
 # Alias publico del lector endurecido (lo usa tools/sl_cli.py): mismo comportamiento, tope CONFIG_MAX_BYTES + 1.
 read_bounded_file = _read_file
 
+# Alias publicos de dos ayudantes de solo lectura (los usa tools/sl_product.py): enlace o punto de reanalisis, e
+# identidad de carpeta (falso solo si ambos traen st_ino y difieren).
+# AVISO: same_identity es LAXA con st_ino 0 (devuelve verdadero si alguno de los dos no trae identidad): sirve para
+# carpetas si quien llama trata st_ino 0 aparte; para un ARCHIVO usa strict_same_file, que falla cerrado sin identidad.
+is_link = _is_link
+same_identity = _same_identity
+# Identidad estricta de un archivo abierto (sin st_ino falla cerrado; ademas exige un solo enlace duro).
+strict_same_file = _strict_same_file
+
 
 def _invalid(reason, etag, problems=()):
     return ConfigRead("invalido", None, reason, etag, tuple(problems))
