@@ -11,6 +11,9 @@ Reglas:
   `--confirm` con 12 hex ya lo admite args_valid tras cualquier subcomando y sl_cli rechaza con exit 2 lo que `clear` no define).
   Fase 13A, T3: `prd` (estado del PRD del producto y `prd approve [--confirm HUELLA]`, en dos pasos con huella); su gramatica cabe en el
   alfabeto de valores y en MAX_ARGS sin cambios (`approve` es un valor de [a-z0-9_/-]).
+  Fase 13A, T4: `backlog` (tablero y comprobacion de las tarjetas del producto; `backlog admit` y `backlog cancel CLAVE`, cada una en dos
+  pasos con huella); la clave (`c07`) y los modos caben en el mismo alfabeto, y la forma mas larga (`backlog cancel c2000 --confirm HUELLA`)
+  cabe en MAX_ARGS.
 - Los argumentos del usuario tienen una lista cerrada y un alfabeto cerrado. `--target` y `--cwd` los fija este
   lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
 - Todo mensaje es fijo y no lleva rutas ni valores recibidos. Exit 1: entorno o datos (puntero, clon); 2: uso
@@ -64,7 +67,7 @@ import unicodedata
 if __name__ == "__main__":
     sys.tracebacklimit = 0
 
-SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", "prd")
+SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", "prd", "backlog")
 OPTION_FLAGS = ("--global", "--inherit", "--show-paths")
 CONFIRM_FLAG = "--confirm"
 MAX_ARGS = 5

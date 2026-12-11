@@ -833,12 +833,18 @@ class A15EndToEnd(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------------------------
 
 SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MESSAGES", "read_area_file", "write_area_file", "parse_prd", "parse_state",
-              "serialize_state", "canonical_sha256", "approve_prd", "initial_state", "prd_status")
+              "serialize_state", "canonical_sha256", "approve_prd", "initial_state", "prd_status",
+              # Fase 13A, T4 (`backlog`): lectura de tarjetas, transiciones puras y el espejo
+              "STATES", "STATUS_OF_STATE", "list_area", "parse_card", "next_state", "next_key", "has_cycle", "cycle_members",
+              "mirror_card_text", "branch_name", "valid_key")
+# Las funciones que llaman a la escritura del area y los nombres de sus cuatro argumentos (T3: `_prd_write`; T4: `_backlog_write`).
+WRITERS = {"_prd_write": ["root", "STATE_REL", "text", "etag"], "_backlog_write": ["root", "rel", "text", "etag"]}
 
 
 def product_problems(text):
-    """La UNICA escritura del area del producto de sl_cli es sl_product.write_area_file(root, STATE_REL, text, etag), una sola
-    llamada, dentro de `_prd_write`, con cuatro argumentos posicionales por nombre y sin palabras clave (sin `replace_invalid`);
+    """La escritura del area del producto de sl_cli es sl_product.write_area_file con DOS llamadas (WRITERS): una dentro de `_prd_write`
+    (root, STATE_REL, text, etag) y, desde la Fase 13A T4, otra dentro de `_backlog_write` (root, rel, text, etag; la verifica tambien
+    tests/test_sl_backlog.py), cada una con cuatro argumentos posicionales por nombre y sin palabras clave (sin `replace_invalid`);
     `_prd_write` solo la llama `_prd_approve`; de sl_product solo los nombres de SP_ALLOWED (nada privado, ningun alias, ningun
     `from sl_product import`). Defensa en profundidad (se esquiva con getattr, que cwd_problems prohibe); la garantia es la prueba
     de comportamiento con el hook de eventos. Cada problema es (clase, detalle, linea)."""
@@ -850,13 +856,15 @@ def product_problems(text):
             parents[id(child)] = node
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and tc._dotted(n.func) == "sl_product.write_area_file"]
     call_funcs = set(id(c.func) for c in calls)
-    if len(calls) != 1:
-        problems.append(("write-count", len(calls), calls[1].lineno if len(calls) > 1 else None))
+    if len(calls) != len(WRITERS) or sorted(tc._enclosing_function(c, parents) for c in calls) != sorted(WRITERS):
+        problems.append(("write-count", len(calls), calls[len(WRITERS)].lineno if len(calls) > len(WRITERS) else None))
     for call in calls:
-        if tc._enclosing_function(call, parents) != "_prd_write":
+        where = tc._enclosing_function(call, parents)
+        if where not in WRITERS:
             problems.append(("write-where", None, call.lineno))
+            continue
         names = [a.id if isinstance(a, ast.Name) else None for a in call.args]
-        if names != ["root", "STATE_REL", "text", "etag"] or call.keywords:
+        if names != WRITERS[where] or call.keywords:
             problems.append(("write-args", None, call.lineno))
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
@@ -888,7 +896,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(product_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 1)
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 2)   # `_prd_write` y `_backlog_write` (T4)
         # el resto de los verificadores de sl_cli siguen limpios con el codigo nuevo
         for verifier in (tc.write_problems, tc.os_problems, tc.ui_config_problems, tc.process_problems, tc.mkdir_problems,
                          tc.scandir_problems, tc.unlink_problems, tc.ctypes_problems, tc.cwd_problems,
@@ -915,7 +923,7 @@ class StaticGuarantees(unittest.TestCase):
             "from-import": base + "\nfrom sl_product import write_area_file\n",
             "import-alias": base + "\nimport sl_product as sp\n",
             "private": base + "\n_x = sl_product._open_temporary\n",
-            "other-public": base + "\n_x = sl_product.list_area\n",
+            "other-public": base + "\n_x = sl_product.valid_slug\n",
             "bare-module": base + "\n_x = sl_product\n",
             "new-caller": base + "\ndef _sneaky(root, text, etag):\n    return _prd_write(root, text, etag)\n",
         }

@@ -13,11 +13,13 @@ Solo biblioteca estandar, ASCII.
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] apply [--global] [--confirm TOKEN]
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] clear [--confirm TOKEN]
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] prd [approve [--confirm TOKEN]]
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] backlog [admit [--confirm TOKEN] | cancel CLAVE [--confirm TOKEN]]
 
-Este modulo tiene DOS escrituras, cada una con su funcion unica: (1) la configuracion, ui_config.write_config(target, data, etag)
+Este modulo tiene DOS clases de escritura, cada una con su funcion unica: (1) la configuracion, ui_config.write_config(target, data, etag)
 (T7, en _commit), sin el parametro de reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el
-usuario, a mano o con la UI); (2) la aprobacion del PRD (Fase 13A, T3), sl_product.write_area_file sobre
-docs/product/product.json, solo desde _prd_write (que solo llama _prd_approve). No abre ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
+usuario, a mano o con la UI); (2) el area del producto (Fase 13A), sl_product.write_area_file: docs/product/product.json en `prd approve` (T3, solo
+desde _prd_write, que solo llama _prd_approve) y, en `backlog admit` y `backlog cancel` (T4), product.json y la linea espejo de una tarjeta
+existente (solo desde _backlog_write, que solo llama _backlog_commit). No abre ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
 llaman _inherit_run (level --inherit) y _clear_run (clear, Fase 10): nunca borra carpetas. El UNICO camino a un proceso hijo es ui_jobs.run_job (T8), en dos funciones
 fijas: _run_ensayo (install.ps1 con -DryRun, ui_jobs.build_dryrun_argv) y _run_install (la instalacion real,
 build_apply_argv de este modulo: sin -DryRun y sin ningun otro parametro posible), con el entorno minimo de la UI local
@@ -103,6 +105,17 @@ dice el estado (sin PRD, Draft o Approved) con el hash de su contenido. `prd app
 _digest: ata el proyecto, el hash del PRD y el etag de product.json; una huella de otro dominio no la confirma): sin --confirm no
 toca nada y muestra el plan y la huella; con --confirm HUELLA recalcula, y solo si coincide lee todo otra vez y escribe. Nunca
 imprime el cuerpo ni el titulo del PRD, no lanza procesos y los codigos de salida son 0 y 1 (uso incorrecto, 2).
+
+`backlog` (Fase 13A, T4) trabaja sobre las tarjetas de <proyecto>/docs/product/cards/. Sin argumento es el tablero y la comprobacion
+(solo lectura): el estado del PRD, `Siguiente clave:`, los recuentos, una linea por tarjeta valida con BOARD_PREFIX (clave, slug, columna,
+estimacion, prioridad, ID y el titulo escapado con visible_escapes: lo unico que sale de un archivo; nunca la descripcion ni los criterios),
+el cierre `Fin del tablero: N lineas` (con un tope de caracteres como el de `clear show`: lo que pasa se recorta y se dice) y una linea
+`Problema:` de texto fijo por problema (tarjeta no valida, entrada sin tarjeta, espejo distinto de product.json, slug o clave repetidos,
+requisito o dependencia inexistente, ciclo, PRD cambiado). Una tarjeta con algun problema queda BLOQUEADA y las ordenes que la tocan se
+niegan; las demas no. `backlog admit` (dominio de huella `admit`) valida TODO el lote antes de escribir (una tarjeta nueva invalida, sin
+criterio abierto, con slug repetido o con requisito inexistente rechaza el lote entero) y escribe product.json; `backlog cancel CLAVE`
+(dominio `cancel`) escribe product.json y, despues, el espejo de la tarjeta (`status: Cancelled`). Ambas en dos pasos con huella, como
+`prd approve`; la rama de una tarjeta cancelada no se toca. No lanzan procesos; codigos 0 y 1 (uso incorrecto, 2).
 
 Fijar el valor que el archivo valido ya tiene no escribe (`Sin cambios: ...`, exit 0); no canonicaliza un archivo ya
 valido. `Sin cambios` tampoco mira el tipo de archivo (limite aceptado): con enlace duro, quitar lo que no esta o fijar
@@ -279,6 +292,7 @@ PRD_REL = "PRD.md"
 STATE_REL = "product.json"
 PRD_LABEL = "PRD.md"
 STATE_LABEL = "product.json"
+PLAN_LABEL = "plan"
 PRD_SHA_SHOWN = 12
 MSG_PRD_TOKEN = ("Huella del plan de producto: %s. Aprobarlo es decision del usuario: hace falta su respuesta afirmativa a la "
                  "pregunta de confirmacion de /sl-prd approve.")
@@ -293,6 +307,44 @@ MSG_PRD_APPROVED_STATUS = "Estado del PRD: Approved (segun product.json del repo
 MSG_PRD_EDITED = "Aviso: el PRD cambio despues de aprobarse: hace falta aprobarlo otra vez"
 MSG_PRD_SAVED_NOTE = ("Pendiente del usuario: docs/product/product.json cambio; versionarlo es decision suya (SyncLayer no toca "
                       "el control de versiones)")
+# Fase 13A, T4: `backlog` (tablero, comprobacion, admision en lote y cancelacion de tarjetas de <proyecto>/docs/product/cards/). El
+# tablero y todo lo que sale de un archivo (titulos) lleva BOARD_PREFIX; las huellas usan los dominios `admit` y `cancel` de _digest.
+CARDS_SUB = "cards"
+BOARD_PREFIX = CLEAR_SHOW_PREFIX
+BOARD_MAX_CHARS = 24000
+BOARD_NEW = "nueva"
+BOARD_COLUMNS = (BOARD_NEW,) + sl_product.STATES
+MSG_BOARD_END = "Fin del tablero: %d lineas"
+MSG_BOARD_CUT = ("Tablero recortado: se muestran %d de %d tarjetas (el tope de salida es de %d caracteres); el usuario ve el resto "
+                 "en docs/product/cards/")
+MSG_BACKLOG_NO_PRD = "no hay docs/product/PRD.md: no hay nada que admitir"
+MSG_ADMIT_REFUSED = ("no se admitio nada: hay tarjetas con problemas (ver las lineas Problema); el usuario las corrige y vuelve a "
+                     "ejecutar /sl-backlog admit")
+MSG_ADMIT_NOTHING = "Sin cambios: no hay tarjetas nuevas que admitir"
+MSG_ADMIT_TOKEN = ("Huella del plan de producto: %s. Admitirlas es decision del usuario: hace falta su respuesta afirmativa a la "
+                   "pregunta de confirmacion de /sl-backlog admit.")
+MSG_CANCEL_TOKEN = ("Huella del plan de producto: %s. Cancelarla es decision del usuario: hace falta su respuesta afirmativa a la "
+                    "pregunta de confirmacion de /sl-backlog cancel.")
+MSG_CANCEL_UNKNOWN = "la tarjeta %s no esta admitida en product.json: no hay nada que cancelar"
+MSG_CANCEL_BLOCKED = ("no se cancelo nada: la tarjeta %s esta bloqueada por un problema (ver las lineas Problema); el usuario la "
+                      "corrige a mano")
+MSG_CANCEL_DEPS = ("no se cancelo nada: otra tarjeta no se puede leer y sus dependencias no son fiables (ver las lineas "
+                   "Problema)")
+MSG_CANCEL_BRANCH_KEPT = "La rama %s, si existe, se queda: SyncLayer nunca borra ramas"
+MSG_BACKLOG_CHANGED = ("el plan cambio desde que se mostro: no se escribio nada. Para ver el plan nuevo, el usuario vuelve a "
+                       "ejecutar /sl-backlog %s")
+MSG_BACKLOG_HALF = ("product.json se guardo pero no se pudo actualizar el espejo de la tarjeta: para recuperarlo, el usuario deja "
+                    "en la tarjeta las lineas `status: Cancelled` y `sprint: -` o revierte product.json en el control de versiones; mientras tanto el "
+                    "tablero (/sl-backlog) lo muestra como divergencia")
+MSG_BACKLOG_BAD_REL = "ruta fuera de la lista cerrada de backlog (product.json o una tarjeta de cards/): no se escribio nada"
+BACKLOG_GROUP_MAX = 200
+MSG_MORE = "... y %d mas"
+# la forma cerrada del nombre de una tarjeta (copia de la de sl_product, atada por prueba): cards/<clave>-<slug>.md
+_CARD_REL_RE = re.compile("cards/c(0[1-9]|[1-9][0-9]|[1-9][0-9]{2}|1[0-9]{3}|2000)-(?=[a-z0-9-]{1,40}\\.md\\Z)"
+                          "[a-z0-9]+(-[a-z0-9]+)*\\.md\\Z")
+CARD_BULK = ("description", "criteria")
+MSG_BACKLOG_SAVED_NOTE = ("Pendiente del usuario: los archivos de docs/product cambiaron; versionarlos es decision suya (SyncLayer no "
+                          "toca el control de versiones)")
 # Motivos fijos (sin ruta ni eco) por los que no hay proyecto actual.
 PROJECT_MESSAGES = {
     "no_dir": "no se indico el directorio de trabajo: no hay proyecto aqui",
@@ -490,6 +542,18 @@ def _prd_mode_arg(value):
     raise argparse.ArgumentTypeError(MSG_USAGE)
 
 
+def _backlog_mode_arg(value):
+    if value in ("admit", "cancel"):
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
+def _backlog_key_arg(value):
+    if sl_product.valid_key(value):
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
 def _token_arg(value):
     if isinstance(value, str) and _TOKEN_RE.match(value):
         return value
@@ -570,6 +634,12 @@ def build_parser():
     p = sub.add_parser("prd", allow_abbrev=False, parents=[common], help="estado y aprobacion del PRD del producto")
     p.add_argument("mode", nargs="?", default=None, type=_prd_mode_arg, metavar="approve",
                    help="approve: aprueba el PRD (en dos pasos, con huella)")
+    p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
+    # `backlog` (Fase 13A, T4): sin argumento el tablero; `admit`; `cancel CLAVE` (--confirm se acepta pero no sale en el uso).
+    p = sub.add_parser("backlog", allow_abbrev=False, parents=[common], help="tablero, admision y cancelacion de tarjetas")
+    p.add_argument("mode", nargs="?", default=None, type=_backlog_mode_arg, metavar="admit|cancel",
+                   help="admit: admite las tarjetas nuevas; cancel CLAVE: cancela una (en dos pasos, con huella)")
+    p.add_argument("key", nargs="?", default=None, type=_backlog_key_arg, metavar="CLAVE")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
 
@@ -2786,8 +2856,410 @@ def cmd_prd(args, target):
     return _prd_approve(root, args.confirm, info)
 
 
+def _board_number(key):
+    """El numero de una clave `cNN` (de una regex cerrada): para ordenar."""
+    return int(key[1:])
+
+
+def _board_units(line):
+    """Unidades UTF-16 de una linea mas su salto (la medida del tope de `clear show`)."""
+    return len(line.encode("utf-16-le", "surrogatepass")) // 2 + 1
+
+
+def _requirement_number(text):
+    """(clase, numero) de un `FR-NN` o `NFR-NN`: el PRD compara por numero (FR-01 y FR-001 son el mismo requisito)."""
+    cls, number = text.split("-", 1)
+    return cls, int(number)
+
+
+def _error_lines(label, exc):
+    """Un ProductError como lineas (mensaje fijo, sin ruta ni valor recibido; un estado no valido, ademas sus pares campo y motivo; un
+    slug repetido, ademas una linea por choque)."""
+    lines = ["%s: %s" % (label, visible_escapes(str(exc)))]
+    if exc.reason == "invalid_state":
+        for field, why in exc.problems[:10]:
+            lines.append("  %s: %s" % (visible_escapes(str(field)), visible_escapes(str(why))))
+    elif exc.reason == "slug_repeated":
+        for pair in exc.problems[:20]:
+            if len(pair) == 2 and all(sl_product.valid_key(k) for k in pair):
+                lines.append("slug repetido: %s (igual que %s)" % tuple(pair))
+    return lines
+
+
+def _backlog_load(root):
+    """El PRD, el estado y TODAS las tarjetas de <root>/docs/product/cards/, leidos SOLO con las funciones de lectura de sl_product.
+    Devuelve el dict de _prd_load mas `recs` (una entrada por archivo con nombre de forma cerrada: name, key, card: el analisis o
+    None (sin descripcion ni criterios; el texto no se conserva), etag y reason: el motivo de lista cerrada si no se pudo leer o no es valida) e `ignored` (archivos de otro nombre), o
+    None tras un mensaje fijo por stderr. No escribe nada; ningun cuerpo sale de aqui."""
+    info = _prd_load(root)
+    if info is None:
+        return None
+    try:
+        names, ignored = sl_product.list_area(root, CARDS_SUB)
+    except sl_product.ProductError as exc:
+        _prd_error(CARDS_SUB, exc)
+        return None
+    recs = []
+    for name in names:
+        rec = {"name": name, "key": name.split("-", 1)[0], "card": None, "etag": None, "reason": None}
+        try:
+            got = sl_product.read_area_file(root, CARDS_SUB + "/" + name)
+            if got is None:
+                rec["reason"] = "io_changed"
+            else:
+                rec["etag"] = got.etag
+                card = sl_product.parse_card(got.text, name)
+                # el texto no se conserva (ni la descripcion ni los criterios): `cancel` relee solo la tarjeta que necesita
+                for field in CARD_BULK:
+                    card.pop(field, None)
+                rec["card"] = card
+        except sl_product.ProductError as exc:
+            rec["reason"] = exc.reason
+            rec["card"] = None
+        recs.append(rec)
+    info["recs"] = recs
+    info["ignored"] = ignored
+    return info
+
+
+def _cards_digest(recs):
+    """Un hash de TODAS las tarjetas leidas (nombre y etag, o el motivo si no se leyo): cualquier cambio en cualquiera cambia la
+    huella (las dependencias de todas cuentan para un ciclo o un dependiente)."""
+    return _digest("cards", [[r["name"], r["etag"] if r["etag"] is not None else "reason:" + str(r["reason"])] for r in recs])
+
+
+def _problem(key, text, scope):
+    return {"key": key, "text": text, "scope": scope}
+
+
+def _backlog_analyze(info):
+    """La comprobacion de 3.9 sobre lo leido: devuelve un dict con `valid` (clave -> analisis de las tarjetas validas, una sola
+    por clave), `entries` (las de product.json), `new` (claves validas sin entrada, ordenadas), `problems` (cada uno {key, text,
+    scope}: `file` = la tarjeta no se puede leer o no existe, sus dependencias no son fiables; `divergence` = el archivo, el espejo o
+    el slug de una tarjeta legible difieren de product.json; `check` = una comprobacion de contenido (requisito, dependencias,
+    ciclo, criterios, slug repetido); `prd`), `blocked` (claves con algun problema: el tablero las marca BLOQUEADA),
+    `cancel_blocked` (solo las de scope `file` o `divergence`: es lo unico que impide `backlog cancel`; next_state ya aplica las
+    dependientes), `all_keys`. Los textos son fijos y solo llevan claves de alfabeto
+    cerrado, nunca el contenido de un archivo."""
+    state = info["state"]
+    entries = state["cards"] if state is not None else {}
+    prd = info["prd"]
+    by_key = {}
+    for rec in info["recs"]:
+        by_key.setdefault(rec["key"], []).append(rec)
+    problems = []
+    valid = {}
+    for key in sorted(by_key, key=_board_number):
+        group = by_key[key]
+        if len(group) > 1:
+            problems.append(_problem(key, "%s: hay mas de un archivo con esa clave" % key, "file"))
+        elif group[0]["reason"] is not None:
+            problems.append(_problem(key, "%s: tarjeta no valida (%s)" % (key, sl_product.MESSAGES[group[0]["reason"]]), "file"))
+        else:
+            valid[key] = group[0]["card"]
+    for key in sorted(entries, key=_board_number):
+        if key not in by_key:
+            problems.append(_problem(key, "%s: hay entrada en product.json pero falta el archivo de la tarjeta" % key, "file"))
+    all_keys = set(entries) | set(by_key)
+    requirements = None
+    if prd is not None:
+        requirements = set(_requirement_number(x) for x in tuple(prd["fr"]) + tuple(prd["nfr"]))
+    slugs = {}
+    for key in sorted(entries, key=_board_number):
+        slugs.setdefault(entries[key]["slug"], key)
+    graph = {}
+    for key in sorted(valid, key=_board_number):
+        card = valid[key]
+        entry = entries.get(key)
+        if entry is None:
+            if card["status"] != "Backlog" or card["sprint"] is not None or card["branch"] is not None:
+                problems.append(_problem(key, "%s: tarjeta sin entrada con estado, sprint o rama ya fijados" % key, "divergence"))
+            if card["open_criteria"] < 1:
+                problems.append(_problem(key, "%s: no tiene ningun criterio abierto (no se puede admitir)" % key, "check"))
+        else:
+            if entry["slug"] != card["slug"]:
+                problems.append(_problem(key, "%s: el slug de la tarjeta y el de product.json difieren" % key, "divergence"))
+            want_branch = sl_product.branch_name(entry["id"]) if entry["id"] is not None else None
+            for field, same in (("status", card["status"] == sl_product.STATUS_OF_STATE[entry["state"]]),
+                                ("sprint", card["sprint"] == entry["sprint"]),
+                                ("branch", card["branch"] == want_branch)):
+                if not same:
+                    problems.append(_problem(key, "%s: espejo distinto de product.json (%s)" % (key, field), "divergence"))
+        if requirements is not None and _requirement_number(card["requirement"]) not in requirements:
+            problems.append(_problem(key, "%s: el requisito no existe en el PRD" % key, "check"))
+        if any(dep not in all_keys for dep in card["dependencies"]):
+            problems.append(_problem(key, "%s: dependencia inexistente" % key, "check"))
+        if entry is None and any(dep in entries and entries[dep]["state"] == "cancelled" for dep in card["dependencies"]):
+            problems.append(_problem(key, "%s: depende de una tarjeta cancelada" % key, "check"))
+        first = slugs.setdefault(card["slug"], key)
+        if first != key:
+            problems.append(_problem(key, "slug repetido: %s (igual que %s)" % (key, first), "check"))
+        graph[key] = tuple(card["dependencies"])
+    if graph and sl_product.has_cycle(graph):
+        for key in sorted(sl_product.cycle_members(graph), key=_board_number):
+            problems.append(_problem(key, "%s: dependencias en ciclo" % key, "check"))
+    if info["status"] == "changed":
+        problems.append(_problem(None, "el PRD cambio despues de aprobarse: hace falta aprobarlo otra vez", "prd"))
+    problems.sort(key=lambda p: -1 if p["key"] is None else _board_number(p["key"]))
+    return {"valid": valid, "entries": entries, "new": sorted((k for k in valid if k not in entries), key=_board_number),
+            "problems": problems, "blocked": set(p["key"] for p in problems if p["key"] is not None),
+            "cancel_blocked": set(p["key"] for p in problems if p["key"] is not None and p["scope"] in ("file", "divergence")),
+            "all_keys": all_keys,
+            "by_key": by_key}
+
+
+def _capped(lines):
+    """Como mucho BACKLOG_GROUP_MAX lineas de un grupo (Problema, Admitir, Rama) y, si hay mas, una `... y N mas`."""
+    lines = list(lines)
+    if len(lines) <= BACKLOG_GROUP_MAX:
+        return lines
+    return lines[:BACKLOG_GROUP_MAX] + [MSG_MORE % (len(lines) - BACKLOG_GROUP_MAX)]
+
+
+def _problem_lines(an, keys=None):
+    return _capped("Problema: " + visible_escapes(p["text"]) for p in an["problems"] if keys is None or p["key"] in keys)
+
+
+def _board_prd_line(info):
+    if info["prd"] is None:
+        return "PRD: sin PRD"
+    if info["status"] == "approved":
+        return "PRD: aprobado, sin cambios"
+    if info["status"] == "changed":
+        return "PRD: aprobado, pero cambio despues de aprobarse"
+    return "PRD: sin aprobar"
+
+
+def _board_rows(info, an):
+    """Una linea por tarjeta valida, ya con el prefijo y con el titulo escapado: es lo unico que sale de un archivo. Ordenadas por
+    columna, prioridad y clave."""
+    rows = []
+    for key, card in an["valid"].items():
+        entry = an["entries"].get(key)
+        column = BOARD_NEW if entry is None else entry["state"]
+        ident = entry["id"] if entry is not None and entry["id"] is not None else "s0-%s-%s" % (key, card["slug"])
+        flag = " BLOQUEADA" if key in an["blocked"] else ""
+        line = "%s%s %s %s est=%d pri=%d id=%s%s titulo: %s" % (BOARD_PREFIX, key, card["slug"], column, card["estimate"],
+                                                               card["priority"], ident, flag, visible_escapes(card["title"]))
+        rows.append(((BOARD_COLUMNS.index(column), card["priority"], _board_number(key)), line))
+    rows.sort(key=lambda item: item[0])
+    return [line for _, line in rows]
+
+
+def _backlog_board(info, an):
+    """`backlog` sin argumento: el tablero y la comprobacion, solo lectura. Salida: el PRD, la siguiente clave, los recuentos, las
+    lineas de tarjeta (cada una con BOARD_PREFIX), el cierre `Fin del tablero: N lineas`, una linea `Problema:` por problema y las
+    ramas de las tarjetas no terminadas. Nunca el cuerpo de una tarjeta ni del PRD."""
+    _say(_board_prd_line(info))
+    try:
+        _say("Siguiente clave: " + sl_product.next_key(an["all_keys"]))
+    except sl_product.ProductError:
+        _say("Siguiente clave: no quedan claves libres")
+    _say("Tarjetas: %d admitidas, %d nuevas sin admitir, %d con problemas" % (len(an["entries"]), len(an["new"]), len(an["blocked"])))
+    if info["ignored"]:
+        _say("Archivos ignorados en cards/: %d" % info["ignored"])
+    shown = []
+    used = 0
+    total = 0
+    cut = False
+    for line in _board_rows(info, an):
+        total += 1
+        units = _board_units(line)
+        if not cut and used + units <= BOARD_MAX_CHARS:
+            shown.append(line)
+            used += units
+        else:
+            cut = True
+    for line in shown:
+        _say(line)
+    _say(MSG_BOARD_END % len(shown))
+    if cut:
+        _say(MSG_BOARD_CUT % (len(shown), total, BOARD_MAX_CHARS))
+    for line in _problem_lines(an):
+        _say(line)
+    branches = [(k, e) for k, e in sorted(an["entries"].items(), key=lambda item: _board_number(item[0]))
+                if e["id"] is not None and e["state"] != "done"]
+    if branches:
+        _say("Ramas de tarjetas no terminadas: %d" % len(branches))
+        for line in _capped("Rama: %s (%s, %s)" % (sl_product.branch_name(entry["id"]), key, entry["state"])
+                            for key, entry in branches):
+            _say(line)
+    return 0
+
+
+def _plan_result(ok, code, out=(), err=(), plan=None):
+    return {"ok": ok, "code": code, "out": list(out), "err": list(err), "plan": plan}
+
+
+def _admit_plan(root, info, an):
+    """El plan de `backlog admit` sobre lo leido, sin escribir ni imprimir: valida TODO antes de nada (tarjeta nueva invalida o sin
+    criterio abierto, slug repetido, requisito inexistente, dependencia, ciclo, PRD aprobado y sin cambios) con las reglas de
+    sl_product.next_state. Devuelve _plan_result: ok con el plan (state, writes, fp, out), o no ok con el codigo y los mensajes."""
+    if info["prd"] is None:
+        return _plan_result(False, 1, err=[MSG_BACKLOG_NO_PRD])
+    refusing = [p for p in an["problems"] if p["scope"] == "file" or p["key"] in an["new"]]
+    if refusing:
+        return _plan_result(False, 1, out=[line for line in _problem_lines(an, set(p["key"] for p in refusing))], err=[MSG_ADMIT_REFUSED])
+    if not an["new"]:
+        return _plan_result(False, 0, out=[MSG_ADMIT_NOTHING])
+    cards = [an["valid"][key] for key in an["new"]]
+    deps = {key: list(an["valid"][key]["dependencies"]) for key in an["entries"]}
+    base = info["state"] if info["state"] is not None else sl_product.initial_state()
+    try:
+        text = sl_product.serialize_state(sl_product.next_state(base, "admit", cards=cards, deps=deps, prd_sha256=info["sha"]))
+    except sl_product.ProductError as exc:
+        return _plan_result(False, 1, out=_problem_lines(an), err=_error_lines(PLAN_LABEL, exc))
+    fp = _digest("admit", os.path.normcase(root), info["sha"], info["state_etag"], _cards_digest(info["recs"]))[:12]
+    # el resumen, lo que se guardaria y la huella van ANTES de las listas largas (que tienen tope)
+    out = ["Se admitirian %d tarjetas (%d puntos)" % (len(cards), sum(c["estimate"] for c in cards))]
+    out.append("Se guardaria: docs/product/%s (se actualizara)" % STATE_REL if info["state"] is not None
+               else "Se guardaria: docs/product/%s (se creara)" % STATE_REL)
+    out.append(MSG_ADMIT_TOKEN % fp)
+    out += _problem_lines(an)
+    out += _capped("Admitir: %s %s puntos=%d prioridad=%d requisito=%s" % (card["id"], card["slug"], card["estimate"], card["priority"],
+                                                                          card["requirement"]) for card in cards)
+    return _plan_result(True, 0, out=out, plan={"fp": fp, "writes": [(STATE_REL, text, info["state_etag"])], "done": []})
+
+
+def _cancel_plan(root, key, info, an):
+    """El plan de `backlog cancel CLAVE` sobre lo leido, sin escribir ni imprimir. La tarjeta debe estar admitida y sin divergencias
+    de archivo, espejo o slug (una tarjeta alterada queda bloqueada; un requisito o una dependencia inexistentes no la bloquean:
+    la tarjeta se cancela y sale el problema en la lista); las dependencias de las demas no canceladas deben ser legibles (si no, no hay
+    dependencias fiables: se detiene en vez de suponer ninguna). El espejo de la tarjeta (status Cancelled, sprint -, la rama
+    fijada si la hay) se calcula y valida aqui, antes de escribir nada."""
+    entries = an["entries"]
+    if key not in entries:
+        return _plan_result(False, 1, err=[MSG_CANCEL_UNKNOWN % key])
+    if key in an["cancel_blocked"]:
+        return _plan_result(False, 1, out=_problem_lines(an, set([key])), err=[MSG_CANCEL_BLOCKED % key])
+    others = [k for k, e in entries.items() if k != key and e["state"] != "cancelled"]
+    unreliable = set(p["key"] for p in an["problems"] if p["scope"] == "file" and p["key"] in others)
+    if unreliable:
+        return _plan_result(False, 1, out=_problem_lines(an, unreliable), err=[MSG_CANCEL_DEPS])
+    deps = {k: list(an["valid"][k]["dependencies"]) for k in others + [key]}
+    try:
+        new_state = sl_product.next_state(info["state"], "cancel", key=key, deps=deps)
+        text = sl_product.serialize_state(new_state)
+        after = new_state["cards"][key]
+        rec = an["by_key"][key][0]
+        mirror_rel = CARDS_SUB + "/" + rec["name"]
+        # solo esta tarjeta se vuelve a leer (el texto no se conserva); su etag debe ser el de la huella
+        got = sl_product.read_area_file(root, mirror_rel)
+        if got is None or got.etag != rec["etag"]:
+            return _plan_result(False, 1, err=[MSG_BACKLOG_CHANGED % ("cancel " + key)])
+        mirror = sl_product.mirror_card_text(got.text, rec["name"], None, sl_product.STATUS_OF_STATE["cancelled"],
+                                             sl_product.branch_name(after["id"]) if after["id"] is not None else None)
+    except sl_product.ProductError as exc:
+        return _plan_result(False, 1, out=_problem_lines(an), err=_error_lines(PLAN_LABEL, exc))
+    before = entries[key]
+    fp = _digest("cancel", os.path.normcase(root), key, info["sha"], info["state_etag"], _cards_digest(info["recs"]))[:12]
+    out = []
+    out.append("Se cancelaria: %s %s (ahora: %s)" % (key, before["slug"], before["state"]))
+    if before["sprint"] is not None:
+        out.append("Saldria del sprint s%d" % before["sprint"])
+    if before["id"] is not None:
+        out.append(MSG_CANCEL_BRANCH_KEPT % sl_product.branch_name(before["id"]))
+    out.append("Se guardaria: docs/product/%s y docs/product/%s" % (STATE_REL, mirror_rel))
+    out.append(MSG_CANCEL_TOKEN % fp)
+    out += _problem_lines(an)   # despues de la huella: la lista tiene tope pero puede ser larga
+    return _plan_result(True, 0, out=out, plan={"fp": fp, "writes": [(STATE_REL, text, info["state_etag"]),
+                                                                    (mirror_rel, mirror, rec["etag"])],
+                                                "done": ["Cancelada: %s" % key]
+                                                + ([MSG_CANCEL_BRANCH_KEPT % sl_product.branch_name(before["id"])]
+                                                   if before["id"] is not None else [])})
+
+
+def _backlog_write(root, rel, text, etag):
+    """La UNICA escritura de `backlog`: sl_product.write_area_file sobre una ruta de la lista cerrada del area (product.json o una
+    tarjeta existente), con el etag leido y sin reemplazar un archivo no valido. True si escribio; ante un ProductError imprime su
+    mensaje fijo y devuelve False. Toda ruta que no sea STATE_REL o `cards/<nombre de forma cerrada>` se rechaza con un motivo fijo."""
+    if rel != STATE_REL and (type(rel) is not str or _CARD_REL_RE.fullmatch(rel) is None):
+        _say(MSG_BACKLOG_BAD_REL, sys.stderr)
+        return False
+    try:
+        sl_product.write_area_file(root, rel, text, etag)
+    except sl_product.ProductError as exc:
+        for line in _error_lines(visible_escapes(rel), exc):
+            _say(line, sys.stderr)
+        return False
+    return True
+
+
+def _backlog_commit(root, writes):
+    """Escribe en orden: product.json primero y despues el espejo de la tarjeta. Si el espejo falla, product.json ya cambio: exit 1
+    con MSG_BACKLOG_HALF (el tablero lo muestra como divergencia y el USUARIO lo recupera a mano: la skill no escribe la tarjeta).
+    Limite: borrar el archivo de una tarjeta conocida (tambien una cancelada) bloquea `admit` para siempre (contrato de next_state).
+    Devuelve True si todo se escribio."""
+    for index, (rel, text, etag) in enumerate(writes):
+        if not _backlog_write(root, rel, text, etag):
+            if index > 0:
+                _say(MSG_BACKLOG_HALF, sys.stderr)
+            return False
+    return True
+
+
+def _backlog_two_step(root, build, confirm, again_command, info, an):
+    """Los dos pasos de `backlog admit` y `backlog cancel` (como `prd approve`): sin --confirm muestra el plan y la huella y no toca
+    nada; con --confirm HUELLA, si la huella no es la vigente sale con 1 sin escribir; si coincide, vuelve a leer TODO, repite la
+    validacion y exige la misma huella antes de escribir."""
+    first = build(root, info, an)
+    if not first["ok"]:
+        for line in first["out"]:
+            _say(line)
+        for line in first["err"]:
+            _say(line, sys.stderr)
+        return first["code"]
+    token = first["plan"]["fp"]
+    if confirm is None:
+        for line in first["out"]:
+            _say(line)
+        return 0
+    if confirm != token:
+        _say(MSG_BACKLOG_CHANGED % again_command, sys.stderr)
+        return 1
+    # Justo antes de escribir: se vuelve a leer todo y la huella debe seguir siendo la que el usuario vio.
+    again = _backlog_load(root)
+    if again is None:
+        return 1
+    second = build(root, again, _backlog_analyze(again))
+    if not second["ok"] or second["plan"]["fp"] != token:
+        _say(MSG_BACKLOG_CHANGED % again_command, sys.stderr)
+        return 1
+    if not _backlog_commit(root, second["plan"]["writes"]):
+        return 1
+    for line in second["plan"]["done"]:
+        _say(line)
+    for rel, _, _ in second["plan"]["writes"]:
+        _say("Guardado: docs/product/%s" % rel)
+    _say(MSG_BACKLOG_SAVED_NOTE)
+    return 0
+
+
+def cmd_backlog(args, target):
+    """`backlog [admit [--confirm HUELLA] | cancel CLAVE [--confirm HUELLA]]` (Fase 13A, T4). El proyecto es el de _resolve_project(--cwd).
+    Sin argumento: el tablero y la comprobacion, solo lectura. `admit` y `cancel`: dos pasos con huella (dominios `admit` y `cancel`).
+    Limites: `Siguiente clave` solo cuenta las claves de product.json y de los archivos con nombre de forma cerrada (el prefijo `cNN-`
+    de un archivo ignorado no cuenta); borrar el archivo de una tarjeta conocida bloquea `admit` (contrato de next_state).
+    Lee con las funciones de lectura de sl_product y escribe SOLO por _backlog_write (la UNICA llamada a la escritura del area). No
+    lanza procesos, no crea carpetas por su cuenta y nunca imprime el cuerpo de una tarjeta ni del PRD."""
+    root, reason = _resolve_project(args.cwd, target)
+    if root is None:
+        _say(PROJECT_MESSAGES[reason], sys.stderr)
+        return 1
+    _say("Alcance: proyecto %s" % visible_escapes(root))
+    info = _backlog_load(root)
+    if info is None:
+        return 1
+    an = _backlog_analyze(info)
+    if args.mode is None:
+        return _backlog_board(info, an)
+    if args.mode == "admit":
+        return _backlog_two_step(root, _admit_plan, args.confirm, "admit", info, an)
+    return _backlog_two_step(root, lambda r, i, a: _cancel_plan(r, args.key, i, a), args.confirm, "cancel " + args.key, info, an)
+
+
 COMMANDS = {"status": cmd_status, "level": cmd_level, "alias": cmd_alias, "plans": cmd_plans,
-            "dryrun": cmd_dryrun, "apply": cmd_apply, "clear": cmd_clear, "prd": cmd_prd}
+            "dryrun": cmd_dryrun, "apply": cmd_apply, "clear": cmd_clear, "prd": cmd_prd, "backlog": cmd_backlog}
 
 
 def main(argv=None):
@@ -2804,6 +3276,12 @@ def main(argv=None):
             parser.error(MSG_USAGE)   # `clear show` no lleva --confirm
         if args.command == "prd" and args.mode is None and args.confirm is not None:
             parser.error(MSG_USAGE)   # --confirm solo vale con `prd approve`
+        if args.command == "backlog":
+            # sin modo no hay clave ni --confirm; `admit` no lleva clave; `cancel` la exige: uso incorrecto antes de leer nada
+            if args.mode is None and (args.key is not None or args.confirm is not None):
+                parser.error(MSG_USAGE)
+            if (args.mode == "admit" and args.key is not None) or (args.mode == "cancel" and args.key is None):
+                parser.error(MSG_USAGE)
         try:
             target = ui_config.check_target(args.target, allow_user_dir=True)
         except ui_config.TargetError as exc:

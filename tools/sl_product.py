@@ -63,6 +63,8 @@ ESTIMATES = (1, 2, 3, 5, 8, 13)
 STATUSES = ("Backlog", "To Do", "In Progress", "Done", "Cancelled")
 STATES = ("backlog", "todo", "doing", "done", "cancelled")
 SPRINT_STATES = ("planning", "open", "closed")
+# la forma visible (la de la linea espejo `status:` de la tarjeta) de cada estado de product.json: mismo orden en las dos tuplas
+STATUS_OF_STATE = dict(zip(STATES, STATUSES))
 
 CARD_KEYS = ("id", "slug", "title", "requirement", "priority", "estimate", "dependencies", "sprint", "status",
              "branch")
@@ -363,6 +365,64 @@ def has_cycle(graph):
                 color[node] = 2
                 stack.pop()
     return False
+
+
+def cycle_members(graph):
+    """Las claves del grafo clave -> dependencias que estan EN un ciclo (llegan a si mismas), en el orden de `graph`. Mismas
+    reglas de entrada que has_cycle (bad_value si el grafo no es un dict de claves a colecciones de textos). Sirve para decir
+    en que tarjetas esta el ciclo (el tablero de `backlog`); las claves que no son nodos del grafo se ignoran. Tiempo O(V + E):
+    componentes fuertemente conexas (Tarjan) sin recursion; un miembro es un nodo de una componente de mas de un nodo o con una
+    arista a si mismo."""
+    has_cycle(graph)   # valida los tipos
+    index = {}
+    low = {}
+    on_stack = set()
+    stack = []
+    members = set()
+    counter = 0
+    for root in graph:
+        if root in index:
+            continue
+        index[root] = low[root] = counter
+        counter += 1
+        stack.append(root)
+        on_stack.add(root)
+        work = [(root, iter(graph[root]))]
+        while work:
+            node, it = work[-1]
+            descended = False
+            for nxt in it:
+                if nxt not in graph:
+                    continue
+                if nxt == node:
+                    members.add(node)
+                if nxt not in index:
+                    index[nxt] = low[nxt] = counter
+                    counter += 1
+                    stack.append(nxt)
+                    on_stack.add(nxt)
+                    work.append((nxt, iter(graph[nxt])))
+                    descended = True
+                    break
+                if nxt in on_stack:
+                    low[node] = min(low[node], index[nxt])
+            if descended:
+                continue
+            work.pop()
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[node])
+            if low[node] == index[node]:
+                component = []
+                while True:
+                    top = stack.pop()
+                    on_stack.discard(top)
+                    component.append(top)
+                    if top == node:
+                        break
+                if len(component) > 1:
+                    members.update(component)
+    return [node for node in graph if node in members]
 
 
 # --- tarjeta (3.4) ---

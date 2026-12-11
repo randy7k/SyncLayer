@@ -617,6 +617,8 @@ VALID_FORMS = (
     ["apply", "--global", "--confirm", TOKEN, "--show-paths"], ["apply", "--show-paths", "--confirm", TOKEN],
     ["level", "5", "--show-paths", "--global"], ["clear"], ["clear", "--confirm", TOKEN], ["clear", "--show-paths"],
     ["prd"], ["prd", "approve"], ["prd", "approve", "--confirm", TOKEN], ["prd", "--show-paths"],
+    ["backlog"], ["backlog", "admit"], ["backlog", "admit", "--confirm", TOKEN], ["backlog", "cancel", "c07"],
+    ["backlog", "cancel", "c07", "--confirm", TOKEN], ["backlog", "--show-paths"],
 )
 
 
