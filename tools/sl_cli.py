@@ -355,7 +355,10 @@ SPRINT_DAYS_MAX = 3650
 SPRINT_VELOCITY_LAST = 3
 _SPRINT_NUMBER_RE = re.compile("[1-9][0-9]{0,12}")
 _SPRINT_WORD_RE = re.compile("-|[a-z0-9_/][a-z0-9_/-]{0,63}")
-SPRINT_MODES = ("add", "drop", "set", "start")
+SPRINT_MODES = ("add", "drop", "set", "start", "move", "next")
+SPRINT_MOVE_STATES = ("todo", "doing", "done")
+# Los campos de `measure` que cuentan contra el presupuesto de tokens (los cuatro de tokens; requests, calls, segundos y doubtful no).
+SPRINT_TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens")
 MSG_SPRINT_NO_DATA = "sin datos medidos"
 MSG_SPRINT_UNSET = "sin fijar"
 MSG_SPRINT_NO_CAP = "sin tope"
@@ -389,6 +392,13 @@ MSG_SPRINT_BAD_DAYS = "valor invalido: tope de dias: un entero de 1 a 3650, o - 
 MSG_SPRINT_BAD_BRANCH = ("valor invalido: rama de integracion: no es un nombre permitido (a-z, 0-9, _, - y /; sin los nombres "
                          "reservados)")
 MSG_SPRINT_SAVED_NOTE = MSG_BACKLOG_SAVED_NOTE   # el mismo texto: una sola fuente
+MSG_SPRINT_NOT_OPEN = "el sprint no esta abierto: el usuario lo inicia con /sl-sprint start"
+MSG_SPRINT_MOVE_BRANCH = ("pasar una tarjeta a doing se niega hasta que el usuario fije la rama de integracion con /sl-sprint set branch NOMBRE")
+MSG_SPRINT_MOVE_BUDGET = ("el usuario puede subir el presupuesto con /sl-sprint set budget N o cerrar el sprint con /sl-sprint close")
+MSG_SPRINT_MOVE_CAP = ("el usuario puede subir el tope con /sl-sprint set days N (o quitarlo con /sl-sprint set days -) o cerrar el sprint con "
+                       "/sl-sprint close")
+MSG_SPRINT_CLOCK = ("no se pudo calcular el tope de dias con el inicio y el reloj del sprint: no se cambio nada; el usuario revisa product.json")
+MSG_SPRINT_NEXT_BRANCH = ("sin rama de integracion no hay tarjeta que tocar: el usuario la fija con /sl-sprint set branch NOMBRE")
 MSG_SPRINT_CARD_CHANGED = ("la tarjeta cambio mientras se leia: no se escribio nada; vuelve a ejecutar el comando")
 # Motivos fijos (sin ruta ni eco) por los que no hay proyecto actual.
 PROJECT_MESSAGES = {
@@ -701,8 +711,8 @@ def build_parser():
     # `sprint` (Fase 13A, T5): sin argumento el estado; add CLAVE, drop CLAVE, set budget N, set days N|-, set branch NOMBRE y start
     # (--confirm solo vale con start y se acepta sin salir en el uso). La forma exacta la valida main antes de leer nada.
     p = sub.add_parser("sprint", allow_abbrev=False, parents=[common], help="planificacion del sprint")
-    p.add_argument("mode", nargs="?", default=None, type=_sprint_mode_arg, metavar="add|drop|set|start",
-                   help="add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start (en dos pasos, con huella)")
+    p.add_argument("mode", nargs="?", default=None, type=_sprint_mode_arg, metavar="add|drop|set|start|move|next",
+                   help="add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start (en dos pasos, con huella) | move CLAVE todo|doing|done | next")
     p.add_argument("first", nargs="?", default=None, type=_sprint_word_arg, metavar="CLAVE|budget|days|branch")
     p.add_argument("second", nargs="?", default=None, type=_sprint_word_arg, metavar="VALOR")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
@@ -3505,6 +3515,156 @@ def _sprint_start_plan(root, info, an):
                                                 "done": ["Sprint s%d iniciado: %d tarjetas, %d puntos" % (live["n"], len(committed), points)]})
 
 
+def _sprint_budget_used(state, live):
+    """Los tokens medidos de las tarjetas del sprint `live` segun la ULTIMA medida guardada (`measure` de cada tarjeta que lo tenga): la
+    suma de SPRINT_TOKEN_FIELDS (entrada, salida, creacion y lectura de cache). Sin medidas, 0. Es un entero; no estima nada.
+
+    LIMITE DECLARADO (decision del propietario, T6; lo resuelve T7): suma el `measure` ACUMULADO de las tarjetas con `sprint == n`. Una
+    tarjeta arrastrada de un sprint cerrado trae los tokens de los sprints viejos (el sprint nuevo puede nacer agotado) y una tarjeta
+    quitada con `drop` o `cancel` deja de contar (sale del sprint). T7 define si `measure` es por sprint o acumulado y corrige el calculo;
+    las pruebas actuales fijan este comportamiento y T7 puede cambiarlas."""
+    total = 0
+    for item in state["cards"].values():
+        if item["sprint"] == live["n"] and item["measure"] is not None:
+            total += sum(item["measure"][name] for name in SPRINT_TOKEN_FIELDS)
+    return total
+
+
+def _sprint_cap_expired(live, now):
+    """True si el sprint abierto `live` tiene tope de dias y `now` (instante UTC `AAAA-MM-DDTHH:MM:SSZ`, el reloj inyectable) es igual o
+    posterior a su inicio mas ese numero de dias. Sin tope (`cap_days` None), nunca vence. Si el calculo no cabe en una fecha (inicio cerca
+    del ano 9999) o el texto no se entiende, devuelve None (el llamador sale con MSG_SPRINT_CLOCK, sin escribir)."""
+    if live["cap_days"] is None:
+        return False
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    try:
+        deadline = datetime.datetime.strptime(live["started"], fmt) + datetime.timedelta(days=live["cap_days"])
+        return datetime.datetime.strptime(now, fmt) >= deadline
+    except (OverflowError, ValueError):
+        return None
+
+
+_SPRINT_MOVE_HINTS = {"no_integration_branch": MSG_SPRINT_MOVE_BRANCH, "budget_exhausted": MSG_SPRINT_MOVE_BUDGET,
+                      "cap_expired": MSG_SPRINT_MOVE_CAP}
+
+
+def _sprint_move_plan(root, key, to, info, an):
+    """El plan de `sprint move CLAVE (todo|doing|done)` sobre lo leido, sin escribir. UN paso (reversible, sin huella). El sprint debe
+    estar abierto y la tarjeta admitida en el. `doing` se niega con CUALQUIER problema de la tarjeta (como `add`: va a empezar a
+    trabajarse); `done` y `todo` solo con los de scope `file` o `divergence` (como `drop`: terminar o devolver una tarjeta debe seguir
+    siendo posible). Todo el estado sale de sl_product.next_state con `now` = _utc_now() (leido UNA vez) y las dos negativas de D18 ya
+    calculadas SOLO en `doing` con la ultima medida (_sprint_budget_used: agotado si lo medido es igual o mayor que el presupuesto del
+    sprint; suma el `measure` acumulado de las tarjetas con `sprint == n`: ver el limite declarado de esa funcion) y con el reloj
+    (_sprint_cap_expired; si no se puede calcular, MSG_SPRINT_CLOCK y exit 1 sin escribir); la una sola en `doing` (D23), las dependencias `done`, la rama de integracion fijada, el intervalo y el
+    ID (el primer `doing`) los aplica next_state. El espejo (sprint, estado, rama) se calcula aqui con la tarjeta releida y su etag igual
+    al de la lectura."""
+    state = info["state"]
+    if state is None:
+        return _plan_result(False, 1, err=[MSG_SPRINT_NO_STATE])
+    live = _sprint_live(state)
+    if live is None or live["state"] != "open":
+        return _plan_result(False, 1, err=[MSG_SPRINT_NOT_OPEN])
+    if key not in an["entries"]:
+        return _plan_result(False, 1, err=[MSG_SPRINT_UNKNOWN % key])
+    blocking = an["blocked"] if to == "doing" else an["cancel_blocked"]
+    if key not in an["valid"] or key in blocking:
+        return _plan_result(False, 1, out=_problem_lines(an, set([key])), err=[MSG_SPRINT_BLOCKED % key])
+    now = _utc_now()
+    try:
+        deps = {key: list(an["valid"][key]["dependencies"])}
+        exhausted = False
+        expired = False
+        if to == "doing":
+            exhausted = live["budget_tokens"] is not None and _sprint_budget_used(state, live) >= live["budget_tokens"]
+            expired = _sprint_cap_expired(live, now)
+            if expired is None:
+                return _plan_result(False, 1, err=[MSG_SPRINT_CLOCK])
+        new_state = sl_product.next_state(state, "move", key=key, to=to, now=now, deps=deps, budget_exhausted=exhausted,
+                                          cap_expired=expired)
+        text = sl_product.serialize_state(new_state)
+        after = new_state["cards"][key]
+        rec = an["by_key"][key][0]
+        mirror_rel = CARDS_SUB + "/" + rec["name"]
+        got = sl_product.read_area_file(root, mirror_rel)
+        if got is None or got.etag != rec["etag"]:
+            return _plan_result(False, 1, err=[MSG_SPRINT_CARD_CHANGED])
+        new_card = sl_product.mirror_card_text(got.text, rec["name"], after["sprint"], sl_product.STATUS_OF_STATE[after["state"]],
+                                               sl_product.branch_name(after["id"]) if after["id"] is not None else None)
+    except sl_product.ProductError as exc:
+        err = _error_lines(PLAN_LABEL, exc)
+        if exc.reason in _SPRINT_MOVE_HINTS:
+            err.append(_SPRINT_MOVE_HINTS[exc.reason])
+        return _plan_result(False, 1, out=_problem_lines(an), err=err)
+    done = ["Movida: %s %s: %s" % (key, an["entries"][key]["slug"], to)]
+    if to == "doing":
+        done.append("ID de la tarjeta: %s (rama %s)" % (after["id"], sl_product.branch_name(after["id"])))
+    writes = [(STATE_REL, text, info["state_etag"]), (mirror_rel, new_card, rec["etag"])]
+    return _plan_result(True, 0, plan={"fp": None, "writes": writes, "done": done})
+
+
+def _sprint_next(info, an):
+    """`sprint next`: que tarjeta toca, su ID y su rama; SOLO lee (ni escribe ni cambia estado). Exige product.json y un sprint
+    abierto (exit 1 si no). Imprime, sin prefijo, lineas de forma fija que la skill compara por regex: `Rama de integracion: <nombre |
+    sin fijar>` y una de `En curso: <clave>` (hay una `doing`: se retoma; si esa tarjeta tiene un problema de archivo o divergencia, exit
+    1 sin elegir otra), `Tarjeta: <clave>` (la primera `todo` del sprint por prioridad y clave con dependencias `done` y SIN problemas)
+    o `Sin tarjetas listas`; con tarjeta, `ID: <ID>`, `ID fijado: si|no` y `Rama: card/<ID>` (con el ID sin fijar, el que se fijaria con
+    el sprint abierto actual). Despues, las lineas `Problema:` de la comprobacion. Nunca un titulo ni un cuerpo. Sin `integration_branch`
+    se niega (supuesto 10 del plan): imprime `Rama de integracion: sin fijar` (la forma de 3.9), MSG_SPRINT_NEXT_BRANCH por stderr y sale 1.
+    No imprime el presupuesto agotado ni el tope vencido (el plan no define esas lineas): la negativa la da `move ... doing`."""
+    state = info["state"]
+    if state is None:
+        _say(MSG_SPRINT_NO_STATE, sys.stderr)
+        return 1
+    live = _sprint_live(state)
+    if live is None or live["state"] != "open":
+        _say(MSG_SPRINT_NOT_OPEN, sys.stderr)
+        return 1
+    if state["config"]["integration_branch"] is None:
+        _say("Rama de integracion: " + MSG_SPRINT_UNSET)
+        _say(MSG_SPRINT_NEXT_BRANCH, sys.stderr)
+        return 1
+    running = sorted((k for k, e in an["entries"].items() if e["state"] == "doing"), key=_board_number)
+    pick = None
+    label = None
+    if running:
+        pick, label = running[0], "En curso"
+        if pick in an["cancel_blocked"] or pick not in an["valid"]:
+            for line in _problem_lines(an, set([pick])):
+                _say(line)
+            _say(MSG_SPRINT_BLOCKED % pick, sys.stderr)
+            return 1
+    else:
+        ready = []
+        for key, item in an["entries"].items():
+            if item["state"] != "todo" or item["sprint"] != live["n"] or key not in an["valid"] or key in an["blocked"]:
+                continue
+            if all(dep in an["entries"] and an["entries"][dep]["state"] == "done" for dep in an["valid"][key]["dependencies"]):
+                ready.append((an["valid"][key]["priority"], _board_number(key), key))
+        if ready:
+            pick, label = min(ready)[2], "Tarjeta"
+    try:
+        if pick is not None:
+            item = an["entries"][pick]
+            ident = item["id"] if item["id"] is not None else sl_product.card_id(live["n"], pick, item["slug"])
+            branch_of_card = sl_product.branch_name(ident)
+    except sl_product.ProductError as exc:
+        for line in _error_lines(PLAN_LABEL, exc):
+            _say(line, sys.stderr)
+        return 1
+    branch = state["config"]["integration_branch"]
+    _say("Rama de integracion: " + (MSG_SPRINT_UNSET if branch is None else visible_escapes(branch)))
+    if pick is None:
+        _say("Sin tarjetas listas")
+    else:
+        _say("%s: %s" % (label, pick))
+        _say("ID: %s" % ident)
+        _say("ID fijado: " + ("si" if an["entries"][pick]["id"] is not None else "no"))
+        _say("Rama: %s" % branch_of_card)
+    for line in _problem_lines(an):
+        _say(line)
+    return 0
+
+
 def _sprint_write(root, rel, text, etag):
     """La UNICA escritura de `sprint`: sl_product.write_area_file sobre una ruta de la lista cerrada del area (product.json o una
     tarjeta existente), con el etag leido y sin reemplazar un archivo no valido. True si escribio; ante un ProductError imprime su
@@ -3542,7 +3702,7 @@ def _sprint_finish(plan):
 
 
 def _sprint_one_step(root, result):
-    """Un paso (lo reversible: add, drop, set): imprime el plan y, si hay algo que escribir, lo escribe. El etag leido de cada archivo
+    """Un paso (lo reversible: add, drop, set, move): imprime el plan y, si hay algo que escribir, lo escribe. El etag leido de cada archivo
     es el que write_area_file compara: si algo cambio entre la lectura y la escritura, exit 1 sin escribir."""
     for line in result["out"]:
         _say(line)
@@ -3591,12 +3751,16 @@ def _sprint_two_step(root, build, confirm, again_command, info, an):
 
 def _sprint_form_problem(mode, first, second, confirm):
     """La forma de `sprint` ya parseada, sin leer nada: None si es una de las validas (sprint; add CLAVE; drop CLAVE; set budget N; set
-    days N|-; set branch NOMBRE; start [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si el valor de `set` no es valido (el
+    days N|-; set branch NOMBRE; start [--confirm HUELLA]; move CLAVE todo|doing|done; next), "usage" si no lo es y un mensaje fijo si el valor de `set` no es valido (el
     llamador sale con 2 en los dos casos)."""
     if mode is None:
         return "usage" if (first is not None or second is not None or confirm is not None) else None
     if confirm is not None and mode != "start":
         return "usage"
+    if mode == "next":
+        return None if (first is None and second is None) else "usage"
+    if mode == "move":
+        return None if (sl_product.valid_key(first) and second in SPRINT_MOVE_STATES) else "usage"
     if mode in ("add", "drop"):
         return None if (sl_product.valid_key(first) and second is None) else "usage"
     if mode == "start":
@@ -3615,9 +3779,9 @@ def _sprint_form_problem(mode, first, second, confirm):
 
 
 def cmd_sprint(args, target):
-    """`sprint [add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start [--confirm HUELLA]]` (Fase 13A, T5).
-    El proyecto es el de _resolve_project(--cwd). Sin argumento: el estado del sprint, solo lectura. `add`, `drop` y `set`: un paso
-    (reversible). `start`: dos pasos con huella (dominio `sprint-start`). Todo estado sale de sl_product.next_state y se escribe SOLO por
+    """`sprint [add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start [--confirm HUELLA] | move CLAVE ESTADO |
+    next]` (Fase 13A, T5 y T6). El proyecto es el de _resolve_project(--cwd). Sin argumento: el estado del sprint, solo lectura. `next`:
+    que tarjeta toca, solo lectura. `add`, `drop`, `set` y `move` (T6): un paso (reversible). `start`: dos pasos con huella (dominio `sprint-start`). Todo estado sale de sl_product.next_state y se escribe SOLO por
     _sprint_write (la UNICA llamada a la escritura del area en este comando). No lanza procesos, no crea carpetas por su cuenta y nunca
     imprime el cuerpo de una tarjeta."""
     root, reason = _resolve_project(args.cwd, target)
@@ -3633,6 +3797,10 @@ def cmd_sprint(args, target):
         return _sprint_status(info, an)
     if args.mode == "start":
         return _sprint_two_step(root, _sprint_start_plan, args.confirm, "start", info, an)
+    if args.mode == "next":
+        return _sprint_next(info, an)
+    if args.mode == "move":
+        return _sprint_one_step(root, _sprint_move_plan(root, args.first, args.second, info, an))
     if args.mode == "set":
         value = args.second
         if args.first == "budget":

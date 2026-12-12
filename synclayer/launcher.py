@@ -17,6 +17,7 @@ Reglas:
   Fase 13A, T5: `sprint` (planificacion: `sprint add CLAVE`, `sprint drop CLAVE`, `sprint set budget N`, `sprint set days N|-`, `sprint set branch NOMBRE` y
   `sprint start [--confirm HUELLA]`, esta en dos pasos con huella); todo cabe en el mismo alfabeto y en MAX_ARGS (la mas larga, `sprint set
   budget N --show-paths`, tiene 5 elementos).
+  Fase 13A, T6: `sprint move CLAVE (todo|doing|done)` y `sprint next` (mismo alfabeto; `sprint move c07 doing --show-paths` tiene 5 elementos).
 - Los argumentos del usuario tienen una lista cerrada y un alfabeto cerrado. `--target` y `--cwd` los fija este
   lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
 - Todo mensaje es fijo y no lleva rutas ni valores recibidos. Exit 1: entorno o datos (puntero, clon); 2: uso

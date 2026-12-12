@@ -838,7 +838,9 @@ SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MESSAGES", "read_area_file", "writ
               "STATES", "STATUS_OF_STATE", "list_area", "parse_card", "next_state", "next_key", "has_cycle", "cycle_members",
               "mirror_card_text", "branch_name", "valid_key",
               # Fase 13A, T5 (`sprint`): la rama de integracion de `sprint set branch`
-              "valid_integration_branch")
+              "valid_integration_branch",
+              # Fase 13A, T6 (`sprint move` y `next`): el ID que se fijaria con el sprint abierto
+              "card_id")
 # Las funciones que llaman a la escritura del area y los nombres de sus cuatro argumentos (T3: `_prd_write`; T4: `_backlog_write`; T5: `_sprint_write`).
 WRITERS = {"_prd_write": ["root", "STATE_REL", "text", "etag"], "_backlog_write": ["root", "rel", "text", "etag"],
            "_sprint_write": ["root", "rel", "text", "etag"]}

@@ -844,7 +844,7 @@ class A15Grammar(Base):
                  ["add", "c01", "--confirm", ZERO], ["drop", "c01", "--confirm", ZERO], ["set", "budget", "1", "--confirm", ZERO],
                  ["--confirm", ZERO], ["--confirm"], ["start", "--confirm"], ["start", "--confirm", "abc"], ["start", "--confirm", "G" * 12],
                  ["start", "--confirm", "0" * 13], ["start", "--confirm", ZERO, "x"], ["add", "--global"], ["--global"], ["--inherit"],
-                 ["START"], ["Start"], ["start "], ["next"], ["move", "c01", "doing"], ["measure"], ["close"], ["show"], ["approve"],
+                 ["START"], ["Start"], ["start "], ["measure"], ["close"], ["show"], ["approve"],
                  ["admit"], ["--cwd", self.proj], ["start", "--target", self.target], ["add", "../c01"], ["set", "days", "1", "2"])
         for form in forms:
             for cwd in ("proj", os.path.join(self.tmp, "no-existe-" + SECRET)):
@@ -1041,7 +1041,8 @@ class A15EndToEnd(unittest.TestCase):
 
 SPRINT_FUNCS = ("_sprint_live", "_sprint_velocity", "_sprint_velocity_text", "_sprint_status", "_sprint_card_plan", "_sprint_set_plan",
                 "_sprint_start_plan", "_sprint_write", "_sprint_commit", "_sprint_finish", "_sprint_one_step", "_sprint_two_step",
-                "_sprint_form_problem", "cmd_sprint", "_sprint_mode_arg", "_sprint_word_arg", "_say_rows")
+                "_sprint_form_problem", "cmd_sprint", "_sprint_mode_arg", "_sprint_word_arg", "_say_rows",
+                "_sprint_move_plan", "_sprint_next", "_sprint_budget_used", "_sprint_cap_expired")
 SPRINT_CONST = r"(SPRINT_|MSG_SPRINT_|_SPRINT_)"
 
 
