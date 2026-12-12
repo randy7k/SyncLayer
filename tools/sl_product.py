@@ -277,7 +277,8 @@ def valid_id(value):
 _RESERVED_SEGMENTS = frozenset(["auto_merge", "stash"])
 _WINDOWS_DEVICES = frozenset(["con", "prn", "aux", "nul"] + ["com%d" % i for i in range(0, 10)] +
                              ["lpt%d" % i for i in range(0, 10)])
-_HASH_LIKE_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_HASH_LIKE_RE = re.compile(r"[0-9a-f]{7,}")
+_AMBIGUOUS_FIRST = frozenset(["refs", "heads", "tags", "remotes", "origin", "upstream"])
 
 
 def _reserved_segment(name):
@@ -288,12 +289,15 @@ def _reserved_segment(name):
 def valid_integration_branch(value):
     """Rama de integracion (PB): alfabeto cerrado, hasta 64 caracteres, y no `head`, `card` ni `card/...`; ningun
     segmento puede ser un pseudo-ref de git ni un dispositivo de Windows (lista cerrada), y el valor entero no puede
-    tener la forma de un SHA de git (40 o 64 caracteres hexadecimales)."""
+    tener la forma de un SHA de git (solo hexadecimal de 7 o mas caracteres: abreviatura o completo); el primer segmento no puede ser
+    `refs`, `heads`, `tags`, `remotes`, `origin` ni `upstream` (un cliente lo leeria como otra cosa)."""
     if type(value) is not str or INTEGRATION_RE.fullmatch(value) is None:
         return False
     if value == "head" or value == "card" or value.startswith(BRANCH_PREFIX):
         return False
     if _HASH_LIKE_RE.fullmatch(value) is not None:
+        return False
+    if value.split("/")[0] in _AMBIGUOUS_FIRST:
         return False
     return not any(_reserved_segment(part) for part in value.split("/"))
 

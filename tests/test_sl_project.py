@@ -3528,7 +3528,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_project_comes_only_from_the_cwd_argument_and_through_one_function(self):
         text = source_lf()
         self.assertEqual(tc.cwd_problems(text), [])
-        self.assertEqual(len(re.findall(r"_resolve_project\(args\.cwd, target\)", text)), 7)  # 7: `prd` (Fase 13A, T3) y `backlog` (T4)
+        self.assertEqual(len(re.findall(r"_resolve_project\(args\.cwd, target\)", text)), 8)  # 8: `prd` (Fase 13A, T3), `backlog` (T4) y `sprint` (T5)
 
     def test_the_project_write_never_passes_the_global_target_to_commit(self):
         import ast

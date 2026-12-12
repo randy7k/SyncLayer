@@ -14,6 +14,9 @@ Reglas:
   Fase 13A, T4: `backlog` (tablero y comprobacion de las tarjetas del producto; `backlog admit` y `backlog cancel CLAVE`, cada una en dos
   pasos con huella); la clave (`c07`) y los modos caben en el mismo alfabeto, y la forma mas larga (`backlog cancel c2000 --confirm HUELLA`)
   cabe en MAX_ARGS.
+  Fase 13A, T5: `sprint` (planificacion: `sprint add CLAVE`, `sprint drop CLAVE`, `sprint set budget N`, `sprint set days N|-`, `sprint set branch NOMBRE` y
+  `sprint start [--confirm HUELLA]`, esta en dos pasos con huella); todo cabe en el mismo alfabeto y en MAX_ARGS (la mas larga, `sprint set
+  budget N --show-paths`, tiene 5 elementos).
 - Los argumentos del usuario tienen una lista cerrada y un alfabeto cerrado. `--target` y `--cwd` los fija este
   lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
 - Todo mensaje es fijo y no lleva rutas ni valores recibidos. Exit 1: entorno o datos (puntero, clon); 2: uso
@@ -67,7 +70,7 @@ import unicodedata
 if __name__ == "__main__":
     sys.tracebacklimit = 0
 
-SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", "prd", "backlog")
+SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", "prd", "backlog", "sprint")
 OPTION_FLAGS = ("--global", "--inherit", "--show-paths")
 CONFIRM_FLAG = "--confirm"
 MAX_ARGS = 5

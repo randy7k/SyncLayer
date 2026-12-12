@@ -14,12 +14,15 @@ Solo biblioteca estandar, ASCII.
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] clear [--confirm TOKEN]
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] prd [approve [--confirm TOKEN]]
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] backlog [admit [--confirm TOKEN] | cancel CLAVE [--confirm TOKEN]]
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] sprint [add CLAVE | drop CLAVE | set budget N | set days (N | -) | set branch NOMBRE
+                                                                | start [--confirm TOKEN]]
 
 Este modulo tiene DOS clases de escritura, cada una con su funcion unica: (1) la configuracion, ui_config.write_config(target, data, etag)
 (T7, en _commit), sin el parametro de reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el
 usuario, a mano o con la UI); (2) el area del producto (Fase 13A), sl_product.write_area_file: docs/product/product.json en `prd approve` (T3, solo
 desde _prd_write, que solo llama _prd_approve) y, en `backlog admit` y `backlog cancel` (T4), product.json y la linea espejo de una tarjeta
-existente (solo desde _backlog_write, que solo llama _backlog_commit). No abre ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
+existente (solo desde _backlog_write, que solo llama _backlog_commit) y, en `sprint add`, `drop`, `set` y `start` (T5), product.json y la linea espejo de una tarjeta
+(solo desde _sprint_write, que solo llama _sprint_commit). No abre ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
 llaman _inherit_run (level --inherit) y _clear_run (clear, Fase 10): nunca borra carpetas. El UNICO camino a un proceso hijo es ui_jobs.run_job (T8), en dos funciones
 fijas: _run_ensayo (install.ps1 con -DryRun, ui_jobs.build_dryrun_argv) y _run_install (la instalacion real,
 build_apply_argv de este modulo: sin -DryRun y sin ningun otro parametro posible), con el entorno minimo de la UI local
@@ -345,6 +348,48 @@ _CARD_REL_RE = re.compile("cards/c(0[1-9]|[1-9][0-9]|[1-9][0-9]{2}|1[0-9]{3}|200
 CARD_BULK = ("description", "criteria")
 MSG_BACKLOG_SAVED_NOTE = ("Pendiente del usuario: los archivos de docs/product cambiaron; versionarlos es decision suya (SyncLayer no "
                           "toca el control de versiones)")
+# Fase 13A, T5: `sprint` (planificacion: add, drop, set budget|days|branch y start). Todo estado sale de sl_product.next_state; la huella de
+# `start` usa el dominio `sprint-start` de _digest; el resto es de un paso (reversible).
+SPRINT_BUDGET_MAX = 10 ** 12
+SPRINT_DAYS_MAX = 3650
+SPRINT_VELOCITY_LAST = 3
+_SPRINT_NUMBER_RE = re.compile("[1-9][0-9]{0,12}")
+_SPRINT_WORD_RE = re.compile("-|[a-z0-9_/][a-z0-9_/-]{0,63}")
+SPRINT_MODES = ("add", "drop", "set", "start")
+MSG_SPRINT_NO_DATA = "sin datos medidos"
+MSG_SPRINT_UNSET = "sin fijar"
+MSG_SPRINT_NO_CAP = "sin tope"
+MSG_SPRINT_NO_TOKEN_DATA = "Tokens estimados: sin datos medidos (no se estima nada sin tokens por punto medidos)"
+MSG_SPRINT_TOKEN_MEASURED = "Tokens estimados: hay tarjetas medidas; la estimacion de tokens por punto aun no se calcula"
+MSG_SPRINT_SAME = "Sin cambios: ya tenia ese valor y no se escribio nada"
+MSG_SPRINT_NO_STATE = ("no hay docs/product/product.json: el usuario aprueba el PRD y admite tarjetas (/sl-prd, /sl-backlog) antes de "
+                       "planificar un sprint")
+MSG_SPRINT_UNKNOWN = "la tarjeta %s no esta admitida en product.json: no se puede mover de sprint"
+MSG_SPRINT_BLOCKED = ("no se cambio nada: la tarjeta %s tiene un problema (ver las lineas Problema); el usuario la corrige a mano")
+MSG_SPRINT_START_BLOCKED = ("no se inicio nada: hay tarjetas del sprint con problemas (ver las lineas Problema); el usuario las corrige "
+                            "a mano")
+MSG_SPRINT_NO_PLAN = "no hay un sprint en planificacion: el usuario anade tarjetas con /sl-sprint add CLAVE"
+MSG_SPRINT_ALREADY_OPEN = "el sprint s%d ya esta abierto: no se inicia otro (como mucho hay uno sin cerrar)"
+MSG_SPRINT_NO_CARDS = "el sprint no tiene tarjetas: no se inicio nada"
+MSG_SPRINT_NO_BUDGET = ("falta el presupuesto de tokens: el sprint no se inicio; el usuario lo fija con /sl-sprint set budget N y "
+                        "vuelve a ejecutar /sl-sprint start")
+MSG_SPRINT_OVER = "Aviso: los puntos comprometidos (%d) superan la velocidad medida (%s); decide el usuario"
+MSG_SPRINT_BRANCH_WARN = ("Aviso: la rama de integracion no esta fijada: pasar una tarjeta a doing se negara hasta que el usuario la fije "
+                          "con /sl-sprint set branch NOMBRE")
+MSG_SPRINT_TOKEN = ("Huella del plan de producto: %s. Iniciar el sprint es decision del usuario: hace falta su respuesta afirmativa a la "
+                    "pregunta de confirmacion de /sl-sprint start.")
+MSG_SPRINT_CHANGED = ("el plan cambio desde que se mostro: no se escribio nada. Para ver el plan nuevo, el usuario vuelve a "
+                      "ejecutar /sl-sprint %s")
+MSG_SPRINT_HALF = ("product.json se guardo pero no se pudo actualizar el espejo de la tarjeta: para recuperarlo, el usuario deja en la "
+                   "tarjeta las lineas `sprint:` y `status:` que dice product.json (las muestra /sl-backlog) o revierte product.json en el "
+                   "control de versiones; mientras tanto el tablero (/sl-backlog) lo muestra como divergencia")
+MSG_SPRINT_BAD_REL = "ruta fuera de la lista cerrada de sprint (product.json o una tarjeta de cards/): no se escribio nada"
+MSG_SPRINT_BAD_BUDGET = "valor invalido: presupuesto de tokens: un entero de 1 a 1000000000000"
+MSG_SPRINT_BAD_DAYS = "valor invalido: tope de dias: un entero de 1 a 3650, o - para quitarlo"
+MSG_SPRINT_BAD_BRANCH = ("valor invalido: rama de integracion: no es un nombre permitido (a-z, 0-9, _, - y /; sin los nombres "
+                         "reservados)")
+MSG_SPRINT_SAVED_NOTE = MSG_BACKLOG_SAVED_NOTE   # el mismo texto: una sola fuente
+MSG_SPRINT_CARD_CHANGED = ("la tarjeta cambio mientras se leia: no se escribio nada; vuelve a ejecutar el comando")
 # Motivos fijos (sin ruta ni eco) por los que no hay proyecto actual.
 PROJECT_MESSAGES = {
     "no_dir": "no se indico el directorio de trabajo: no hay proyecto aqui",
@@ -554,6 +599,18 @@ def _backlog_key_arg(value):
     raise argparse.ArgumentTypeError(MSG_USAGE)
 
 
+def _sprint_mode_arg(value):
+    if value in SPRINT_MODES:
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
+def _sprint_word_arg(value):
+    if isinstance(value, str) and _SPRINT_WORD_RE.fullmatch(value) is not None:
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
 def _token_arg(value):
     if isinstance(value, str) and _TOKEN_RE.match(value):
         return value
@@ -640,6 +697,14 @@ def build_parser():
     p.add_argument("mode", nargs="?", default=None, type=_backlog_mode_arg, metavar="admit|cancel",
                    help="admit: admite las tarjetas nuevas; cancel CLAVE: cancela una (en dos pasos, con huella)")
     p.add_argument("key", nargs="?", default=None, type=_backlog_key_arg, metavar="CLAVE")
+    p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
+    # `sprint` (Fase 13A, T5): sin argumento el estado; add CLAVE, drop CLAVE, set budget N, set days N|-, set branch NOMBRE y start
+    # (--confirm solo vale con start y se acepta sin salir en el uso). La forma exacta la valida main antes de leer nada.
+    p = sub.add_parser("sprint", allow_abbrev=False, parents=[common], help="planificacion del sprint")
+    p.add_argument("mode", nargs="?", default=None, type=_sprint_mode_arg, metavar="add|drop|set|start",
+                   help="add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start (en dos pasos, con huella)")
+    p.add_argument("first", nargs="?", default=None, type=_sprint_word_arg, metavar="CLAVE|budget|days|branch")
+    p.add_argument("second", nargs="?", default=None, type=_sprint_word_arg, metavar="VALOR")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
 
@@ -3030,11 +3095,13 @@ def _board_prd_line(info):
     return "PRD: sin aprobar"
 
 
-def _board_rows(info, an):
-    """Una linea por tarjeta valida, ya con el prefijo y con el titulo escapado: es lo unico que sale de un archivo. Ordenadas por
-    columna, prioridad y clave."""
+def _board_rows(info, an, keys=None):
+    """Una linea por tarjeta valida (o solo por las de `keys`, si se da), ya con el prefijo y con el titulo escapado: es lo unico que
+    sale de un archivo. Ordenadas por columna, prioridad y clave."""
     rows = []
     for key, card in an["valid"].items():
+        if keys is not None and key not in keys:
+            continue
         entry = an["entries"].get(key)
         column = BOARD_NEW if entry is None else entry["state"]
         ident = entry["id"] if entry is not None and entry["id"] is not None else "s0-%s-%s" % (key, card["slug"])
@@ -3044,6 +3111,28 @@ def _board_rows(info, an):
         rows.append(((BOARD_COLUMNS.index(column), card["priority"], _board_number(key)), line))
     rows.sort(key=lambda item: item[0])
     return [line for _, line in rows]
+
+
+def _say_rows(rows):
+    """Las lineas de tarjeta ya con BOARD_PREFIX, hasta BOARD_MAX_CHARS (unidades UTF-16 con su salto), el cierre `Fin del tablero: N
+    lineas` (N = las que salieron) y, si se recorto, MSG_BOARD_CUT. Solo imprime lo que recibe (que ya trae titulos escapados)."""
+    shown = []
+    used = 0
+    total = 0
+    cut = False
+    for line in rows:
+        total += 1
+        units = _board_units(line)
+        if not cut and used + units <= BOARD_MAX_CHARS:
+            shown.append(line)
+            used += units
+        else:
+            cut = True
+    for line in shown:
+        _say(line)
+    _say(MSG_BOARD_END % len(shown))
+    if cut:
+        _say(MSG_BOARD_CUT % (len(shown), total, BOARD_MAX_CHARS))
 
 
 def _backlog_board(info, an):
@@ -3058,23 +3147,7 @@ def _backlog_board(info, an):
     _say("Tarjetas: %d admitidas, %d nuevas sin admitir, %d con problemas" % (len(an["entries"]), len(an["new"]), len(an["blocked"])))
     if info["ignored"]:
         _say("Archivos ignorados en cards/: %d" % info["ignored"])
-    shown = []
-    used = 0
-    total = 0
-    cut = False
-    for line in _board_rows(info, an):
-        total += 1
-        units = _board_units(line)
-        if not cut and used + units <= BOARD_MAX_CHARS:
-            shown.append(line)
-            used += units
-        else:
-            cut = True
-    for line in shown:
-        _say(line)
-    _say(MSG_BOARD_END % len(shown))
-    if cut:
-        _say(MSG_BOARD_CUT % (len(shown), total, BOARD_MAX_CHARS))
+    _say_rows(_board_rows(info, an))
     for line in _problem_lines(an):
         _say(line)
     branches = [(k, e) for k, e in sorted(an["entries"].items(), key=lambda item: _board_number(item[0]))
@@ -3258,8 +3331,321 @@ def cmd_backlog(args, target):
     return _backlog_two_step(root, lambda r, i, a: _cancel_plan(r, args.key, i, a), args.confirm, "cancel " + args.key, info, an)
 
 
+def _sprint_live(state):
+    """El sprint sin cerrar (`planning` u `open`; como mucho uno, lo garantiza validate_state) o None."""
+    for item in state["sprints"]:
+        if item["state"] != "closed":
+            return item
+    return None
+
+
+def _sprint_velocity(state):
+    """La media de `points_done` de los ultimos SPRINT_VELOCITY_LAST sprints cerrados (con ese dato) o None si no hay ninguno."""
+    done = [item["points_done"] for item in state["sprints"] if item["state"] == "closed" and type(item["points_done"]) is int]
+    done = done[-SPRINT_VELOCITY_LAST:]
+    return sum(done) / float(len(done)) if done else None
+
+
+def _sprint_velocity_text(state):
+    value = _sprint_velocity(state)
+    return MSG_SPRINT_NO_DATA if value is None else "%.1f puntos" % value
+
+
+def _sprint_status(info, an):
+    """`sprint` sin argumento: el estado del sprint, solo lectura. Salida: el sprint sin cerrar, el presupuesto, el tope de dias (sin
+    fijar dice que no hay tope), la rama de integracion, la velocidad medida, las tarjetas del sprint (cada una con BOARD_PREFIX), el
+    cierre `Fin del tablero: N lineas` y una linea `Problema:` por problema. Nunca el cuerpo de una tarjeta."""
+    state = info["state"]
+    live = _sprint_live(state) if state is not None else None
+    config = state["config"] if state is not None else {"budget_tokens": None, "cap_days": None, "integration_branch": None}
+    if live is None:
+        _say("Sprint: ninguno sin cerrar")
+    else:
+        _say("Sprint: s%d %s" % (live["n"], "abierto" if live["state"] == "open" else "en planificacion"))
+    _say("Presupuesto de tokens: " + (MSG_SPRINT_UNSET if config["budget_tokens"] is None else "%d" % config["budget_tokens"]))
+    _say("Tope de dias: " + (MSG_SPRINT_NO_CAP if config["cap_days"] is None else "%d" % config["cap_days"]))
+    branch = config["integration_branch"]
+    _say("Rama de integracion: " + (MSG_SPRINT_UNSET if branch is None else visible_escapes(branch)))
+    keys = set()
+    if live is not None:
+        keys = set(k for k, e in an["entries"].items() if e["sprint"] == live["n"])
+        estimated = sum(an["valid"][k]["estimate"] for k in keys if k in an["valid"])
+        if live["points_committed"] is not None:
+            _say("Puntos comprometidos: %d" % live["points_committed"])
+        _say("Tarjetas del sprint: %d (%d puntos estimados)" % (len(keys), estimated))
+    _say("Velocidad (ultimos sprints): " + (_sprint_velocity_text(state) if state is not None else MSG_SPRINT_NO_DATA))
+    _say_rows(_board_rows(info, an, keys))
+    for line in _problem_lines(an):
+        _say(line)
+    return 0
+
+
+def _sprint_has_measures(state):
+    """True si alguna tarjeta `done` trae `measure` (datos medidos de sprints cerrados). Solo avisa de que hay datos: los tokens por
+    punto los calcula T8 y aqui no se estima nada."""
+    return any(item["state"] == "done" and item["measure"] is not None for item in state["cards"].values())
+
+
+def _sprint_card_plan(root, action, key, info, an):
+    """El plan de `sprint add CLAVE` (action `add`) o `sprint drop CLAVE` (`drop`) sobre lo leido, sin escribir. La tarjeta debe estar
+    admitida. Bloqueo DECLARADO y distinto: `add` (una tarjeta nueva comprometida debe estar limpia) se niega con CUALQUIER problema
+    de la tarjeta (archivo, espejo, slug o contenido); `drop` solo con los de scope `file` o `divergence`, como `cancel` (un problema
+    `check`, por ejemplo un requisito que ya no esta en el PRD, solo se lista: sacar la tarjeta del sprint debe seguir siendo posible).
+    El espejo (sprint, estado, rama) se calcula aqui, con la tarjeta releida y su etag igual al de la lectura, antes de escribir nada."""
+    state = info["state"]
+    if state is None:
+        return _plan_result(False, 1, err=[MSG_SPRINT_NO_STATE])
+    if key not in an["entries"]:
+        return _plan_result(False, 1, err=[MSG_SPRINT_UNKNOWN % key])
+    blocking = an["cancel_blocked"] if action == "drop" else an["blocked"]
+    if key in blocking or key not in an["valid"]:
+        return _plan_result(False, 1, out=_problem_lines(an, set([key])), err=[MSG_SPRINT_BLOCKED % key])
+    try:
+        estimates = {key: an["valid"][key]["estimate"]}
+        new_state = sl_product.next_state(state, action, key=key, estimates=estimates)
+        text = sl_product.serialize_state(new_state)
+        after = new_state["cards"][key]
+        rec = an["by_key"][key][0]
+        mirror_rel = CARDS_SUB + "/" + rec["name"]
+        got = sl_product.read_area_file(root, mirror_rel)
+        if got is None or got.etag != rec["etag"]:
+            return _plan_result(False, 1, err=[MSG_SPRINT_CARD_CHANGED])
+        new_card = sl_product.mirror_card_text(got.text, rec["name"], after["sprint"], sl_product.STATUS_OF_STATE[after["state"]],
+                                               sl_product.branch_name(after["id"]) if after["id"] is not None else None)
+    except sl_product.ProductError as exc:
+        return _plan_result(False, 1, out=_problem_lines(an), err=_error_lines(PLAN_LABEL, exc))
+    before = an["entries"][key]
+    live = _sprint_live(new_state)
+    if action == "add":
+        done = ["Anadida: %s %s al sprint s%d (%s)" % (key, before["slug"], after["sprint"],
+                                                      "abierto: queda anotada como agregada despues del compromiso" if live["state"] == "open"
+                                                      else "en planificacion")]
+    else:
+        done = ["Quitada: %s %s del sprint s%d: vuelve a backlog" % (key, before["slug"], before["sprint"])]
+        if live is not None and live["state"] == "open":
+            done.append("El sprint esta abierto: queda anotada como quitada despues del compromiso")
+    return _plan_result(True, 0, plan={"fp": None, "writes": [(STATE_REL, text, info["state_etag"]), (mirror_rel, new_card, rec["etag"])],
+                                       "done": done})
+
+
+def _sprint_set_plan(kind, value, info):
+    """El plan de `sprint set budget|days|branch`: solo product.json. Fijar el mismo valor que ya habia sale con 0 y no escribe."""
+    state = info["state"]
+    if state is None:
+        return _plan_result(False, 1, err=[MSG_SPRINT_NO_STATE])
+    action = {"budget": "set_budget", "days": "set_days", "branch": "set_branch"}[kind]
+    try:
+        new_state = sl_product.next_state(state, action, value=value)
+        text = sl_product.serialize_state(new_state)
+    except sl_product.ProductError as exc:
+        return _plan_result(False, 1, err=_error_lines(PLAN_LABEL, exc))
+    if new_state == state:
+        return _plan_result(False, 0, out=[MSG_SPRINT_SAME])
+    shown = {"budget": "presupuesto de tokens", "days": "tope de dias", "branch": "rama de integracion"}[kind]
+    value_text = (MSG_SPRINT_NO_CAP if value is None else "%d" % value) if kind != "branch" else visible_escapes(value)
+    done = ["Cambiado: %s = %s" % (shown, value_text)]
+    live = _sprint_live(new_state)
+    if live is not None and kind != "branch":
+        done.append("Tambien en el sprint s%d (%s)" % (live["n"], "abierto" if live["state"] == "open" else "en planificacion"))
+    return _plan_result(True, 0, plan={"fp": None, "writes": [(STATE_REL, text, info["state_etag"])], "done": done})
+
+
+def _sprint_start_plan(root, info, an):
+    """El plan de `sprint start` sobre lo leido, sin escribir ni imprimir. Se niega sin presupuesto de tokens (D18), sin sprint en
+    planificacion, sin tarjetas, con un sprint ya abierto y con cualquier tarjeta del sprint con problemas. Calcula `points_committed`
+    y copia la estimacion de cada tarjeta a `points` con sl_product.next_state (dependencias `done` o dentro del sprint). La huella
+    (dominio `sprint-start`) ata el proyecto, el PRD, product.json y todas las tarjetas; el instante no entra en ella. Tokens estimados:
+    solo dice si hay tarjetas medidas; los tokens por punto y la estimacion las calcula T8 (aqui no se estima nada)."""
+    state = info["state"]
+    if state is None:
+        return _plan_result(False, 1, err=[MSG_SPRINT_NO_STATE])
+    live = _sprint_live(state)
+    if live is None:
+        return _plan_result(False, 1, err=[MSG_SPRINT_NO_PLAN])
+    if live["state"] != "planning":
+        return _plan_result(False, 1, err=[MSG_SPRINT_ALREADY_OPEN % live["n"]])
+    committed = list(live["committed"])
+    if not committed:
+        return _plan_result(False, 1, err=[MSG_SPRINT_NO_CARDS])
+    if state["config"]["budget_tokens"] is None:
+        return _plan_result(False, 1, err=[MSG_SPRINT_NO_BUDGET])
+    bad = set(k for k in committed if k in an["blocked"] or k not in an["valid"])
+    if bad:
+        return _plan_result(False, 1, out=_problem_lines(an, bad), err=[MSG_SPRINT_START_BLOCKED])
+    cards = [an["valid"][k] for k in committed]
+    estimates = {k: an["valid"][k]["estimate"] for k in committed}
+    deps = {k: list(an["valid"][k]["dependencies"]) for k in committed}
+    try:
+        text = sl_product.serialize_state(sl_product.next_state(state, "start", now=_utc_now(), estimates=estimates, deps=deps))
+    except sl_product.ProductError as exc:
+        return _plan_result(False, 1, out=_problem_lines(an), err=_error_lines(PLAN_LABEL, exc))
+    points = sum(estimates.values())
+    velocity = _sprint_velocity(state)
+    fp = _digest("sprint-start", os.path.normcase(root), info["sha"] if info["sha"] is not None else "", info["state_etag"],
+                 _cards_digest(info["recs"]))[:12]
+    config = state["config"]
+    # el resumen, los avisos, lo que se guardaria y la huella van ANTES de la lista larga (que tiene tope)
+    out = ["Se iniciaria el sprint s%d con %d tarjetas (%d puntos)" % (live["n"], len(committed), points)]
+    out.append("Velocidad (ultimos sprints): " + _sprint_velocity_text(state))
+    if velocity is not None and points > velocity:
+        out.append(MSG_SPRINT_OVER % (points, "%.1f" % velocity))
+    out.append("Presupuesto de tokens: %d" % config["budget_tokens"])
+    out.append(MSG_SPRINT_TOKEN_MEASURED if _sprint_has_measures(state) else MSG_SPRINT_NO_TOKEN_DATA)
+    out.append("Tope de dias: " + (MSG_SPRINT_NO_CAP if config["cap_days"] is None else "%d" % config["cap_days"]))
+    out.append("Rama de integracion: " + (MSG_SPRINT_UNSET if config["integration_branch"] is None
+                                           else visible_escapes(config["integration_branch"])))
+    if config["integration_branch"] is None:
+        out.append(MSG_SPRINT_BRANCH_WARN)
+    out.append("Se guardaria: docs/product/%s (se actualizara)" % STATE_REL)
+    out.append(MSG_SPRINT_TOKEN % fp)
+    out += _problem_lines(an)
+    out += _capped("Comprometida: %s %s puntos=%d prioridad=%d" % (key, an["valid"][key]["slug"], an["valid"][key]["estimate"],
+                                                                   an["valid"][key]["priority"]) for key in committed)
+    return _plan_result(True, 0, out=out, plan={"fp": fp, "writes": [(STATE_REL, text, info["state_etag"])],
+                                                "done": ["Sprint s%d iniciado: %d tarjetas, %d puntos" % (live["n"], len(committed), points)]})
+
+
+def _sprint_write(root, rel, text, etag):
+    """La UNICA escritura de `sprint`: sl_product.write_area_file sobre una ruta de la lista cerrada del area (product.json o una
+    tarjeta existente), con el etag leido y sin reemplazar un archivo no valido. True si escribio; ante un ProductError imprime su
+    mensaje fijo y devuelve False. Toda ruta que no sea STATE_REL o `cards/<nombre de forma cerrada>` se rechaza con un motivo fijo."""
+    if rel != STATE_REL and (type(rel) is not str or _CARD_REL_RE.fullmatch(rel) is None):
+        _say(MSG_SPRINT_BAD_REL, sys.stderr)
+        return False
+    try:
+        sl_product.write_area_file(root, rel, text, etag)
+    except sl_product.ProductError as exc:
+        for line in _error_lines(visible_escapes(rel), exc):
+            _say(line, sys.stderr)
+        return False
+    return True
+
+
+def _sprint_commit(root, writes):
+    """Escribe en orden: product.json primero y despues el espejo de la tarjeta, si lo hay. Si el espejo falla, product.json ya cambio:
+    exit 1 con MSG_SPRINT_HALF (el tablero lo muestra como divergencia y el USUARIO lo recupera a mano). True si todo se escribio."""
+    for index, (rel, text, etag) in enumerate(writes):
+        if not _sprint_write(root, rel, text, etag):
+            if index > 0:
+                _say(MSG_SPRINT_HALF, sys.stderr)
+            return False
+    return True
+
+
+def _sprint_finish(plan):
+    """Lo que se imprime tras escribir: lo hecho, cada archivo guardado y el aviso de versionado."""
+    for line in plan["done"]:
+        _say(line)
+    for rel, _, _ in plan["writes"]:
+        _say("Guardado: docs/product/%s" % rel)
+    _say(MSG_SPRINT_SAVED_NOTE)
+
+
+def _sprint_one_step(root, result):
+    """Un paso (lo reversible: add, drop, set): imprime el plan y, si hay algo que escribir, lo escribe. El etag leido de cada archivo
+    es el que write_area_file compara: si algo cambio entre la lectura y la escritura, exit 1 sin escribir."""
+    for line in result["out"]:
+        _say(line)
+    for line in result["err"]:
+        _say(line, sys.stderr)
+    if not result["ok"]:
+        return result["code"]
+    if not _sprint_commit(root, result["plan"]["writes"]):
+        return 1
+    _sprint_finish(result["plan"])
+    return 0
+
+
+def _sprint_two_step(root, build, confirm, again_command, info, an):
+    """Los dos pasos de `sprint start` (como `backlog admit`): sin --confirm muestra el plan y la huella y no toca nada; con --confirm
+    HUELLA, si la huella no es la vigente sale con 1 sin escribir; si coincide, vuelve a leer TODO, repite la validacion y exige la
+    misma huella antes de escribir."""
+    first = build(root, info, an)
+    if not first["ok"]:
+        for line in first["out"]:
+            _say(line)
+        for line in first["err"]:
+            _say(line, sys.stderr)
+        return first["code"]
+    token = first["plan"]["fp"]
+    if confirm is None:
+        for line in first["out"]:
+            _say(line)
+        return 0
+    if confirm != token:
+        _say(MSG_SPRINT_CHANGED % again_command, sys.stderr)
+        return 1
+    # Justo antes de escribir: se vuelve a leer todo y la huella debe seguir siendo la que el usuario vio.
+    again = _backlog_load(root)
+    if again is None:
+        return 1
+    redo = build(root, again, _backlog_analyze(again))
+    if not redo["ok"] or redo["plan"]["fp"] != token:
+        _say(MSG_SPRINT_CHANGED % again_command, sys.stderr)
+        return 1
+    if not _sprint_commit(root, redo["plan"]["writes"]):
+        return 1
+    _sprint_finish(redo["plan"])
+    return 0
+
+
+def _sprint_form_problem(mode, first, second, confirm):
+    """La forma de `sprint` ya parseada, sin leer nada: None si es una de las validas (sprint; add CLAVE; drop CLAVE; set budget N; set
+    days N|-; set branch NOMBRE; start [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si el valor de `set` no es valido (el
+    llamador sale con 2 en los dos casos)."""
+    if mode is None:
+        return "usage" if (first is not None or second is not None or confirm is not None) else None
+    if confirm is not None and mode != "start":
+        return "usage"
+    if mode in ("add", "drop"):
+        return None if (sl_product.valid_key(first) and second is None) else "usage"
+    if mode == "start":
+        return None if (first is None and second is None) else "usage"
+    if first not in ("budget", "days", "branch") or second is None:
+        return "usage"
+    if first == "budget":
+        if _SPRINT_NUMBER_RE.fullmatch(second) is None or not 1 <= int(second) <= SPRINT_BUDGET_MAX:
+            return MSG_SPRINT_BAD_BUDGET
+    elif first == "days":
+        if second != "-" and (_SPRINT_NUMBER_RE.fullmatch(second) is None or not 1 <= int(second) <= SPRINT_DAYS_MAX):
+            return MSG_SPRINT_BAD_DAYS
+    elif not sl_product.valid_integration_branch(second):
+        return MSG_SPRINT_BAD_BRANCH
+    return None
+
+
+def cmd_sprint(args, target):
+    """`sprint [add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start [--confirm HUELLA]]` (Fase 13A, T5).
+    El proyecto es el de _resolve_project(--cwd). Sin argumento: el estado del sprint, solo lectura. `add`, `drop` y `set`: un paso
+    (reversible). `start`: dos pasos con huella (dominio `sprint-start`). Todo estado sale de sl_product.next_state y se escribe SOLO por
+    _sprint_write (la UNICA llamada a la escritura del area en este comando). No lanza procesos, no crea carpetas por su cuenta y nunca
+    imprime el cuerpo de una tarjeta."""
+    root, reason = _resolve_project(args.cwd, target)
+    if root is None:
+        _say(PROJECT_MESSAGES[reason], sys.stderr)
+        return 1
+    _say("Alcance: proyecto %s" % visible_escapes(root))
+    info = _backlog_load(root)
+    if info is None:
+        return 1
+    an = _backlog_analyze(info)
+    if args.mode is None:
+        return _sprint_status(info, an)
+    if args.mode == "start":
+        return _sprint_two_step(root, _sprint_start_plan, args.confirm, "start", info, an)
+    if args.mode == "set":
+        value = args.second
+        if args.first == "budget":
+            value = int(value)
+        elif args.first == "days":
+            value = None if value == "-" else int(value)
+        return _sprint_one_step(root, _sprint_set_plan(args.first, value, info))
+    return _sprint_one_step(root, _sprint_card_plan(root, args.mode, args.first, info, an))
+
+
 COMMANDS = {"status": cmd_status, "level": cmd_level, "alias": cmd_alias, "plans": cmd_plans,
-            "dryrun": cmd_dryrun, "apply": cmd_apply, "clear": cmd_clear, "prd": cmd_prd, "backlog": cmd_backlog}
+            "dryrun": cmd_dryrun, "apply": cmd_apply, "clear": cmd_clear, "prd": cmd_prd, "backlog": cmd_backlog,
+            "sprint": cmd_sprint}
 
 
 def main(argv=None):
@@ -3282,6 +3668,14 @@ def main(argv=None):
                 parser.error(MSG_USAGE)
             if (args.mode == "admit" and args.key is not None) or (args.mode == "cancel" and args.key is None):
                 parser.error(MSG_USAGE)
+        if args.command == "sprint":
+            # forma exacta antes de leer nada: una forma que no es de la lista es uso incorrecto; un valor de `set` que no vale, tambien (2)
+            problem = _sprint_form_problem(args.mode, args.first, args.second, args.confirm)
+            if problem == "usage":
+                parser.error(MSG_USAGE)
+            if problem is not None:
+                _say(problem, sys.stderr)
+                return 2
         try:
             target = ui_config.check_target(args.target, allow_user_dir=True)
         except ui_config.TargetError as exc:

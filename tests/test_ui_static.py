@@ -1700,7 +1700,7 @@ class NoHiddenChars(unittest.TestCase):
         # Fase 13A (T1): el modelo del producto y sus pruebas
         found += [os.path.join(ROOT, "tools", "sl_product.py"), os.path.join(HERE, "test_sl_product.py"),
                   os.path.join(HERE, "product_ref.py"), os.path.join(HERE, "test_sl_prd.py"),
-                  os.path.join(HERE, "test_sl_backlog.py")]
+                  os.path.join(HERE, "test_sl_backlog.py"), os.path.join(HERE, "test_sl_sprint.py")]
         self.assertGreaterEqual(len(found), 10)
         for part in ("skills", "synclayer", "commands_src", "sl_cli.py", "build_commands.py"):
             self.assertTrue(any(part in os.path.relpath(f, ROOT).split(os.sep) for f in found), part)

@@ -104,13 +104,19 @@ def ref_reserved_segment(name):
 
 
 def ref_hash_like(text):
-    return len(text) in (40, 64) and all(c in "0123456789abcdef" for c in text)
+    """Solo hexadecimal de 7 o mas caracteres (abreviatura o SHA completo)."""
+    return len(text) >= 7 and all(c in "0123456789abcdef" for c in text)
+
+
+REF_FIRST_SEGMENTS = ("refs", "heads", "tags", "remotes", "origin", "upstream")
 
 
 def ref_integration_ok(text):
     if not (1 <= len(text) <= 64) or text == "head" or text == "card" or text.startswith("card/"):
         return False
     if ref_hash_like(text):
+        return False
+    if text.split("/")[0] in REF_FIRST_SEGMENTS:
         return False
     for part in text.split("/"):
         if not part or part[0] in "_-":
@@ -145,14 +151,16 @@ IDS_VALID = ["s1-c01-a", "s2-c07-login-form", "s999-c2000-" + "x" * 40, "s10-c10
 IDS_INVALID = ["s0-c07-x", "s2-c7-x", "s2-c07-", "s2-c07-X", "s2-c2001-x", "c07-login", "s2-c07-x--y",
                "s999-c2000-" + "x" * 41, "s2-c07-x\n"]
 BRANCHES_VALID = ["main", "develop", "feat/x", "a/b/c", "a1_b-c", "x" * 64, "release-1", "a_b", "com10", "lpt10",
-                  "a" * 39, "a" * 41, "g" * 40, "a" * 63, "a" * 39 + "g", "feat/" + "a" * 40,
-                  "console", "stasher", "head1", "feat/head", "heads", "a/heads", "auto-merge", "stash1"]
+                  "a" * 6, "g" * 40, "a" * 39 + "g", "feat/" + "a" * 40, "feat/refs", "a/origin", "heads1", "origin2/x",
+                  "console", "stasher", "head1", "feat/head", "a/heads", "auto-merge", "stash1"]
 BRANCHES_INVALID = ["", "head", "card", "card/x", "card/", "Main", "release-1.0", "a..b", "-a", "_a", "a//b",
                     "a/", "/a", "x" * 65, "a b", "a\n", "a/-b", "feat/x.y",
                     "orig_head", "fetch_head", "merge_head", "cherry_pick_head", "auto_merge", "stash", "con", "prn",
                     "aux", "nul", "com1", "com9", "lpt1", "lpt9", "feat/con", "feat/aux", "a/orig_head",
                     "feat/stash", "a/b/nul", "com0", "lpt0", "feat/com0", "a" * 40, "0" * 64, "deadbeef" * 5, "f" * 64,
-                    "0123456789abcdef" * 4]
+                    "0123456789abcdef" * 4, "a" * 7, "a" * 39, "a" * 41, "a" * 63, "1234567", "deadbee",
+                    "refs", "heads", "tags", "remotes", "origin", "upstream", "refs/x", "heads/x", "tags/v1",
+                    "remotes/o/x", "origin/main", "upstream/main"]
 VERSIONS_VALID = ["0.0.0", "1.2.3", "10.20.30", "123456789.123456789.123456789", "0.0.123456789"]
 VERSIONS_INVALID = ["", "1.2", "1.2.3.4", "01.0.0", "1.02.3", "1.2.03", "v1.0.0", "1.0.0-rc", "1234567890.0.0",
                     "1.2345678901.0", "1.0.1234567890", "1.2.3\n", "a.b.c", "-1.0.0", "1..3"]

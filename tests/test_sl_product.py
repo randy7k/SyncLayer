@@ -1172,7 +1172,7 @@ class B1Review(unittest.TestCase):
                     "aux", "nul", "com1", "com9", "lpt1", "lpt9", "feat/con", "feat/aux", "a/orig_head", "feat/stash",
                     "a/b/nul", "head", "card", "card/x", "com0", "lpt0"):
             self.assertFalse(sp.valid_integration_branch(bad), bad)
-        for good in ("com10", "lpt10", "console", "stasher", "head1", "feat/head", "heads", "a/heads", "auto-merge"):
+        for good in ("com10", "lpt10", "console", "stasher", "head1", "feat/head", "heads1", "a/heads", "auto-merge"):
             self.assertTrue(sp.valid_integration_branch(good), good)
 
     # S13 y L7
@@ -1471,8 +1471,15 @@ class C1SecondRound(unittest.TestCase):
         for bad in ("com0", "lpt0", "feat/com0", "a/lpt0", "a" * 40, "0" * 64, "deadbeef" * 5, "f" * 64,
                     "0123456789abcdef" * 4):
             self.assertFalse(sp.valid_integration_branch(bad), bad)
-        for good in ("com10", "lpt10", "a" * 39, "a" * 41, "a" * 63, "g" * 40, "a" * 39 + "g", "feat/" + "a" * 40,
-                     "release-1"):
+        for good in ("com10", "lpt10", "a" * 6, "g" * 40, "a" * 39 + "g", "feat/" + "a" * 40, "release-1"):
+            self.assertTrue(sp.valid_integration_branch(good), good)
+
+    # Fase 13A, T5, correccion (L3 de la revision de seguridad): nombres que un cliente de control de versiones lee como otra cosa
+    def test_ambiguous_integration_branches(self):
+        for bad in ("refs", "heads", "tags", "remotes", "origin", "upstream", "refs/x", "heads/x", "tags/v1", "remotes/o/x",
+                    "origin/main", "upstream/main", "a" * 7, "1234567", "deadbee", "a" * 39, "a" * 41, "a" * 63, "0" * 8):
+            self.assertFalse(sp.valid_integration_branch(bad), bad)
+        for good in ("a" * 6, "123456", "feat/refs", "a/origin", "heads1", "origin2/x", "feat/" + "a" * 40, "deadbeeg"):
             self.assertTrue(sp.valid_integration_branch(good), good)
 
     # K

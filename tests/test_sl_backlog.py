@@ -1168,7 +1168,7 @@ class T4Review(Base):
         self.assertEqual((len(capped), capped[199], capped[200]), (201, "l199", "... y 5 mas"))
         self.assertEqual(sl_cli.BACKLOG_GROUP_MAX, 200)
         text = tc.source_text()
-        self.assertEqual(len(re.findall(r"_capped[(]", text)), 4)   # la definicion y los tres grupos (Problema, Rama, Admitir)
+        self.assertEqual(len(re.findall(r"_capped[(]", text)), 5)   # la definicion y los cuatro grupos (Problema, Rama, Admitir y, desde T5, Comprometida)
 
     def test_the_card_path_regex_is_the_one_of_sl_product(self):
         self.assertEqual(sl_cli._CARD_REL_RE.pattern, "cards/" + sp.KEY_PATTERN + "-(?=[a-z0-9-]{1,40}\\.md\\Z)" + sp.SLUG_PATTERN
@@ -1480,7 +1480,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(backlog_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 2)
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 3)   # + `_sprint_write` (T5)
         self.assertEqual(tp.product_problems(text), [])
         for verifier in (tc.write_problems, tc.os_problems, tc.ui_config_problems, tc.process_problems, tc.mkdir_problems,
                          tc.scandir_problems, tc.unlink_problems, tc.ctypes_problems, tc.cwd_problems, tc.write_config_problems):
@@ -1489,7 +1489,9 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_verifier_catches_mutants(self):
         base = tc.source_text()
         good = "sl_product.write_area_file(root, rel, text, etag)"
-        self.assertEqual(base.count(good), 1)
+        self.assertEqual(base.count(good), 2)   # `_backlog_write` y `_sprint_write` (T5)
+        base_head = base.split("def _sprint_write(")[0]
+        self.assertEqual(base_head.count(good), 1)
 
         def swap(new):
             return base.replace(good, new)

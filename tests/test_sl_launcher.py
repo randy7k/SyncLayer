@@ -619,6 +619,8 @@ VALID_FORMS = (
     ["prd"], ["prd", "approve"], ["prd", "approve", "--confirm", TOKEN], ["prd", "--show-paths"],
     ["backlog"], ["backlog", "admit"], ["backlog", "admit", "--confirm", TOKEN], ["backlog", "cancel", "c07"],
     ["backlog", "cancel", "c07", "--confirm", TOKEN], ["backlog", "--show-paths"],
+    ["sprint"], ["sprint", "add", "c07"], ["sprint", "drop", "c07"], ["sprint", "set", "budget", "2000000"], ["sprint", "set", "days", "-"],
+    ["sprint", "set", "branch", "feat/x"], ["sprint", "start"], ["sprint", "start", "--confirm", TOKEN], ["sprint", "--show-paths"],
 )
 
 

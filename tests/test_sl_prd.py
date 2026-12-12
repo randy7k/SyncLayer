@@ -836,15 +836,18 @@ SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MESSAGES", "read_area_file", "writ
               "serialize_state", "canonical_sha256", "approve_prd", "initial_state", "prd_status",
               # Fase 13A, T4 (`backlog`): lectura de tarjetas, transiciones puras y el espejo
               "STATES", "STATUS_OF_STATE", "list_area", "parse_card", "next_state", "next_key", "has_cycle", "cycle_members",
-              "mirror_card_text", "branch_name", "valid_key")
-# Las funciones que llaman a la escritura del area y los nombres de sus cuatro argumentos (T3: `_prd_write`; T4: `_backlog_write`).
-WRITERS = {"_prd_write": ["root", "STATE_REL", "text", "etag"], "_backlog_write": ["root", "rel", "text", "etag"]}
+              "mirror_card_text", "branch_name", "valid_key",
+              # Fase 13A, T5 (`sprint`): la rama de integracion de `sprint set branch`
+              "valid_integration_branch")
+# Las funciones que llaman a la escritura del area y los nombres de sus cuatro argumentos (T3: `_prd_write`; T4: `_backlog_write`; T5: `_sprint_write`).
+WRITERS = {"_prd_write": ["root", "STATE_REL", "text", "etag"], "_backlog_write": ["root", "rel", "text", "etag"],
+           "_sprint_write": ["root", "rel", "text", "etag"]}
 
 
 def product_problems(text):
-    """La escritura del area del producto de sl_cli es sl_product.write_area_file con DOS llamadas (WRITERS): una dentro de `_prd_write`
-    (root, STATE_REL, text, etag) y, desde la Fase 13A T4, otra dentro de `_backlog_write` (root, rel, text, etag; la verifica tambien
-    tests/test_sl_backlog.py), cada una con cuatro argumentos posicionales por nombre y sin palabras clave (sin `replace_invalid`);
+    """La escritura del area del producto de sl_cli es sl_product.write_area_file con TRES llamadas (WRITERS): una dentro de `_prd_write`
+    (root, STATE_REL, text, etag), otra (Fase 13A T4) dentro de `_backlog_write` (root, rel, text, etag; la verifica tambien
+    tests/test_sl_backlog.py) y otra (T5) dentro de `_sprint_write` (idem; la verifica tests/test_sl_sprint.py), cada una con cuatro argumentos posicionales por nombre y sin palabras clave (sin `replace_invalid`);
     `_prd_write` solo la llama `_prd_approve`; de sl_product solo los nombres de SP_ALLOWED (nada privado, ningun alias, ningun
     `from sl_product import`). Defensa en profundidad (se esquiva con getattr, que cwd_problems prohibe); la garantia es la prueba
     de comportamiento con el hook de eventos. Cada problema es (clase, detalle, linea)."""
@@ -896,7 +899,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(product_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 2)   # `_prd_write` y `_backlog_write` (T4)
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 3)   # `_prd_write`, `_backlog_write` (T4) y `_sprint_write` (T5)
         # el resto de los verificadores de sl_cli siguen limpios con el codigo nuevo
         for verifier in (tc.write_problems, tc.os_problems, tc.ui_config_problems, tc.process_problems, tc.mkdir_problems,
                          tc.scandir_problems, tc.unlink_problems, tc.ctypes_problems, tc.cwd_problems,

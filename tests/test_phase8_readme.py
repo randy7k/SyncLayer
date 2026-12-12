@@ -136,7 +136,7 @@ def launcher_codes_in_code(path=LAUNCHER_PATH):
     return frozenset((returned_ints(path, broad=LAUNCHER_BROAD) - {LAUNCHER_CLAMP}) | exit_codes_dict(path))
 
 
-PRODUCT_SUBCOMMANDS = ("prd", "backlog")           # Fase 13A: se documentan en la unidad de documentacion
+PRODUCT_SUBCOMMANDS = ("prd", "backlog", "sprint")           # Fase 13A: se documentan en la unidad de documentacion
 SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in PRODUCT_SUBCOMMANDS)  # los siete (con `clear`, Fase 10)
 ALL_COMMANDS = tuple(bc.COMMANDS)                  # los ocho (suma handoff)
 PREFIXES = tuple("/%s-" % p for p in bc.PREFIXES)  # /sl- y /synclayer-
