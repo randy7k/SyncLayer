@@ -61,6 +61,43 @@ def clone(value):
     return copy.deepcopy(value)
 
 
+# T7: el esquema de un sprint (todas las claves) y de una medida, escritos a mano y sin importar sl_product. `measured_tokens` es lo
+# medido en ESE sprint (suma de los cuatro campos de tokens de las llamadas que caen en intervalos de tarjetas dentro de su ventana):
+# None hasta la primera medida.
+SPRINT_KEYS = ["added", "budget_tokens", "cap_days", "closed", "committed", "dropped", "measured_tokens", "n",
+               "points_committed", "points_done", "started", "state"]
+MEASURE_KEYS = ["agent_seconds", "cache_creation_tokens", "cache_read_tokens", "calls", "doubtful", "input_tokens",
+                "output_tokens", "requests", "wall_seconds"]
+TOKEN_KEYS = ["input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens"]
+
+
+def sprint_dict(**over):
+    base = {"n": 1, "state": "planning", "started": None, "closed": None, "committed": [], "added": [],
+            "dropped": [], "points_committed": None, "points_done": None, "budget_tokens": None,
+            "cap_days": None, "measured_tokens": None}
+    base.update(over)
+    return base
+
+
+def measure_dict(**over):
+    base = {name: 0 for name in MEASURE_KEYS}
+    base.update(over)
+    return base
+
+
+# T7 (ronda de correcciones): la medida es MONOTONA. Una medida nueva nunca baja un contador de la anterior ni `measured_tokens`
+# del sprint (las transcripciones pueden haberse borrado o leerse desde otro clon): por campo gana el mayor. Referencia escrita a
+# mano, sin importar sl_product.
+def merge_measure(old, new):
+    if old is None:
+        return dict(new)
+    return dict((name, max(old[name], new[name])) for name in MEASURE_KEYS)
+
+
+def merge_tokens(old, new):
+    return new if old is None else max(old, new)
+
+
 # --- identificadores: comprobaciones de referencia sin regex ---
 
 def ref_key_ok(text):

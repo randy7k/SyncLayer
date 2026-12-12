@@ -832,7 +832,7 @@ class A15EndToEnd(unittest.TestCase):
 # verificadores estaticos con mutantes ejecutados
 # ---------------------------------------------------------------------------------------------------------------
 
-SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MESSAGES", "read_area_file", "write_area_file", "parse_prd", "parse_state",
+SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MEASURE_MAX", "MESSAGES", "read_area_file", "write_area_file", "parse_prd", "parse_state",
               "serialize_state", "canonical_sha256", "approve_prd", "initial_state", "prd_status",
               # Fase 13A, T4 (`backlog`): lectura de tarjetas, transiciones puras y el espejo
               "STATES", "STATUS_OF_STATE", "list_area", "parse_card", "next_state", "next_key", "has_cycle", "cycle_members",

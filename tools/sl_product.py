@@ -77,8 +77,10 @@ _PRD_ITEM_RE = re.compile(r"- (FR|NFR|AC)-([0-9]{2,4}): \S.*")
 STATE_KEYS = ("cards", "config", "prd", "releases", "schema", "sprints", "version")
 CONFIG_KEYS = ("budget_tokens", "cap_days", "integration_branch")
 CARD_STATE_KEYS = ("id", "intervals", "measure", "points", "release", "slug", "sprint", "state")
-SPRINT_KEYS = ("added", "budget_tokens", "cap_days", "closed", "committed", "dropped", "n", "points_committed",
-               "points_done", "started", "state")
+SPRINT_KEYS = ("added", "budget_tokens", "cap_days", "closed", "committed", "dropped", "measured_tokens", "n",
+               "points_committed", "points_done", "started", "state")
+# Tope de cada contador de una medida y de `measured_tokens` de un sprint.
+MEASURE_MAX = 10 ** 13
 MEASURE_KEYS = ("agent_seconds", "cache_creation_tokens", "cache_read_tokens", "calls", "doubtful",
                 "input_tokens", "output_tokens", "requests", "wall_seconds")
 RELEASE_KEYS = ("cards", "date", "version")
@@ -606,7 +608,7 @@ def _measure_ok(value):
     if type(value) is not dict or set(value) != set(MEASURE_KEYS):
         return False
     # doubtful: llamadas en rango dudoso (entero >= 0), como los demas contadores
-    return all(_int_in(value[name], 0, 10 ** 13) for name in MEASURE_KEYS)
+    return all(_int_in(value[name], 0, MEASURE_MAX) for name in MEASURE_KEYS)
 
 
 def _intervals_ok(value):
@@ -738,6 +740,10 @@ def _sprint_problems(sprints, cards, out):
         for name in ("points_committed", "points_done"):
             if item[name] is not None and not _int_in(item[name], 0, 10 ** 6):
                 out.append(("sprint." + name, "bad_value"))
+        # lo medido EN este sprint (T7): None hasta la primera medida; un sprint en planificacion no tiene nada que medir
+        measured = item["measured_tokens"]
+        if measured is not None and (status == "planning" or not _int_in(measured, 0, MEASURE_MAX)):
+            out.append(("sprint.measured_tokens", "bad_value"))
     if live > 1:
         out.append(("sprints", "bad_value"))
     return live_info
@@ -1061,7 +1067,7 @@ def _add(state, key, estimates):
             _fail("bad_value")
         live = {"n": top + 1, "state": "planning", "started": None, "closed": None, "committed": [],
                 "added": [], "dropped": [], "points_committed": None, "points_done": None,
-                "budget_tokens": None, "cap_days": None}
+                "budget_tokens": None, "cap_days": None, "measured_tokens": None}
         state["sprints"].append(live)
     if live["state"] == "planning":
         live["committed"].append(key)
@@ -1135,6 +1141,7 @@ def _start(state, now, estimates, deps):
                 _fail("dependency_unknown")
             if target["state"] != "done" and dep not in live["committed"]:
                 _fail("dependency_not_done")
+    _require_not_before_last(state, now)
     for key in live["committed"]:
         _entry(state, key)["points"] = estimates[key]
     live["state"] = "open"
@@ -1191,6 +1198,28 @@ def _move(state, key, to, now, deps, budget_exhausted, cap_expired):
         entry["state"] = "todo"
 
 
+def _measure(state, measures, sprint_tokens):
+    """Guarda la ultima medida (T7). `measures` es clave -> medida completa (MEASURE_KEYS, enteros >= 0) de tarjetas conocidas y
+    `sprint_tokens` lo medido en el sprint abierto; los dos son obligatorios (no hay valor por defecto que falle abierto). La medida
+    de una tarjeta es ACUMULADA (todos sus intervalos) y reemplaza a la anterior; `measured_tokens` es solo de ESTE sprint y es lo que
+    cuenta contra su presupuesto: una tarjeta arrastrada de otro sprint o quitada de este no lo cambia. MONOTONA (decision de la ronda
+    de correcciones de T7, sin esquema nuevo): una medida nueva nunca baja un contador de la anterior ni `measured_tokens`; por campo
+    gana el mayor (transcripciones borradas o leidas desde otro clon no pueden abrir la barrera del presupuesto)."""
+    if type(measures) is not dict or not _int_in(sprint_tokens, 0, MEASURE_MAX):
+        _fail("bad_value")
+    live = _live_sprint(state)
+    if live is None or live["state"] != "open":
+        _fail("no_open_sprint")
+    for key, value in measures.items():
+        if not valid_key(key) or value is None or not _measure_ok(value):
+            _fail("bad_value")
+        _entry(state, key)
+    for key, value in measures.items():
+        old = state["cards"][key]["measure"]
+        state["cards"][key]["measure"] = dict(value) if old is None else dict((name, max(old[name], value[name])) for name in MEASURE_KEYS)
+    live["measured_tokens"] = sprint_tokens if live["measured_tokens"] is None else max(live["measured_tokens"], sprint_tokens)
+
+
 def _close(state, now):
     _require_timestamp(now)
     live = _live_sprint(state)
@@ -1227,17 +1256,18 @@ def carried_over(before, after):
     return sorted(out)
 
 
-_ACTIONS = ("admit", "cancel", "add", "drop", "set_budget", "set_days", "set_branch", "start", "move", "close")
+_ACTIONS = ("admit", "cancel", "add", "drop", "set_budget", "set_days", "set_branch", "start", "move", "measure", "close")
 
 
 def next_state(state, action, *, key=None, to=None, now=None, cards=None, deps=None, estimates=None,
-               value=None, prd_sha256=None, budget_exhausted=None, cap_expired=None):
+               value=None, prd_sha256=None, budget_exhausted=None, cap_expired=None, measures=None, sprint_tokens=None):
     """Aplica UNA transicion de 3.6 sobre una copia del estado y devuelve la copia nueva (el original no se
     muta). `deps` es clave -> dependencias de las tarjetas (de sus archivos); `estimates`, clave -> estimacion;
     `budget_exhausted` y `cap_expired` (bool) los decide quien llama con la ultima medida y el reloj.
     Los argumentos que protegen la integridad NO tienen valor por defecto que falle abierto: `prd_sha256` y `deps`
     en `admit`, `deps` en `cancel`, `estimates` y `deps` en `start`, `estimates` en `add` con el sprint abierto y
-    `deps`, `budget_exhausted` y `cap_expired` en `move ... doing`; si faltan o tienen un tipo incorrecto, `bad_value`.
+    `deps`, `budget_exhausted` y `cap_expired` en `move ... doing` y `measures` y `sprint_tokens` en `measure` (T7); si faltan o
+    tienen un tipo incorrecto, `bad_value`.
     Lanza ProductError con el motivo; el estado de entrada y el resultado se validan.
 
     Contrato para quien llama (T4): `admit` exige las dependencias de TODAS las tarjetas conocidas y `cancel` las de
@@ -1265,6 +1295,8 @@ def next_state(state, action, *, key=None, to=None, now=None, cards=None, deps=N
         _start(new, now, estimates, deps)
     elif action == "move":
         _move(new, key, to, now, deps, budget_exhausted, cap_expired)
+    elif action == "measure":
+        _measure(new, measures, sprint_tokens)
     else:
         _close(new, now)
     problems = validate_state(new)

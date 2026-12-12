@@ -825,6 +825,26 @@ entero tarda unos 573 s, por tandas. **Todo secuencial**: las tareas comparten `
   cerrar.
 - **Dependencias:** T6.
 
+**Notas de T7 (2026-12-12, ronda de correcciones tras `salomon` y `hector`; sin reescribir lo anterior).**
+
+- Esquema: cada sprint gana la clave `measured_tokens` (entero 0 a `MEASURE_MAX` o `null`; `null` en `planning`). Es lo medido EN ese
+  sprint y lo único que lee la barrera de presupuesto de `move ... doing`; `measure` de una tarjeta es ACUMULADA. Un `product.json`
+  de T5 o T6 sin esa clave queda inválido (`bad_keys`); no hay ninguno publicado. Es dato del repositorio, no verificado: D18 no es un
+  control de seguridad.
+- DESVIACIÓN declarada: un lector que falla (carpeta ausente, esquema desconocido, archivos dañados, error del programa) conserva la
+  última medida y sale 1 sin escribir, en vez de escribir `null` (daría 0 gastado y abriría la barrera). Un error de programa
+  (`ImportError`, `AttributeError`, `NameError`) tiene mensaje propio, `MSG_MEASURE_INTERNAL`.
+- Monotonía (sin esquema nuevo): `next_state` con la acción `measure` conserva por campo el mayor entre la medida vieja y la nueva, y
+  `measured_tokens` no baja. Transcripciones borradas (`cleanupPeriodDays`) u otro clon no bajan nada; `sl_cli` avisa con
+  `MSG_MEASURE_LOWER`. Solo se recalculan las tarjetas vivas (intervalo abierto o que termina después del inicio del sprint abierto);
+  las de sprints cerrados conservan su `measure`.
+- `_start` de `sl_product` exige ahora `now` no anterior al último instante registrado (`bad_timestamp`), porque `started` define qué
+  intervalos cuentan para el presupuesto.
+- Límites: `read_calls` lee todo el historial de la carpeta (sesiones principales incluidas, para `check_schema` y `check_damaged`);
+  dos proyectos cuyas rutas den el mismo nombre de carpeta podrían mezclar llamadas (G1, sin verificar); `agent_seconds` redondea medio
+  hacia arriba; el costo es O((L + S) log L) con `bisect`; `validate_state` no topa el número de intervalos.
+- Para T10 y T13: la skill llama a `measure` ANTES de `close`; un sprint cerrado ya no se mide.
+
 #### T8. `sl_cli sprint close`, registro y velocidad — M — `hector`
 
 - **Agente:** `sindri`. **Revisan:** `salomon` y `hector`.

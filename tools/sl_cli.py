@@ -142,6 +142,8 @@ de la unidad.
 """
 
 import argparse
+import bisect
+import collections
 import hashlib
 import json
 import os
@@ -355,7 +357,7 @@ SPRINT_DAYS_MAX = 3650
 SPRINT_VELOCITY_LAST = 3
 _SPRINT_NUMBER_RE = re.compile("[1-9][0-9]{0,12}")
 _SPRINT_WORD_RE = re.compile("-|[a-z0-9_/][a-z0-9_/-]{0,63}")
-SPRINT_MODES = ("add", "drop", "set", "start", "move", "next")
+SPRINT_MODES = ("add", "drop", "set", "start", "move", "next", "measure")
 SPRINT_MOVE_STATES = ("todo", "doing", "done")
 # Los campos de `measure` que cuentan contra el presupuesto de tokens (los cuatro de tokens; requests, calls, segundos y doubtful no).
 SPRINT_TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens")
@@ -400,6 +402,36 @@ MSG_SPRINT_MOVE_CAP = ("el usuario puede subir el tope con /sl-sprint set days N
 MSG_SPRINT_CLOCK = ("no se pudo calcular el tope de dias con el inicio y el reloj del sprint: no se cambio nada; el usuario revisa product.json")
 MSG_SPRINT_NEXT_BRANCH = ("sin rama de integracion no hay tarjeta que tocar: el usuario la fija con /sl-sprint set branch NOMBRE")
 MSG_SPRINT_CARD_CHANGED = ("la tarjeta cambio mientras se leia: no se escribio nada; vuelve a ejecutar el comando")
+# Fase 13A, T7: `sprint measure` (tokens y tiempo medidos por tarjeta con las transcripciones de subagentes). Un paso (reversible).
+# La medida de una tarjeta es ACUMULADA (todos sus intervalos) y `measured_tokens` del sprint es lo medido EN ese sprint: solo este
+# cuenta contra el presupuesto (D18).
+MSG_MEASURE_UNREADABLE = ("no se pudieron leer las transcripciones de subagentes (carpeta projects/ ausente o ilegible, esquema "
+                          "desconocido o demasiados archivos danados): se queda la ultima medida (sin medir si no hay ninguna) y no "
+                          "se escribio nada; mover tarjetas y cerrar el sprint siguen siendo posibles")
+MSG_MEASURE_SAME = "Sin cambios: la medida es la misma y no se escribio nada"
+MSG_MEASURE_EXHAUSTED = ("Aviso: el presupuesto de tokens del sprint esta agotado segun esta medida: pasar una tarjeta a doing se "
+                         "negara; el usuario puede subirlo con /sl-sprint set budget N o cerrar el sprint con /sl-sprint close")
+MSG_MEASURE_DOUBTFUL = ("Aviso: %d llamadas en rango de version dudoso (2.1.310 a 2.1.327): sus tokens pueden estar inflados")
+MSG_MEASURE_LOWER = ("Aviso: la medida nueva es menor que la guardada en algun contador (transcripciones borradas, otro clon o otra "
+                     "carpeta): se conserva el mayor por campo y no se baja nada")
+MSG_MEASURE_INTERNAL = ("error interno al medir (el lector de transcripciones no esta disponible o el programa fallo): no se escribio "
+                        "nada; el usuario avisa a quien mantiene SyncLayer")
+MSG_MEASURE_LIMITS = ("Limites: solo cuentan los subagentes de esta carpeta de proyecto, no la sesion principal ni otra carpeta o "
+                      "worktree; una llamada cuenta si empieza dentro de la ventana de una tarjeta; el tiempo de pared incluye las "
+                      "esperas; el lector recorre todo el historial de la carpeta (tambien las sesiones principales, para comprobar el "
+                      "esquema y los archivos danados); dos proyectos cuyas rutas den el mismo nombre de carpeta podrian mezclar sus "
+                      "llamadas (colision, sin verificar); el presupuesto es dato del repositorio, no un control de seguridad")
+_MEASURE_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# Los nueve contadores de una medida (copia de sl_product.MEASURE_KEYS, atada por prueba).
+SPRINT_MEASURE_KEYS = ("agent_seconds", "cache_creation_tokens", "cache_read_tokens", "calls", "doubtful", "input_tokens",
+                       "output_tokens", "requests", "wall_seconds")
+# Una llamada de subagente reducida a lo que usa la medida: solo numeros, fechas y un bool (nunca ids, nombres, modelos ni texto).
+class _MeasureInternal(Exception):
+    """Un error de programa (modulo o atributo que no existe) al medir: no es un fallo del lector y no lleva texto."""
+
+
+_MeasureCall = collections.namedtuple("_MeasureCall", ("start", "end", "input_tokens", "output_tokens", "cache_creation_tokens",
+                                                       "cache_read_tokens", "requests", "doubtful"))
 # Motivos fijos (sin ruta ni eco) por los que no hay proyecto actual.
 PROJECT_MESSAGES = {
     "no_dir": "no se indico el directorio de trabajo: no hay proyecto aqui",
@@ -711,8 +743,8 @@ def build_parser():
     # `sprint` (Fase 13A, T5): sin argumento el estado; add CLAVE, drop CLAVE, set budget N, set days N|-, set branch NOMBRE y start
     # (--confirm solo vale con start y se acepta sin salir en el uso). La forma exacta la valida main antes de leer nada.
     p = sub.add_parser("sprint", allow_abbrev=False, parents=[common], help="planificacion del sprint")
-    p.add_argument("mode", nargs="?", default=None, type=_sprint_mode_arg, metavar="add|drop|set|start|move|next",
-                   help="add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start (en dos pasos, con huella) | move CLAVE todo|doing|done | next")
+    p.add_argument("mode", nargs="?", default=None, type=_sprint_mode_arg, metavar="add|drop|set|start|move|next|measure",
+                   help="add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start (en dos pasos, con huella) | move CLAVE todo|doing|done | next | measure")
     p.add_argument("first", nargs="?", default=None, type=_sprint_word_arg, metavar="CLAVE|budget|days|branch")
     p.add_argument("second", nargs="?", default=None, type=_sprint_word_arg, metavar="VALOR")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
@@ -3516,18 +3548,15 @@ def _sprint_start_plan(root, info, an):
 
 
 def _sprint_budget_used(state, live):
-    """Los tokens medidos de las tarjetas del sprint `live` segun la ULTIMA medida guardada (`measure` de cada tarjeta que lo tenga): la
-    suma de SPRINT_TOKEN_FIELDS (entrada, salida, creacion y lectura de cache). Sin medidas, 0. Es un entero; no estima nada.
+    """Los tokens medidos EN el sprint `live` segun la ULTIMA medida (`measured_tokens` del sprint, que escribe `sprint measure`): la suma
+    de SPRINT_TOKEN_FIELDS (entrada, salida, creacion y lectura de cache) de las llamadas de subagente que cayeron en las ventanas de las
+    tarjetas desde que el sprint empezo. Sin medida, 0. Es un entero; no estima nada.
 
-    LIMITE DECLARADO (decision del propietario, T6; lo resuelve T7): suma el `measure` ACUMULADO de las tarjetas con `sprint == n`. Una
-    tarjeta arrastrada de un sprint cerrado trae los tokens de los sprints viejos (el sprint nuevo puede nacer agotado) y una tarjeta
-    quitada con `drop` o `cancel` deja de contar (sale del sprint). T7 define si `measure` es por sprint o acumulado y corrige el calculo;
-    las pruebas actuales fijan este comportamiento y T7 puede cambiarlas."""
-    total = 0
-    for item in state["cards"].values():
-        if item["sprint"] == live["n"] and item["measure"] is not None:
-            total += sum(item["measure"][name] for name in SPRINT_TOKEN_FIELDS)
-    return total
+    Decision de T7 (resuelve el limite declarado en T6): el `measure` de una tarjeta es ACUMULADO (sirve para el coste por tarjeta y por
+    punto de T8) y NO entra aqui; el presupuesto cuenta solo lo gastado en ESTE sprint, de cualquier tarjeta: una tarjeta arrastrada de un
+    sprint cerrado no trae sus tokens viejos (el sprint nuevo no nace agotado) y una tarjeta quitada con `drop` o `cancel` sigue contando
+    lo que gasto mientras estuvo en el sprint."""
+    return live["measured_tokens"] or 0
 
 
 def _sprint_cap_expired(live, now):
@@ -3553,8 +3582,8 @@ def _sprint_move_plan(root, key, to, info, an):
     estar abierto y la tarjeta admitida en el. `doing` se niega con CUALQUIER problema de la tarjeta (como `add`: va a empezar a
     trabajarse); `done` y `todo` solo con los de scope `file` o `divergence` (como `drop`: terminar o devolver una tarjeta debe seguir
     siendo posible). Todo el estado sale de sl_product.next_state con `now` = _utc_now() (leido UNA vez) y las dos negativas de D18 ya
-    calculadas SOLO en `doing` con la ultima medida (_sprint_budget_used: agotado si lo medido es igual o mayor que el presupuesto del
-    sprint; suma el `measure` acumulado de las tarjetas con `sprint == n`: ver el limite declarado de esa funcion) y con el reloj
+    calculadas SOLO en `doing` con la ultima medida (_sprint_budget_used: agotado si lo medido en el sprint es igual o mayor que su
+    presupuesto: ver la decision de T7 de esa funcion) y con el reloj
     (_sprint_cap_expired; si no se puede calcular, MSG_SPRINT_CLOCK y exit 1 sin escribir); la una sola en `doing` (D23), las dependencias `done`, la rama de integracion fijada, el intervalo y el
     ID (el primer `doing`) los aplica next_state. El espejo (sprint, estado, rama) se calcula aqui con la tarjeta releida y su etag igual
     al de la lectura."""
@@ -3665,6 +3694,187 @@ def _sprint_next(info, an):
     return 0
 
 
+def _measure_stamp(text):
+    """El instante `AAAA-MM-DDTHH:MM:SSZ` de product.json o del reloj como datetime con zona UTC."""
+    return datetime.datetime.strptime(text, _MEASURE_FORMAT).replace(tzinfo=datetime.timezone.utc)
+
+
+def _measure_utc(moment):
+    """Un datetime del lector (UTC; sin zona se toma como UTC) siempre con zona, para compararlo con los de product.json."""
+    return moment.replace(tzinfo=datetime.timezone.utc) if moment.tzinfo is None else moment
+
+
+def _measure_read(target, root):
+    """Las llamadas de subagentes del proyecto `root` bajo `target` (<target>/projects), ya reducidas a _MeasureCall, o None si el lector
+    defensivo de tools/usage_report.py no puede (carpeta ausente o ilegible, esquema desconocido, demasiados archivos danados o cualquier
+    otro fallo del lector: sin medir). Un error de PROGRAMA (ImportError, AttributeError, NameError) no es un fallo del lector: lanza
+    _MeasureInternal (mensaje propio, sin eco). Solo lee (sin proceso hijo, sin escribir); la clave de los resumenes se suelta siempre
+    (`finally`). Solo pasan las llamadas con tokens que sumar (`usable`) y con hora de inicio; de cada una se guardan numeros, fechas y
+    si su version es dudosa: nunca ids, nombres de agente, modelos, sesiones, rutas ni texto."""
+    result = None
+    try:
+        import usage_report
+        result = usage_report.read_calls(target, root)
+        calls = []
+        for call in result.calls:
+            if call.usable and call.start is not None:
+                calls.append(_MeasureCall(_measure_utc(call.start), None if call.end is None else _measure_utc(call.end),
+                                          call.input_tokens, call.output_tokens, call.cache_creation_tokens, call.cache_read_tokens,
+                                          call.requests, usage_report.version_range(call) == usage_report.RANGE_DOUBTFUL))
+    except (ImportError, AttributeError, NameError):
+        raise _MeasureInternal()
+    except Exception:
+        return None
+    finally:
+        if result is not None:
+            try:
+                result.release_key()
+            except Exception:
+                pass
+    return calls
+
+
+def _measure_spans(item, now_at):
+    """Los intervalos de una tarjeta como pares de datetime [abre, cierra) (uno abierto llega hasta `now_at`)."""
+    return [(_measure_stamp(opened), _measure_stamp(closed) if closed is not None else now_at) for opened, closed in item["intervals"]]
+
+
+def _measure_alive(item, sprint_from):
+    """Una tarjeta se recalcula solo si algun intervalo suyo esta abierto o termina despues del inicio del sprint abierto: las de sprints
+    cerrados conservan su `measure` (ronda de correcciones de T7: con transcripciones borradas no se ponen a cero)."""
+    return any(closed is None or _measure_stamp(closed) > sprint_from for _, closed in item["intervals"])
+
+
+def _measure_index(calls):
+    """Los indices de `calls` ordenados por inicio y los inicios ordenados, una sola vez: cada ventana se busca con bisect."""
+    order = sorted(range(len(calls)), key=lambda index: calls[index].start)
+    return order, [calls[index].start for index in order]
+
+
+def _measure_hits(index, span):
+    """Los indices de las llamadas cuyo inicio cae en el intervalo semiabierto [span[0], span[1])."""
+    order, order_starts = index
+    return order[bisect.bisect_left(order_starts, span[0]):bisect.bisect_left(order_starts, span[1])]
+
+
+def _measure_sprint_calls(state, calls, now):
+    """Los indices (ordenados, sin repetir) de las llamadas del sprint abierto: las que caen en intervalos de CUALQUIER tarjeta (tambien una
+    quitada o cancelada) que abrieron desde el inicio del sprint. Una llamada cuenta una sola vez aunque dos intervalos se solapen."""
+    sprint_from = _measure_stamp(_sprint_live(state)["started"])
+    now_at = _measure_stamp(now)
+    index = _measure_index(calls)
+    hit = set()
+    for key in sorted(state["cards"]):
+        for span in _measure_spans(state["cards"][key], now_at):
+            if span[0] >= sprint_from:
+                hit.update(_measure_hits(index, span))
+    return sorted(hit)
+
+
+def _measure_tokens(call):
+    """Los cuatro campos de tokens de una llamada, en el orden de SPRINT_TOKEN_FIELDS."""
+    return call.input_tokens, call.output_tokens, call.cache_creation_tokens, call.cache_read_tokens
+
+
+def _measure_compute(state, calls, now):
+    """La medida de cada tarjeta VIVA y los tokens del sprint abierto, sobre `calls` (_MeasureCall) y el instante `now`. Viva = con algun
+    intervalo abierto o que termina despues del inicio del sprint (`_measure_alive`); las demas no entran en el resultado y conservan su
+    medida. Una llamada cuenta para una tarjeta si SU INICIO cae en un intervalo de la tarjeta, semiabierto [abre, cierra) (uno abierto
+    llega hasta `now`): lo que empieza antes de la ventana no cuenta aunque termine dentro, y lo que empieza dentro cuenta aunque termine
+    fuera; una llamada cuenta una sola vez por tarjeta aunque dos intervalos se solapen. De cada tarjeta: los cuatro campos de tokens,
+    `requests`, `calls`, `agent_seconds` (suma de la duracion de sus llamadas, redondeada con medio hacia arriba), `wall_seconds` (suma de
+    sus intervalos) y `doubtful`; es ACUMULADA (todos sus intervalos, tambien los de sprints anteriores). Los tokens del sprint son la
+    suma de los cuatro campos de `_measure_sprint_calls`. Cada sumando y cada total se recortan a MEASURE_MAX (una suma enorme no puede
+    dejar el estado invalido). Costo O((L + S) log L). Devuelve (clave -> medida, tokens del sprint)."""
+    sprint_from = _measure_stamp(_sprint_live(state)["started"])
+    now_at = _measure_stamp(now)
+    cap = sl_product.MEASURE_MAX
+    index = _measure_index(calls)
+    per_card = {}
+    for key in sorted(state["cards"]):
+        item = state["cards"][key]
+        if not _measure_alive(item, sprint_from):
+            continue
+        spans = _measure_spans(item, now_at)
+        hit = set()
+        for span in spans:
+            hit.update(_measure_hits(index, span))
+        total = dict((name, 0) for name in SPRINT_MEASURE_KEYS)
+        agent = 0.0
+        for position in sorted(hit):
+            call = calls[position]
+            for name, value in zip(SPRINT_TOKEN_FIELDS, _measure_tokens(call)):
+                total[name] = min(cap, total[name] + min(cap, value))
+            total["requests"] = min(cap, total["requests"] + min(cap, call.requests))
+            total["calls"] += 1
+            total["doubtful"] += 1 if call.doubtful else 0
+            if call.end is not None:
+                agent += max(0.0, (call.end - call.start).total_seconds())
+        total["agent_seconds"] = min(cap, int(agent + 0.5))
+        total["wall_seconds"] = min(cap, int(sum(max(0.0, (closed - opened).total_seconds()) for opened, closed in spans)))
+        per_card[key] = total
+    sprint_tokens = 0
+    for position in _measure_sprint_calls(state, calls, now):
+        call = calls[position]
+        for value in _measure_tokens(call):
+            sprint_tokens = min(cap, sprint_tokens + min(cap, value))
+    return per_card, sprint_tokens
+
+
+def _measure_lowered(state, per_card, tokens):
+    """True si alguna cifra nueva es MENOR que la guardada (la medida es monotona: sl_product conserva la mayor por campo)."""
+    for key, value in per_card.items():
+        old = state["cards"][key]["measure"]
+        if old is not None and any(value[name] < old[name] for name in SPRINT_MEASURE_KEYS):
+            return True
+    last = _sprint_live(state)["measured_tokens"]
+    return last is not None and tokens < last
+
+
+def _sprint_measure_plan(target, root, info):
+    """El plan de `sprint measure` (UN paso, reversible, sin huella): lee las transcripciones de subagentes con _measure_read SOLO si hay
+    un sprint abierto y guarda en product.json (sl_product.next_state con la accion `measure`) la medida de cada tarjeta con intervalos y los
+    tokens del sprint. Si el lector no puede, exit 1 sin escribir (la ultima medida se queda). Si nada cambia, `Sin cambios` y no escribe.
+    No toca ninguna tarjeta ni su espejo: no lo bloquea ningun problema de tarjeta. Con el reloj leido UNA vez. No imprime nombres, rutas ni
+    texto de transcripciones: solo claves de tarjeta y numeros."""
+    state = info["state"]
+    if state is None:
+        return _plan_result(False, 1, err=[MSG_SPRINT_NO_STATE])
+    live = _sprint_live(state)
+    if live is None or live["state"] != "open":
+        return _plan_result(False, 1, err=[MSG_SPRINT_NOT_OPEN])
+    now = _utc_now()
+    try:
+        calls = _measure_read(target, root)
+    except _MeasureInternal:
+        return _plan_result(False, 1, err=[MSG_MEASURE_INTERNAL])
+    if calls is None:
+        return _plan_result(False, 1, err=[MSG_MEASURE_UNREADABLE])
+    try:
+        per_card, tokens = _measure_compute(state, calls, now)
+        lowered = _measure_lowered(state, per_card, tokens)
+        new_state = sl_product.next_state(state, "measure", measures=per_card, sprint_tokens=tokens)
+        text = sl_product.serialize_state(new_state)
+        doubtful = sum(1 for position in _measure_sprint_calls(state, calls, now) if calls[position].doubtful)
+    except sl_product.ProductError as exc:
+        return _plan_result(False, 1, err=_error_lines(PLAN_LABEL, exc))
+    if new_state == state:
+        return _plan_result(False, 0, out=[MSG_MEASURE_SAME] + ([MSG_MEASURE_LOWER] if lowered else []) + [MSG_MEASURE_LIMITS])
+    saved = _sprint_live(new_state)["measured_tokens"]
+    done = ["Medido: sprint s%d: %d tokens de subagentes (presupuesto %d)" % (live["n"], saved, live["budget_tokens"])]
+    if live["budget_tokens"] is not None and saved >= live["budget_tokens"]:
+        done.append(MSG_MEASURE_EXHAUSTED)
+    if lowered:
+        done.append(MSG_MEASURE_LOWER)
+    if doubtful:
+        done.append(MSG_MEASURE_DOUBTFUL % doubtful)
+    done += _capped("Medida: %s tokens=%d requests=%d calls=%d" % (
+        key, sum(item[name] for name in SPRINT_TOKEN_FIELDS), item["requests"], item["calls"])
+        for key, item in sorted((key, new_state["cards"][key]["measure"]) for key in per_card))
+    done.append(MSG_MEASURE_LIMITS)
+    return _plan_result(True, 0, plan={"fp": None, "writes": [(STATE_REL, text, info["state_etag"])], "done": done})
+
+
 def _sprint_write(root, rel, text, etag):
     """La UNICA escritura de `sprint`: sl_product.write_area_file sobre una ruta de la lista cerrada del area (product.json o una
     tarjeta existente), con el etag leido y sin reemplazar un archivo no valido. True si escribio; ante un ProductError imprime su
@@ -3702,7 +3912,7 @@ def _sprint_finish(plan):
 
 
 def _sprint_one_step(root, result):
-    """Un paso (lo reversible: add, drop, set, move): imprime el plan y, si hay algo que escribir, lo escribe. El etag leido de cada archivo
+    """Un paso (lo reversible: add, drop, set, move, next y measure): imprime el plan y, si hay algo que escribir, lo escribe. El etag leido de cada archivo
     es el que write_area_file compara: si algo cambio entre la lectura y la escritura, exit 1 sin escribir."""
     for line in result["out"]:
         _say(line)
@@ -3751,13 +3961,13 @@ def _sprint_two_step(root, build, confirm, again_command, info, an):
 
 def _sprint_form_problem(mode, first, second, confirm):
     """La forma de `sprint` ya parseada, sin leer nada: None si es una de las validas (sprint; add CLAVE; drop CLAVE; set budget N; set
-    days N|-; set branch NOMBRE; start [--confirm HUELLA]; move CLAVE todo|doing|done; next), "usage" si no lo es y un mensaje fijo si el valor de `set` no es valido (el
+    days N|-; set branch NOMBRE; start [--confirm HUELLA]; move CLAVE todo|doing|done; next; measure), "usage" si no lo es y un mensaje fijo si el valor de `set` no es valido (el
     llamador sale con 2 en los dos casos)."""
     if mode is None:
         return "usage" if (first is not None or second is not None or confirm is not None) else None
     if confirm is not None and mode != "start":
         return "usage"
-    if mode == "next":
+    if mode in ("next", "measure"):
         return None if (first is None and second is None) else "usage"
     if mode == "move":
         return None if (sl_product.valid_key(first) and second in SPRINT_MOVE_STATES) else "usage"
@@ -3780,8 +3990,8 @@ def _sprint_form_problem(mode, first, second, confirm):
 
 def cmd_sprint(args, target):
     """`sprint [add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start [--confirm HUELLA] | move CLAVE ESTADO |
-    next]` (Fase 13A, T5 y T6). El proyecto es el de _resolve_project(--cwd). Sin argumento: el estado del sprint, solo lectura. `next`:
-    que tarjeta toca, solo lectura. `add`, `drop`, `set` y `move` (T6): un paso (reversible). `start`: dos pasos con huella (dominio `sprint-start`). Todo estado sale de sl_product.next_state y se escribe SOLO por
+    next | measure]` (Fase 13A, T5 a T7). El proyecto es el de _resolve_project(--cwd). Sin argumento: el estado del sprint, solo lectura. `next`:
+    que tarjeta toca, solo lectura. `add`, `drop`, `set`, `move` (T6) y `measure` (T7): un paso (reversible). `start`: dos pasos con huella (dominio `sprint-start`). Todo estado sale de sl_product.next_state y se escribe SOLO por
     _sprint_write (la UNICA llamada a la escritura del area en este comando). No lanza procesos, no crea carpetas por su cuenta y nunca
     imprime el cuerpo de una tarjeta."""
     root, reason = _resolve_project(args.cwd, target)
@@ -3801,6 +4011,8 @@ def cmd_sprint(args, target):
         return _sprint_next(info, an)
     if args.mode == "move":
         return _sprint_one_step(root, _sprint_move_plan(root, args.first, args.second, info, an))
+    if args.mode == "measure":
+        return _sprint_one_step(root, _sprint_measure_plan(target, root, info))
     if args.mode == "set":
         value = args.second
         if args.first == "budget":

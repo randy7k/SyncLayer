@@ -87,10 +87,14 @@ class Base(ts.Base):
         self.sync_mirrors()
 
     def measure(self, key, **tokens):
+        """Lo que dejaria `sprint measure` (T7): la medida acumulada de la tarjeta y lo medido EN el sprint abierto (solo cuentan los cuatro
+        campos de tokens; es lo que lee `move ... doing` para el presupuesto)."""
         state = self.read_state()
         base = {name: 0 for name in sp.MEASURE_KEYS}
         base.update(tokens)
         state["cards"][key]["measure"] = base
+        live = [item for item in state["sprints"] if item["state"] == "open"][0]
+        live["measured_tokens"] = sum(base[name] for name in sl_cli.SPRINT_TOKEN_FIELDS)
         self.put_state(state)
 
     def lines_of(self, out):
@@ -204,7 +208,11 @@ class A12Move(Base):
         self.assertEqual(self.sp_run(["set", "budget", "2000001"], plus(T4, hours=1))[0], 0)
         self.assertEqual(self.mv("c02", "doing", plus(T4, hours=2))[0], 0)
 
-    def test_the_four_measured_token_fields_count_and_other_fields_do_not(self):
+    def test_the_budget_reads_the_sprint_measured_tokens_and_not_the_card_counters(self):
+        # El helper `measure()` calcula `measured_tokens` con SPRINT_TOKEN_FIELDS: esta prueba ya NO garantiza que solo los cuatro
+        # campos de tokens cuenten. Esa garantia (producto real, `sprint measure`) vive en tests/test_sl_measure.py
+        # (`test_the_four_token_fields_count_and_requests_calls_and_seconds_do_not`); aqui solo se prueba que el presupuesto lee
+        # `measured_tokens` del sprint y no los contadores de la tarjeta.
         self.opened()
         self.mv("c01", "doing", T1)
         self.mv("c01", "done", T2)
@@ -213,11 +221,11 @@ class A12Move(Base):
         self.measure("c01", requests=10 ** 9, calls=10 ** 9, agent_seconds=10 ** 9, wall_seconds=10 ** 9, doubtful=10 ** 9)
         self.assertEqual(self.mv("c02", "doing", T3)[0], 0)
 
-    def test_only_the_cards_of_the_open_sprint_count_for_the_budget(self):
+    def test_the_cumulative_measure_of_a_card_alone_never_counts_for_the_budget(self):
         self.opened()
         state = self.read_state()
         state["cards"]["c03"]["measure"] = {name: 0 for name in sp.MEASURE_KEYS}
-        state["cards"]["c03"]["measure"]["input_tokens"] = 5000000     # una tarjeta que no esta en el sprint
+        state["cards"]["c03"]["measure"]["input_tokens"] = 5000000     # la medida acumulada de una tarjeta no es lo medido en el sprint
         self.put_state(state)
         self.sync_mirrors()
         self.assertEqual(self.mv("c01", "doing", T1)[0], 0)
@@ -420,39 +428,43 @@ class A12Move(Base):
             self.assertEqual(self.mv("c01", "done", T2)[0], 0)
             self.assertEqual(self.mv("c01", "todo", T3)[0], 0)
 
-    def test_limit_a_carried_card_brings_its_old_tokens_and_the_new_sprint_is_born_exhausted(self):
-        # LIMITE DECLARADO (decision del propietario, T6): el gasto suma el `measure` acumulado de las tarjetas con `sprint == n`. T7
-        # define si `measure` es por sprint o acumulado y puede cambiar esta prueba.
+    def test_a_carried_card_does_not_bring_its_old_tokens_and_the_new_sprint_is_not_born_exhausted(self):
+        # Decision de T7: el presupuesto cuenta lo medido EN el sprint (`measured_tokens`); el `measure` acumulado de la tarjeta no entra.
         self.opened()
         self.mv("c01", "doing", T1)
         self.measure("c01", input_tokens=2000000)
+        self.assertEqual(self.mv("c02", "doing", T2)[0], 1)            # en el sprint 1 si esta agotado
         self.close_sprint(T2)
         card = self.read_state()["cards"]["c01"]
         self.assertEqual((card["state"], card["sprint"], card["id"]), ("backlog", None, "s1-c01-a"))   # el ID fijado se conserva (A14)
+        self.assertEqual(card["measure"]["input_tokens"], 2000000)      # y su medida acumulada tambien
         self.assertEqual(self.sp_run(["add", "c01"], T3)[0], 0)
         self.assertEqual(self.sp_run(["add", "c02"], T3)[0], 0)
         self.assertEqual(self.sp_run(["set", "branch", "main"], T3)[0], 0)
         self.start_at(T3)
         state = self.read_state()
         self.assertEqual(state["sprints"][1]["state"], "open")
+        self.assertIsNone(state["sprints"][1]["measured_tokens"])
+        self.assertEqual(state["sprints"][0]["measured_tokens"], 2000000)     # el sprint cerrado conserva lo suyo
         self.assertEqual(state["cards"]["c01"]["id"], "s1-c01-a")
-        before = self.snap()
-        code, out, err = self.mv("c02", "doing", T4)           # c02 no gasto nada, pero el sprint ya esta agotado por c01
-        self.assertEqual(code, 1, out)
-        self.assertIn(sp.MESSAGES["budget_exhausted"], err)
-        self.assertEqual(self.snap(), before)
+        code, out, err = self.mv("c02", "doing", T4)           # el sprint 2 no ha gastado nada: no esta agotado
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.mv("c02", "todo", plus(T4, hours=1))[0], 0)
         self.edit_card("c02", "b", "priority: 20", "priority: 40")     # que next ofrezca primero la arrastrada
-        lines = self.nx(T4)[1].splitlines()
+        lines = self.nx(plus(T4, hours=2))[1].splitlines()
         self.assertIn("Tarjeta: c01", lines)
         self.assertIn("ID: s1-c01-a", lines)                   # el ID fijado sobrevive al arrastre
         self.assertIn("ID fijado: si", lines)
 
-    def test_limit_a_measured_card_removed_with_drop_stops_counting(self):
-        # LIMITE DECLARADO (T6; lo resuelve T7): una tarjeta medida que sale del sprint deja de contar para el presupuesto.
+    def test_a_measured_card_removed_with_drop_keeps_counting_for_the_budget(self):
+        # Decision de T7: lo gastado en el sprint no se pierde porque la tarjeta salga de el.
         self.opened()
         self.measure("c01", input_tokens=2000000)
         self.assertEqual(self.mv("c02", "doing", T1)[0], 1)
         self.assertEqual(self.sp_run(["drop", "c01"], T1)[0], 0)
+        self.assertEqual(self.mv("c02", "doing", T2)[0], 1)
+        self.assertEqual(self.read_state()["sprints"][0]["measured_tokens"], 2000000)
+        self.assertEqual(self.sp_run(["set", "budget", "2000001"], T2)[0], 0)
         self.assertEqual(self.mv("c02", "doing", T2)[0], 0)
 
     def test_the_title_and_the_mirror_of_other_cards_do_not_change(self):
@@ -737,7 +749,7 @@ class MoveNextMutants(Base):
         self.measure("c01", input_tokens=2000000)
         if mv("c02", "doing", T3)[0] == 0:
             problems.append("budget-equal-allowed")
-        # solo cuentan las tarjetas del sprint abierto
+        # la medida acumulada de una tarjeta no cuenta: solo lo medido en el sprint
         self.opened()
         state = self.read_state()
         state["cards"]["c03"]["measure"] = {name: 0 for name in sp.MEASURE_KEYS}
@@ -767,7 +779,8 @@ class MoveNextMutants(Base):
         mutants = {
             "budget-equal": ('_sprint_budget_used(state, live) >= live["budget_tokens"]', '_sprint_budget_used(state, live) > live["budget_tokens"]'),
             "cap-equal": ("return datetime.datetime.strptime(now, fmt) >= deadline", "return datetime.datetime.strptime(now, fmt) > deadline"),
-            "no-sprint-filter": ('if item["sprint"] == live["n"] and item["measure"] is not None:', 'if item["measure"] is not None:'),
+            "cards-cumulative": ('return live["measured_tokens"] or 0',
+                                 'return sum(sum(i["measure"][n] for n in SPRINT_TOKEN_FIELDS) for i in state["cards"].values() if i["measure"] is not None)'),
             "next-without-branch": ('    if state["config"]["integration_branch"] is None:\n        _say("Rama de integracion: " + MSG_SPRINT_UNSET)',
                                     '    if False:\n        _say("Rama de integracion: " + MSG_SPRINT_UNSET)'),
             "no-dependency-filter": ('if all(dep in an["entries"] and an["entries"][dep]["state"] == "done" for dep in an["valid"][key]["dependencies"]):',

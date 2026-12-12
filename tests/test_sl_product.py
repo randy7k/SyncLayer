@@ -315,7 +315,8 @@ class A3State(unittest.TestCase):
         state = pr.state_dict()
         state["sprints"] = [{"n": 2, "state": "open", "started": "2026-12-10T14:00:00Z", "closed": None,
                              "committed": ["c07"], "added": [], "dropped": [], "points_committed": 3,
-                             "points_done": None, "budget_tokens": 100, "cap_days": None}]
+                             "points_done": None, "budget_tokens": 100, "cap_days": None,
+                             "measured_tokens": None}]
         state["cards"]["c07"].update(
             id="s2-c07-login-form", sprint=2, state="doing", points=3, release="1.2.3",
             intervals=[["2026-12-10T15:00:00Z", "2026-12-10T16:00:00Z"], ["2026-12-11T15:00:00Z", None]],
@@ -332,7 +333,7 @@ class A3State(unittest.TestCase):
         def sprint(**over):
             base = {"n": 1, "state": "planning", "started": None, "closed": None, "committed": [], "added": [],
                     "dropped": [], "points_committed": None, "points_done": None, "budget_tokens": None,
-                    "cap_days": None}
+                    "cap_days": None, "measured_tokens": None}
             base.update(over)
             return base
 
@@ -943,7 +944,7 @@ class B1Review(unittest.TestCase):
         def second_sprint(s):
             s["sprints"].append({"n": 2, "state": "closed", "started": NOW, "closed": NOW2, "committed": [],
                                  "added": [], "dropped": [], "points_committed": 0, "points_done": 0,
-                                 "budget_tokens": 5, "cap_days": None})
+                                 "budget_tokens": 5, "cap_days": None, "measured_tokens": None})
 
         cases = [
             (doing, two_doing, ("cards", "another_doing")),
@@ -1218,7 +1219,7 @@ class C1SecondRound(unittest.TestCase):
     def sprint(**over):
         base = {"n": 1, "state": "planning", "started": None, "closed": None, "committed": [], "added": [],
                 "dropped": [], "points_committed": None, "points_done": None, "budget_tokens": None,
-                "cap_days": None}
+                "cap_days": None, "measured_tokens": None}
         base.update(over)
         return base
 
@@ -3233,6 +3234,130 @@ class IoAudit(Proj):
         self.assertIn("'ctl'", script)
         events = self.run_script(script)["events"]
         self.assertIn("ctl", [e["args"][0] for e in events if e["name"] == "os.mkdir"])
+
+
+class T7Measure(unittest.TestCase):
+    """Fase 13A, T7: `measured_tokens` del sprint y la accion `measure` de next_state (API obligatoria, bad_value cerrado)."""
+
+    def refuse(self, reason, *args, **kw):
+        with self.assertRaises(sp.ProductError) as cm:
+            sp.next_state(*args, **kw)
+        self.assertEqual(cm.exception.reason, reason)
+        return cm.exception
+
+    def test_the_sprint_keys_are_the_reference_ones(self):
+        self.assertEqual(sorted(sp.SPRINT_KEYS), pr.SPRINT_KEYS)
+        self.assertEqual(sorted(sp.MEASURE_KEYS), pr.MEASURE_KEYS)
+
+    def test_a_new_sprint_and_a_started_one_have_no_measure(self):
+        base, deps = open_state(("c01", "c02"))
+        self.assertEqual(sorted(base["sprints"][0]), pr.SPRINT_KEYS)
+        self.assertIsNone(base["sprints"][0]["measured_tokens"])
+
+    def test_measured_tokens_validation(self):
+        state, _ = open_state(("c01",))
+        for good in (None, 0, 1, 10 ** 13):
+            state["sprints"][0]["measured_tokens"] = good
+            self.assertEqual(sp.validate_state(state), [], good)
+        for bad in (-1, 10 ** 13 + 1, 1.5, "1", True, [], {}):
+            state["sprints"][0]["measured_tokens"] = bad
+            self.assertEqual(sp.validate_state(state), [("sprint.measured_tokens", "bad_value")], bad)
+        # un sprint en planificacion no se mide
+        planned, _ = planned_state()
+        planned = sp.next_state(planned, "add", key="c01")
+        self.assertEqual(sp.validate_state(planned), [])
+        planned["sprints"][0]["measured_tokens"] = 5
+        self.assertEqual(sp.validate_state(planned), [("sprint.measured_tokens", "bad_value")])
+        # la clave es obligatoria
+        gone = open_state(("c01",))[0]
+        del gone["sprints"][0]["measured_tokens"]
+        self.assertIn(("sprint", "bad_keys"), sp.validate_state(gone))
+
+    def test_measure_stores_the_card_measures_and_the_sprint_total(self):
+        base, deps = open_state(("c01", "c02"))
+        doing = move_doing(base, "c01", deps)
+        one = pr.measure_dict(input_tokens=10, output_tokens=5, calls=1, requests=2)
+        out = sp.next_state(doing, "measure", measures={"c01": one}, sprint_tokens=15)
+        self.assertEqual(out["cards"]["c01"]["measure"], one)
+        self.assertIsNone(out["cards"]["c02"]["measure"])
+        self.assertEqual(out["sprints"][0]["measured_tokens"], 15)
+        self.assertEqual(out["cards"]["c01"]["state"], "doing")
+        self.assertEqual(out["cards"]["c01"]["intervals"], doing["cards"]["c01"]["intervals"])
+        self.assertIsNone(doing["sprints"][0]["measured_tokens"])          # el original no se muta
+        self.assertEqual(sp.validate_state(out), [])
+        # idempotente: medir otra vez lo mismo da el mismo estado
+        self.assertEqual(sp.next_state(out, "measure", measures={"c01": one}, sprint_tokens=15), out)
+        # medir otra vez con una cifra MAYOR reemplaza (la medida es la ultima, no se acumula)
+        more = sp.next_state(out, "measure", measures={"c01": pr.measure_dict(input_tokens=11, output_tokens=5, calls=1, requests=2)},
+                             sprint_tokens=16)
+        self.assertEqual((more["cards"]["c01"]["measure"]["input_tokens"], more["sprints"][0]["measured_tokens"]), (11, 16))
+        # una cifra MENOR no baja nada (ronda de correcciones de T7: monotonia por campo)
+        again = sp.next_state(out, "measure", measures={"c01": pr.measure_dict(input_tokens=1)}, sprint_tokens=1)
+        self.assertEqual(again, out)
+        # una lista vacia de tarjetas es valida (nada que medir todavia)
+        self.assertEqual(sp.next_state(base, "measure", measures={}, sprint_tokens=0)["sprints"][0]["measured_tokens"], 0)
+
+    def test_measure_needs_an_open_sprint(self):
+        planned, _ = planned_state()
+        self.refuse("no_open_sprint", planned, "measure", measures={}, sprint_tokens=0)
+        planned = sp.next_state(planned, "add", key="c01")
+        self.refuse("no_open_sprint", planned, "measure", measures={}, sprint_tokens=0)
+        base, deps = open_state(("c01",))
+        closed = sp.next_state(base, "close", now=NOW2)
+        self.refuse("no_open_sprint", closed, "measure", measures={}, sprint_tokens=0)
+
+    def test_measure_api_is_mandatory_and_bad_value_is_closed(self):
+        base, deps = open_state(("c01",))
+        good = pr.measure_dict()
+        self.refuse("bad_value", base, "measure")
+        self.refuse("bad_value", base, "measure", measures={})
+        self.refuse("bad_value", base, "measure", sprint_tokens=0)
+        for measures in (None, [], (), "x", {"c01": None}, {"c01": {}}, {"c01": dict(good, extra=1)},
+                         {"c01": dict(good, calls=-1)}, {"c01": dict(good, calls=True)}, {"c01": dict(good, calls=1.0)},
+                         {"c01": dict(good, doubtful=10 ** 13 + 1)}, {"C01": good}, {1: good}, {"c01": [good]}):
+            with self.subTest(measures=measures):
+                self.refuse("bad_value", base, "measure", measures=measures, sprint_tokens=0)
+        for tokens in (None, -1, 1.5, "1", True, 10 ** 13 + 1, [], {}):
+            with self.subTest(tokens=tokens):
+                self.refuse("bad_value", base, "measure", measures={}, sprint_tokens=tokens)
+        self.refuse("unknown_card", base, "measure", measures={"c09": good}, sprint_tokens=0)
+        exc = self.refuse("bad_value", base, "measure", measures={"c01": dict(good, calls=-1)}, sprint_tokens=0)
+        self.assertNotIn("-1", err_text(exc))
+
+    def test_measure_does_not_touch_anything_else(self):
+        base, deps = open_state(("c01", "c02"))
+        doing = move_doing(base, "c01", deps)
+        out = sp.next_state(doing, "measure", measures={"c01": pr.measure_dict(output_tokens=7)}, sprint_tokens=7)
+        for state in (doing, out):
+            state["cards"]["c01"]["measure"] = None
+            state["sprints"][0]["measured_tokens"] = None
+        self.assertEqual(out, doing)
+
+    def test_measure_is_monotone_per_field_against_the_reference(self):
+        base, deps = open_state(("c01", "c02"))
+        doing = move_doing(base, "c01", deps)
+        old = pr.measure_dict(input_tokens=10, output_tokens=5, calls=3, requests=4, wall_seconds=100)
+        first = sp.next_state(doing, "measure", measures={"c01": old}, sprint_tokens=15)
+        new = pr.measure_dict(input_tokens=2, output_tokens=9, calls=1, requests=7, wall_seconds=50, doubtful=2)
+        for tokens in (3, 15, 40):
+            with self.subTest(tokens=tokens):
+                out = sp.next_state(first, "measure", measures={"c01": new}, sprint_tokens=tokens)
+                self.assertEqual(out["cards"]["c01"]["measure"], pr.merge_measure(old, new))
+                self.assertEqual(out["sprints"][0]["measured_tokens"], pr.merge_tokens(15, tokens))
+                self.assertEqual(sp.validate_state(out), [])
+        # una tarjeta sin medida previa toma la nueva tal cual; la que no viene en `measures` no cambia
+        out = sp.next_state(first, "measure", measures={"c02": new}, sprint_tokens=15)
+        self.assertEqual(out["cards"]["c02"]["measure"], new)
+        self.assertEqual(out["cards"]["c01"]["measure"], old)
+
+    def test_start_refuses_a_clock_before_the_last_recorded_instant(self):
+        state, deps = planned_state()
+        state = sp.next_state(sp.next_state(state, "set_budget", value=100), "set_branch", value="main")
+        state = sp.next_state(state, "add", key="c01")
+        state["cards"]["c02"]["intervals"] = [["2099-01-01T00:00:00Z", "2099-01-01T01:00:00Z"]]
+        self.refuse("bad_timestamp", state, "start", now=NOW, estimates={"c01": 2}, deps=deps)
+        out = sp.next_state(state, "start", now="2099-01-01T01:00:00Z", estimates={"c01": 2}, deps=deps)
+        self.assertEqual(out["sprints"][0]["state"], "open")
 
 
 if __name__ == "__main__":
