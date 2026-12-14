@@ -13,7 +13,7 @@ Guía completa: `~/.claude/docs/agentes.md`.
 |---|---|---|---|
 | `heimdall` | Mapear un repo o un área desconocida | haiku | no |
 | `hermes` | Verificar docs oficiales, comparar librerías | sonnet | no |
-| `atlas` | Plan de implementación y arquitectura | claude-fable-5-2 | sólo el archivo del plan |
+| `atlas` | Plan de implementación y arquitectura | claude-fable-5-2 | sólo el archivo del plan; con encargo expreso, `docs/product/PRD.md` y tarjetas nuevas (límite del prompt, no un control) |
 | `sindri` | Implementar una unidad de trabajo | sonnet | código y sus tests |
 | `anubis` | Correr y ampliar pruebas, validar requisitos | sonnet | sólo tests |
 | `salomon` | Review independiente del diff | opus | no |

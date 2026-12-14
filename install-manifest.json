@@ -9,7 +9,7 @@
     },
     {
       "path": "agents/atlas.md",
-      "sha256": "b8f09f2b3c3f310e53c6967ff67f8db848657ce785f7b9161729cea7dd86827a"
+      "sha256": "73a01e9bd77e4b67ceb903c994a06b0ee201e4d93c8b06ce9c9de07a801bbb6d"
     },
     {
       "path": "agents/hector.md",
@@ -49,7 +49,7 @@
     },
     {
       "path": "rules/agentes.md",
-      "sha256": "7828f980196bf8bbc398c3a8bd09b18a5e9460a809e81c4a7ad3c128334fc730"
+      "sha256": "68c72af73f25397e9446eb8780c5457b71df610e052bd54a2f2054f9617115b3"
     },
     {
       "path": "skills/sl-alias/SKILL.md",
