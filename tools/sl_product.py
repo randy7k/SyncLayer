@@ -1256,6 +1256,135 @@ def carried_over(before, after):
     return sorted(out)
 
 
+# --- cierre del sprint (T8, puras): velocidad, tokens por punto, capacidad sugerida y registro de cierre ---
+
+VELOCITY_LAST = 3
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_creation_tokens", "cache_read_tokens")
+
+
+def _key_order(key):
+    return int(key[1:])
+
+
+def velocity(state):
+    """Velocidad: media de `points_done` de los ultimos VELOCITY_LAST sprints cerrados, o None si no hay ninguno. `state` es un
+    estado ya validado."""
+    done = [item["points_done"] for item in state["sprints"] if item["state"] == "closed" and type(item["points_done"]) is int]
+    done = done[-VELOCITY_LAST:]
+    return sum(done) / float(len(done)) if done else None
+
+
+def tokens_per_point(state):
+    """Tokens por punto: la MEDIANA de (tokens de la medida de la tarjeta / sus puntos) sobre las tarjetas `done` con medida y con
+    puntos mayores que cero de los ultimos VELOCITY_LAST sprints cerrados. Los tokens son los cuatro campos de TOKEN_FIELDS de
+    `measure` (acumulado de la tarjeta). Sin ninguna, None: no hay valor por defecto y no se estima nada."""
+    closed = [item["n"] for item in state["sprints"] if item["state"] == "closed"][-VELOCITY_LAST:]
+    ratios = []
+    for entry in state["cards"].values():
+        if entry["state"] != "done" or entry["sprint"] not in closed or entry["measure"] is None:
+            continue
+        if type(entry["points"]) is not int or entry["points"] <= 0:
+            continue
+        ratios.append(sum(entry["measure"][name] for name in TOKEN_FIELDS) / float(entry["points"]))
+    if not ratios:
+        return None
+    ratios.sort()
+    middle = len(ratios) // 2
+    return ratios[middle] if len(ratios) % 2 == 1 else (ratios[middle - 1] + ratios[middle]) / 2.0
+
+
+def check_sprint_record(text):
+    """Valida el texto de un registro de cierre con el mismo analizador que usa la escritura (tope SPRINT_MAX_BYTES, sin
+    caracteres ocultos ni CR, marcador en la primera linea). Lanza ProductError; pura, no escribe."""
+    _validate_area_text("sprint", ("sprints", "s1.md"), text)
+
+
+def _half_up(value):
+    return int(value + 0.5)
+
+
+def _overlap_seconds(intervals, start, end):
+    """Segundos de los intervalos [a, b] (instantes `AAAA-MM-DDTHH:MM:SSZ`, un b None llega hasta `end`) que caen en [start, end]."""
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    total = 0
+    for first, last in intervals:
+        low = max(first, start)
+        high = min(end if last is None else last, end)
+        if high > low:
+            total += int((datetime.datetime.strptime(high, fmt) - datetime.datetime.strptime(low, fmt)).total_seconds())
+    return total
+
+
+def _hours(seconds):
+    return "%.2f h" % (seconds / 3600.0)
+
+
+def render_sprint_record(before, after):
+    """El registro de cierre `sprints/s<N>.md` (3.6) de `before` (estado con el sprint abierto) a `after` (el mismo ya cerrado por
+    next_state): marcador, bloque de datos y la seccion Review vacia. Solo numeros, fechas, claves, IDs y nombres de rama de alfabeto
+    cerrado; ningun texto libre. Cada fila es una tarjeta del sprint (`done` o arrastrada): Tokens, Requests y Agent time salen de su
+    `measure` ACUMULADO (guion si no hay medida); Wall time se calcula de sus intervalos recortados a la ventana del sprint. Velocidad,
+    tokens por punto y capacidad sugerida se calculan sobre `after` (con este cierre)."""
+    live = _live_sprint(before)
+    if live is None or live["state"] != "open":
+        _fail("bad_transition")
+    n = live["n"]
+    sprint = [item for item in after["sprints"] if item["n"] == n]
+    if len(sprint) != 1 or sprint[0]["state"] != "closed":
+        _fail("bad_transition")
+    sprint = sprint[0]
+    keys = sorted((k for k, e in before["cards"].items() if e["sprint"] == n and e["state"] in ("todo", "doing", "done")),
+                  key=_key_order)
+    done_ids = [before["cards"][k]["id"] or k for k in keys if before["cards"][k]["state"] == "done"]
+    carried = sorted(carried_over(before, after), key=_key_order)
+    carried_ids = [before["cards"][k]["id"] or k for k in carried]
+    rows = []
+    wall = 0
+    agent = 0
+    measured_any = False
+    for key in keys:
+        old = before["cards"][key]
+        entry = after["cards"][key]
+        seconds = _overlap_seconds(entry["intervals"], sprint["started"], sprint["closed"])
+        wall += seconds
+        measure = entry["measure"]
+        if measure is None:
+            tokens = requests = agent_cell = "-"
+        else:
+            measured_any = True
+            agent += measure["agent_seconds"]
+            tokens = "%d" % sum(measure[name] for name in TOKEN_FIELDS)
+            requests = "%d" % measure["requests"]
+            agent_cell = _hours(measure["agent_seconds"])
+        rows.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
+            key, "-" if old["id"] is None else branch_name(old["id"]), "-" if old["points"] is None else "%d" % old["points"],
+            "Done" if old["state"] == "done" else "Carried over", tokens, requests, _hours(seconds), agent_cell))
+    speed = velocity(after)
+    per_point = tokens_per_point(after)
+
+    def names(items):
+        return ", ".join(items) if items else "none"
+
+    lines = [SPRINT_MARKER, "# Sprint s%d" % n, "", "<!-- sprint:data:start -->",
+             "Started: %s   Closed: %s" % (sprint["started"], sprint["closed"]),
+             "Points committed: %d   Points done: %d" % (sprint["points_committed"], sprint["points_done"]),
+             "Done: " + names(done_ids),
+             "Carried over: %s   Added after commit: %s   Dropped: %s" % (names(carried_ids), names(sprint["added"]),
+                                                                          names(sprint["dropped"])),
+             "Token budget: %d   Measured tokens (subagents): %s" % (
+                 sprint["budget_tokens"], "not measured" if sprint["measured_tokens"] is None else "%d" % sprint["measured_tokens"]),
+             "Day cap: %s   Wall time: %s   Agent time (cumulative): %s" % (
+                 "none" if sprint["cap_days"] is None else "%d days" % sprint["cap_days"], _hours(wall),
+                 _hours(agent) if measured_any else "not measured"),
+             "Velocity (last sprints): %s   Tokens per point (median): %s" % (
+                 "no data" if speed is None else "%.1f" % speed, "no data" if per_point is None else "%d" % _half_up(per_point)),
+             "Suggested capacity for next sprint: " + ("no data" if speed is None else "%d points" % _half_up(speed)),
+             "| Card | Branch | Points | Status | Tokens | Requests | Wall time | Agent time (cumulative) |"]
+    lines += rows
+    lines += ["<!-- sprint:data:end -->", "", "## Review", "<filled in later by the orchestrating session>", ""]
+    return "\n".join(lines)
+
+
 _ACTIONS = ("admit", "cancel", "add", "drop", "set_budget", "set_days", "set_branch", "start", "move", "measure", "close")
 
 

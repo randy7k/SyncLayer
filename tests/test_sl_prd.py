@@ -840,7 +840,9 @@ SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MEASURE_MAX", "MESSAGES", "read_ar
               # Fase 13A, T5 (`sprint`): la rama de integracion de `sprint set branch`
               "valid_integration_branch",
               # Fase 13A, T6 (`sprint move` y `next`): el ID que se fijaria con el sprint abierto
-              "card_id")
+              "card_id",
+              # Fase 13A, T8 (`sprint close`): velocidad, tokens por punto, el registro de cierre y el arrastre (funciones puras)
+              "velocity", "tokens_per_point", "render_sprint_record", "carried_over", "check_sprint_record", "TOKEN_FIELDS")
 # Las funciones que llaman a la escritura del area y los nombres de sus cuatro argumentos (T3: `_prd_write`; T4: `_backlog_write`; T5: `_sprint_write`).
 WRITERS = {"_prd_write": ["root", "STATE_REL", "text", "etag"], "_backlog_write": ["root", "rel", "text", "etag"],
            "_sprint_write": ["root", "rel", "text", "etag"]}

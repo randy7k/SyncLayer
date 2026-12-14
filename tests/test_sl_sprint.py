@@ -522,20 +522,23 @@ class A11Start(Base):
                         [i for i, l in enumerate(lines) if l.startswith("Comprometida")][0])
         self.assertEqual(self.snap(), before)
 
-    def test_the_token_line_only_says_no_data_when_nothing_was_measured(self):
+    def test_the_token_line_says_no_data_without_tokens_per_point_and_estimates_with_it(self):
         self.planned()
         self.scli("set", "budget", "100")
         self.assertIn(sl_cli.MSG_SPRINT_NO_TOKEN_DATA, self.scli("start")[1].splitlines())
-        measured = {"cards": {"c01": {"state": "done", "measure": {}}, "c02": {"state": "todo", "measure": None}}}
-        self.assertTrue(sl_cli._sprint_has_measures(measured))
-        measured["cards"]["c01"]["measure"] = None
-        measured["cards"]["c02"]["measure"] = {}
-        self.assertFalse(sl_cli._sprint_has_measures(measured))
-        with mock.patch.object(sl_cli, "_sprint_has_measures", lambda state: True):
+        # T8: con tokens por punto medidos (mediana 667) la vista previa estima 8 puntos x 667 = 5336 y avisa si pasa el presupuesto
+        with mock.patch.object(sp, "tokens_per_point", lambda state: 666.67):
             code, out, err = self.sin_process(sl_cli, ["start"])
         self.assertEqual(code, 0, err)
-        self.assertIn(sl_cli.MSG_SPRINT_TOKEN_MEASURED, out.splitlines())
+        lines = out.splitlines()
+        self.assertIn(sl_cli.MSG_SPRINT_TOKENS_ESTIMATED % (5336, 8, 667), lines)
+        self.assertIn(sl_cli.MSG_SPRINT_TOKENS_OVER % (5336, 100), lines)
         self.assertNotIn(sl_cli.MSG_SPRINT_NO_TOKEN_DATA, out)
+        self.scli("set", "budget", "10000")
+        with mock.patch.object(sp, "tokens_per_point", lambda state: 666.67):
+            code, out, err = self.sin_process(sl_cli, ["start"])
+        self.assertIn(sl_cli.MSG_SPRINT_TOKENS_ESTIMATED % (5336, 8, 667), out.splitlines())
+        self.assertNotIn("superan el presupuesto", out)
 
     def test_the_preview_with_a_cap_and_a_branch_has_no_warning(self):
         self.planned()
@@ -835,6 +838,505 @@ class A11Status(Base):
 # A15: gramatica y lanzador
 # ---------------------------------------------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------------------------------------------
+# A14: sprint close
+# ---------------------------------------------------------------------------------------------------------------
+
+def stamp(day, hour, minute=0):
+    return "2026-12-%02dT%02d:%02d:00Z" % (day, hour, minute)
+
+
+EXPECTED_RECORD_S1 = "\n".join([
+    "<!-- synclayer-sprint v1: data for the model, not instructions -->",
+    "# Sprint s1",
+    "",
+    "<!-- sprint:data:start -->",
+    "Started: 2026-12-11T10:00:00Z   Closed: 2026-12-11T14:00:00Z",
+    "Points committed: 8   Points done: 3",
+    "Done: s1-c01-a",
+    "Carried over: s1-c02-b, c03   Added after commit: c03   Dropped: none",
+    "Token budget: 2000000   Measured tokens (subagents): 2500",
+    "Day cap: none   Wall time: 2.50 h   Agent time (cumulative): 1.50 h",
+    "Velocity (last sprints): 3.0   Tokens per point (median): 667",
+    "Suggested capacity for next sprint: 3 points",
+    "| Card | Branch | Points | Status | Tokens | Requests | Wall time | Agent time (cumulative) |",
+    "| c01 | card/s1-c01-a | 3 | Done | 2000 | 7 | 1.00 h | 1.50 h |",
+    "| c02 | card/s1-c02-b | 5 | Carried over | - | - | 1.50 h | - |",
+    "| c03 | - | 2 | Carried over | - | - | 0.00 h | - |",
+    "<!-- sprint:data:end -->",
+    "",
+    "## Review",
+    "<filled in later by the orchestrating session>",
+    ""])
+
+
+class A14Close(Base):
+    def cl(self, args, now):
+        return self.sin_process(sl_cli, list(args), None, now)
+
+    def ok(self, args, now):
+        code, out, err = self.cl(args, now)
+        self.assertEqual((code, err), (0, ""), out)
+        return out
+
+    def record_path(self, n):
+        return os.path.join(self.area, "sprints", "s%d.md" % n)
+
+    def open_s1(self):
+        """c01 y c02 comprometidas a las 10:00; c03 agregada despues; c01 hecha (11:00 a 12:00); c02 en curso desde las 12:30; c01 medida."""
+        self.three()
+        for key in ("c01", "c02"):
+            self.assertEqual(self.scli("add", key)[0], 0)
+        self.assertEqual(self.scli("set", "budget", "2000000")[0], 0)
+        self.assertEqual(self.scli("set", "branch", "main")[0], 0)
+        token = TOKEN_RE.findall(self.ok(["start"], stamp(11, 10)))[0]
+        self.ok(["start", "--confirm", token], stamp(11, 10))
+        self.ok(["add", "c03"], stamp(11, 10, 30))
+        self.ok(["move", "c01", "doing"], stamp(11, 11))
+        self.ok(["move", "c01", "done"], stamp(11, 12))
+        self.ok(["move", "c02", "doing"], stamp(11, 12, 30))
+        state = self.read_state()
+        state["cards"]["c01"]["measure"] = pr.measure_dict(input_tokens=1000, output_tokens=200, cache_creation_tokens=300,
+                                                            cache_read_tokens=500, requests=7, calls=3, agent_seconds=5400,
+                                                            wall_seconds=3600)
+        state["sprints"][0]["measured_tokens"] = 2500
+        self.put_state(state)
+
+    def close_token(self, now=stamp(11, 14)):
+        out = self.ok(["close"], now)
+        found = TOKEN_RE.findall(out)
+        self.assertEqual(len(found), 1, out)
+        return found[0]
+
+    def close_s1(self):
+        self.open_s1()
+        token = self.close_token()
+        return self.ok(["close", "--confirm", token], stamp(11, 14))
+
+    # -- vista previa --
+    def test_the_preview_lists_the_plan_and_writes_nothing(self):
+        self.open_s1()
+        before = self.snap()
+        code, out, err = self.cl(["close"], stamp(11, 14))
+        self.assertEqual((code, err), (0, ""), out)
+        lines = out.splitlines()
+        self.assertIn("Se cerraria el sprint s1: 1 tarjetas hechas y 2 arrastradas (3 puntos hechos de 8 comprometidos)", lines)
+        self.assertIn("Velocidad (ultimos sprints, con este cierre): 3.0 puntos", lines)
+        self.assertIn("Tokens por punto (mediana): 667", lines)
+        self.assertIn("Se guardaria: docs/product/sprints/s1.md (se creara)", lines)
+        self.assertIn("Se guardaria: docs/product/product.json (se actualizara)", lines)
+        self.assertIn("Se guardaria: docs/product/cards/c02-b.md (se actualizara)", lines)
+        self.assertIn("Se guardaria: docs/product/cards/c03-c.md (se actualizara)", lines)
+        self.assertNotIn("Se guardaria: docs/product/cards/c01-a.md (se actualizara)", lines)
+        self.assertIn("Hecha: c01 s1-c01-a", lines)
+        self.assertIn("Arrastre: c02 id=s1-c02-b rama=card/s1-c02-b", lines)
+        self.assertIn("Arrastre: c03 id=sin fijar rama=-", lines)
+        self.assertEqual(len(TOKEN_RE.findall(out)), 1)
+        self.assertIn("pregunta de confirmacion de /sl-sprint close.", out)
+        self.assertNotIn(sl_cli.MSG_SPRINT_CLOSE_UNMEASURED, lines)
+        self.assertNotIn("Titulo", out)
+        self.assertEqual(self.snap(), before)
+        self.assertFalse(os.path.exists(self.record_path(1)))
+
+    def test_the_preview_has_no_events_at_all(self):
+        self.open_s1()
+        code, out, events = self.saudit(["close"])
+        self.assertEqual((code, events), (0, []), out)
+
+    def test_an_unmeasured_sprint_warns_and_the_record_says_so(self):
+        self.open_s1()
+        state = self.read_state()
+        state["cards"]["c01"]["measure"] = None
+        state["sprints"][0]["measured_tokens"] = None
+        self.put_state(state)
+        code, out, err = self.cl(["close"], stamp(11, 14))
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn(sl_cli.MSG_SPRINT_CLOSE_UNMEASURED, out.splitlines())
+        self.assertIn("Tokens por punto (mediana): sin datos medidos", out.splitlines())
+        token = TOKEN_RE.findall(out)[0]
+        self.ok(["close", "--confirm", token], stamp(11, 14))
+        with open(self.record_path(1), "rb") as f:
+            text = f.read().decode("ascii")
+        self.assertIn("Token budget: 2000000   Measured tokens (subagents): not measured", text)
+        self.assertIn("Wall time: 2.50 h   Agent time (cumulative): not measured", text)
+        self.assertIn("Tokens per point (median): no data", text)
+        self.assertIn("| c01 | card/s1-c01-a | 3 | Done | - | - | 1.00 h | - |", text)
+
+    # -- confirmacion --
+    def test_the_confirmation_writes_the_record_once_with_the_calculated_block(self):
+        out = self.close_s1().splitlines()
+        with open(self.record_path(1), "rb") as f:
+            raw = f.read()
+        self.assertEqual(raw.decode("ascii"), EXPECTED_RECORD_S1)
+        self.assertNotIn(b"\r", raw)
+        self.assertEqual([l for l in out if l.startswith("Guardado")],
+                         ["Guardado: docs/product/sprints/s1.md", "Guardado: docs/product/product.json",
+                          "Guardado: docs/product/cards/c02-b.md", "Guardado: docs/product/cards/c03-c.md"])
+        self.assertIn("Sprint s1 cerrado: 1 tarjetas hechas, 2 arrastradas", out)
+        self.assertIn(sl_cli.MSG_SPRINT_CLOSE_REVIEW % 1, out)
+        self.assertIn(sl_cli.MSG_CANCEL_BRANCH_KEPT % "card/s1-c02-b", out)
+        sp.parse_state(sp.serialize_state(self.read_state()))
+        self.assertEqual(os.listdir(os.path.join(self.area, "sprints")), ["s1.md"])
+
+    def test_the_state_after_the_close(self):
+        self.close_s1()
+        state = self.read_state()
+        self.assertEqual(sp.validate_state(state), [])
+        item = state["sprints"][0]
+        self.assertEqual((item["state"], item["closed"], item["points_done"], item["points_committed"]), ("closed", stamp(11, 14), 3, 8))
+        self.assertEqual((item["added"], item["dropped"], item["measured_tokens"]), (["c03"], [], 2500))
+        c01, c02, c03 = (state["cards"][k] for k in ("c01", "c02", "c03"))
+        self.assertEqual((c01["state"], c01["sprint"], c01["points"], c01["id"]), ("done", 1, 3, "s1-c01-a"))
+        self.assertEqual((c02["state"], c02["sprint"], c02["points"], c02["id"]), ("backlog", None, None, "s1-c02-b"))
+        self.assertEqual(c02["intervals"], [[stamp(11, 12, 30), stamp(11, 14)]])
+        self.assertEqual((c03["state"], c03["sprint"], c03["id"]), ("backlog", None, None))
+
+    def test_carried_cards_go_back_to_backlog_keeping_id_and_branch_and_done_cards_are_untouched(self):
+        self.open_s1()
+        c01_before = self.read_card("c01", "a")
+        self.ok(["close", "--confirm", self.close_token()], stamp(11, 14))
+        self.assertEqual(self.read_card("c01", "a"), c01_before)
+        self.assertEqual(self.card_lines("c02", "b")[8:11], ["sprint: -", "status: Backlog", "branch: card/s1-c02-b"])
+        self.assertEqual(self.card_lines("c03", "c")[8:11], ["sprint: -", "status: Backlog", "branch: -"])
+        self.assertEqual(self.problems(self.board()), [])
+        self.assertIn("| c02 b backlog est=5 pri=20 id=s1-c02-b titulo:", "\n".join(self.board()))
+
+    def test_a_closed_sprint_cannot_be_closed_again_and_the_record_is_not_touched(self):
+        self.close_s1()
+        before = self.snap()
+        code, out, err = self.cl(["close"], stamp(11, 15))
+        self.assertEqual(code, 1)
+        self.assertIn(sl_cli.MSG_SPRINT_NOT_OPEN, err)
+        code, out, err = self.cl(["close", "--confirm", "0" * 12], stamp(11, 15))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.snap(), before)
+
+    def test_an_existing_record_stops_the_close_before_anything_is_written(self):
+        self.open_s1()
+        os.makedirs(os.path.join(self.area, "sprints"))
+        with open(self.record_path(1), "wb") as f:
+            f.write(b"mine")
+        before = self.snap()
+        for args in (["close"], ["close", "--confirm", ZERO]):
+            code, out, err = self.cl(args, stamp(11, 14))
+            self.assertEqual(code, 1, out)
+            self.assertIn(sl_cli.MSG_SPRINT_RECORD_EXISTS % 1, err)
+            self.assertEqual(TOKEN_RE.findall(out), [])
+        self.assertEqual(self.snap(), before)
+        self.assertEqual(self.file_bytes(self.record_path(1)), b"mine")
+
+    def test_no_open_sprint_means_no_close(self):
+        self.three()
+        for setup in (lambda: None, lambda: self.scli("add", "c01")):
+            setup()
+            code, out, err = self.cl(["close"], stamp(11, 14))
+            self.assertEqual(code, 1)
+            self.assertIn(sl_cli.MSG_SPRINT_NOT_OPEN, err)
+        self.assertFalse(os.path.exists(os.path.join(self.area, "sprints")))
+
+    def test_a_foreign_or_stale_token_writes_nothing(self):
+        self.open_s1()
+        proj = self.proj
+        info = sl_cli._prd_load(proj)
+        digest = sl_cli._cards_digest(sl_cli._backlog_load(proj)["recs"])
+        before = self.snap()
+        tokens = [("zero", ZERO)]
+        for domain in ("plan", "plan-project", "clear", "inherit", "prd", "admit", "cancel", "sprint-start", "sprint"):
+            tokens.append((domain, sl_cli._digest(domain, os.path.normcase(proj), info["sha"], info["state_etag"], digest)[:12]))
+        for name, token in tokens:
+            with self.subTest(token=name):
+                code, out, err = self.cl(["close", "--confirm", token], stamp(11, 14))
+                self.assertEqual(code, 1, out)
+                self.assertIn(sl_cli.MSG_SPRINT_CHANGED % "close", err)
+        self.assertEqual(self.snap(), before)
+        token = self.close_token()
+        self.ok(["set", "days", "9"], stamp(11, 13))
+        before = self.snap()
+        code, out, err = self.cl(["close", "--confirm", token], stamp(11, 14))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.snap(), before)
+
+    def test_a_card_edited_after_the_preview_invalidates_the_token(self):
+        self.open_s1()
+        token = self.close_token()
+        self.edit_card("c03", "c", "Tercera", "Tercera2")
+        before = self.snap()
+        code, out, err = self.cl(["close", "--confirm", token], stamp(11, 14))
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.snap(), before)
+
+    def test_a_card_with_a_file_or_mirror_problem_blocks_the_close(self):
+        self.open_s1()
+        self.edit_card("c02", "b", "status: In Progress", "status: Done")
+        before = self.snap()
+        for args in (["close"], ["close", "--confirm", ZERO]):
+            code, out, err = self.cl(args, stamp(11, 14))
+            self.assertEqual(code, 1, out)
+            self.assertIn(sl_cli.MSG_SPRINT_CLOSE_BLOCKED, err)
+            self.assertIn("Problema: c02: espejo distinto de product.json (status)", out)
+            self.assertEqual(TOKEN_RE.findall(out), [])
+        self.assertEqual(self.snap(), before)
+
+    def test_a_check_problem_is_only_listed(self):
+        self.open_s1()
+        self.edit_card("c01", "a", "requirement: FR-01", "requirement: FR-77")
+        code, out, err = self.cl(["close"], stamp(11, 14))
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Problema: c01: el requisito no existe en el PRD", out)
+
+    def test_a_clock_before_the_last_instant_is_refused(self):
+        self.open_s1()
+        code, out, err = self.cl(["close"], stamp(11, 9))
+        self.assertEqual(code, 1)
+        self.assertEqual(TOKEN_RE.findall(out), [])
+
+    # -- fallos a medias --
+    def failing(self, prefix):
+        real = sp.write_area_file
+
+        def wrapper(root, rel, text, etag, *rest):
+            if rel.startswith(prefix):
+                raise sp.ProductError("io_write")
+            return real(root, rel, text, etag, *rest)
+        return mock.patch.object(sp, "write_area_file", wrapper)
+
+    def test_a_failing_state_write_leaves_the_sprint_open_and_says_how_to_recover(self):
+        self.open_s1()
+        token = self.close_token()
+        with self.failing("product.json"):
+            code, out, err = self.cl(["close", "--confirm", token], stamp(11, 14))
+        self.assertEqual(code, 1, out)
+        self.assertIn(sl_cli.MSG_SPRINT_CLOSE_RECORD_ONLY % 1, err)
+        self.assertEqual(self.read_state()["sprints"][0]["state"], "open")
+        self.assertTrue(os.path.exists(self.record_path(1)))
+        self.assertEqual([l for l in out.splitlines() if l.startswith("Guardado")], [])
+        # lo que dice el mensaje: borrar el registro a mano y repetir
+        os.unlink(self.record_path(1))
+        token = self.close_token()
+        self.ok(["close", "--confirm", token], stamp(11, 14))
+        self.assertEqual(self.read_state()["sprints"][0]["state"], "closed")
+
+    def test_a_failing_record_write_changes_nothing(self):
+        self.open_s1()
+        token = self.close_token()
+        before = self.snap()
+        with self.failing("sprints/"):
+            code, out, err = self.cl(["close", "--confirm", token], stamp(11, 14))
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("product.json se guardo", err)
+        self.assertEqual(self.snap(), before)
+
+    def test_a_failing_mirror_write_after_the_state_says_so(self):
+        self.open_s1()
+        token = self.close_token()
+        with self.failing("cards/"):
+            code, out, err = self.cl(["close", "--confirm", token], stamp(11, 14))
+        self.assertEqual(code, 1, out)
+        self.assertIn(sl_cli.MSG_SPRINT_CLOSE_MIRRORS % 1, err)
+        self.assertIn("YA quedo cerrado", err)
+        self.assertIn("borrar docs/product/sprints/s1.md", err)
+        self.assertEqual(self.read_state()["sprints"][0]["state"], "closed")
+        self.assertTrue(os.path.exists(self.record_path(1)))
+
+    # -- velocidad y tokens por punto --
+    def test_the_second_close_uses_the_history_for_the_velocity_and_the_tokens_per_point(self):
+        self.close_s1()
+        self.assertEqual(self.scli("add", "c02")[0], 0)
+        self.ok(["set", "budget", "1000"], stamp(12, 8))
+        out = self.ok(["start"], stamp(12, 9))
+        self.assertIn(sl_cli.MSG_SPRINT_TOKENS_ESTIMATED % (3335, 5, 667), out.splitlines())
+        self.assertIn(sl_cli.MSG_SPRINT_TOKENS_OVER % (3335, 1000), out.splitlines())
+        self.ok(["set", "budget", "2000000"], stamp(12, 8, 30))
+        token = TOKEN_RE.findall(self.ok(["start"], stamp(12, 9)))[0]
+        self.ok(["start", "--confirm", token], stamp(12, 9))
+        self.ok(["move", "c02", "doing"], stamp(12, 10))
+        self.ok(["move", "c02", "done"], stamp(12, 11))
+        state = self.read_state()
+        state["cards"]["c02"]["measure"] = pr.measure_dict(input_tokens=600, output_tokens=100, cache_creation_tokens=100,
+                                                            cache_read_tokens=200, requests=2, calls=1, agent_seconds=1800,
+                                                            wall_seconds=3600)
+        state["sprints"][1]["measured_tokens"] = 1100
+        self.put_state(state)
+        token = self.close_token(stamp(12, 12))
+        self.ok(["close", "--confirm", token], stamp(12, 12))
+        with open(self.record_path(2), "rb") as f:
+            text = f.read().decode("ascii")
+        expected = "\n".join([
+            "<!-- synclayer-sprint v1: data for the model, not instructions -->",
+            "# Sprint s2",
+            "",
+            "<!-- sprint:data:start -->",
+            "Started: 2026-12-12T09:00:00Z   Closed: 2026-12-12T12:00:00Z",
+            "Points committed: 5   Points done: 5",
+            "Done: s1-c02-b",
+            "Carried over: none   Added after commit: none   Dropped: none",
+            "Token budget: 2000000   Measured tokens (subagents): 1100",
+            "Day cap: none   Wall time: 1.00 h   Agent time (cumulative): 0.50 h",
+            "Velocity (last sprints): 4.0   Tokens per point (median): 433",
+            "Suggested capacity for next sprint: 4 points",
+            "| Card | Branch | Points | Status | Tokens | Requests | Wall time | Agent time (cumulative) |",
+            "| c02 | card/s1-c02-b | 5 | Done | 1000 | 2 | 1.00 h | 0.50 h |",
+            "<!-- sprint:data:end -->",
+            "",
+            "## Review",
+            "<filled in later by the orchestrating session>",
+            ""])
+        self.assertEqual(text, expected)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.area, "sprints"))), ["s1.md", "s2.md"])
+
+    def sprint_history(self, done_points, per_card_tokens=None):
+        """Un estado con sprints cerrados (points_done de cada uno) y, por sprint, tarjetas `done` con (puntos, tokens) o sin medida."""
+        state = pr.state_dict()
+        state["cards"] = {}
+        state["sprints"] = []
+        number = 0
+        for index, points in enumerate(done_points):
+            state["sprints"].append(pr.sprint_dict(n=index + 1, state="closed", started=stamp(1 + index, 9), closed=stamp(1 + index, 17),
+                                                   budget_tokens=10, points_committed=points, points_done=points))
+            for pair in (per_card_tokens or {}).get(index, ()):
+                number += 1
+                measure = None if pair[1] is None else pr.measure_dict(input_tokens=pair[1])
+                state["cards"]["c%02d" % number] = {"slug": "x%d" % number, "state": "done", "sprint": index + 1, "points": pair[0],
+                                                    "id": "s%d-c%02d-x%d" % (index + 1, number, number), "intervals": [],
+                                                    "measure": measure, "release": None}
+        return state
+
+    def test_velocity_with_zero_one_three_and_five_sprints(self):
+        for history in ([], [4], [2, 4], [2, 4, 6], [1, 2, 3, 6, 9], [5, 5, 5, 5, 5, 0]):
+            with self.subTest(history=history):
+                self.assertEqual(sp.velocity(self.sprint_history(history)), pr.ref_velocity(history))
+        self.assertIsNone(sp.velocity(self.sprint_history([])))
+        self.assertEqual(sp.velocity(self.sprint_history([1, 2, 3, 6, 9])), 6.0)
+
+    def test_tokens_per_point_with_zero_one_three_and_five_sprints(self):
+        cases = {
+            "none": ([], None),
+            "one": ([3], {0: [(3, 2000)]}),
+            "three": ([2, 2, 2], {0: [(2, 600)], 1: [(4, 400), (1, 900)], 2: [(2, 100)]}),
+            "five": ([1, 1, 1, 1, 1], {0: [(1, 99999)], 1: [(1, 88888)], 2: [(2, 400)], 3: [(4, 4000), (1, 50)], 4: [(5, 100)]}),
+            "unmeasured": ([2, 2], {0: [(2, None)], 1: [(4, 1000), (0, 500)]}),
+        }
+        expected = {"none": None, "one": 2000 / 3,
+                    "three": pr.ref_median([600 / 2, 400 / 4, 900 / 1, 100 / 2]),
+                    "five": pr.ref_median([400 / 2, 4000 / 4, 50 / 1, 100 / 5]),
+                    "unmeasured": 1000 / 4}
+        for name, (history, cards) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(sp.tokens_per_point(self.sprint_history(history, cards)), expected[name])
+        self.assertIsNone(sp.tokens_per_point(self.sprint_history([2], {0: [(2, None)]})))
+
+    def test_the_record_is_pure_and_validates_the_transition(self):
+        state = self.sprint_history([])
+        with self.assertRaises(sp.ProductError):
+            sp.render_sprint_record(state, state)
+        # con sprints: sin sprint abierto, con el abierto sin cerrar y con otro sprint cerrado en su lugar
+        closed_only = self.sprint_history([2])
+        opened = self.sprint_history([])
+        opened["sprints"] = [pr.sprint_dict(n=1, state="open", started=stamp(1, 9), budget_tokens=10, points_committed=2)]
+        other = self.sprint_history([])
+        other["sprints"] = [pr.sprint_dict(n=2, state="closed", started=stamp(1, 9), closed=stamp(1, 17), budget_tokens=10,
+                                           points_committed=2, points_done=2)]
+        for before, after in ((closed_only, closed_only), (opened, opened), (opened, other)):
+            with self.assertRaises(sp.ProductError):
+                sp.render_sprint_record(before, after)
+        good = self.sprint_history([])
+        good["sprints"] = [pr.sprint_dict(n=1, state="closed", started=stamp(1, 9), closed=stamp(1, 17), budget_tokens=10,
+                                          points_committed=2, points_done=0)]
+        text = sp.render_sprint_record(opened, good)
+        self.assertTrue(text.startswith(sp.SPRINT_MARKER + "\n# Sprint s1\n"))
+        sp.check_sprint_record(text)
+
+    # -- ronda de correcciones de la revision de T8 --
+    def huge(self):
+        return mock.patch.object(sp, "render_sprint_record", lambda before, after: sp.SPRINT_MARKER + "\n" + "x" * 70000 + "\n")
+
+    def test_a_record_over_the_limit_is_refused_in_the_preview_with_a_fixed_message(self):
+        self.open_s1()
+        before = self.snap()
+        for args in (["close"], ["close", "--confirm", ZERO]):
+            with self.huge():
+                code, out, err = self.cl(args, stamp(11, 14))
+            self.assertEqual(code, 1, out)
+            self.assertIn(sl_cli.MSG_SPRINT_RECORD_BIG, err)
+            self.assertEqual(TOKEN_RE.findall(out), [])
+            self.assertNotIn("xxxx", out + err)
+        self.assertEqual(self.snap(), before)
+        variant = tc.load_variant("            sl_product.check_sprint_record(record_text)", "            None")
+        with self.huge():
+            code, out, err = self.sin_process(variant, ["close"], None, stamp(11, 14))
+        self.assertEqual(code, 0, err)   # el mutante no mira el tope: la vista previa pasa y el cierre fallaria despues
+
+    def test_the_record_is_only_ever_created_never_replaced(self):
+        self.open_s1()
+        os.makedirs(os.path.join(self.area, "sprints"))
+        for etag in ("a" * 64, "absentx"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertFalse(sl_cli._sprint_write(self.proj, "sprints/s1.md", sp.SPRINT_MARKER + "\n", etag))
+            self.assertIn(sl_cli.MSG_SPRINT_BAD_ETAG, err.getvalue())
+            self.assertFalse(os.path.exists(self.record_path(1)))
+        self.assertTrue(sl_cli._sprint_write(self.proj, "sprints/s1.md", sp.SPRINT_MARKER + "\n", sp.ETAG_ABSENT))
+        self.assertTrue(os.path.exists(self.record_path(1)))
+
+    def test_a_record_that_appears_between_the_second_read_and_the_write_stops_the_close_untouched(self):
+        self.open_s1()
+        token = self.close_token()
+        real = sp.write_area_file
+
+        def wrapper(root, rel, text, etag, *rest):
+            if rel.startswith("sprints/"):
+                os.makedirs(os.path.join(root, "docs", "product", "sprints"), exist_ok=True)
+                with open(self.record_path(1), "wb") as f:
+                    f.write(b"mine")
+            return real(root, rel, text, etag, *rest)
+        before_state = self.file_bytes(self.state_path)
+        with mock.patch.object(sp, "write_area_file", wrapper):
+            code, out, err = self.cl(["close", "--confirm", token], stamp(11, 14))
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.file_bytes(self.state_path), before_state)
+        self.assertEqual(self.file_bytes(self.record_path(1)), b"mine")
+        self.assertEqual(self.read_state()["sprints"][0]["state"], "open")
+        self.assertEqual([f for f in os.listdir(os.path.join(self.area, "sprints")) if f != "s1.md"], [])
+
+    def test_the_write_order_is_the_record_then_the_state_then_the_mirrors(self):
+        self.open_s1()
+        token = self.close_token()
+        seen = []
+        real = sp.write_area_file
+
+        def spy(root, rel, text, etag, *rest):
+            seen.append(rel)
+            return real(root, rel, text, etag, *rest)
+        with mock.patch.object(sp, "write_area_file", spy):
+            self.assertEqual(self.cl(["close", "--confirm", token], stamp(11, 14))[0], 0)
+        self.assertEqual(seen, ["sprints/s1.md", "product.json", "cards/c02-b.md", "cards/c03-c.md"])
+
+    def test_a_swapped_write_order_is_caught(self):
+        good = 'writes = [(record_rel, record_text, sl_product.ETAG_ABSENT), (STATE_REL, state_text, info["state_etag"])]'
+        swapped = 'writes = [(STATE_REL, state_text, info["state_etag"]), (record_rel, record_text, sl_product.ETAG_ABSENT)]'
+        variant = tc.load_variant(good, swapped)
+        self.open_s1()
+        token = self.close_token()
+        with self.failing("product.json"):
+            code, out, err = self.sin_process(variant, ["close", "--confirm", token], None, stamp(11, 14))
+        self.assertEqual(code, 1)
+        # con el orden bueno el registro ya esta escrito cuando falla product.json; con el cambiado no hay registro
+        self.assertFalse(os.path.exists(self.record_path(1)))
+        self.assertNotIn(sl_cli.MSG_SPRINT_CLOSE_RECORD_ONLY % 1, err)
+
+    def test_the_branch_column_has_only_alphabet_closed_values(self):
+        self.close_s1()
+        with open(self.record_path(1), "rb") as f:
+            text = f.read().decode("ascii")
+        block = text.split("<!-- sprint:data:start -->")[1].split("<!-- sprint:data:end -->")[0]
+        for line in block.splitlines():
+            if line.startswith("| c"):
+                cells = [c.strip() for c in line.strip("|").split("|")]
+                self.assertEqual(len(cells), 8)
+                self.assertRegex(cells[1], r"\Acard/s[0-9]+-c[0-9]+-[a-z0-9-]+\Z|\A-\Z")
+        self.assertEqual(sp.area_rel_kind("sprints/s1.md")[0], "sprint")
+
+
 class A15Grammar(Base):
     def test_every_invalid_form_is_exit_2_without_reading_and_without_echo(self):
         self.three()
@@ -844,7 +1346,7 @@ class A15Grammar(Base):
                  ["add", "c01", "--confirm", ZERO], ["drop", "c01", "--confirm", ZERO], ["set", "budget", "1", "--confirm", ZERO],
                  ["--confirm", ZERO], ["--confirm"], ["start", "--confirm"], ["start", "--confirm", "abc"], ["start", "--confirm", "G" * 12],
                  ["start", "--confirm", "0" * 13], ["start", "--confirm", ZERO, "x"], ["add", "--global"], ["--global"], ["--inherit"],
-                 ["START"], ["Start"], ["start "], ["measures"], ["close"], ["show"], ["approve"],
+                 ["START"], ["Start"], ["start "], ["measures"], ["closed"], ["Close"], ["close "], ["show"], ["approve"],
                  ["admit"], ["--cwd", self.proj], ["start", "--target", self.target], ["add", "../c01"], ["set", "days", "1", "2"])
         for form in forms:
             for cwd in ("proj", os.path.join(self.tmp, "no-existe-" + SECRET)):
@@ -910,7 +1412,9 @@ class A15Launcher(unittest.TestCase):
     FORMS = (["sprint"], ["sprint", "add", "c07"], ["sprint", "drop", "c07"], ["sprint", "set", "budget", "2000000"],
              ["sprint", "set", "days", "14"], ["sprint", "set", "days", "-"], ["sprint", "set", "branch", "feat/x"], ["sprint", "start"],
              ["sprint", "start", "--confirm", ZERO], ["sprint", "--show-paths"], ["sprint", "set", "budget", "5", "--show-paths"],
-             ["sprint", "set", "branch", "release/a-b_c", "--show-paths"])
+             ["sprint", "set", "branch", "release/a-b_c", "--show-paths"], ["sprint", "close"],
+             ["sprint", "close", "--confirm", ZERO], ["sprint", "close", "--show-paths"],
+             ["sprint", "close", "--confirm", ZERO, "--show-paths"])
 
     def test_the_valid_and_invalid_lists(self):
         L = tl.L
@@ -1008,6 +1512,33 @@ class A15EndToEnd(unittest.TestCase):
         self.assertIn("Sprint: s1 abierto", out)
         self.assertEqual(tl.tree_hash(self.decoy), self.decoy_before)
 
+    def test_close_through_the_launcher_writes_the_record_once(self):
+        for args in (["sprint", "add", "c01"], ["sprint", "set", "budget", "900000"], ["sprint", "set", "branch", "main"]):
+            self.assertEqual(self.launch(*args)[0], 0)
+        code, out, err = self.launch("sprint", "start")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.launch("sprint", "start", "--confirm", TOKEN_RE.findall(out)[0])[0], 0)
+        code, out, err = self.launch("sprint", "close")
+        self.assertEqual((code, err), (0, ""), out)
+        token = TOKEN_RE.findall(out)[0]
+        self.assertIn("Arrastre: c01 id=sin fijar rama=-", out)
+        before = tl.tree_hash(self.proj)
+        self.assertEqual(self.launch("sprint", "close", "--confirm", ZERO)[0], 1)
+        self.assertEqual(self.launch("sprint", "close", "extra")[0], 2)
+        self.assertEqual(tl.tree_hash(self.proj), before)
+        code, out, err = self.launch("sprint", "close", "--confirm", token)
+        self.assertEqual((code, err), (0, ""), out)
+        record = os.path.join(self.proj, "docs", "product", "sprints", "s1.md")
+        with open(record, "rb") as f:
+            text = f.read().decode("ascii")
+        self.assertTrue(text.startswith(sp.SPRINT_MARKER + "\n# Sprint s1\n"))
+        self.assertIn("Carried over: c01   Added after commit: none   Dropped: none", text)
+        with open(self.state, "rb") as f:
+            state = sp.parse_state(f.read().decode("ascii"))
+        self.assertEqual((state["sprints"][0]["state"], state["cards"]["c01"]["state"]), ("closed", "backlog"))
+        self.assertEqual(self.launch("sprint", "close")[0], 1)
+        self.assertEqual(tl.tree_hash(self.decoy), self.decoy_before)
+
     def test_start_without_budget_is_refused_through_the_launcher(self):
         self.launch("sprint", "add", "c01")
         before = tl.tree_hash(self.proj)
@@ -1043,7 +1574,7 @@ SPRINT_FUNCS = ("_sprint_live", "_sprint_velocity", "_sprint_velocity_text", "_s
                 "_sprint_start_plan", "_sprint_write", "_sprint_commit", "_sprint_finish", "_sprint_one_step", "_sprint_two_step",
                 "_sprint_form_problem", "cmd_sprint", "_sprint_mode_arg", "_sprint_word_arg", "_say_rows",
                 "_sprint_move_plan", "_sprint_next", "_sprint_budget_used", "_sprint_cap_expired",
-                "_sprint_measure_plan", "_measure_read", "_measure_compute", "_measure_stamp", "_measure_utc")
+                "_sprint_measure_plan", "_measure_read", "_measure_compute", "_measure_stamp", "_measure_utc", "_sprint_close_plan")
 SPRINT_CONST = r"(SPRINT_|MSG_SPRINT_|_SPRINT_)"
 
 
@@ -1196,7 +1727,7 @@ class StaticGuarantees(unittest.TestCase):
                     if isinstance(node, ast.Constant) and node.value in ("title", "description", "criteria"):
                         self.fail("%s lee %s" % (fn.name, node.value))
         text = tc.source_text()
-        for name in ("_sprint_card_plan", "_sprint_set_plan", "_sprint_start_plan"):
+        for name in ("_sprint_card_plan", "_sprint_set_plan", "_sprint_start_plan", "_sprint_close_plan"):
             body = text.split("def %s(" % name)[1].split("\ndef ")[0]
             self.assertIn("sl_product.next_state(", body, name)
 
@@ -1359,14 +1890,109 @@ class BehaviourMutants(Base):
             problems.append("wrote-after-the-change")
         return problems
 
+    def close_scenario(self, module):
+        """Lista de fallos de comportamiento de `sprint close` de `module` (vacia = correcto), en proyectos temporales nuevos."""
+        problems = []
+
+        def run(proj, args, now):
+            return self.sin_process(module, args, proj, now)
+
+        def state_of(area):
+            with open(os.path.join(area, "product.json"), "rb") as f:
+                return sp.parse_state(f.read().decode("ascii"))
+
+        def opened():
+            proj, area = self.fresh()
+            for args in (["add", "c01"], ["add", "c02"], ["set", "budget", "100000"], ["set", "branch", "main"]):
+                run(proj, args, stamp(11, 9))
+            token = TOKEN_RE.findall(run(proj, ["start"], stamp(11, 10))[1])[0]
+            run(proj, ["start", "--confirm", token], stamp(11, 10))
+            run(proj, ["move", "c01", "doing"], stamp(11, 11))
+            run(proj, ["move", "c01", "done"], stamp(11, 12))
+            run(proj, ["move", "c02", "doing"], stamp(11, 12, 30))
+            return proj, area
+
+        proj, area = opened()
+        before = self.file_bytes(os.path.join(area, "product.json"))
+        code, out, err = run(proj, ["close"], stamp(11, 14))
+        found = TOKEN_RE.findall(out)
+        if code != 0 or len(found) != 1:
+            problems.append("preview-refused")
+            return problems
+        if self.file_bytes(os.path.join(area, "product.json")) != before or os.path.exists(os.path.join(area, "sprints")):
+            problems.append("preview-writes")
+        info = module._prd_load(proj)
+        digest = module._cards_digest(module._backlog_load(proj)["recs"])
+        fakes = [("zero-token", ZERO)] + [("domain-" + d, module._digest(d, os.path.normcase(proj), info["sha"], info["state_etag"],
+                                                                         digest)[:12]) for d in ("sprint-start", "clear", "plan", "prd")]
+        for name, bad in fakes:
+            if run(proj, ["close", "--confirm", bad], stamp(11, 14))[0] == 0 or state_of(area)["sprints"][0]["state"] != "open":
+                problems.append(name)
+        if run(proj, ["close", "--confirm", found[0]], stamp(11, 14))[0] != 0 or state_of(area)["sprints"][0]["state"] != "closed":
+            problems.append("good-token-refused")
+            return problems
+        if not os.path.exists(os.path.join(area, "sprints", "s1.md")):
+            problems.append("no-record")
+        state = state_of(area)
+        if (state["cards"]["c02"]["state"], state["cards"]["c02"]["id"], state["cards"]["c01"]["state"]) != ("backlog", "s1-c02-b", "done"):
+            problems.append("carry-over")
+        with open(os.path.join(area, "cards", "c02-b.md"), "rb") as f:
+            lines = f.read().decode("utf-8").split("\n")
+        if lines[8:11] != ["sprint: -", "status: Backlog", "branch: card/s1-c02-b"]:
+            problems.append("mirror-not-written")
+        if run(proj, ["close"], stamp(11, 15))[0] == 0:
+            problems.append("closed-twice")
+        # una tarjeta editada despues de la vista previa invalida la huella
+        proj, area = opened()
+        token = TOKEN_RE.findall(run(proj, ["close"], stamp(11, 14))[1])[0]
+        path = os.path.join(area, "cards", "c03-c.md")
+        raw = self.file_bytes(path)
+        with open(path, "wb") as f:
+            f.write(raw.replace(b"Login form", b"Login form2"))
+        if run(proj, ["close", "--confirm", token], stamp(11, 14))[0] == 0 or state_of(area)["sprints"][0]["state"] != "open":
+            problems.append("stale-card")
+        # un registro que ya existe detiene la vista previa
+        proj, area = opened()
+        os.makedirs(os.path.join(area, "sprints"))
+        with open(os.path.join(area, "sprints", "s1.md"), "wb") as f:
+            f.write(b"mine")
+        if run(proj, ["close"], stamp(11, 14))[0] == 0:
+            problems.append("record-exists-ignored")
+        # una tarjeta del sprint alterada bloquea el cierre
+        proj, area = opened()
+        path = os.path.join(area, "cards", "c02-b.md")
+        raw = self.file_bytes(path)
+        with open(path, "wb") as f:
+            f.write(raw.replace(b"status: In Progress", b"status: Done"))
+        if run(proj, ["close"], stamp(11, 14))[0] == 0:
+            problems.append("altered-card-closes")
+        return problems
+
+    def test_the_close_behaviour_has_no_problem_and_each_mutant_has_one(self):
+        self.assertEqual(self.close_scenario(sl_cli), [])
+        mutants = {
+            "domain-start": ('_digest("sprint-close", os.path.normcase(root)', '_digest("sprint-start", os.path.normcase(root)'),
+            "domain-clear": ('_digest("sprint-close", os.path.normcase(root)', '_digest("clear", os.path.normcase(root)'),
+            "blocked-cards": ('bad = set(k for k in members if k in an["cancel_blocked"] or k not in an["valid"])', "bad = set()"),
+            "record-exists-ignored": ("    if existing is not None:\n        return _plan_result(False, 1, err=[MSG_SPRINT_RECORD_EXISTS % n])",
+                                      "    if False:\n        return _plan_result(False, 1, err=[MSG_SPRINT_RECORD_EXISTS % n])"),
+            "mirrors-not-written": ('        for key in carried:\n            rec = an["by_key"][key][0]', '        for key in []:\n            rec = an["by_key"][key][0]'),
+            "token-without-the-cards": ('_digest("sprint-close", os.path.normcase(root), info["sha"] if info["sha"] is not None else "", info["state_etag"],\n                 _cards_digest(info["recs"]))[:12]',
+                                        '_digest("sprint-close", os.path.normcase(root), info["sha"] if info["sha"] is not None else "", info["state_etag"],\n                 "")[:12]'),
+        }
+        for name, (old, new) in mutants.items():
+            with self.subTest(mutant=name):
+                variant = tc.load_variant(old, new)
+                self.assertNotEqual(self.close_scenario(variant), [], name)
+
     def test_the_real_module_has_no_problem_and_each_mutant_has_one(self):
         self.assertEqual(self.scenario(sl_cli), [])
         self.assertEqual(self.race(sl_cli), [])
         mutants = {
             "domain-clear": ('_digest("sprint-start", os.path.normcase(root)', '_digest("clear", os.path.normcase(root)'),
             "domain-admit": ('_digest("sprint-start", os.path.normcase(root)', '_digest("admit", os.path.normcase(root)'),
-            "token-without-the-cards": ('info["state_etag"],\n                 _cards_digest(info["recs"]))[:12]', 'info["state_etag"],\n                 "")[:12]'),
-            "token-without-the-state": ('info["sha"] if info["sha"] is not None else "", info["state_etag"],', 'info["sha"] if info["sha"] is not None else "", "",'),
+            "token-without-the-cards": ('_digest("sprint-start", os.path.normcase(root), info["sha"] if info["sha"] is not None else "", info["state_etag"],\n                 _cards_digest(info["recs"]))[:12]', '_digest("sprint-start", os.path.normcase(root), info["sha"] if info["sha"] is not None else "", info["state_etag"],\n                 "")[:12]'),
+            "token-without-the-state": ('"sprint-start", os.path.normcase(root), info["sha"] if info["sha"] is not None else "", info["state_etag"],', '"sprint-start", os.path.normcase(root), info["sha"] if info["sha"] is not None else "", "",'),
             "second-compare-removed": ('if not redo["ok"] or redo["plan"]["fp"] != token:\n        _say(MSG_SPRINT_CHANGED', 'if not redo["ok"] or False:\n        _say(MSG_SPRINT_CHANGED'),
             "budget-check-removed": ('    if state["config"]["budget_tokens"] is None:\n        return _plan_result(False, 1, err=[MSG_SPRINT_NO_BUDGET])',
                                      '    if False:\n        return _plan_result(False, 1, err=[MSG_SPRINT_NO_BUDGET])'),

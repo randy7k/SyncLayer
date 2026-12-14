@@ -85,6 +85,25 @@ def measure_dict(**over):
     return base
 
 
+# T8: referencias escritas a mano (sin importar sl_product) de la velocidad (media de los ultimos tres sprints cerrados) y de la
+# mediana de tokens por punto.
+def ref_velocity(done_list):
+    tail = done_list[len(done_list) - 3:] if len(done_list) > 3 else list(done_list)
+    if not tail:
+        return None
+    return sum(tail) / len(tail)
+
+
+def ref_median(values):
+    ordered = sorted(values)
+    count = len(ordered)
+    if count == 0:
+        return None
+    if count % 2:
+        return ordered[count // 2]
+    return (ordered[count // 2 - 1] + ordered[count // 2]) / 2
+
+
 # T7 (ronda de correcciones): la medida es MONOTONA. Una medida nueva nunca baja un contador de la anterior ni `measured_tokens`
 # del sprint (las transcripciones pueden haberse borrado o leerse desde otro clon): por campo gana el mayor. Referencia escrita a
 # mano, sin importar sl_product.
