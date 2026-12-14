@@ -2,6 +2,15 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 13A, T15)
+
+- 2026-12-14: T15 de la Fase 13A cerrada, reglas y guía del flujo de producto (A25). Cambian `rules/agentes.md` y `docs/agentes.md` (archivos gestionados y transformados al instalar; manifiesto regenerado). NO añade archivos gestionados: siguen 35 y un árbol instalado de 37, con veintidós skills; el código no cambia.
+- `rules/agentes.md` gana la sección `## Flujo de producto` con 5 viñetas: las órdenes de producto; la escritura y el commit solo en la rama de integración (o en la rama actual si está sin fijar y no es `card/`); nadie edita `sprint:`, `status:` ni `branch:` de una tarjeta existente; la regla de datos; y un hallazgo Important si una rama `card/` toca `docs/product`. Las viñetas de comandos suman `/sl-prd`, `/sl-backlog` y `/sl-sprint`. `docs/agentes.md`: «Qué hay instalado» dice 22 skills y 11 comandos, «Cómo revertir» se corrige a 35 archivos y veintidós skills, y suma la sección `## Flujo de producto` (Ciclo, Comandos del flujo, Ramas por tarjeta, Confirmación, datos y límites).
+- Pruebas: `A25Rules` y `A25Guide` en `tests/test_phase13_agents.py` (presencia de frases con mutantes ejecutados); `NO_MODEL_RULE` de `tests/test_phase8_docs.py` cubre 9 comandos y `GUIDE_REQUIRED` de `tests/test_phase10_docs.py` exige «once comandos» y «veintidós skills». 682 pruebas OK por módulos; sin suite completa.
+- Revisión: `salomon` (2 rondas) aprobado con observaciones; `hector` no aplica (solo texto). Los 6 Minor finales se cerraron sin tercera revisión.
+- Límites: son pruebas de presencia de frases, no de comportamiento; las reglas son texto, no un control; `/sl-prd new` y `/sl-backlog generate` no comprueban la rama actual (desde `card/<ID>` las tarjetas nuevas quedan sin seguimiento en esa rama y `admit` se detiene; posible, anotado para T17); el lanzador instalado rechaza `prd`, `backlog` y `sprint`, y las skills nuevas solo llegan a `~/.claude` al reinstalar con `install.ps1`. Sin verificar: Claude Code real (G1) y la suite completa (nunca corrida en esta fase).
+- Avance: 15 de 18 en la 13A; global (1100 + 100 × 7 ÷ 8 + 100 × 15 ÷ 18) ÷ 13 = (1100 + 87,5 + 83,33) ÷ 13 = 1270,83 ÷ 13 = 97,76 % (98 %, 10 cuadros: 9,78 redondea a 10); fase 13A: 83,33 % (8 cuadros: 8,33 redondea a 8).
+
 ### Añadido (Fase 13A, T14)
 
 - 2026-12-14: T14 de la Fase 13A cerrada, forma `next` de `/sl-sprint` y `/synclayer-sprint` (A23 y A24). Cambia la plantilla `tools/commands_src/sprint.md` (skills y manifiesto regenerados) y la lista cerrada `GIT_LINES` de `tools/build_commands.py`; `tools/sl_cli.py` y el lanzador no cambian. NO añade archivos gestionados: siguen 35 y un árbol instalado de 37, con veintidós skills.

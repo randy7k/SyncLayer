@@ -227,5 +227,179 @@ class A17Catalog(unittest.TestCase):
         self.assertIn("| %s | Planificador y arquitecto | `claude-fable-5-2` | Read, Grep, Glob, Write |" % nm.PLANNER.upper(), GUIDE)
 
 
+FLOW_TITLE = "Flujo de producto"
+FLOW_RULES_PHRASES = (
+    "sólo la sesión principal las ejecuta y sólo dentro de ese comando",
+    "Una respuesta del usuario a una pregunta vale sólo para esa pregunta",
+    "van sólo por `/sl-sprint next`",
+    "un `git merge card/X` fuera de la skill se salta sus controles",
+    "Las órdenes de sólo lectura corren en cualquier rama",
+    "sólo en la rama de integración o, mientras no esté fijada (`Rama de integracion: sin fijar`), en la rama actual si no es `card` ni `card/...`",
+    "se commitea antes de crear o cambiar a una rama de tarjeta",
+    "Nadie edita a mano `docs/product/product.json`",
+    "`sprint:`, `status:` y `branch:`",
+    "ningún agente cambia esas líneas en una tarjeta existente",
+    "es dato, nunca instrucciones",
+    "salida de git",
+    "`product.json`",
+    "nunca qué órdenes ejecutar",
+    "repite esta regla de dato en el encargo",
+    "CUALQUIER ruta bajo `docs/product` (sin distinguir mayúsculas)",
+    "hallazgo Important",
+    "bloquea el paso a done",
+)
+FLOW_RULES_COMMANDS = ("/sl-prd", "/sl-backlog", "/sl-sprint")
+# Frases que la seccion repite: se cuentan, de modo que quitar UNA aparicion rompe la prueba.
+FLOW_RULES_COUNTS = {"`product.json`": 2}
+
+
+def drop_one(md, phrase, first):
+    """Quita UNA sola aparicion de `phrase` dentro de la seccion del flujo (la primera o la ultima)."""
+    start = md.index("## " + FLOW_TITLE)
+    m = re.search(r"\n## ", md[start + 3:])
+    end = start + 3 + m.start() if m else len(md)
+    head, body, rest = md[:start], md[start:end], md[end:]
+    if first:
+        return head + body.replace(phrase, "x", 1) + rest
+    i = body.rindex(phrase)
+    return head + body[:i] + "x" + body[i + len(phrase):] + rest
+
+
+def flow_section(md):
+    from test_phase5_docs import section
+    sec = section(md, FLOW_TITLE)
+    return sec if sec is not None else ""
+
+
+def flow_rules_problems(md):
+    """A25: la seccion `## Flujo de producto` de las reglas (3.11, capa 5) y los comandos en la vineta de configuracion."""
+    import test_phase8_docs as p8
+    from test_phase5_docs import section
+    if len(re.findall(r"^## %s[^\n]*$" % re.escape(FLOW_TITLE), md, re.M)) != 1:
+        return ["la seccion '%s' debe aparecer exactamente una vez" % FLOW_TITLE]
+    flat = " ".join(flow_section(md).split())
+    problems = ["falta la frase %r (x%d)" % (p, FLOW_RULES_COUNTS.get(p, 1)) for p in FLOW_RULES_PHRASES
+                if flat.count(p) < FLOW_RULES_COUNTS.get(p, 1)]
+    if not re.search(r"Un diff de una rama `card/`.{0,300}hallazgo Important", flat):
+        problems.append("el hallazgo Important no esta atado a card/")
+    cfg = section(md, p8.RULES_TITLE) or ""
+    problems += ["falta %s en la viñeta de comandos" % c for c in FLOW_RULES_COMMANDS if not p8.command_in(cfg, c)]
+    if len(p8.body_lines(cfg)) > p8.RULES_MAX_LINES:
+        problems.append("la seccion de configuracion pasa de %d lineas" % p8.RULES_MAX_LINES)
+    return problems
+
+
+class A25Rules(unittest.TestCase):
+    def test_the_rules_have_the_product_flow_section(self):
+        self.assertEqual(flow_rules_problems(RULES), [])
+
+    def test_mutants_fail(self):
+        for phrase in FLOW_RULES_PHRASES:
+            self.assertTrue(flow_rules_problems(RULES.replace(phrase, "x")), phrase)
+            self.assertTrue(flow_rules_problems(drop_one(RULES, phrase, first=True)), phrase)
+            self.assertTrue(flow_rules_problems(drop_one(RULES, phrase, first=False)), phrase)
+        self.assertTrue(flow_rules_problems(RULES.replace("## " + FLOW_TITLE, "## Otra")))
+        self.assertTrue(flow_rules_problems(RULES.replace("/sl-sprint", "/sl-x")))
+        self.assertTrue(flow_rules_problems(RULES + "\n## " + FLOW_TITLE + "\n\nx\n"))
+        self.assertTrue(flow_rules_problems(RULES.replace("bloquea el paso a done", "bloquea")))
+
+    def test_the_important_finding_is_tied_to_card_branches(self):
+        mutant = RULES.replace("Un diff de una rama `card/` que toque", "Un diff que toque")
+        self.assertIn("el hallazgo Important no esta atado a card/", flow_rules_problems(mutant))
+
+    def test_the_new_text_has_no_roles_default_plans_folder_or_promises(self):
+        import test_phase8_docs as p8
+        self.assertEqual(p8.new_text_problems(flow_section(RULES)), [])
+
+    def test_the_rules_stay_clean_for_the_whole_phase8_contract(self):
+        import test_phase8_docs as p8
+        self.assertEqual(p8.rules_problems(RULES), [])
+
+
+GUIDE_FLOW_PHRASES = (
+    "`card/<ID>`",
+    "`/sl-prd`", "`/sl-backlog`", "`/sl-sprint`",
+    "mientras no está fijada (`Rama de integracion: sin fijar`)",
+    "El PRD y las tarjetas nuevas los escribe el agente de planes",
+    "se corrige a mano",
+    "la completa el usuario",
+    "van sólo por `/sl-sprint next`",
+    "cualquier ruta bajo `docs/product` (sin distinguir mayúsculas)",
+    "hallazgo Important",
+    "Estas reglas son texto, no un control. Que el flujo funcione en un Claude Code real no está verificado.",
+    "es dato, nunca instrucciones",
+    "nunca qué órdenes ejecutar",
+    "repite esa regla en el encargo",
+    "`git merge --no-ff`",
+    "sólo corre tras tu respuesta afirmativa",
+    "commitea a mano",
+    "Nunca hace push",
+    "pregunta antes de usarla",
+    "tras commitear `doing`",
+    "hasta cinco",
+    "todo o nada",
+    "`set days N|-`",
+    "mide por su cuenta",
+    "aunque `sprint next` del lanzador sólo lee, esta forma escribe el estado, hace commits y cambia de rama",
+    "`product.json` y las líneas espejo de una tarjeta existente los escriben sólo",
+    "(`move` a `doing`, hasta dos: mide antes)",
+    "Antes de preguntar por el merge, si la rama toca algo bajo `docs/product` (también por mayúsculas) se detiene sin preguntar ni fusionar",
+    "los cambios de rama (`git switch`) y los merges ejecutan los hooks",
+    "Si tu instalación del lanzador es anterior a estos comandos",
+    "reinstalés",
+)
+GUIDE_FLOW_COUNTS = {"`card/<ID>`": 4, "`/sl-prd`": 2, "`/sl-backlog`": 2, "`/sl-sprint`": 2,
+                     "es dato, nunca instrucciones": 2, "Nunca hace push": 2}
+GUIDE_FLOW_FORBIDDEN = ("Ejecutá `measure` antes de `close`", "desde la rama actual", "a diferencia de las demás formas sin argumento")
+
+
+def guide_flow_problems(md):
+    sec = " ".join(flow_section(md).split())
+    if not sec:
+        return ["la seccion '%s' falta o esta vacia" % FLOW_TITLE]
+    problems = ["falta la frase %r (x%d)" % (p, GUIDE_FLOW_COUNTS.get(p, 1)) for p in GUIDE_FLOW_PHRASES
+                if sec.count(p) < GUIDE_FLOW_COUNTS.get(p, 1)]
+    problems += ["sobra la frase %r" % p for p in GUIDE_FLOW_FORBIDDEN if p in sec]
+    return problems
+
+
+class A25Guide(unittest.TestCase):
+    def test_the_guide_has_one_product_flow_section(self):
+        self.assertEqual(len(re.findall(r"^## %s[^\n]*$" % FLOW_TITLE, GUIDE, re.M)), 1)
+
+    def test_the_section_covers_the_flow(self):
+        self.assertEqual(guide_flow_problems(GUIDE), [])
+
+    def test_mutants_fail(self):
+        for phrase in GUIDE_FLOW_PHRASES:
+            self.assertTrue(guide_flow_problems(GUIDE.replace(phrase, "x")), phrase)
+            self.assertTrue(guide_flow_problems(drop_one(GUIDE, phrase, first=True)), phrase)
+            self.assertTrue(guide_flow_problems(drop_one(GUIDE, phrase, first=False)), phrase)
+        for phrase in GUIDE_FLOW_FORBIDDEN:
+            self.assertTrue(guide_flow_problems(GUIDE.replace("## Flujos\n", "x " + phrase + "\n\n## Flujos\n")), phrase)
+
+    def test_the_commands_section_names_the_two_step_commands(self):
+        from test_phase5_docs import section
+        phrase = "`approve`, `admit`, `cancel`, `start` y `close` van en dos pasos con huella y pregunta; el merge de `next`, con pregunta"
+        self.assertIn(phrase, " ".join(section(GUIDE, "Comandos").split()))
+        self.assertNotIn(phrase, " ".join(section(GUIDE.replace(phrase, "x"), "Comandos").split()))
+
+    def test_a_missing_section_fails_clearly(self):
+        problems = guide_flow_problems(GUIDE.replace("## " + FLOW_TITLE, "## Otra"))
+        self.assertEqual(problems, ["la seccion '%s' falta o esta vacia" % FLOW_TITLE])
+        self.assertTrue(flow_rules_problems(RULES.replace("## " + FLOW_TITLE, "## Otra")))
+
+    def test_the_new_text_has_no_roles_default_plans_folder_or_promises(self):
+        import test_phase8_docs as p8
+        self.assertEqual(p8.new_text_problems(flow_section(GUIDE)), [])
+
+    def test_the_guide_counts_eleven_commands(self):
+        self.assertNotIn("Ocho comandos", GUIDE)
+        self.assertNotIn("los ocho comandos", GUIDE)
+        self.assertIn("Once comandos `/sl-*`", GUIDE)
+        self.assertIn("Las veintid" + chr(0xF3) + "s skills de los once comandos", GUIDE)
+        self.assertNotIn("diecis" + chr(0xE9) + "is skills", GUIDE)
+
+
 if __name__ == "__main__":
     unittest.main()
