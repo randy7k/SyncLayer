@@ -64,6 +64,9 @@ GIT_LINES = (
     "git switch --no-guess <rama-de-integracion>",
     "git merge --no-ff --no-edit refs/heads/card/<ID>",
     "git merge --abort",
+    "git log --oneline --no-decorate refs/heads/<rama-de-integracion>..refs/heads/card/<ID>",
+    "git diff --name-only refs/heads/<rama-de-integracion>...refs/heads/card/<ID> -- docs/product",
+    "git diff --name-only refs/heads/<rama-de-integracion>...refs/heads/card/<ID>",
 ) + tuple('git commit -m "%s" -- docs/product' % m for m in GIT_COMMIT_MESSAGES)
 _GIT_WORD = re.compile(r"(?<![\w-])git(?![\w-])", re.IGNORECASE)
 COMMANDS = LAUNCHER_COMMANDS + STANDALONE_COMMANDS + HYBRID_COMMANDS
