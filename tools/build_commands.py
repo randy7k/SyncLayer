@@ -9,7 +9,7 @@ Origen unico: tools/commands_src/<comando>.md (una plantilla por comando) y tool
 fragmento comun). Cada plantilla se genera dos veces, para los prefijos sl y synclayer: los gemelos difieren solo en
 el nombre. Marcadores: {{NAME}} (nombre completo, p. ej. sl-status) y {{COMMON}} (el fragmento comun); no hay mas, y
 cualquier {{ sobrante en la salida es un error. Salida ASCII, LF y un salto final. Los comandos de STANDALONE_COMMANDS
-(handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador. Los de HYBRID_COMMANDS (clear, Fase 10; prd, Fase 13A T11) tampoco usan
+(handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador. Los de HYBRID_COMMANDS (clear, Fase 10; prd, Fase 13A T11; backlog, T12) tampoco usan
 {{COMMON}}, pero SI nombran el lanzador (sus lineas de invocacion); no pueden nombrar sl_cli ni install.ps1. Desde la Fase 13A (T10) la
 clase hibrida admite ademas bloques cercados (las demas clases, ninguno) con ordenes de git, SOLO las de GIT_LINES (lista cerrada, plan 3.7: texto exacto, con los
 marcadores <ID>, <clave>, <N> y <rama-de-integracion> sin sustituir); cualquier otra linea cercada que nombre git es un error.
@@ -33,10 +33,10 @@ import sys
 PREFIXES = ("sl", "synclayer")
 # Comandos con lanzador (T10), comandos sin el (T10b: handoff) y comandos hibridos (Fase 10: clear). La plantilla de un comando
 # sin lanzador no lleva el fragmento comun (que habla de lo que imprime el comando) ni la linea de invocacion, ni nombra el
-# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus lineas de invocacion: tres en clear, cinco en prd).
+# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus lineas de invocacion: tres en clear, cinco en prd, seis en backlog).
 LAUNCHER_COMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
 STANDALONE_COMMANDS = ("handoff",)
-HYBRID_COMMANDS = ("clear", "prd")
+HYBRID_COMMANDS = ("clear", "prd", "backlog")
 # Ordenes de git de la lista cerrada de la Fase 13A (plan 3.7), tal como aparecen en un bloque cercado de la plantilla. Sin push,
 # fetch, pull, rebase, reset, stash, clean, checkout, restore, tag, branch -d/-D/-m, --force, -f, --no-verify, -c, -C ni config.
 # El mensaje del commit es de lista cerrada: una linea por mensaje, nunca texto libre. `merge` nombra la rama completa

@@ -8,9 +8,10 @@ Valores finales de la Fase 8 (T11): 27 archivos gestionados (nueve agentes, regl
 lanzador). T3 subio STATE_FILES a 2 (el puntero synclayer-source.json); el arbol instalado era de 29.
 Fase 10 (T2, adelantado desde T3): 29 gestionados (16 skills con las dos de clear) y arbol instalado de 31.
 Fase 13A (T11): 31 gestionados (18 skills con las dos de prd) y arbol instalado de 33.
+Fase 13A (T12): 33 gestionados (20 skills con las dos de backlog) y arbol instalado de 35.
 """
 
-MANAGED_FILES = 31      # entradas de install-manifest.json: 12 de antes, 18 skills y el lanzador
+MANAGED_FILES = 33      # entradas de install-manifest.json: 12 de antes, 20 skills y el lanzador
 TRANSFORMED_TEXTS = 11  # nueve agentes, reglas y guia
 STATE_FILES = 2         # synclayer-manifest.json y el puntero synclayer-source.json (T3 de la Fase 8)
 INSTALLED_TREE = MANAGED_FILES + STATE_FILES   # arbol instalado sin synclayer-config.json
@@ -23,16 +24,16 @@ PROJECT_TREE = 7        # synclayer-config.json + synclayer-manifest.json + 5 co
 # Rutas nuevas de la Fase 8 que la lista permitida acepta (T2) y que el repositorio instala desde T11:
 # dieciseis skills (dos prefijos por ocho comandos, handoff y clear incluidos) y el lanzador. Y rutas parecidas que debe rechazar.
 SKILL_PREFIXES = ("sl", "synclayer")
-SKILL_VERBS = ("status", "level", "alias", "plans", "dryrun", "apply", "handoff", "clear", "prd")
+SKILL_VERBS = ("status", "level", "alias", "plans", "dryrun", "apply", "handoff", "clear", "prd", "backlog")
 SKILL_PATHS = tuple("skills/%s-%s/SKILL.md" % (pre, verb) for pre in SKILL_PREFIXES for verb in SKILL_VERBS)
 LAUNCHER_PATH = "synclayer/launcher.py"
 NEW_PATHS = SKILL_PATHS + (LAUNCHER_PATH,)
 # Fase 13A, T10: la lista permitida admite ya los tres verbos del producto (PRODUCT_ALLOWED_*). Las skills y los conteos llegan de
-# dos en dos: T11 suma `prd` (SKILL_VERBS, 31 gestionados y arbol de 33); PRODUCT_VERBS son los que aun NO entran en SKILL_PATHS ni
-# en NEW_PATHS (T12: backlog, 33 y 35; T13: sprint, 35 y 37).
+# dos en dos: T11 suma `prd` (31 y 33) y T12 `backlog` (SKILL_VERBS, 33 y 35); PRODUCT_VERBS son los que aun NO entran en SKILL_PATHS ni
+# en NEW_PATHS (T13: sprint, 35 y 37).
 PRODUCT_ALLOWED_VERBS = ("prd", "backlog", "sprint")
 PRODUCT_ALLOWED_PATHS = tuple("skills/%s-%s/SKILL.md" % (pre, verb) for pre in SKILL_PREFIXES for verb in PRODUCT_ALLOWED_VERBS)
-PRODUCT_VERBS = ("backlog", "sprint")
+PRODUCT_VERBS = ("sprint",)
 PRODUCT_SKILL_PATHS = tuple("skills/%s-%s/SKILL.md" % (pre, verb) for pre in SKILL_PREFIXES for verb in PRODUCT_VERBS)
 NOT_ALLOWED_PATHS = (
     "skills/sl-x/SKILL.md",

@@ -784,10 +784,10 @@ class Neighbours(unittest.TestCase):
         self.assertEqual(p11.progress_problems(), [])
 
     def test_the_phase12_progress_is_seven_of_eight(self):
-        """Frente C 0 de 1: el cierre no cuenta; fase 12 = 7 / 8 = 87,5 % (9 cuadros); global con la 13A (11 de 18): (1100 + 100 x 7 / 8 + 100 x 11 / 18) / 13 = 96,05 -> 96."""
+        """Frente C 0 de 1: el cierre no cuenta; fase 12 = 7 / 8 = 87,5 % (9 cuadros); global con la 13A (12 de 18): (1100 + 100 x 7 / 8 + 100 x 12 / 18) / 13 = 96,47 -> 96."""
         self.assertEqual((p9.PHASE12_DONE, p9.PHASE12_UNITS, sum(p9.FRONTS12)), (7, 8, 8))
         self.assertEqual(p9.fronts12(), (5, 2, 0))
-        self.assertEqual((p9.PHASE13A_DONE, p9.PHASE13A_UNITS, p9.GLOBAL_PHASES), (11, 18, 13))
+        self.assertEqual((p9.PHASE13A_DONE, p9.PHASE13A_UNITS, p9.GLOBAL_PHASES), (12, 18, 13))
         self.assertEqual(p9.expected_global()[1], 96)
         self.assertEqual(p9.dec_text(p9.phase12_pct()[0]), "87,5")
 
