@@ -418,8 +418,8 @@ class StaticChecks(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertIn("handoff|clear|prd|backlog|sprint)", m.group(1))
         ps = re.compile(m.group(1)[:-2] + chr(92) + "Z")
-        self.assertEqual(len(mr.PRODUCT_SKILL_PATHS), 6)
-        for p in mr.PRODUCT_SKILL_PATHS:
+        self.assertEqual(len(mr.PRODUCT_ALLOWED_PATHS), 6)
+        for p in mr.PRODUCT_ALLOWED_PATHS:
             self.assertTrue(ps.match(p), p)
             self.assertTrue(bm.ALLOWED.match(p), p)
         for p in mr.NOT_ALLOWED_PATHS:
@@ -8479,7 +8479,7 @@ class InstallCases:
     # abajo). El valor de plans_dir es entrada no confiable: nunca sale en un mensaje. ---
 
     F5_BAD_SET = ["a/b/c/d/e", "..", ".", "docs/../x", "/docs", "docs/", "docs//x", "Docs", "docs/Plans", "docs/plans.v2",
-                  "docs plans", "a" * 32 + "/" + "b" * 32, "a" * 33, "nul", "docs/com1", "docs/lpt0", f"docs/{nm.DEVELOPER}",
+                  "docs plans", "a" * 32 + "/" + "b" * 32, "a" * (32 + 1), "nul", "docs/com1", "docs/lpt0", f"docs/{nm.DEVELOPER}",
                   f"{nm.PLANNER}-planes", f"docs/x-{nm.SECURITY}-y", "", "a\nb", "docs/`x`", "d\u00f3cs", "docs\\x", "docs:x",
                   "docs/plans\n", "docs/'x'", "-docs", "_docs", "docs/-x", "docs/a b", "docs/<x>", "docs/a|b", "docs/#x",
                   "\u202edocs", "x" * 65, "docs/plans/../..", "~/docs", "c:/docs"]

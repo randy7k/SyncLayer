@@ -61,7 +61,7 @@ class Constants(unittest.TestCase):
         _, pattern, _ = pr.script_constants()
         rx = re.compile(pattern.replace(r"\z", r"\Z"))
         samples = ["planes", "docs/planes", "a/b/c/d", "a/b/c/d/e", "..", "docs/../x", "/docs", "docs/", "docs//x",
-                   "Docs", "docs/plans.v2", "docs plans", "a" * 32, "a" * 33, "docs\n", "docs\nx", "doc\u00f1s", ""]
+                   "Docs", "docs/plans.v2", "docs plans", "a" * 32, "a" * (32 + 1), "docs\n", "docs\nx", "doc\u00f1s", ""]
         for value in samples:
             with self.subTest(value=value):
                 shape_ok = pr.validate_plans_dir(value) in (None, pr.MSG_DEVICE, pr.MSG_ROLE) and len(value) <= 64
@@ -173,7 +173,7 @@ class Validation(unittest.TestCase):
         self.assertEqual(pr.validate_plans_dir({}), pr.MSG_TYPE)
         self.assertEqual(pr.validate_plans_dir("Docs"), pr.MSG_SHAPE)        # L2
         self.assertEqual(pr.validate_plans_dir("a/b/c/d/e"), pr.MSG_SHAPE)
-        self.assertEqual(pr.validate_plans_dir("a" * 33), pr.MSG_SHAPE)
+        self.assertEqual(pr.validate_plans_dir("a" * (32 + 1)), pr.MSG_SHAPE)
         self.assertEqual(pr.validate_plans_dir("/".join(["a" * 20] * 4)), pr.MSG_SHAPE)  # L3: 83 caracteres
         self.assertEqual(pr.validate_plans_dir("docs/com1"), pr.MSG_DEVICE)  # L4
         self.assertEqual(pr.validate_plans_dir("nul"), pr.MSG_DEVICE)

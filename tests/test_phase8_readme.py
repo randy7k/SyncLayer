@@ -138,7 +138,7 @@ def launcher_codes_in_code(path=LAUNCHER_PATH):
 
 PRODUCT_SUBCOMMANDS = ("prd", "backlog", "sprint")           # Fase 13A: se documentan en la unidad de documentacion
 SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in PRODUCT_SUBCOMMANDS)  # los siete (con `clear`, Fase 10)
-ALL_COMMANDS = tuple(bc.COMMANDS)                  # los ocho (suma handoff)
+ALL_COMMANDS = tuple(c for c in bc.COMMANDS if c not in PRODUCT_SUBCOMMANDS)  # los ocho (suma handoff); prd: Fase 13A, se documenta en T17
 PREFIXES = tuple("/%s-" % p for p in bc.PREFIXES)  # /sl- y /synclayer-
 TERM_LEVEL, TERM_EFFORT, TERM_SESSION = p8.TERM_LEVEL, p8.TERM_EFFORT, p8.TERM_SESSION
 CLI_PARAMS_IN_CLAUDE = ("--target", "--cwd", "--show-paths", "--global", "--confirm")

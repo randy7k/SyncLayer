@@ -80,6 +80,10 @@
       "sha256": "17401e85107a0710114f8dbb3f0b552d568245a6b3b7783d1326a7dea51f8ae6"
     },
     {
+      "path": "skills/sl-prd/SKILL.md",
+      "sha256": "1c80c275374d064d60f7bd2f52c8a7551c4c197f073b4174e658b32dde82ee29"
+    },
+    {
       "path": "skills/sl-status/SKILL.md",
       "sha256": "6db902ab728b2829f76d0a918a9124395961a6831140cd8f7e226e4e635505a9"
     },
@@ -110,6 +114,10 @@
     {
       "path": "skills/synclayer-plans/SKILL.md",
       "sha256": "35eac556b9b4c9968d18df4602166d1077a150082a12803fbcc3ba4b7e603b44"
+    },
+    {
+      "path": "skills/synclayer-prd/SKILL.md",
+      "sha256": "c9a73fe2a4db7b4caf1072296dd28956cf1f4453476be1126fc32262e07ad501"
     },
     {
       "path": "skills/synclayer-status/SKILL.md",

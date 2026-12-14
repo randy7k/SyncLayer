@@ -128,14 +128,16 @@ class AllowedPhase8Paths(unittest.TestCase):
             self.assertTrue(bm.ALLOWED.match(p), p)
 
     def test_a18_the_product_verbs_are_allowed_and_the_counts_did_not_change(self):
-        # Fase 13A, T10, A18: seis rutas nuevas pasan; los conteos no cambian hasta T11 a T13.
-        self.assertEqual(len(mr.PRODUCT_SKILL_PATHS), 6)
+        # Fase 13A, T10, A18: seis rutas nuevas pasan; los conteos suben de dos en dos (T11 prd, T12 backlog, T13 sprint): las
+        # rutas de los verbos que aun no tienen skill no entran en los conteos.
+        self.assertEqual(len(mr.PRODUCT_ALLOWED_PATHS), 6)
         self.assertEqual(len(set(mr.PRODUCT_SKILL_PATHS) & set(mr.NEW_PATHS)), 0)
+        self.assertEqual(set(mr.PRODUCT_ALLOWED_PATHS) - set(mr.NEW_PATHS), set(mr.PRODUCT_SKILL_PATHS))
         self.assertEqual(mr.INSTALLED_TREE, mr.MANAGED_FILES + mr.STATE_FILES)
         self.assertEqual(len(mr.NEW_PATHS), len(mr.SKILL_PATHS) + 1)
-        for p in mr.PRODUCT_SKILL_PATHS:
+        for p in mr.PRODUCT_ALLOWED_PATHS:
             self.assertTrue(bm.ALLOWED.match(p), p)
-        for verb in mr.PRODUCT_VERBS:
+        for verb in mr.PRODUCT_ALLOWED_VERBS:
             for bad in ("skills/sl-%ss/SKILL.md" % verb, "skills/sl-%s/SKILL.md" % verb.capitalize(),
                         "skills/sl-%s/SKILL.md\n" % verb, "skills/sl-%s/skill.md" % verb, "skills/sl-%s/x/SKILL.md" % verb):
                 self.assertIsNone(bm.ALLOWED.match(bad), repr(bad))
@@ -145,13 +147,13 @@ class AllowedPhase8Paths(unittest.TestCase):
         self.assertEqual(pattern.count("|prd|backlog|sprint)"), 1)
         for dropped in ("prd", "backlog", "sprint"):
             mutant = re.compile(pattern.replace("|" + dropped, "", 1))
-            lost = [p for p in mr.PRODUCT_SKILL_PATHS if "-" + dropped + "/" in p]
+            lost = [p for p in mr.PRODUCT_ALLOWED_PATHS if "-" + dropped + "/" in p]
             self.assertEqual(len(lost), 2)
             for p in lost:
                 self.assertIsNone(mutant.match(p), p)
         no_anchor = re.compile(pattern[:-2])
-        self.assertIsNotNone(no_anchor.match(mr.PRODUCT_SKILL_PATHS[0] + "x"))
-        self.assertIsNone(bm.ALLOWED.match(mr.PRODUCT_SKILL_PATHS[0] + "x"))
+        self.assertIsNotNone(no_anchor.match(mr.PRODUCT_ALLOWED_PATHS[0] + "x"))
+        self.assertIsNone(bm.ALLOWED.match(mr.PRODUCT_ALLOWED_PATHS[0] + "x"))
 
     def test_build_manifest_accepts_a_two_folder_path(self):
         with tempfile.TemporaryDirectory() as d:
