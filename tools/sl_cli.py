@@ -414,7 +414,7 @@ MSG_SPRINT_CLOSE_BLOCKED = ("no se cerro nada: hay tarjetas del sprint con probl
 MSG_SPRINT_RECORD_EXISTS = ("ya existe docs/product/sprints/s%d.md: el registro de cierre se crea una sola vez; el usuario lo revisa o lo "
                             "borra a mano y vuelve a ejecutar /sl-sprint close")
 MSG_SPRINT_CLOSE_UNMEASURED = ("Aviso: el sprint no tiene medida de tokens: despues de cerrar ya no se mide; si el usuario la quiere, "
-                               "ejecuta /sl-sprint measure antes de cerrar")
+                               "puede ejecutar /sl-sprint measure antes de cerrar")
 MSG_SPRINT_CLOSE_RECORD_ONLY = ("el registro de cierre se guardo pero no se pudo guardar product.json: el sprint sigue abierto; el "
                                 "usuario borra docs/product/sprints/s%d.md a mano y vuelve a ejecutar /sl-sprint close")
 MSG_SPRINT_RECORD_BIG = ("no se cerro nada: el registro de cierre pasaria el tope de 64 KiB (demasiadas tarjetas en el sprint); el "

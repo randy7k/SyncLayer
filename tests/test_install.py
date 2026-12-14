@@ -410,6 +410,21 @@ class StaticChecks(unittest.TestCase):
             self.assertIsNone(ps.match(p), repr(p))
             self.assertIsNone(bm.ALLOWED.match(p), repr(p))
 
+    def test_f13at10_allowed_pattern_accepts_the_three_product_verbs(self):
+        # Fase 13A, T10, A18: install.ps1 acepta las seis rutas nuevas (prd, backlog, sprint con los dos prefijos) y no las
+        # variantes; los conteos de managed_ref no cambian hasta T11 a T13.
+        text = self.raw.decode("ascii").replace(chr(13) + chr(10), chr(10))
+        m = re.search(r"^\$AllowedPattern = '(.*)'$", text, re.M)
+        self.assertIsNotNone(m)
+        self.assertIn("handoff|clear|prd|backlog|sprint)", m.group(1))
+        ps = re.compile(m.group(1)[:-2] + chr(92) + "Z")
+        self.assertEqual(len(mr.PRODUCT_SKILL_PATHS), 6)
+        for p in mr.PRODUCT_SKILL_PATHS:
+            self.assertTrue(ps.match(p), p)
+            self.assertTrue(bm.ALLOWED.match(p), p)
+        for p in mr.NOT_ALLOWED_PATHS:
+            self.assertIsNone(ps.match(p), repr(p))
+
     def test_f4t3_dest_max_length_is_derived_from_the_alias_rule(self):
         # El tope de dest (74) = "agents/" + alias de hasta 64 (letra inicial + {0,63}) + ".md". Se deriva de la regex
         # del alias de install.ps1 y se compara con el literal del instalador y con la referencia: si cambian por

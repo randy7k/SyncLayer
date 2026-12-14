@@ -10,8 +10,9 @@ fragmento comun). Cada plantilla se genera dos veces, para los prefijos sl y syn
 el nombre. Marcadores: {{NAME}} (nombre completo, p. ej. sl-status) y {{COMMON}} (el fragmento comun); no hay mas, y
 cualquier {{ sobrante en la salida es un error. Salida ASCII, LF y un salto final. Los comandos de STANDALONE_COMMANDS
 (handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador. Los de HYBRID_COMMANDS (clear, Fase 10) tampoco usan
-{{COMMON}}, pero SI nombran el lanzador (solo sus tres lineas de invocacion: vista previa, lectura y borrado); no pueden nombrar sl_cli ni
-install.ps1.
+{{COMMON}}, pero SI nombran el lanzador (sus lineas de invocacion); no pueden nombrar sl_cli ni install.ps1. Desde la Fase 13A (T10) la
+clase hibrida admite ademas bloques cercados (las demas clases, ninguno) con ordenes de git, SOLO las de GIT_LINES (lista cerrada, plan 3.7: texto exacto, con los
+marcadores <ID>, <clave>, <N> y <rama-de-integracion> sin sustituir); cualquier otra linea cercada que nombre git es un error.
 `--check` compara con CRLF normalizado a LF (con core.autocrlf un checkout deja los archivos en CRLF; mismo criterio
 que el hash canonico de tools/build_manifest.py). Las fuentes no admiten bytes de control salvo LF (ni CR suelta).
 Antes de escribir se rechazan, con lstat, enlaces y puntos de reanalisis en skills/, en la carpeta de cada comando y en
@@ -36,6 +37,35 @@ PREFIXES = ("sl", "synclayer")
 LAUNCHER_COMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
 STANDALONE_COMMANDS = ("handoff",)
 HYBRID_COMMANDS = ("clear",)
+# Ordenes de git de la lista cerrada de la Fase 13A (plan 3.7), tal como aparecen en un bloque cercado de la plantilla. Sin push,
+# fetch, pull, rebase, reset, stash, clean, checkout, restore, tag, branch -d/-D/-m, --force, -f, --no-verify, -c, -C ni config.
+# El mensaje del commit es de lista cerrada: una linea por mensaje, nunca texto libre. `merge` nombra la rama completa
+# (refs/heads/...) para que una etiqueta con el mismo nombre no gane; `switch --no-guess` evita crear una rama local a partir
+# de una remota ajena; `switch -c card/<ID>` crea desde HEAD sin punto de partida, asi que no necesita --no-guess.
+GIT_COMMIT_MESSAGES = (
+    "product: prd approve",
+    "product: backlog admit",
+    "product: backlog cancel <clave>",
+    "product: sprint s<N> plan",
+    "product: sprint s<N> start",
+    "product: <ID> doing",
+    "product: <ID> todo",
+    "product: <ID> done",
+    "product: sprint s<N> measure",
+    "product: sprint s<N> close",
+)
+GIT_LINES = (
+    "git branch --show-current",
+    "git status --porcelain=v1 --untracked-files=all",
+    "git branch --list card/<ID>",
+    "git add -- docs/product",
+    "git switch -c card/<ID>",
+    "git switch --no-guess card/<ID>",
+    "git switch --no-guess <rama-de-integracion>",
+    "git merge --no-ff --no-edit refs/heads/card/<ID>",
+    "git merge --abort",
+) + tuple('git commit -m "%s" -- docs/product' % m for m in GIT_COMMIT_MESSAGES)
+_GIT_WORD = re.compile(r"(?<![\w-])git(?![\w-])", re.IGNORECASE)
 COMMANDS = LAUNCHER_COMMANDS + STANDALONE_COMMANDS + HYBRID_COMMANDS
 SRC_DIR = ("tools", "commands_src")
 COMMON_NAME = "_common.md"
@@ -63,10 +93,52 @@ def _read_source(path):
     return text
 
 
+_FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
+
+
+def git_problems(template, closed=True):
+    """Lineas que nombran git y no estan permitidas. Con `closed` (clase hibrida) solo valen, dentro de un bloque cercado, las de
+    GIT_LINES (texto exacto); sin `closed` (clases con lanzador y standalone) ninguna. Cercas al estilo CommonMark: hasta 3 espacios
+    de sangria, 3 o mas comillas invertidas o tildes, cierre con el mismo caracter y longitud >=; una cerca sin cerrar llega al final.
+    Un bloque de codigo con sangria de 4 o mas espacios (o tabulador) que nombre git siempre es un error. Lista vacia = cumple.
+    Limites: es texto, no un parser de Markdown (g\\it, git partido en dos lineas o con comillas no se reconocen; `git-x` no cuenta
+    como git); varias lineas de GIT_LINES en un mismo bloque se aceptan (el contrato de bloques de A20 a A22 las ata); la prosa que
+    nombra git fuera de una cerca con sangria menor de 4 no se verifica; tampoco <pre>/<code> ni el texto en linea con git. Una linea
+    fuera de una cerca con tres comillas invertidas o ~~~ que no case con la forma admitida (tras una marca de lista o `>`, o con una
+    comilla invertida en la linea de apertura) es un error en TODAS las clases."""
+    out = []
+    fence = None   # (caracter, longitud, sangria) mientras hay un bloque abierto
+    for line in template.split("\n"):
+        m = _FENCE.match(line)
+        if fence is None:
+            if m and not (m.group(2)[0] == "`" and "`" in m.group(3)):
+                fence = (m.group(2)[0], len(m.group(2)), len(m.group(1)))
+            elif "```" in line or "~~~" in line:
+                # una cerca que CommonMark puede reconocer pero este verificador no (tras una marca de lista o `>`, o con una
+                # comilla invertida en el info string): se cierra por defecto, no se adivina la paridad de las cercas
+                out.append("cerca no reconocida: " + line[:60])
+            elif _GIT_WORD.search(line) and (line.startswith("    ") or line.startswith("\t")):
+                out.append(line[:80])
+        elif m and m.group(2)[0] == fence[0] and len(m.group(2)) >= fence[1] and not m.group(3).strip():
+            fence = None
+        elif _GIT_WORD.search(line):
+            body = line
+            for _ in range(fence[2]):
+                if body.startswith(" "):
+                    body = body[1:]
+            if not closed or body not in GIT_LINES:
+                out.append(line[:80])
+    return out
+
+
 def render(template, name, command, common):
     """Texto de la skill `name` a partir de la plantilla de `command` y del fragmento comun."""
     if command not in COMMANDS:
         raise BuildError("comando desconocido: " + command[:40])
+    if git_problems(common, closed=False):
+        raise BuildError(COMMON_NAME + " lleva una orden de git o una cerca no reconocida")
+    if git_problems(template, closed=command in HYBRID_COMMANDS):
+        raise BuildError("la plantilla de " + command + " lleva una orden de git no admitida (solo la clase hibrida admite la lista cerrada)")
     if command in STANDALONE_COMMANDS:
         if "{{COMMON}}" in template or "{{NAME}}" not in template:
             raise BuildError("la plantilla de " + command + " debe llevar {{NAME}} y no {{COMMON}}")

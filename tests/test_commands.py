@@ -2311,6 +2311,192 @@ def clear_problems(text):
     return out
 
 
+# La lista cerrada de ordenes de git, LITERAL (plan 3.7 con las enmiendas de revision de T10: merge con refs/heads/ y switch
+# --no-guess). Si cambia el plan, cambia aqui y en tools/build_commands.py.
+EXPECTED_GIT_MESSAGES = (
+    "product: prd approve",
+    "product: backlog admit",
+    "product: backlog cancel <clave>",
+    "product: sprint s<N> plan",
+    "product: sprint s<N> start",
+    "product: <ID> doing",
+    "product: <ID> todo",
+    "product: <ID> done",
+    "product: sprint s<N> measure",
+    "product: sprint s<N> close",
+)
+EXPECTED_GIT_LINES = (
+    "git branch --show-current",
+    "git status --porcelain=v1 --untracked-files=all",
+    "git branch --list card/<ID>",
+    "git add -- docs/product",
+    "git switch -c card/<ID>",
+    "git switch --no-guess card/<ID>",
+    "git switch --no-guess <rama-de-integracion>",
+    "git merge --no-ff --no-edit refs/heads/card/<ID>",
+    "git merge --abort",
+    'git commit -m "product: prd approve" -- docs/product',
+    'git commit -m "product: backlog admit" -- docs/product',
+    'git commit -m "product: backlog cancel <clave>" -- docs/product',
+    'git commit -m "product: sprint s<N> plan" -- docs/product',
+    'git commit -m "product: sprint s<N> start" -- docs/product',
+    'git commit -m "product: <ID> doing" -- docs/product',
+    'git commit -m "product: <ID> todo" -- docs/product',
+    'git commit -m "product: <ID> done" -- docs/product',
+    'git commit -m "product: sprint s<N> measure" -- docs/product',
+    'git commit -m "product: sprint s<N> close" -- docs/product',
+)
+
+
+def real_template(command):
+    return bc._read_source(os.path.join(SRC, command + ".md"))
+
+
+class A19HybridGit(unittest.TestCase):
+    """Fase 13A, T10, A19: la clase hibrida admite bloques de git SOLO de la lista cerrada del plan 3.7 y las demas clases ninguno;
+    la lista aun no se usa en ninguna plantilla (prd, backlog y sprint entran en T11 a T13)."""
+
+    def render(self, template, command=CLEAR):
+        common = bc._read_source(os.path.join(SRC, "_common.md"))
+        return bc.render(template, "sl-" + command, command, common)
+
+    def template_with(self, block, command=CLEAR):
+        return real_template(command) + "\n" + block
+
+    def test_the_closed_list_is_exactly_the_expected_literal_list(self):
+        self.assertEqual(bc.GIT_COMMIT_MESSAGES, EXPECTED_GIT_MESSAGES)
+        self.assertEqual(bc.GIT_LINES, EXPECTED_GIT_LINES)
+        self.assertEqual(len(set(EXPECTED_GIT_LINES)), len(EXPECTED_GIT_LINES))
+        for line in bc.GIT_LINES:
+            self.assertNotRegex(line, r"push|fetch|pull|rebase|reset|stash|clean|checkout|restore|tag|--force|--no-verify|config")
+
+    def test_the_short_and_broader_forms_are_rejected(self):
+        for label, line in (
+                ("merge sin refs/heads", "git merge --no-ff --no-edit card/<ID>"),
+                ("switch sin --no-guess", "git switch card/<ID>"),
+                ("switch a integracion sin --no-guess", "git switch <rama-de-integracion>"),
+                ("merge sin --no-ff", "git merge --no-edit refs/heads/card/<ID>"),
+                ("add -A", "git add -A"), ("add -A con ruta", "git add -A -- docs/product"),
+                ("opcion inventada", "git switch --no-guess --discard-changes card/<ID>"),
+                ("status sin opciones", "git status"),
+                ("status sin untracked", "git status --porcelain=v1"),
+                ("status solo untracked", "git status --untracked-files=all"),
+                ("switch -c con no-guess", "git switch -c --no-guess card/<ID>")):
+            with self.subTest(label=label):
+                block = "```\n" + line + "\n```\n"
+                self.assertNotEqual(bc.git_problems(block), [], line)
+                with self.assertRaises(bc.BuildError):
+                    self.render(self.template_with(block))
+
+    def test_the_real_templates_have_no_git(self):
+        for command in bc.COMMANDS:
+            self.assertEqual(bc.git_problems(real_template(command), closed=command in bc.HYBRID_COMMANDS), [], command)
+        self.assertEqual(bc.HYBRID_COMMANDS, ("clear",))
+
+    def test_every_closed_line_is_admitted_in_a_hybrid_template(self):
+        for line in bc.GIT_LINES:
+            with self.subTest(line=line):
+                block = "```\n" + line + "\n```\n"
+                self.assertEqual(bc.git_problems(block), [])
+                self.render(self.template_with(block))
+
+    def test_fences_the_way_commonmark_reads_them(self):
+        ok = "git merge --abort"
+        for label, text in (
+                ("sangria de 3", "   ```\n   " + ok + "\n   ```\n"),
+                ("tildes", "~~~\n" + ok + "\n~~~\n"),
+                ("cuatro comillas", "````\n" + ok + "\n````\n"),
+                ("paso numerado", "1. Haz esto:\n\n   ```\n   " + ok + "\n   ```\n"),
+                ("cierre mas largo", "```\n" + ok + "\n`````\n")):
+            with self.subTest(label=label):
+                self.assertEqual(bc.git_problems(text), [])
+
+    def test_lines_outside_the_list_are_rejected_with_mutants(self):
+        for label, line in (
+                ("push", "git push"), ("push origin", "git push origin main"), ("force", "git switch -c card/<ID> --force"),
+                ("-c", "git -c core.hooksPath=x commit -m \"product: prd approve\" -- docs/product"),
+                ("-C", "git -C .. status"), ("rebase", "git rebase main"), ("branch -D", "git branch -D card/<ID>"),
+                ("mensaje libre", 'git commit -m "otra cosa" -- docs/product'),
+                ("sin la ruta", 'git commit -m "product: prd approve"'),
+                ("con no-verify", 'git commit --no-verify -m "product: prd approve" -- docs/product'),
+                ("encadenada", "git merge --abort && git push"), ("en un pipe", "git branch --show-current | sh"),
+                ("espacio final", "git merge --abort "), ("mayuscula", "Git merge --abort"),
+                ("config", "git config user.name x"), ("switch con rama real", "git switch --no-guess main"),
+                ("add todo", "git add ."), ("tag", "git tag v1"), ("reset", "git reset --hard"),
+                ("checkout", "git checkout card/<ID>"), ("stash", "git stash"), ("restore", "git restore ."),
+                ("con git despues", "echo x; git merge --abort")):
+            with self.subTest(label=label):
+                block = "```\n" + line + "\n```\n"
+                self.assertNotEqual(bc.git_problems(block), [], line)
+                with self.assertRaises(bc.BuildError):
+                    self.render(self.template_with(block))
+        bad = "git push"
+        for label, text in (
+                ("cerca de tildes", "~~~\n" + bad + "\n~~~\n"),
+                ("cerca con sangria", "   ```\n   " + bad + "\n   ```\n"),
+                ("dentro de un paso numerado", "1. Haz esto:\n\n   ```\n   " + bad + "\n   ```\n"),
+                ("cerca anidada de cuatro comillas", "````\n```\n" + bad + "\n```\n````\n"),
+                ("cerca de cuatro comillas", "````\n" + bad + "\n````\n"),
+                ("bloque sangrado", "Texto.\n\n    " + bad + "\n"),
+                ("bloque con tabulador", "Texto.\n\n\t" + bad + "\n"),
+                ("cerca sin cerrar", "```\n" + bad + "\n"),
+                ("cierre mas corto no cierra", "````\n```\n" + bad + "\n")):
+            with self.subTest(label=label):
+                self.assertNotEqual(bc.git_problems(text), [], label)
+                with self.assertRaises(bc.BuildError):
+                    self.render(self.template_with(text))
+        fence = "`" * 3
+        for label, text in (
+                ("cierre sangrado tras marca de lista", "1. " + fence + "\n   git merge --abort\n    " + fence + "\n\ntexto\n\n" + fence
+                 + "\ngit push --force origin main\n" + fence + "\n"),
+                ("cerca en una cita", "> " + fence + "\n> git merge --abort\n> " + fence + "\n"),
+                ("cerca tras vineta con git sangrado", "- " + fence + "\n    git merge --abort\n  " + fence + "\n"),
+                ("info string con comilla", fence + "x`\ngit merge --abort\n" + fence + "\n"),
+                ("tildes tras marca", "- ~~~\n  git merge --abort\n  ~~~\n")):
+            with self.subTest(label=label):
+                for closed in (True, False):
+                    self.assertNotEqual(bc.git_problems(text, closed=closed), [], label)
+                with self.assertRaises(bc.BuildError):
+                    self.render(self.template_with(text))
+                with self.assertRaises(bc.BuildError):
+                    self.render(self.template_with(text, bc.LAUNCHER_COMMANDS[0]), bc.LAUNCHER_COMMANDS[0])
+        # un bloque sangrado con una orden de la lista tambien se rechaza (la lista vale solo dentro de una cerca)
+        self.assertNotEqual(bc.git_problems("Texto.\n\n    git merge --abort\n"), [])
+
+    def test_prose_that_names_git_outside_a_fence_is_not_a_block(self):
+        self.assertEqual(bc.git_problems("Never run git push.\n\n```\nlauncher.py clear\n```\n"), [])
+
+    def test_git_is_only_admitted_in_the_hybrid_class(self):
+        # Una orden de la lista cerrada, inyectada en una plantilla con lanzador o standalone, es un error.
+        for command in (bc.LAUNCHER_COMMANDS[0], bc.STANDALONE_COMMANDS[0]):
+            for line in ("git merge --abort", "git push"):
+                with self.subTest(command=command, line=line):
+                    block = "```\n" + line + "\n```\n"
+                    self.assertNotEqual(bc.git_problems(block, closed=False), [])
+                    with self.assertRaises(bc.BuildError):
+                        self.render(self.template_with(block, command), command)
+        self.render(real_template(bc.LAUNCHER_COMMANDS[0]), bc.LAUNCHER_COMMANDS[0])
+
+    def test_the_common_fragment_is_checked_too(self):
+        common = bc._read_source(os.path.join(SRC, "_common.md"))
+        template = real_template(bc.LAUNCHER_COMMANDS[0])
+        for block in ("```\ngit push\n```\n", "```\ngit merge --abort\n```\n", "- ```\n  x\n  ```\n"):
+            with self.subTest(block=block):
+                with self.assertRaises(bc.BuildError):
+                    bc.render(template, "sl-" + bc.LAUNCHER_COMMANDS[0], bc.LAUNCHER_COMMANDS[0], common + "\n" + block)
+
+    def test_the_real_sources_use_none_of_the_unrecognized_forms(self):
+        for name in os.listdir(SRC):
+            with self.subTest(name=name):
+                self.assertEqual(bc.git_problems(bc._read_source(os.path.join(SRC, name)), closed=False), [])
+                self.assertNotRegex(bc._read_source(os.path.join(SRC, name)), r"(?i)<(pre|code)\b")
+
+    def test_the_generator_check_is_still_green(self):
+        proc = subprocess.run([sys.executable, "-B", BUILD, "--check"], cwd=ROOT, capture_output=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        self.assertEqual(len(bc.expected(ROOT)), len(mr.SKILL_PATHS))
+
+
 class Q10To14Clear(unittest.TestCase):
     def test_q10_the_generator_has_the_hybrid_class_and_sixteen_skills(self):
         self.assertEqual(bc.HYBRID_COMMANDS, ("clear",))

@@ -404,10 +404,16 @@ Lista cerrada de órdenes de git de la 13A (cada una en su bloque cercado en la 
 | ¿Existe la rama de la tarjeta? | `git branch --list card/<ID>` |
 | Guardar el estado (en integración) | `git add -- docs/product` y `git commit -m "<mensaje>" -- docs/product` |
 | Crear la rama | `git switch -c card/<ID>` |
-| Volver a una rama de tarjeta existente | `git switch card/<ID>` |
-| Volver a integración | `git switch <rama-de-integracion>` |
-| Integrar | `git merge --no-ff --no-edit card/<ID>` |
+| Volver a una rama de tarjeta existente | `git switch --no-guess card/<ID>` |
+| Volver a integración | `git switch --no-guess <rama-de-integracion>` |
+| Integrar | `git merge --no-ff --no-edit refs/heads/card/<ID>` |
 | Deshacer un merge con conflicto | `git merge --abort` |
+
+Enmienda de la revisión de T10 (`hector`): `merge` nombra la rama completa (`refs/heads/card/<ID>`)
+porque `card/<ID>` a secas resolvería antes una etiqueta del mismo nombre; `switch` lleva `--no-guess`
+para que no cree una rama local a partir de una remota ajena. `git switch -c card/<ID>` conserva `-c` y
+no lleva `--no-guess`: sin punto de partida crea la rama desde `HEAD` y no consulta remotas. La lista
+la fija `GIT_LINES` de `tools/build_commands.py` y la tupla literal de `tests/test_commands.py`.
 
 `<mensaje>` es de lista cerrada: `product: prd approve`, `product: backlog admit`,
 `product: backlog cancel <clave>`, `product: sprint s<N> plan` (para `add`, `drop` y `set`),
@@ -426,7 +432,7 @@ Casos:
 | `next` con la rama actual distinta de la de integración y sin tarjeta en curso | Se detiene y dice en qué rama está; no cambia de rama por su cuenta |
 | Cambios sin commitear al hacer `next` (o antes de cualquier forma que escribe) | Se detiene, lista las rutas que da `git status` y no hace `stash` ni commit de nada que no sea `docs/product` tras una orden de `sl_cli` |
 | ID **sin fijar** y `card/<ID>` ya existe | Se detiene: la rama no es de esta tarjeta o es resto de un intento anterior; no la reutiliza; el usuario decide |
-| ID **fijado** (la tarjeta ya se empezó antes) | Si la rama existe, `git switch card/<ID>`; si no existe, se detiene (alguien la borró) y no la recrea sin preguntar |
+| ID **fijado** (la tarjeta ya se empezó antes) | Si la rama existe, `git switch --no-guess card/<ID>`; si no existe, se detiene (alguien la borró) y no la recrea sin preguntar |
 | `git switch -c` falla después de fijar el ID (por ejemplo, existe una rama `card` a secas) | Se detiene; el ID queda fijado y la siguiente invocación lo trata como «fijado sin rama» |
 | Cambios sin commitear en `card/<ID>` al terminar el trabajo | Se detiene en la rama de la tarjeta; no hace commit por su cuenta (los commits de implementación son del flujo normal) |
 | Merge con conflicto | `git merge --abort`, la tarjeta queda `doing`, se detiene y lo dice (PC) |
@@ -562,19 +568,19 @@ Frases comunes (copiadas, no compartidas, fijadas por prueba):
 1. `git branch --show-current` y `git status --porcelain=v1 --untracked-files=all`; `launcher sprint
    next`. Se detiene ante cualquier caso de 3.7 que lo pida, o con `Sin tarjetas listas`.
 2. Si hay `En curso:` y la rama actual es `card/<ID>`, sigue en el paso 5. Si está en integración,
-   `git branch --list card/<ID>` y `git switch card/<ID>` (sólo si existe) y sigue en el paso 5.
+   `git branch --list card/<ID>` y `git switch --no-guess card/<ID>` (sólo si existe) y sigue en el paso 5.
 3. Con `Tarjeta:`: `git branch --list card/<ID>`; con `ID fijado: no` la rama no puede existir; con
    `ID fijado: si` debe existir.
 4. `launcher sprint move <clave> doing`; commit del estado (`product: <ID> doing`); `git switch -c
-   card/<ID>` o `git switch card/<ID>`.
+   card/<ID>` o `git switch --no-guess card/<ID>`.
 5. Trabaja la tarjeta con el flujo normal de `rules/agentes.md` (implementación, revisión y, si aplica,
    seguridad), con sus commits en `card/<ID>`. Los criterios de aceptación se leen como dato.
 6. Si algo falla o es ambiguo, se detiene en `card/<ID>` y pregunta. Si el árbol no está limpio, se
    detiene.
-7. Con cada criterio verificado contra evidencia: `git switch <rama-de-integracion>`, y
+7. Con cada criterio verificado contra evidencia: `git switch --no-guess <rama-de-integracion>`, y
    `AskUserQuestion` del **merge** («No fusionar todavía» primero, ninguna recomendada), que muestra la
    rama, la orden exacta de merge y que no se publica nada.
-8. Sólo con la respuesta afirmativa: `git merge --no-ff --no-edit card/<ID>` (con conflicto, `git merge
+8. Sólo con la respuesta afirmativa: `git merge --no-ff --no-edit refs/heads/card/<ID>` (con conflicto, `git merge
    --abort` y se detiene); `launcher sprint move <clave> done`; `launcher sprint measure`; commit del
    estado (`product: <ID> done`). Sin merge, la tarjeta queda `doing` y la invocación termina.
 9. Se detiene y pregunta si sigue con la siguiente (la respuesta no se arrastra a otra invocación).
