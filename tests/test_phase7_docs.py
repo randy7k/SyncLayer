@@ -95,10 +95,8 @@ CLAUDE_REQUIRED = (
 # El conteo de la fase vive en la seccion de cierre; ahi se exige el estado final y en todo CLAUDE.md no puede
 # quedar el conteo anterior.
 CLOSE_TITLE = "Cierre de un cambio"
-CLOSE_REQUIRED = (
-    ("T1 a T10", r"T1 a T10"),
-    ("11 de 11", r"11 de 11"),
-)
+# Sin piezas obligatorias: el avance por fase vive solo en PLAN.md y en el README, no en esta seccion.
+CLOSE_REQUIRED = ()
 STALE_COUNTS = ("10 de 11", "T1 a T9 hechas")
 # Piezas que deben estar en el bloque de T10 (la sub-vineta 'T10, documentacion' y las que le siguen hasta la
 # siguiente vineta de primer nivel): sin T10 ese bloque no existe.

@@ -510,9 +510,7 @@ def readme_global_problems(md):
 
 def claude_global_problems(md):
     problems = []
-    sec = section(md, T_CLOSE)
-    if sec is None or "Fase 11" not in sec or "feat/depuracion-backlog" not in sec:
-        problems.append("CLAUDE.md: 'Cierre de un cambio' no nombra la Fase 11 y su rama")
+    # La seccion 'Cierre de un cambio' ya no nombra cada fase ni su rama: el avance vive en PLAN.md y en el README.
     for m in re.finditer(r"como mucho 12", md):
         rest = md[m.end():]
         stop = re.search(r"\n  - |\n- |\n## ", rest)
@@ -642,7 +640,6 @@ class Fixtures(unittest.TestCase):
     def test_the_claude_global_check(self):
         good = FIX_CLAUDE + NL + "## " + T_CLOSE + NL + NL + FIX_CLOSE + NL
         self.assertEqual(claude_global_problems(good), [])
-        self.assertNotEqual(claude_global_problems(good.replace("Fase 11", "Fase X")), [])
         old = "  - Fase 9, T1: como mucho 12 entradas." + NL
         self.assertNotEqual(claude_global_problems(old + good), [])
         amended = "  - Fase 9, T1: como mucho 12 entradas (sustituido en la Fase 11)." + NL

@@ -513,13 +513,7 @@ def readme_global_problems(md):
 
 def claude_global_problems(md):
     problems = []
-    sec = section(md, T_CLOSE)
-    if sec is None or "Fase 12" not in sec or "feat/backlog-y-verificacion" not in sec:
-        problems.append("CLAUDE.md: 'Cierre de un cambio' no nombra la Fase 12 y su rama")
-    elif not re.search(r"7 de 8 unidades", sec):
-        problems.append("CLAUDE.md: 'Cierre de un cambio' no dice 7 de 8 unidades para la Fase 12")
-    elif re.search(r"(?<![0-9])(?:[0-6]|8) de 8 unidades", sec[sec.index("La Fase 12 ("):]):
-        problems.append("CLAUDE.md: 'Cierre de un cambio' dice un avance de la Fase 12 distinto de 7 de 8")
+    # La seccion 'Cierre de un cambio' ya no nombra cada fase ni su avance: viven en PLAN.md y en el README.
     problems += claims_problems("CLAUDE.md", md)
     problems += state_phrase_problems("CLAUDE.md", md)
     problems += strict_state_note_problems(md)
@@ -728,9 +722,6 @@ class Fixtures(unittest.TestCase):
         sec = NL + "## " + T_CLOSE + NL + NL + FIX_CLOSE12 + NL
         good = FIX_CLAUDE + sec
         self.assertEqual(claude_global_problems(good), [])
-        self.assertNotEqual(claude_global_problems(good.replace("Fase 12", "Fase X")), [])
-        self.assertNotEqual(claude_global_problems(good.replace("7 de 8 unidades", "8 de 8 unidades")), [])
-        self.assertNotEqual(claude_global_problems(good.replace("7 de 8 unidades", "6 de 8 unidades")), [])
         self.assertNotEqual(claude_global_problems(good.replace(PHASE12_STATE, "Fase 12 en curso")), [])
         self.assertNotEqual(claude_global_problems(good + NL + "  - Fase 12 cerrada en la rama." + NL), [])
         self.assertNotEqual(claude_global_problems(good + NL + "El recuento de la suite completa esta en Comandos: 3700 pruebas, suite verde de la Fase 12." + NL), [])
