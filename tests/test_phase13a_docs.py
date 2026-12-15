@@ -66,17 +66,15 @@ BRANCH = r"feat/producto-prd-sprints"
 COMMANDS = tuple(bc.COMMANDS)
 SUBCOMMANDS = tuple(sl_cli.COMMANDS)
 PRODUCT = ("prd", "backlog", "sprint")
-# Una unidad mas que la Fase 13A cierra con T17: 17 de 18 (la suite completa y el cierre no cuentan hasta que exista una suite verde).
-PHASE13A_AFTER_T17 = 17
+# La Fase 13A cierra el 2026-12-15 con la suite completa corrida por modulos y en serie: 18 de 18 (T1 a T17 y el cierre).
+PHASE13A_CLOSED = 18
 
-# Afirmaciones que ningun documento puede hacer de la 13A tras T17: no hay suite completa de la fase y el cierre no se ha hecho.
+# Afirmaciones que ningun documento puede hacer de la 13B: no esta aprobada y no cuenta (el plan esta sin versionar). La forma
+# negada («no esta aprobada», «sin aprobar», «ni se cierra») no cuenta; sin el verbo en participio femenino tampoco (aprobo, cerro).
 PHASE13A_CLAIMS = (
-    (r"(?<!T\d de la )(?<!T\d\d de la )Fase 13A (cerrada|completa)\b|13A: 18 de 18|Fase 13A[^;.]{0,80}18 de 18",
-     "la Fase 13A dada por cerrada",
-     "La Fase 13A cerrada en la rama."),
-    (r"(?<!una )(?<!sin )(?<!ninguna )(?<!hay )suite (completa )?(verde|OK)\b[^.]{0,80}13A|"
-     r"13A[^.]{0,120}(?<!una )(?<!sin )(?<!ninguna )(?<!hay )suite (completa )?(verde|OK)\b", "una suite verde de la 13A",
-     "La suite verde de la Fase 13A midio 4000 pruebas."),
+    (r"13B(?:(?!\bno\b|\bsin\b|\bni\b)[^;.]){0,40}\b(aprobad[ao]|cerrad[ao]|complet[ao])\b",
+     "la Fase 13B dada por aprobada o cerrada",
+     "La Fase 13B aprobada y cerrada en la rama."),
 )
 
 
@@ -504,7 +502,7 @@ def readme_index_problems(md):
 
 
 def claims_problems(label, text):
-    """Ningun documento da la Fase 13A por cerrada, completa o con una suite verde."""
+    """Ningun documento da la Fase 13B por aprobada, cerrada o completa (la 13A ya esta cerrada)."""
     f = flat(text)
     return ["%s: conserva una afirmacion que la 13A no puede hacer: %s" % (label, name)
             for rx, name, _s in PHASE13A_CLAIMS if re.search(rx, f)]
@@ -546,10 +544,10 @@ def phase8_exclusion_problems():
 
 
 def progress_problems():
-    """T17 cierra una unidad mas de la 13A: 17 de 18 en tests/test_phase9_docs.py (README y PLAN.md lo exigen desde alli)."""
+    """El cierre de la 13A: 18 de 18 en tests/test_phase9_docs.py (README y PLAN.md lo exigen desde alli)."""
     k, n = p9.PHASE13A_DONE, p9.PHASE13A_UNITS
-    if (k, n) != (PHASE13A_AFTER_T17, 18):
-        return ["avance: PHASE13A_DONE de tests/test_phase9_docs.py dice %d de %d; con T17 cerrada son %d de 18" % (k, n, PHASE13A_AFTER_T17)]
+    if (k, n) != (PHASE13A_CLOSED, 18):
+        return ["avance: PHASE13A_DONE de tests/test_phase9_docs.py dice %d de %d; con la 13A cerrada son %d de 18" % (k, n, PHASE13A_CLOSED)]
     return []
 
 
@@ -565,7 +563,7 @@ class RealDocuments(unittest.TestCase):
     def test_the_readme_index_and_titles_and_old_phrases(self):
         self.assertEqual(readme_global_problems(read_text(README)), [])
 
-    def test_claude_and_history_and_backlog_do_not_claim_a_closed_13a(self):
+    def test_claude_and_history_and_backlog_do_not_claim_an_approved_13b(self):
         for label, path in (("CLAUDE.md", CLAUDE_MD), ("HISTORY.md", HISTORY), ("backlog", BACKLOG), ("PLAN.md", PLAN_MD)):
             with self.subTest(doc=label):
                 self.assertEqual(claims_problems(label, read_text(path)), [])
@@ -577,7 +575,7 @@ class RealDocuments(unittest.TestCase):
     def test_phase8_readme_tests_no_longer_exclude_the_product_commands(self):
         self.assertEqual(phase8_exclusion_problems(), [])
 
-    def test_the_progress_reference_is_seventeen_of_eighteen(self):
+    def test_the_progress_reference_is_eighteen_of_eighteen(self):
         self.assertEqual(progress_problems(), [])
 
 
@@ -689,8 +687,8 @@ class Fixtures(unittest.TestCase):
         timeline = "## L" + chr(0xED) + "nea de tiempo y avance" + NL + NL + README_CMD_STALE[0][2] + NL
         self.assertEqual(readme_global_problems(good + NL + timeline), [])
 
-    def test_the_claims_check_flags_a_closed_13a(self):
-        ok = "La Fase 13A sigue en curso: 17 de 18. No hay una suite completa verde de la 13A."
+    def test_the_claims_check_flags_an_approved_13b(self):
+        ok = "La Fase 13A esta cerrada: 18 de 18. La 13B no esta aprobada y no cuenta; su plan esta sin aprobar."
         self.assertEqual(claims_problems("x", ok), [])
         for rx, name, sample in PHASE13A_CLAIMS:
             with self.subTest(claim=name):
