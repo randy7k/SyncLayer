@@ -73,11 +73,12 @@ def bullet_of(sec, rx):
 
 # --- README: "Comandos" -------------------------------------------------------------------------------------------------
 COMMANDS_REQUIRED = (
-    ("son ocho comandos", r"\bSon ocho\b"),
+    # Fase 13A, T17: el README suma los tres comandos de producto (once comandos, diez subcomandos); lo fija tests/test_phase13a_docs.py.
+    ("son once comandos", r"\bSon once\b"),
     ("dieciseis skills", r"diecis.is skills"),
     ("clear es hibrida", r"h.brida.{0,300}clear|clear.{0,300}h.brida"),
     ("la fila de /sl-clear", r"`/sl-clear` y `/synclayer-clear`"),
-    ("siete subcomandos de sl_cli", r"Los siete subcomandos de `tools/sl_cli\.py`"),
+    ("diez subcomandos de sl_cli", r"Los diez subcomandos de `tools/sl_cli\.py`"),
     ("handoff sin subcomando", r"`?handoff`? no tiene subcomando"),
     ("clear: dos pasos con huella", r"clear.{0,600}Huella del borrado"),
     ("clear: no ejecuta /clear", r"no ejecuta `?/clear`?"),
@@ -250,7 +251,7 @@ CLAUDE_REQUIRED = (
     ("sin verificar (G1)", r"sin verificar|NO verificado|no verificado"),
 )
 CLAUDE_GENERAL = (
-    ("ocho comandos en el bullet de T12", r"ocho, con los dos prefijos"),
+    ("ocho comandos en el bullet de T12", r"ocho, con los dos prefijos"),  # sigue en CLAUDE.md: es el bullet historico de la Fase 8, T12
     ("la Fase 10 en el cierre de un cambio", r"Fase 10.{0,400}feat/sl-clear|feat/sl-clear.{0,400}Fase 10"),
 )
 
@@ -347,9 +348,9 @@ class ReadmeCommands(unittest.TestCase):
                 self.assertNotEqual(mutated, self.md)
                 self.assertIn("README Comandos: falta: " + label, commands_problems(mutated))
 
-    def test_the_tables_cover_eight_commands_and_seven_subcommands(self):
-        self.assertEqual(len(p8r.ALL_COMMANDS), 8)
-        self.assertEqual(len(p8r.SUBCOMMANDS), 7)
+    def test_the_tables_cover_eleven_commands_and_ten_subcommands(self):
+        self.assertEqual(len(p8r.ALL_COMMANDS), 11)
+        self.assertEqual(len(p8r.SUBCOMMANDS), 10)
         self.assertIn("clear", p8r.ALL_COMMANDS)
         sec = section(self.md, COMMANDS_TITLE)
         mutated = self.md.replace(sec, sec.replace("`/synclayer-clear`", "`/x`"), 1)

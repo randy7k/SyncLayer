@@ -546,6 +546,21 @@ Que cada sprint se ejecute en bucle: tomar la tarjeta prioritaria lista, impleme
 - Un bucle sin supervisión que consume cuota o hace llamadas a servicios externos necesita presupuesto y topes antes de existir; evaluarlo con `hector` al planificar.
 - Esta candidata no cambia el comportamiento actual de SyncLayer ni los archivos gestionados.
 
+## Pendientes de la Fase 13A (2026-12-15)
+
+Lo que dejaron abierto T1 a T17 de la Fase 13A ([plan](2026-12-10-fase13-prd-y-flujo-del-producto.md), rama `feat/producto-prd-sprints`). Ninguno cambia un archivo gestionado por sí solo; cada uno necesita una decisión del propietario.
+
+- Guarda del agente de planes: `atlas` escribe PRD y tarjetas nuevas con una restricción que es sólo texto de su prompt. El modo `planner` de `hooks/agent_guard.py` existe y está probado, pero sin cablear: `agents/atlas.md` no tiene `hooks:`. Cablearlo es una tarea aparte con efecto dominó (D21, conteos de copias de proyecto, `agents_data.py` y los SVG). Mientras tanto, `/sl-prd new` y `/sl-backlog generate` comparan `git status`, que no ve `.git/`, los archivos ignorados ni las rutas fuera del proyecto. Opciones anotadas: cablear la guarda, un hash de `.git/config` y `.git/hooks` en `sl_cli backlog`, o no encadenar `admit` tras `generate`.
+- `sprint set` sin huella: `set budget`, `set days` y `set branch` son de un paso y no llevan huella ni regla `permissions.ask`; con `set budget` y `set days -` el modelo podría saltarse la barrera D18 si ejecuta el lanzador por su cuenta. Documentar reglas `ask` opcionales para `sprint set` y `sprint move` (heurística; sin verificar, G1).
+- Reglas `ask` opcionales para `git merge` y `git switch`: la forma `next` de `/sl-sprint` ejecuta ambos y el merge no tiene huella; la barrera es la pregunta de la skill y el permiso de la herramienta. Sin verificar en Claude Code real (G1).
+- `/sl-prd new` y `/sl-backlog generate` no comprueban la rama actual: desde `card/<ID>` las tarjetas nuevas quedan sin seguimiento en esa rama y `admit` se detiene. Posible; sin verificar.
+- `set branch` con la rama de integración ya fijada: hoy la skill exige que el valor sea igual a la rama actual y no cambia una rama ya fijada; falta decidir si se permite cambiarla y con qué confirmación.
+- Medición: `measured_tokens` es un dato del repositorio no verificado (D18 es una barrera de proceso, no un control de seguridad), y dos proyectos cuyas rutas den el mismo nombre de carpeta podrían mezclar llamadas. Sin verificar con un `~/.claude` real (G1).
+- Procedencia de la rama: un ID fijado en `product.json` no prueba que `card/<ID>` sea de la tarjeta (no hay `merge-base` en la lista cerrada de `GIT_LINES`); riesgo residual con un repositorio ajeno. El merge y el `switch` ejecutan los hooks del repositorio.
+- Release: el flujo de release llega en la 13B ([plan](2026-12-10-fase13b-release-y-agentes.md)), que no está aprobada y no cuenta en el avance.
+- Cierre de la 13A: falta la suite completa (nunca corrida en esta fase; todo se verificó por módulos), `hector` y `salomon` sobre el cambio completo y la memoria. La 13A no se da por cerrada hasta entonces.
+- Sin verificar en la 13A: Claude Code real (G1), la rama POSIX y PowerShell 7. Las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar con `install.ps1`.
+
 ## Orden sugerido
 
 1. Terminar el instalador (la configuración se apoya en él).
