@@ -5046,7 +5046,7 @@ class A22WrittenPaths(ts.Base):
 
 
 class SkillsAreManaged(unittest.TestCase):
-    """T11: las 14 skills y el lanzador SON archivos gestionados: estan en el manifiesto con su hash canonico, la lista
+    """T11 (T16 de la Fase 13A): las skills (dos prefijos por comando) y el lanzador SON archivos gestionados: estan en el manifiesto con su hash canonico, la lista
     permitida los acepta y no hay en skills/ ni en synclayer/ nada que el manifiesto no liste."""
 
     def manifest(self):

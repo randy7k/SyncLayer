@@ -11,6 +11,15 @@
 - Estado: el modo NO está cableado en ningún agente (`agents/atlas.md` no tiene `hooks:`); hasta cablearlo y reinstalar, la restricción de `atlas` sigue siendo sólo texto. Cablearlo es una tarea aparte con efecto dominó (`atlas` saldría de las copias de proyecto, cambian `names.GUARDED`, `agents_data.py`, los SVG y los conteos de agentes con guarda).
 - Límites: texto puro (no resuelve enlaces, junctions ni `.git` como archivo-puntero); un `.md` permitido puede ser cualquier `.md` del proyecto; falsos positivos con `~`, `..` y rutas no ASCII; si `python` no está en el `PATH` falla abierto. Efecto en Claude Code real sin verificar (G1).
 
+### Añadido (Fase 13A, T16)
+
+- 2026-12-15: T16 de la Fase 13A cerrada, prueba de punta a punta del flujo de producto con el lanzador instalado (A26). Solo pruebas: sin código de producción ni archivos gestionados nuevos (siguen 35 y un árbol instalado de 37, con veintidós skills; el manifiesto no cambia).
+- `tests/test_sl_launcher.py`, clase `Case41InstalledEndToEnd`: `test_a26_update_from_an_install_of_twentynine_adds_the_six_product_skills` (origen sintético de 29 archivos: NUEVO 6, IGUAL 29; no cubre un ACTUALIZAR real) y `test_a26_the_installed_launcher_runs_the_whole_product_flow` (el lanzador instalado recorre `prd`, `prd approve`, `backlog admit` y `sprint set`, `add`, `start`, `next`, `move`, `measure` y `close` en un proyecto temporal con git aislado y un HOME señuelo intacto; las huellas falsas y las vistas previas no escriben; el ajuste de reloj edita `product.json` fuera de `sl_cli`). `SkillsAreManaged` de `tests/test_commands.py`: ancla literal 22.
+- Revisión: `salomon` aprobado con observaciones (sin Critical ni Important; 5 de 6 Minor corregidos sin re-revisión; queda código duplicado con `test_q17` y `test_case7`); `hector` sin Critical, High ni Medium (3 Low sin cambio).
+- Verificado por módulo: `test_sl_launcher` 76 OK (2 saltadas); 64 OK en las pruebas A26 más `SkillsAreManaged`, `test_rename` y `NoHiddenChars`. Sin suite completa.
+- Límites: no cubre un ACTUALIZAR real desde la fase anterior ni una tarjeta arrastrada con rama; rama POSIX sin verificar.
+- Avance: 16 de 18 en la 13A; global (1100 + 100 × 7 ÷ 8 + 100 × 16 ÷ 18) ÷ 13 = (1100 + 87,5 + 88,89) ÷ 13 = 1276,39 ÷ 13 = 98,18 % (98 %, 10 cuadros: 9,82 redondea a 10); fase 13A: 88,89 % (9 cuadros: 8,89 redondea a 9).
+
 ### Añadido (Fase 13A, T15)
 
 - 2026-12-14: T15 de la Fase 13A cerrada, reglas y guía del flujo de producto (A25). Cambian `rules/agentes.md` y `docs/agentes.md` (archivos gestionados y transformados al instalar; manifiesto regenerado). NO añade archivos gestionados: siguen 35 y un árbol instalado de 37, con veintidós skills; el código no cambia.

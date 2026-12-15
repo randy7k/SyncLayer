@@ -10,6 +10,7 @@ deja un registro si se ejecuta, y en proceso con subprocess.run parchado (con co
 """
 
 import ast
+import datetime
 import hashlib
 import importlib.util
 import io
@@ -37,8 +38,11 @@ sys.path.insert(0, TOOLS)
 
 import managed_ref as mr  # noqa: E402
 import names as nm  # noqa: E402
+import product_ref as pr  # noqa: E402
 import sl_cli  # noqa: E402
+import sl_product as sp  # noqa: E402
 import ui_config  # noqa: E402
+import usage_synth as us  # noqa: E402
 
 BS = chr(92)
 POWERSHELL = shutil.which("powershell")
@@ -1295,6 +1299,176 @@ class Case41InstalledEndToEnd(unittest.TestCase):
                              read(os.path.join(ROOT, *rel.split("/"))).replace(b"\r\n", b"\n"), rel)
         files = [p for p, h in tree_hash(self.claude).items() if h != "<dir>"]
         self.assertEqual(len(files), mr.INSTALLED_TREE)
+
+    def test_a26_update_from_an_install_of_twentynine_adds_the_six_product_skills(self):
+        # Fase 13A, T16 (A26): origen previo SINTETICO = el repositorio sin las seis skills de prd, backlog y sprint (29 archivos).
+        # Se cuenta len(origen). Como en Q17, el resto de archivos del origen previo son los actuales: no cubre ACTUALIZAR.
+        product_paths = [p for p in mr.NEW_PATHS if re.match(r"skills/(sl|synclayer)-(prd|backlog|sprint)/SKILL\.md\Z", p)]
+        self.assertEqual(sorted(product_paths), sorted(mr.PRODUCT_ALLOWED_PATHS))
+        self.assertEqual(len(product_paths), 6, product_paths)
+        old = os.path.join(self.tmp, "old-source")
+        os.makedirs(old)
+        shutil.copyfile(INSTALL, os.path.join(old, "install.ps1"))
+        manifest = json.loads(read(os.path.join(ROOT, "install-manifest.json")))
+        manifest["files"] = [e for e in manifest["files"] if e["path"] not in product_paths]
+        origin = len(manifest["files"])
+        self.assertEqual(origin, mr.MANAGED_FILES - 6)
+        write(os.path.join(old, "install-manifest.json"), (json.dumps(manifest, indent=2) + "\n").encode("ascii"))
+        for e in manifest["files"]:
+            write(os.path.join(old, *e["path"].split("/")), read(os.path.join(ROOT, *e["path"].split("/"))))
+        proc = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                               os.path.join(old, "install.ps1"), "-Target", self.claude], cwd=self.work, env=self.env(),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        out = proc.stdout.decode("utf-8", "replace")
+        self.assertEqual(proc.returncode, 0, out + proc.stderr.decode("utf-8", "replace"))
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % origin, out.splitlines())
+        for rel in product_paths:
+            self.assertFalse(os.path.exists(os.path.join(self.claude, *rel.split("/"))), rel)
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Resumen: NUEVO=6 IGUAL=%d ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % origin, out.splitlines())
+        for rel in product_paths:
+            self.assertEqual(read(os.path.join(self.claude, *rel.split("/"))),
+                             read(os.path.join(ROOT, *rel.split("/"))).replace(b"\r\n", b"\n"), rel)
+        files = [p for p, h in tree_hash(self.claude).items() if h != "<dir>"]
+        self.assertEqual(len(files), mr.INSTALLED_TREE)
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
+
+    def product_env(self):
+        env = dict((k, v) for k, v in self.env().items() if not k.upper().startswith("GIT_"))
+        env.update({"GIT_CEILING_DIRECTORIES": self.tmp, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
+        return env
+
+    def test_a26_the_installed_launcher_runs_the_whole_product_flow(self):
+        # Limite declarado: el ajuste de reloj de mas abajo edita product.json por fuera de sl_cli (escritura directa del
+        # archivo de pruebas, validada con sp.validate_state), porque el reloj real no deja que las llamadas sinteticas caigan
+        # dentro del intervalo.
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        proj = os.path.join(self.tmp, "proj")
+        os.makedirs(proj)
+        env = self.product_env()
+        git = shutil.which("git")
+        if git:
+            for args in (["init", "-q"], ["symbolic-ref", "HEAD", "refs/heads/main"]):
+                self.assertEqual(subprocess.run([git] + args, cwd=proj, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                                stderr=subprocess.PIPE, timeout=60).returncode, 0)
+        else:
+            os.makedirs(os.path.join(proj, ".git"))
+        area = os.path.join(proj, "docs", "product")
+        state_path = os.path.join(area, "product.json")
+
+        def go(*args, expect=0):
+            proc = subprocess.run([sys.executable, "-I", "-B", self.installed] + list(args), cwd=proj, env=env,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+            out, err = proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
+            self.assertEqual(proc.returncode, expect, "%s: %s%s" % (args, out, err))
+            return out, err
+
+        def token(*args):
+            snapshot = tree_hash(proj)
+            out, err = go(*args)
+            self.assertEqual(tree_hash(proj), snapshot, args)  # la vista previa no escribe
+            found = re.findall(r"Huella del plan de producto: ([0-9a-f]{12})\.", out)
+            self.assertEqual(len(found), 1, out)
+            return found[0]
+
+        def fake(*args):
+            snapshot = tree_hash(proj)
+            go(*args, "--confirm", "0" * 12, expect=1)
+            self.assertEqual(tree_hash(proj), snapshot, args)  # la huella falsa no escribe
+
+        def state():
+            return sp.parse_state(read(state_path).decode("ascii"))
+
+        # PRD: estado, vista previa, huella equivocada y aprobacion
+        prd = pr.prd_text()
+        write(os.path.join(area, "PRD.md"), prd)
+        out, err = go("prd")
+        self.assertIn("Estado del PRD: Draft", out.splitlines())
+        tok = token("prd", "approve")
+        fake("prd", "approve")
+        out, err = go("prd", "approve", "--confirm", tok)
+        self.assertIn("Guardado: docs/product/product.json", out)
+        self.assertEqual(state()["prd"]["sha256"], hashlib.sha256(prd.encode("utf-8")).hexdigest())
+        self.assertTrue(any(l.startswith("Estado del PRD: Approved") for l in go("prd")[0].splitlines()))
+        # backlog: tarjetas nuevas, tablero y admision en dos pasos
+        write(os.path.join(area, "cards", "c01-login.md"), pr.card_text(id="c01", slug="login", dependencies="-", priority="30"))
+        write(os.path.join(area, "cards", "c02-logout.md"),
+              pr.card_text(id="c02", slug="logout", title="Logout", dependencies="-", priority="20", estimate="5"))
+        go("backlog")
+        tok = token("backlog", "admit")
+        fake("backlog", "admit")
+        out, err = go("backlog", "admit", "--confirm", tok)
+        self.assertIn("Guardado: docs/product/product.json", out)
+        self.assertEqual(sorted(state()["cards"]), ["c01", "c02"])
+        self.assertIn(", 0 nuevas sin admitir,", go("backlog")[0])
+        # sprint: planificacion, inicio en dos pasos
+        go("sprint", "set", "budget", "2000000")
+        go("sprint", "set", "branch", "main")
+        go("sprint", "add", "c01")
+        go("sprint", "add", "c02")
+        tok = token("sprint", "start")
+        fake("sprint", "start")
+        go("sprint", "start", "--confirm", tok)
+        self.assertEqual(state()["sprints"][0]["state"], "open")
+        # next: solo sl_cli, no escribe nada
+        before = tree_hash(proj)
+        out, err = go("sprint", "next")
+        self.assertEqual(tree_hash(proj), before)
+        self.assertEqual(re.findall(r"^Tarjeta: (\S+)$", out, re.M), ["c02"], out)
+        self.assertIn("Rama de integracion: main", out.splitlines())
+        self.assertEqual(len(re.findall(r"^ID: \S+$", out, re.M)), 1, out)
+        key = "c02"
+        # move doing fija el ID y abre el intervalo
+        out, err = go("sprint", "move", key, "doing")
+        self.assertRegex(out, r"ID de la tarjeta: \S+ \(rama card/\S+\)")
+        self.assertEqual(state()["cards"][key]["state"], "doing")
+        # el reloj es el real: se retrasa una hora el inicio del sprint y el intervalo para que las llamadas sinteticas caigan dentro
+        data = state()
+        shift = datetime.timedelta(hours=1)
+        fmt = "%Y-%m-%dT%H:%M:%SZ"
+        back = lambda text: (datetime.datetime.strptime(text, fmt) - shift).strftime(fmt)
+        data["sprints"][0]["started"] = back(data["sprints"][0]["started"])
+        data["cards"][key]["intervals"] = [[back(a), b] for a, b in data["cards"][key]["intervals"]]
+        self.assertEqual(sp.validate_state(data), [])
+        write(state_path, sp.serialize_state(data))
+        opened = datetime.datetime.strptime(data["cards"][key]["intervals"][0][0], fmt)
+        tree = us.Tree(self.tmp, claude_name="claude")
+        folder = us.folder_name_for(proj)
+        for n, minutes in enumerate((10, 20), 1):
+            start = (opened + datetime.timedelta(minutes=minutes)).strftime(fmt)
+            end = (opened + datetime.timedelta(minutes=minutes, seconds=30)).strftime(fmt)
+            tree.subagent(folder, "sess", "a%d" % n, [us.user(start), us.assistant("msg-%d" % n, end,
+                                                                                   usage_value=us.usage(inp=10, out=5, cache_w=2, cache_r=3))])
+        out, err = go("sprint", "measure")
+        measure = state()["cards"][key]["measure"]
+        self.assertEqual((measure["calls"], measure["input_tokens"], measure["output_tokens"]), (2, 20, 10), measure)
+        self.assertEqual(state()["sprints"][0]["measured_tokens"], 40)
+        go("sprint", "move", key, "done")
+        self.assertEqual(state()["cards"][key]["state"], "done")
+        # cierre en dos pasos: registro, estado y arrastre
+        tok = token("sprint", "close")
+        fake("sprint", "close")
+        self.assertFalse(os.path.exists(os.path.join(area, "sprints", "s1.md")))
+        out, err = go("sprint", "close", "--confirm", tok)
+        self.assertIn("Guardado: docs/product/sprints/s1.md", out)
+        self.assertTrue(os.path.isfile(os.path.join(area, "sprints", "s1.md")))
+        self.assertGreater(os.path.getsize(os.path.join(area, "sprints", "s1.md")), 0)
+        other = "c02" if key == "c01" else "c01"
+        mirror = "docs/product/cards/%s" % os.path.basename(
+            next(p for p in os.listdir(os.path.join(area, "cards")) if p.startswith(other + "-")))
+        self.assertIn("Guardado: " + mirror, out)
+        carried = sp.parse_card(read(os.path.join(proj, *mirror.split("/"))).decode("utf-8"), os.path.basename(mirror))
+        self.assertEqual((carried["status"], carried["sprint"]), ("Backlog", None))
+        self.assertIsNone(carried["branch"])  # la tarjeta arrastrada nunca se inicio: sin rama que conservar
+        final = state()
+        self.assertEqual(sp.validate_state(final), [])
+        self.assertEqual(final["sprints"][0]["state"], "closed")
+        other = "c02" if key == "c01" else "c01"
+        self.assertEqual((final["cards"][key]["state"], final["cards"][other]["state"]), ("done", "backlog"))
+        # el HOME senuelo no se toco en todo el recorrido
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
 
     def test_q17_the_installed_launcher_runs_clear_preview_and_confirm(self):
         code, out, err = self.install()
