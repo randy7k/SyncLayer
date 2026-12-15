@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent_guard: hook PreToolUse de Claude Code para limitar lo que puede escribir un agente.
 
-Uso: python agent_guard.py <tests-only|readonly|bounded-waits> [--allow-temp]
+Uso: python agent_guard.py <tests-only|readonly|bounded-waits|planner> [--allow-temp]
 
 Es una guarda HEURISTICA contra escrituras accidentales, NO un sandbox. Un
 interprete en una linea (`python -c`, `node -e`, `perl -e`, `powershell -Command`,
@@ -78,6 +78,19 @@ Modos:
               Solo mira la herramienta Bash (PowerShell no). HEURISTICA de texto, no un
               sandbox: `python -c`, `bash -c` armado con variables, alias o un script aparte la
               esquivan. Ignora `--allow-temp`.
+  planner     Write/Edit/NotebookEdit/MultiEdit del agente de planes: SOLO archivos `.md`
+              dentro del proyecto. Exige `cwd` absoluto (no UNC, ni raiz de unidad, ni la
+              carpeta personal HOME/USERPROFILE o una que la contenga, ni con una carpeta
+              protegida en el camino) y una ruta ASCII sin espacios al borde, bajo `cwd`, con
+              la misma forma de unidad que el cwd (`/c/`, `/mnt/c/` o `C:`). Bloquea `..`,
+              `:` salvo la unidad (flujos NTFS), `~` (8.3), `* ? < > | "`, controles, nombres
+              de dispositivo de Windows (con o sin extension), segmentos `.git`, `.claude`,
+              `.githooks`, `.husky`, `.vscode`, `.venv`, `venv`, `node_modules` y
+              `site-packages` (sin distinguir mayusculas y sin puntos ni espacios finales) y
+              los archivos `.gitattributes`, `.gitmodules`, `.lfsconfig`, `.envrc`,
+              `claude.md` y `claude.local.md`. El mensaje recorta y escapa la ruta. Es texto
+              puro: no resuelve enlaces ni junctions (Write los atraviesa) y no mira Bash.
+              Otras herramientas pasan.
 
 Solo biblioteca estandar. No usa red ni escribe archivos.
 """
@@ -87,7 +100,7 @@ import re
 import os
 import sys
 
-MODES = ("tests-only", "readonly", "bounded-waits")
+MODES = ("tests-only", "readonly", "bounded-waits", "planner")
 
 # ---------------------------------------------------------------- tests-only
 
@@ -193,6 +206,129 @@ def _check_tests_only(payload):
             "Este agente solo escribe en tests (carpetas tests/, fixtures/, e2e/, archivos "
             "test_*.py, *.spec.*, etc.); reportá el cambio necesario en el código en lugar de aplicarlo."
             % path)
+
+
+# -------------------------------------------------------------------- planner
+
+PLANNER_TOOLS = TESTS_TOOLS + ("MultiEdit",)
+PLANNER_DENY_DIRS = {".git", ".claude", ".githooks", ".husky", ".vscode", ".venv", "venv",
+                     "node_modules", "site-packages"}
+PLANNER_DENY_FILES = {".gitattributes", ".gitmodules", ".lfsconfig", ".envrc", "claude.md",
+                      "claude.local.md"}
+_PLANNER_BAD_CHARS = re.compile(r"[*?<>|\"\x00-\x1f\x7f]")
+_PLANNER_DEVICE = re.compile(r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)$")
+_PLANNER_MAX_SHOWN = 80
+
+
+def _planner_show(path):
+    """La ruta recortada y con controles y no ASCII escapados, para un mensaje."""
+    shown = ascii(path[:_PLANNER_MAX_SHOWN])[1:-1]
+    return shown + ("..." if len(path) > _PLANNER_MAX_SHOWN else "")
+
+
+def _planner_form(p):
+    """Forma de una ruta absoluta con unidad: 'mnt' (/mnt/c/x), 'msys' (/c/x) o None."""
+    q = p.replace("\\", "/")
+    if re.match(r"^/mnt/[A-Za-z](?:/|$)", q):
+        return "mnt"
+    if re.match(r"^/[A-Za-z](?:/|$)", q):
+        return "msys"
+    return None
+
+
+def _planner_segment_reason(seg):
+    if seg == "..":
+        return "la ruta lleva `..`: usa una ruta sin retrocesos."
+    if "~" in seg:
+        return "la ruta lleva `~` (nombres cortos 8.3)."
+    name = seg.rstrip(". ")
+    if not name:
+        return "segmento de ruta invalido (solo puntos o espacios)."
+    if name in PLANNER_DENY_DIRS:
+        return "la ruta pasa por `%s`, una carpeta protegida (configuracion, hooks o dependencias)." % name
+    if _PLANNER_DEVICE.match(name.split(".")[0].rstrip(" ")):
+        return "la ruta lleva un nombre de dispositivo de Windows."
+    return None
+
+
+def _planner_cwd_reason(cwd):
+    """Devuelve (motivo, cwd normalizado)."""
+    if not (isinstance(cwd, str) and cwd.strip()):
+        return "el payload no trae cwd: no se puede comprobar que la ruta este dentro del proyecto.", None
+    raw = cwd.strip().replace("\\", "/")
+    if _PLANNER_BAD_CHARS.search(cwd) or not cwd.isascii():
+        return "el cwd lleva comodines, controles o caracteres no ASCII.", None
+    if raw.startswith("//") or not (re.match(r"^[A-Za-z]:/", raw) or raw.startswith("/")):
+        return "el cwd no es una ruta absoluta valida.", None
+    c = _norm_path(cwd.strip()).rstrip("/")
+    if not c or re.match(r"^[a-z]:$", c):
+        return "el cwd es la raiz de una unidad.", None
+    segs = [x for x in re.sub(r"^[a-z]:", "", c).split("/") if x not in ("", ".")]
+    for seg in segs:
+        r = _planner_segment_reason(seg)
+        if r:
+            return "el cwd no es un proyecto valido (una carpeta del cwd: " + r[0].lower() + r[1:], None
+    for var in ("HOME", "USERPROFILE"):
+        v = os.environ.get(var)
+        if isinstance(v, str) and v.strip():
+            h = _norm_path(v.strip()).rstrip("/")
+            if h and (c == h or h.startswith(c + "/")):
+                return "el cwd es la carpeta personal o la contiene.", None
+    return None, c
+
+
+def _planner_reason(path, cwd):
+    """Motivo (str) si la ruta no se puede escribir en modo planner; None si se permite."""
+    if not path.isascii():
+        return "la ruta lleva caracteres no ASCII."
+    if _PLANNER_BAD_CHARS.search(path):
+        return "la ruta lleva comodines o caracteres de control."
+    if path != path.strip():
+        return "la ruta lleva espacios al inicio o al final."
+    reason, c = _planner_cwd_reason(cwd)
+    if reason:
+        return reason
+    p = _norm_path(path)
+    if _is_abs(p):
+        if _planner_form(path) != _planner_form(cwd.strip()):
+            return "la ruta y el cwd usan formas distintas de ruta con unidad (`/c/`, `/mnt/c/` o `C:`)."
+    else:
+        p = c + "/" + p
+    if ":" in re.sub(r"^[a-z]:", "", p):
+        return "la ruta lleva `:` (flujo de datos NTFS)."
+    if not p.startswith(c + "/"):
+        return "la ruta esta fuera del directorio de trabajo."
+    segs = [x for x in p[len(c) + 1:].split("/") if x not in ("", ".")]
+    if not segs:
+        return "la ruta no apunta a un archivo dentro del proyecto."
+    for seg in segs:
+        r = _planner_segment_reason(seg)
+        if r:
+            return r
+    last = segs[-1].rstrip(". ")
+    if last in PLANNER_DENY_FILES:
+        return "`%s` es un archivo de configuracion de git, del entorno o de instrucciones." % last
+    if not last.endswith(".md") or len(last) <= 3:
+        return "solo se escriben archivos `.md`."
+    return None
+
+
+def _check_planner(payload):
+    tool = payload.get("tool_name")
+    if tool not in PLANNER_TOOLS:
+        return None
+    prefix = "Bloqueado por agent_guard (planner): "
+    ti = payload.get("tool_input")
+    if not isinstance(ti, dict):
+        ti = {}
+    path = ti.get("notebook_path") if tool == "NotebookEdit" else ti.get("file_path")
+    if not isinstance(path, str) or not path.strip():
+        return prefix + "la llamada a %s no trae ruta de archivo." % tool
+    reason = _planner_reason(path, payload.get("cwd"))
+    if reason:
+        return (prefix + "'%s': %s Este agente solo escribe documentos .md dentro del proyecto; "
+                "reporta el cambio necesario en lugar de aplicarlo." % (_planner_show(path), reason))
+    return None
 
 
 # ------------------------------------------------------------------ readonly
@@ -2613,6 +2749,8 @@ def check(mode, allow_temp, payload):
         return _check_readonly(allow_temp, payload)
     if mode == "bounded-waits":
         return _check_bounded_waits(payload)
+    if mode == "planner":
+        return _check_planner(payload)
     return "Bloqueado por agent_guard: modo desconocido '%s'." % mode
 
 
@@ -2638,10 +2776,10 @@ def _main(argv):
             mode = a
         else:
             return _fail("Bloqueado por agent_guard: argumento inesperado '%s'. "
-                         "Uso: agent_guard.py <tests-only|readonly|bounded-waits> [--allow-temp]" % a)
+                         "Uso: agent_guard.py <tests-only|readonly|bounded-waits|planner> [--allow-temp]" % a)
     if mode not in MODES:
         return _fail("Bloqueado por agent_guard: modo desconocido o ausente (%r). "
-                     "Uso: agent_guard.py <tests-only|readonly|bounded-waits> [--allow-temp]" % mode)
+                     "Uso: agent_guard.py <tests-only|readonly|bounded-waits|planner> [--allow-temp]" % mode)
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))  # quita el BOM
     except (ValueError, UnicodeDecodeError):

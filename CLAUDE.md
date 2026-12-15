@@ -142,6 +142,8 @@ Cinco piezas, de la más abstracta a la más concreta (la cuarta, el instalador,
    (`hooks:`) de `anubis` (modo `tests-only`) y de `salomon`, `hector` y `sherlock`
    (modo `readonly --allow-temp`). Hay un tercer modo, `bounded-waits` (sólo Bash; bloquea bucles `until`/`while`
    con `sleep` o infinitos sin tope duro), que ningún agente trae enlazado: se cablea a mano en `~/.claude/settings.json`.
+   Hay un cuarto modo, `planner` (Write/Edit/NotebookEdit/MultiEdit del agente de planes; sólo archivos `.md` bajo el `cwd` del payload), que
+   tampoco está cableado en ningún agente: `agents/atlas.md` no tiene `hooks:`. Ver el bullet «`planner`» en «Comportamientos no obvios».
 
 4. El instalador: `install.ps1` (Windows PowerShell 5.1), `install-manifest.json` (los 31
    archivos gestionados con su hash canónico: los doce de antes, las veintidós skills y el lanzador) y `tools/build_manifest.py` (lo genera y lo
@@ -284,6 +286,25 @@ editar uno no actualiza el otro. `tests/` sólo existe aquí.
   (`sindri`, `anubis`, `salomon`, `hector`, `sherlock`) cierran con la regla de tareas en segundo plano (`hector`: no ejecuta nada), y
   `rules/agentes.md` y `docs/agentes.md` (transformados al instalar: nombran roles, contados en `INVENTORY`) traen la sección «Tareas en
   segundo plano».
+- `planner` (`_check_planner`; modo del hook para el agente de planes; motivo: riesgo de `hector` en T12, el agente de planes está limitado sólo por
+  el texto de su prompt y, ante una inyección, podría plantar `.git/config`, hooks, `lefthook-local.yml`, `.mcp.json`...). Mira sólo
+  `Write`, `Edit`, `NotebookEdit` y `MultiEdit` (otras herramientas pasan; no mira Bash). Lista negra más lista blanca mínima: sólo escribe bajo el
+  `cwd` del payload y el último segmento debe ser un `.md`. Bloquea `.git`, `.claude`, `.githooks`, `.husky`, `.vscode`, `.venv`, `venv`,
+  `node_modules` y `site-packages` (sin distinguir mayúsculas, sin puntos ni espacios finales), los archivos `.gitattributes`, `.gitmodules`,
+  `.lfsconfig`, `.envrc`, `claude.md` y `claude.local.md`, nombres de dispositivo de Windows, `..`, `:` salvo la unidad, `~` (8.3), los
+  caracteres prohibidos de Windows (`* ? < > | "`) y controles, TODO carácter no ASCII, rutas con espacios al borde y las formas `/c/` o `/mnt/c/`
+  que no coinciden con la del `cwd`. `cwd` inválido (ausente, relativo, UNC, raíz de unidad, `C:proj`, con un segmento protegido, igual a
+  HOME/USERPROFILE o que lo contiene) bloquea todo. No fija la carpeta de planes, así que es compatible con `plans_dir`. Sólo exit 0 o 2, falla
+  cerrado, tiempo acotado (prueba por subprocess); pruebas en la clase `Planner` de `tests/test_agent_guard.py`. ESTADO: el modo existe y está
+  probado pero NO está cableado en ningún agente (`agents/atlas.md` no tiene `hooks:`): hasta cablearlo y reinstalar, la restricción de `atlas`
+  sigue siendo sólo texto. Cablearlo es una tarea aparte, con efecto dominó: D21 y `Test-FrontmatterHasHooks` sacarían a `atlas` de las copias
+  de proyecto (`PROJECT_COPIES` 5 a 4, `PROJECT_TREE` 7 a 6), las copias de proyecto de `atlas` ya instaladas quedarían sin guarda y huérfanas, y
+  cambian `names.GUARDED`, `assets/brand/src/agents_data.py`, los SVG, los conteos de «cuatro agentes con guarda» y la frase del prompt de
+  `atlas` y del README («es una instrucción de su prompt, no un control»). LÍMITES: texto puro, no resuelve enlaces ni junctions ni `.git` como
+  archivo-puntero; un `.md` permitido puede ser cualquier `.md` del proyecto (README, un PRD aprobado); falsos positivos con `~`, `..` y rutas
+  no ASCII; HOME se compara por texto; si `python` no está en el PATH falla abierto (heredado); el hook de `~/.claude/hooks` sólo cambia al
+  reinstalar (`HOOK_SHA256` y el manifiesto se regeneraron). Revisión: `hector` (2 Medium) y `salomon` (1 Important) en la ronda 1; el
+  endurecimiento posterior (sólo `.md`, no ASCII, `cwd`) NO fue re-revisado. Efecto en Claude Code real NO verificado (G1).
 - Es una heurística, no un sandbox: `python -c`, `node -e`, `bash -c`, `eval`,
   `xargs rm`, `cmd /c` y `python -m venv` son brechas aceptadas.
 - `atlas` está fijado a `model: claude-fable-5-2` porque el alias `fable` resolvía a

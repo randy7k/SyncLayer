@@ -2,6 +2,15 @@
 
 ## [Sin publicar]
 
+### Añadido (guarda planner)
+
+- 2026-12-14: modo `planner` en `hooks/agent_guard.py`, para el agente de planes: `Write`, `Edit`, `NotebookEdit` y `MultiEdit` sólo pasan sobre archivos `.md` bajo el `cwd` del payload, con lista negra (`.git`, `.claude`, `.githooks`, `.husky`, `.vscode`, `.venv`, `venv`, `node_modules`, `site-packages`, `.gitattributes`, `.gitmodules`, `.lfsconfig`, `.envrc`, `claude.md`, `claude.local.md`, nombres de dispositivo de Windows, `..`, `:`, `~`, caracteres no ASCII) y validación del `cwd`. Sólo exit 0 o 2, falla cerrado, tiempo acotado. `HOOK_SHA256` y el manifiesto se regeneraron; `agents/`, `rules/agentes.md` y `docs/agentes.md` no cambian.
+- Motivo: riesgo señalado por `hector` en T12 (el agente de planes, limitado sólo por el texto de su prompt, podría plantar configuración de git o de hooks bajo una inyección).
+- Pruebas: clase `Planner` de `tests/test_agent_guard.py` (incluye una prueba de tiempo por subprocess).
+- Revisión: `hector` (2 Medium) y `salomon` (1 Important) en la ronda 1; el endurecimiento posterior (sólo `.md`, no ASCII, `cwd`) no fue re-revisado.
+- Estado: el modo NO está cableado en ningún agente (`agents/atlas.md` no tiene `hooks:`); hasta cablearlo y reinstalar, la restricción de `atlas` sigue siendo sólo texto. Cablearlo es una tarea aparte con efecto dominó (`atlas` saldría de las copias de proyecto, cambian `names.GUARDED`, `agents_data.py`, los SVG y los conteos de agentes con guarda).
+- Límites: texto puro (no resuelve enlaces, junctions ni `.git` como archivo-puntero); un `.md` permitido puede ser cualquier `.md` del proyecto; falsos positivos con `~`, `..` y rutas no ASCII; si `python` no está en el `PATH` falla abierto. Efecto en Claude Code real sin verificar (G1).
+
 ### Añadido (Fase 13A, T15)
 
 - 2026-12-14: T15 de la Fase 13A cerrada, reglas y guía del flujo de producto (A25). Cambian `rules/agentes.md` y `docs/agentes.md` (archivos gestionados y transformados al instalar; manifiesto regenerado). NO añade archivos gestionados: siguen 35 y un árbol instalado de 37, con veintidós skills; el código no cambia.

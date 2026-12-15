@@ -2273,5 +2273,201 @@ class RoundSixFixes(GuardTestCase):
         self.assertIsNone(tests_bash("tar -xOf tests/a.tar f"))
 
 
+CWD_P = "C:\\proj" if os.name == "nt" else "/proj"
+
+
+def planner(tool="Write", cwd=CWD_P, **ti):
+    payload = {"tool_name": tool, "tool_input": ti}
+    if cwd is not None:
+        payload["cwd"] = cwd
+    return agent_guard.check("planner", False, payload)
+
+
+class Planner(unittest.TestCase):
+    def run_hook(self, payload, mode="planner", raw=None):
+        data = raw if raw is not None else json.dumps(payload).encode("utf-8")
+        return subprocess.run([sys.executable, "-B", SCRIPT, mode], input=data,
+                              capture_output=True, timeout=30)
+
+    def assertPlannerBlocks(self, reason, what=None):
+        self.assertIsNotNone(reason, "debio bloquear: %r" % (what,))
+        self.assertIn("(planner)", reason)
+
+    def test_allowed(self):
+        for path in ["docs/plans/x.md", "docs/product/PRD.md", "docs/product/cards/c01-a.md",
+                     "docs/otra-carpeta/plan.md", "./docs/plans/x.md", "docs/./plans/x.md",
+                     "docs/.github-notes/x.md", "docs/gitconfig.md", "docs\\plans\\x.md",
+                     "docs/otra/plan.MD", "docs/plans/x.md.", "README.md",
+                     CWD_P + "/docs/plans/x.md", CWD_P.replace("/", "\\") + "\\docs\\x.md"]:
+            with self.subTest(path=path):
+                self.assertIsNone(planner(file_path=path))
+
+    def test_edit_multiedit_and_notebook_use_same_rules(self):
+        for tool in ("Edit", "MultiEdit"):
+            self.assertIsNone(planner(tool, file_path="docs/plans/x.md"))
+            self.assertPlannerBlocks(planner(tool, file_path=".git/config"))
+            self.assertPlannerBlocks(planner(tool, file_path="docs/x.yml"))
+        self.assertIsNone(planner("NotebookEdit", notebook_path="docs/n.md"))
+        self.assertPlannerBlocks(planner("NotebookEdit", notebook_path=".git/n.md"))
+        self.assertPlannerBlocks(planner("NotebookEdit", notebook_path="docs/n.ipynb"))
+
+    def test_only_markdown_files(self):
+        for path in ["lefthook-local.yml", "docs/x.pth", ".mcp.json", ".envrc", "package.json",
+                     "config/HEAD", "hooks/pre-commit", "docs/plans/x", "docs/plans/x.md.txt",
+                     "docs/x.md/y", "docs/.md", "docs/md", "x.mdx", "docs/x.py", "docs/x.sh",
+                     "docs/x.md:s", "docs/plans/"]:
+            with self.subTest(path=path):
+                self.assertPlannerBlocks(planner(file_path=path), path)
+
+    def test_denied_dirs_and_files(self):
+        for path in [".git/config.md", ".git/hooks/pre-commit.md", ".GIT/config.md",
+                     ".Git\\Config.md", "docs/../.git/config.md", "docs\\..\\.git\\config.md",
+                     "docs/./.git/hooks/x.md", ".git::$DATA", ".git:x", "GIT~1/config.md",
+                     "sub/.git/config.md", "sub/.git", ".git./x.md", ".git /x.md",
+                     ".git. ./x.md", "sub/.GIT /x.md", ".claude/x.md", "docs/.CLAUDE/x.md",
+                     ".githooks/x.md", ".husky/x.md", ".vscode/x.md", ".gitattributes",
+                     "docs/.GitModules", ".lfsconfig", "x/.envrc", ".envrc.", ".gitmodules ",
+                     "docs/../plans/x.md", "docs/..", "docs/...", "docs/ /x.md", "c:x.md",
+                     "docs/.g?t/x.md", "docs/*.md", "a\x00b.md", "\\\\srv\\share\\x.md",
+                     "//srv/share/x.md", "\\\\?\\C:\\proj\\x.md", "", "   ", CWD_P,
+                     CWD_P + "/", CWD_P + "/.git/config.md", CWD_P + "/docs/../.git/c.md",
+                     "CLAUDE.md", "docs/claude.md", "a/Claude.Local.md", "a/CLAUDE.MD.",
+                     ".venv/x.md", "venv/x.md", "docs/node_modules/x.md",
+                     "site-packages/x.md", "docs/.VENV/x.md"]:
+            with self.subTest(path=path):
+                self.assertPlannerBlocks(planner(file_path=path), path)
+
+    def test_non_ascii_paths(self):
+        for path in [".g\u0131t/config.md", ".hu\u017fky/x.md", ".g\u200cit/x.md",
+                     ".g\u200dit/x.md", "docs/x\u202e.md", "docs/\u00a0/x.md", "docs/\u00e9.md",
+                     "docs/a\u200bb.md", "docs/x.m\u0064"[:-1] + "\u0131"]:
+            with self.subTest(path=path):
+                reason = planner(file_path=path)
+                self.assertPlannerBlocks(reason, path)
+                self.assertTrue(reason.isascii(), reason)
+
+    def test_surrounding_whitespace(self):
+        for path in ["docs/plans/x.md ", " docs/plans/x.md", "docs/plans/x.md\n",
+                     "\tdocs/plans/x.md", "docs/plans/x.md\u00a0"]:
+            with self.subTest(path=path):
+                self.assertPlannerBlocks(planner(file_path=path), path)
+
+    def test_message_does_not_echo_the_raw_path(self):
+        reason = planner(file_path="docs/\x07/" + "a" * 500 + ".git/x.yml")
+        self.assertPlannerBlocks(reason)
+        self.assertNotIn("\x07", reason)
+        self.assertLess(len(reason), 500)
+        reason = planner(file_path=".g\u0131t/c.md")
+        self.assertNotIn("\u0131", reason)
+        self.assertIn("planner", planner(file_path="a/" * 100 + "x.yml"))
+
+    def test_windows_device_names(self):
+        for name in ["con", "CON", "prn", "aux", "nul", "com1", "COM9", "com0", "lpt1", "lpt0",
+                     "conin$", "conout$", "con.md", "nul.md", "aux.txt.md", "com3.x.md",
+                     "con.", "con "]:
+            for path in ["docs/%s" % name, "docs/%s/x.md" % name, "%s/x.md" % name]:
+                with self.subTest(path=path):
+                    self.assertPlannerBlocks(planner(file_path=path), path)
+        for path in ["docs/console.md", "docs/com10.md", "docs/lpt.md", "docs/auxiliar.md",
+                     "docs/nulo/x.md", "docs/icon.md"]:
+            with self.subTest(path=path):
+                self.assertIsNone(planner(file_path=path))
+
+    def test_outside_cwd(self):
+        outside = "C:\\otro\\x.md" if os.name == "nt" else "/otro/x.md"
+        for path in [outside, "../x.md", "../proj/x.md", CWD_P + "x/y.md", CWD_P + "-b/y.md",
+                     "/etc/passwd.md", "D:/x.md"]:
+            with self.subTest(path=path):
+                self.assertPlannerBlocks(planner(file_path=path), path)
+
+    def test_cwd_variants(self):
+        for cwd in [None, "", "  ", "proj", "..", 5, ["C:/p"], "C:/p/../q", "C:\\", "C:/", "c:",
+                    "C:proj", "c:x/y", "/", "//srv/share/p", "\\\\srv\\share\\p"]:
+            with self.subTest(cwd=cwd):
+                self.assertPlannerBlocks(planner(cwd=cwd, file_path="docs/x.md"), cwd)
+        payload = {"tool_name": "Write", "tool_input": {"file_path": "docs/x.md"}}
+        self.assertPlannerBlocks(agent_guard.check("planner", False, payload))
+        self.assertIsNone(planner(cwd="C:/proj/", file_path="docs/x.md"))
+        self.assertIsNone(planner(cwd="/home/u/proj", file_path="/home/u/proj/docs/x.md"))
+        self.assertPlannerBlocks(planner(cwd="/home/u/proj", file_path="/home/u/proj2/x.md"))
+
+    def test_cwd_with_protected_segment_is_blocked(self):
+        """Un cwd que pasa por una carpeta protegida (.git, .claude, venv...) bloquea TODO:
+        un ancestro protegido del cwd ya no se ignora (inverso de la version anterior)."""
+        for cwd in ["C:/.claude/work/proj", "C:/a/.git/proj", "C:/a/.GIT/proj", "C:/a/.husky",
+                    "/home/u/.vscode/p", "C:/a/.git./p", "C:/a/node_modules/p", "C:/a/venv/p"]:
+            with self.subTest(cwd=cwd):
+                self.assertPlannerBlocks(planner(cwd=cwd, file_path="docs/x.md"), cwd)
+        self.assertIsNone(planner(cwd="C:/a/proyecto-git/p", file_path="docs/x.md"))
+
+    def test_home_as_cwd_or_container_is_blocked(self):
+        env = {"HOME": "C:/Users/zed", "USERPROFILE": "C:\\Users\\zed"}
+        with mock.patch.dict(os.environ, env):
+            for cwd in ["C:/Users/zed", "C:\\Users\\zed\\", "c:/users/ZED", "C:/Users", "C:/x/.."[:0] + "C:/"]:
+                with self.subTest(cwd=cwd):
+                    reason = planner(cwd=cwd, file_path="docs/x.md")
+                    self.assertPlannerBlocks(reason, cwd)
+                    self.assertNotIn("zed", reason)
+            self.assertIsNone(planner(cwd="C:/Users/zed/proj", file_path="docs/x.md"))
+            self.assertIsNone(planner(cwd="C:/Users/zedd", file_path="docs/x.md"))
+        with mock.patch.dict(os.environ, {"HOME": "", "USERPROFILE": ""}):
+            self.assertIsNone(planner(cwd="C:/Users/zed", file_path="docs/x.md"))
+        only_profile = {"USERPROFILE": "C:\\Users\\zed"}
+        with mock.patch.dict(os.environ, only_profile):
+            os.environ.pop("HOME", None)
+            self.assertPlannerBlocks(planner(cwd="C:/Users/zed", file_path="docs/x.md"))
+
+    def test_posix_style_drive_paths_need_a_cwd_of_the_same_form(self):
+        for cwd, path in [("C:\\proj", "/c/proj/docs/x.md"), ("C:\\proj", "/mnt/c/proj/docs/x.md"),
+                          ("C:/proj", "/c/proj/docs/x.md"), ("/c/proj", "C:/proj/docs/x.md"),
+                          ("/c/proj", "/mnt/c/proj/docs/x.md"), ("/mnt/c/proj", "/c/proj/docs/x.md"),
+                          ("/mnt/c/proj", "C:\\proj\\docs\\x.md")]:
+            with self.subTest(cwd=cwd, path=path):
+                self.assertPlannerBlocks(planner(cwd=cwd, file_path=path), path)
+        self.assertIsNone(planner(cwd="/mnt/c/proj", file_path="/mnt/c/proj/docs/x.md"))
+        self.assertIsNone(planner(cwd="/c/proj", file_path="/c/proj/docs/x.md"))
+        self.assertIsNone(planner(cwd="/c/proj", file_path="docs/x.md"))
+
+    def test_missing_or_bad_path(self):
+        self.assertPlannerBlocks(planner())
+        self.assertPlannerBlocks(planner(file_path=5))
+        self.assertPlannerBlocks(planner(file_path=None))
+        self.assertPlannerBlocks(planner("NotebookEdit", file_path="docs/x.md"))
+        self.assertPlannerBlocks(agent_guard.check(
+            "planner", False, {"tool_name": "Write", "tool_input": "x", "cwd": CWD_P}))
+
+    def test_other_tools_pass(self):
+        for tool in ["Read", "Grep", "Glob", "Bash"]:
+            self.assertIsNone(planner(tool, file_path=".git/config"))
+
+    def test_cli_exit_codes(self):
+        ok = {"tool_name": "Write", "tool_input": {"file_path": "docs/plans/x.md"}, "cwd": CWD_P}
+        bad = {"tool_name": "Write", "tool_input": {"file_path": ".git/config.md"}, "cwd": CWD_P}
+        r = self.run_hook(ok)
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        r = self.run_hook(bad)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn(b"planner", r.stderr)
+        self.assertEqual(self.run_hook(None, raw=b"no json").returncode, 2)
+        self.assertEqual(self.run_hook(None, raw=b"[1]").returncode, 2)
+        self.assertEqual(self.run_hook(ok, mode="planer").returncode, 2)
+        self.assertEqual(self.run_hook(ok, mode="").returncode, 2)
+        self.assertEqual(self.run_hook({"tool_name": "Write", "tool_input": {
+            "file_path": "docs/x.md"}}).returncode, 2)  # sin cwd
+
+    def test_hook_time_is_bounded_by_subprocess(self):
+        for path in ["a/" * 20000 + "x.md", "." * 100000, "a/" * 20000 + ".git/x", "~" * 100000]:
+            payload = {"tool_name": "Write", "tool_input": {"file_path": path}, "cwd": CWD_P}
+            try:
+                r = self.run_hook(payload)
+            except subprocess.TimeoutExpired:
+                self.fail("el hook no termino a tiempo")
+            self.assertIn(r.returncode, (0, 2))
+        t0 = time.time()
+        for path in ["a/" * 5000 + "x.md", "." * 50000, "a/" * 5000 + ".git/x"]:
+            planner(file_path=path)
+        self.assertLess(time.time() - t0, 2.0)
+
+
 if __name__ == "__main__":
     unittest.main()

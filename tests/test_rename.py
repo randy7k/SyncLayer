@@ -40,7 +40,8 @@ NEW_NAMES = ["anubis", "hector", "heimdall", "hermes", "salomon", "shakespeare",
 OLD_OF = {new: old for old, new in rr.RENAME.items()}   # nombre nuevo -> nombre anterior
 # Hash canonico de hooks/agent_guard.py fijado el 2026-11-27, antes del cambio: el renombrado no lo toca.
 # Actualizado el 2026-12-02: el modo bounded-waits cambio el hook a proposito (antes 76082df9...).
-HOOK_SHA256 = "e5b10ae55f912854e5fbf2f9c0d3f24cddf46afb6e6b6c22d7b94eeea8c02fa5"
+# Actualizado el 2026-12-14: el modo planner cambio el hook a proposito (antes e5b10ae5...).
+HOOK_SHA256 = "75a06de8be83e766065f770d369d5b4b8a8b331eec3db8c3f26cbfc6d2493c00"
 
 
 class RenameTable(unittest.TestCase):

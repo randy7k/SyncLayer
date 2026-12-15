@@ -452,6 +452,32 @@ de más de 100 000 caracteres terminan en bloqueo.
   in situ, instalación de paquetes y redirección de salida a archivos.
   `--allow-temp` permite escribir sólo bajo directorios temporales.
 
+### Modo `planner`
+
+`planner` es el cuarto modo del hook y está pensado para el agente de planes (`atlas`), pero **no está
+cableado en ningún agente**: `agents/atlas.md` no tiene `hooks:`. Hasta que se cablee y se reinstale, que
+`atlas` sólo escriba lo que le toca sigue siendo una instrucción de su prompt, no un control. Sólo mira
+`Write`, `Edit`, `NotebookEdit` y `MultiEdit` (otras herramientas pasan; `Bash` no se mira). Es una lista
+negra más una lista blanca mínima:
+
+- Sólo escribe bajo el `cwd` del payload, y el último segmento de la ruta debe ser un archivo `.md`.
+- Bloquea los segmentos `.git`, `.claude`, `.githooks`, `.husky`, `.vscode`, `.venv`, `venv`,
+  `node_modules` y `site-packages`, y los archivos `.gitattributes`, `.gitmodules`, `.lfsconfig`,
+  `.envrc`, `claude.md` y `claude.local.md` (sin distinguir mayúsculas).
+- Bloquea `..`, `:` salvo el de la unidad, `~` (nombres cortos 8.3), los caracteres prohibidos de Windows
+  y de control, los nombres de dispositivo de Windows, TODO carácter no ASCII, espacios al borde de la ruta
+  y las formas `/c/` o `/mnt/c/` que no coinciden con la del `cwd`.
+- Un `cwd` inválido bloquea todo: ausente, relativo, UNC, raíz de unidad, `C:proj`, con un segmento
+  protegido, o igual a la carpeta personal (`HOME`/`USERPROFILE`) o que la contiene.
+- No fija la carpeta de planes, así que no depende de `plans_dir`.
+
+Mismo contrato que los otros modos (0 permite, 2 bloquea con el motivo por stderr, falla cerrado, tiempo
+acotado). Límites: compara texto, no resuelve enlaces ni junctions ni un `.git` que sea archivo-puntero;
+un `.md` permitido puede ser cualquier `.md` del proyecto (el README, un PRD aprobado); hay falsos
+positivos con `~`, `..` y rutas no ASCII; `HOME` se compara por texto; si `python` no está en el `PATH` del
+shell, la guarda falla abierta (como los demás modos); el hook de `~/.claude/hooks/` sólo cambia al
+reinstalar. El efecto en Claude Code real no está verificado.
+
 ### Modo `bounded-waits` y aviso de procesos huérfanos
 
 `bounded-waits` no va en el frontmatter de ningún agente: es una guarda opcional, que NO está
