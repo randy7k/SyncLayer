@@ -313,7 +313,8 @@ BACKLOG_PENDING_REQUIRED = (
     ("el plan de la fase", PLAN_PATH),
     ("la guarda del agente de planes sin cablear", nm.PLANNER + r".{0,600}(guarda|planner).{0,400}(sin cablear|no est. cablead)|planner.{0,300}sin cablear"),
     ("sprint set sin huella y reglas ask opcionales", r"sprint set.{0,400}(huella|ask)"),
-    ("reglas ask para git merge y git switch", r"git merge.{0,200}git switch|git switch.{0,200}git merge"),
+    ("la barrera tardia de docs/product con card/<ID> preexistente, resuelta", r"barrera de .docs/product.{0,400}RESUELTO"),
+    ("el modo planner no protege otros .md de instrucciones", r"planner.{0,400}lista blanca"),
     ("/sl-prd new y /sl-backlog generate no comprueban la rama actual", r"(no comprueban|sin comprobar) la rama actual"),
     ("set branch con la rama de integracion ya fijada", r"set branch.{0,300}(ya fijada|ya est. fijada)"),
     ("la medicion: measured_tokens y el nombre de carpeta", r"measured_tokens|nombre de carpeta"),
@@ -442,6 +443,7 @@ Plan `docs/plans/2026-12-10-fase13-prd-y-flujo-del-producto.md`.
 - `sprint set` no lleva huella: reglas `ask` opcionales. Reglas `ask` para `git merge` y `git switch`.
 - `/sl-prd new` y `/sl-backlog generate` no comprueban la rama actual. `set branch` con la rama de integracion ya fijada.
 - La medicion: `measured_tokens` y dos proyectos con el mismo nombre de carpeta. La procedencia de la rama: sin merge-base.
+- La barrera de `docs/product` de `next` llegaba tarde: RESUELTO. El modo `planner` pasa a lista blanca antes de cablearlo.
 - La release llega en la 13B. La suite completa de la 13A, G1, la rama POSIX y PowerShell 7 siguen sin verificar.
 
 ## Orden sugerido
@@ -532,10 +534,9 @@ def command_truth_problems():
 
 
 def phase8_exclusion_problems():
-    """T17 retira PRODUCT_SUBCOMMANDS de tests/test_phase8_readme.py: la tabla del README ya lleva los tres."""
-    if tuple(p8r.PRODUCT_SUBCOMMANDS):
-        return ["tests/test_phase8_readme.py sigue excluyendo %r de SUBCOMMANDS y ALL_COMMANDS: T17 retira PRODUCT_SUBCOMMANDS"
-                % (tuple(p8r.PRODUCT_SUBCOMMANDS),)]
+    """T17 retira PRODUCT_SUBCOMMANDS de tests/test_phase8_readme.py (el cierre quita el nombre): la tabla del README ya lleva los tres."""
+    if hasattr(p8r, "PRODUCT_SUBCOMMANDS"):
+        return ["tests/test_phase8_readme.py todavia define PRODUCT_SUBCOMMANDS: el cierre de la Fase 13A lo quita"]
     out = []
     if sorted(p8r.SUBCOMMANDS) != sorted(SUBCOMMANDS):
         out.append("test_phase8_readme.SUBCOMMANDS no es el conjunto de sl_cli.COMMANDS")

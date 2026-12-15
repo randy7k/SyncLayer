@@ -175,7 +175,7 @@ def render(template, name, command, common):
 
 
 def expected(root):
-    """{ruta relativa con /: texto} de las dieciseis skills."""
+    """{ruta relativa con /: texto} de las veintidos skills."""
     src = os.path.join(root, *SRC_DIR)
     common = _read_source(os.path.join(src, COMMON_NAME))
     out = {}

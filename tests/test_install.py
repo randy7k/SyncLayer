@@ -11271,6 +11271,8 @@ class StaleCountComments(unittest.TestCase):
         (r"\bcatorce\b", "catorce"),
         (r"\b14 skills\b", "14 skills"),
         (r"\bdoce\b", "doce"),
+        (r"(?<![\d.,x])29(?![\d.,])", "29"),
+        (r"\bdieci[sc]eis\b", "dieciseis"),
     )
 
     @staticmethod
@@ -11285,10 +11287,11 @@ class StaleCountComments(unittest.TestCase):
                 self.assertEqual(self.problems(text), [], rel)
 
     def test_the_scan_catches_mutants_and_skips_current_numbers(self):
-        for src in ("# hoy se instalan 27 archivos", "# las catorce skills", "las 14 skills y el lanzador", "lista cerrada de doce"):
+        for src in ("# hoy se instalan 27 archivos", "# las catorce skills", "las 14 skills y el lanzador", "lista cerrada de doce",
+                    "# hoy 29 archivos", "las dieciseis skills"):
             with self.subTest(mutant=src):
                 self.assertNotEqual(self.problems(src), [])
-        for src in ("# hoy se instalan %d archivos" % mr.MANAGED_FILES, "chr(127) y 270 y 1.27", "las dieciseis skills"):
+        for src in ("# hoy se instalan %d archivos" % mr.MANAGED_FILES, "chr(127) y 270 y 1.27 y 290", "las veintidos skills"):
             with self.subTest(clean=src):
                 self.assertEqual(self.problems(src), [])
 

@@ -131,8 +131,7 @@ class AllowedPhase8Paths(unittest.TestCase):
         # Fase 13A, T10, A18: seis rutas nuevas pasan; los conteos suben de dos en dos (T11 prd, T12 backlog, T13 sprint): las
         # rutas de los verbos que aun no tienen skill no entran en los conteos.
         self.assertEqual(len(mr.PRODUCT_ALLOWED_PATHS), 6)
-        self.assertEqual(len(set(mr.PRODUCT_SKILL_PATHS) & set(mr.NEW_PATHS)), 0)
-        self.assertEqual(set(mr.PRODUCT_ALLOWED_PATHS) - set(mr.NEW_PATHS), set(mr.PRODUCT_SKILL_PATHS))
+        self.assertEqual(set(mr.PRODUCT_ALLOWED_PATHS) - set(mr.NEW_PATHS), set())
         self.assertEqual(mr.INSTALLED_TREE, mr.MANAGED_FILES + mr.STATE_FILES)
         self.assertEqual(len(mr.NEW_PATHS), len(mr.SKILL_PATHS) + 1)
         for p in mr.PRODUCT_ALLOWED_PATHS:

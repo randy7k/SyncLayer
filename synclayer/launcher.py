@@ -18,6 +18,8 @@ Reglas:
   `sprint start [--confirm HUELLA]`, esta en dos pasos con huella); todo cabe en el mismo alfabeto y en MAX_ARGS (la mas larga, `sprint set
   budget N --show-paths`, tiene 5 elementos).
   Fase 13A, T6: `sprint move CLAVE (todo|doing|done)` y `sprint next` (mismo alfabeto; `sprint move c07 doing --show-paths` tiene 5 elementos).
+  Fase 13A, T7 y T8: `sprint measure` (un paso) y `sprint close [--confirm HUELLA]` (dos pasos con huella); mismo alfabeto y mismo MAX_ARGS.
+  Con ellos `prd`, `backlog` y `sprint` quedan completos: el lanzador no decide nada de su gramatica, solo valida el alfabeto y delega.
 - Los argumentos del usuario tienen una lista cerrada y un alfabeto cerrado. `--target` y `--cwd` los fija este
   lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
 - Todo mensaje es fijo y no lleva rutas ni valores recibidos. Exit 1: entorno o datos (puntero, clon); 2: uso

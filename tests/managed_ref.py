@@ -30,12 +30,9 @@ SKILL_PATHS = tuple("skills/%s-%s/SKILL.md" % (pre, verb) for pre in SKILL_PREFI
 LAUNCHER_PATH = "synclayer/launcher.py"
 NEW_PATHS = SKILL_PATHS + (LAUNCHER_PATH,)
 # Fase 13A, T10: la lista permitida admite ya los tres verbos del producto (PRODUCT_ALLOWED_*). Las skills y los conteos llegan de
-# dos en dos: T11 suma `prd` (31 y 33), T12 `backlog` (33 y 35) y T13 `sprint` (SKILL_VERBS, 35 y 37); PRODUCT_VERBS son los que aun NO
-# entran en SKILL_PATHS ni en NEW_PATHS (desde T13 ninguno).
+# dos en dos: T11 suma `prd` (31 y 33), T12 `backlog` (33 y 35) y T13 `sprint` (SKILL_VERBS, 35 y 37).
 PRODUCT_ALLOWED_VERBS = ("prd", "backlog", "sprint")
 PRODUCT_ALLOWED_PATHS = tuple("skills/%s-%s/SKILL.md" % (pre, verb) for pre in SKILL_PREFIXES for verb in PRODUCT_ALLOWED_VERBS)
-PRODUCT_VERBS = ()
-PRODUCT_SKILL_PATHS = tuple("skills/%s-%s/SKILL.md" % (pre, verb) for pre in SKILL_PREFIXES for verb in PRODUCT_VERBS)
 NOT_ALLOWED_PATHS = (
     "skills/sl-x/SKILL.md",
     "skills/sl-status/skill.md",

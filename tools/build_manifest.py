@@ -23,8 +23,8 @@ MANIFEST_NAME = "install-manifest.json"
 
 # Lista permitida: tres rutas fijas (rules/agentes.md, hooks/agent_guard.py, docs/agentes.md)
 # y cualquier agents/<nombre>.md con nombre [a-z0-9_-]+. NO es una lista cerrada de
-# nombres: hoy se instalan 29 archivos, pero el patron acepta cualquier agente nuevo.
-# Desde la Fase 8 (T2) suma dos alternativas cerradas: las skills de la lista cerrada (dieciseis instaladas; seis mas admitidas desde T10)
+# nombres: hoy se instalan 35 archivos, pero el patron acepta cualquier agente nuevo.
+# Desde la Fase 8 (T2) suma dos alternativas cerradas: las skills de la lista cerrada (veintidos instaladas)
 # skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply|handoff|clear|prd|backlog|sprint)/SKILL.md y synclayer/launcher.py
 # (T11: git ls-files las lista y _GUARDED_PREFIXES las vigila).
 # Fase 13A (T10): suma prd, backlog y sprint (seis rutas; las skills llegan en T11 a T13).

@@ -15,13 +15,14 @@ Solo biblioteca estandar, ASCII.
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] prd [approve [--confirm TOKEN]]
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] backlog [admit [--confirm TOKEN] | cancel CLAVE [--confirm TOKEN]]
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] sprint [add CLAVE | drop CLAVE | set budget N | set days (N | -) | set branch NOMBRE
-                                                                | start [--confirm TOKEN]]
+                                                                | move CLAVE (todo | doing | done) | measure | next
+                                                                | start [--confirm TOKEN] | close [--confirm TOKEN]]
 
 Este modulo tiene DOS clases de escritura, cada una con su funcion unica: (1) la configuracion, ui_config.write_config(target, data, etag)
 (T7, en _commit), sin el parametro de reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el
 usuario, a mano o con la UI); (2) el area del producto (Fase 13A), sl_product.write_area_file: docs/product/product.json en `prd approve` (T3, solo
 desde _prd_write, que solo llama _prd_approve) y, en `backlog admit` y `backlog cancel` (T4), product.json y la linea espejo de una tarjeta
-existente (solo desde _backlog_write, que solo llama _backlog_commit) y, en `sprint add`, `drop`, `set` y `start` (T5), product.json y la linea espejo de una tarjeta
+existente (solo desde _backlog_write, que solo llama _backlog_commit) y, en `sprint add`, `drop`, `set`, `start` (T5), `move` (T6), `measure` (T7) y `close` (T8), product.json y la linea espejo de una tarjeta
 (solo desde _sprint_write, que solo llama _sprint_commit). No abre ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
 llaman _inherit_run (level --inherit) y _clear_run (clear, Fase 10): nunca borra carpetas. El UNICO camino a un proceso hijo es ui_jobs.run_job (T8), en dos funciones
 fijas: _run_ensayo (install.ps1 con -DryRun, ui_jobs.build_dryrun_argv) y _run_install (la instalacion real,

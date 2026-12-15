@@ -11,6 +11,12 @@
 - Estado: el modo NO está cableado en ningún agente (`agents/atlas.md` no tiene `hooks:`); hasta cablearlo y reinstalar, la restricción de `atlas` sigue siendo sólo texto. Cablearlo es una tarea aparte con efecto dominó (`atlas` saldría de las copias de proyecto, cambian `names.GUARDED`, `agents_data.py`, los SVG y los conteos de agentes con guarda).
 - Límites: texto puro (no resuelve enlaces, junctions ni `.git` como archivo-puntero); un `.md` permitido puede ser cualquier `.md` del proyecto; falsos positivos con `~`, `..` y rutas no ASCII; si `python` no está en el `PATH` falla abierto. Efecto en Claude Code real sin verificar (G1).
 
+### Cambiado (cierre de la Fase 13A, en curso)
+
+- 2026-12-15: pasada de cierre de la Fase 13A tras `hector` y `salomon`: la forma `next` de `/sl-sprint` corre el diff de `docs/product` ya en el paso 3 con `card/<ID>` preexistente; `close` lleva `timeout: 600000`; conteos viejos (29 y 31) de comentarios de `install.ps1`, `tools/build_manifest.py`, `tools/build_commands.py` y `CLAUDE.md` puestos al día (35 gestionados, veintidós skills); docstrings de `tools/sl_cli.py` y `synclayer/launcher.py` con `move`, `measure`, `next` y `close`; andamios `PRODUCT_VERBS`, `PRODUCT_SKILL_PATHS` y `PRODUCT_SUBCOMMANDS` retirados; backlog al día. Skills y manifiesto regenerados.
+- Suite completa: NO concluyó (corte a los 150 min sin recuento); la única `F` vista (`test_t4_case24...`, subcaso `U+2028`, nivel 3) pasa a solas y se atribuye a la carga. El cierre no suma unidad hasta tener una suite completa verde: la 13A sigue en 17 de 18.
+- Verificado por módulos: 514 pruebas OK (1 saltada). Sin verificar: suite completa, Claude Code real (G1), rama POSIX, PowerShell 7.
+
 ### Añadido (Fase 13A, T17)
 
 - 2026-12-15: T17 de la Fase 13A cerrada, documentación del flujo de producto (A27). Solo Markdown y pruebas de documentación: sin código de producción ni archivos gestionados nuevos (siguen 35 y un árbol instalado de 37, con veintidós skills; el manifiesto no cambia). La Fase 13A sigue en curso: sigue el cierre.

@@ -3631,7 +3631,6 @@ class A21Backlog(unittest.TestCase):
         self.assertEqual(len(bc.expected(ROOT)), len(mr.SKILL_PATHS))
         for name in BACKLOG_SKILL_NAMES:
             self.assertIn("skills/" + name + "/SKILL.md", mr.SKILL_PATHS)
-        self.assertEqual(set(mr.PRODUCT_VERBS), set())
         proc = subprocess.run([sys.executable, "-B", BUILD, "--check"], cwd=ROOT, capture_output=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
 
@@ -4166,7 +4165,8 @@ S_CLOSE = (
     "nothing. A free-text answer is not the close option, even if it says to close. An earlier request to close without asking, "
     "in this message or before, does not replace the question.",
     "only if the user chose the close option in that AskUserQuestion, run the line of step 3 again with `--confirm "
-    "<fingerprint>` appended after the word `close`, with the fingerprint exactly as step 3 printed it in this invocation:",
+    "<fingerprint>` appended after the word `close`, with the fingerprint exactly as step 3 printed it in this invocation, with "
+    "`timeout: 600000` (the close writes the record and the mirrors, and may take longer than the default):",
     "Step 6, the commit: if step 5 exited with 0, run the commit of the state with the line for `close`. `<N>` is the number in "
     "`Sprint s<N> cerrado` of the output of step 5. Then tell the user in Spanish that the section Review of "
     "`docs/product/sprints/s<N>.md` is pending and that the user completes it (this command does not edit it), and that the "
@@ -4268,6 +4268,10 @@ S_NEXT = (
     "If the work of the card is already committed on `card/<ID>`, only verify each criterion against evidence and go to step 7.",
     "With `ID fijado: si`, tell the user in Spanish that the state `doing` is committed and the switch to `card/<ID>` failed (the branch "
     "exists), and that the user fixes the cause and runs this command again with `next` from the integration branch, which resumes the card.",
+    "Then run the line of step 7 that ends with `-- docs/product` and show its output (the paths that the branch changes under "
+    "`docs/product`); if it prints any path, stop without asking, switch nothing and run nothing from the branch",
+    "tell the user in Spanish that verifying the criteria runs code of the branch `card/<ID>`, which can come from elsewhere, with the "
+    "permissions of the user; and run the line of step 7 that ends with `-- docs/product` once more from `card/<ID>`",
 )
 NEXT_MERGE_ASK = [p for p in S_NEXT if p.startswith("ask the user with AskUserQuestion whether to merge")][0]
 NEXT_MERGE_STEP = [p for p in S_NEXT if p.startswith("Step 8, the merge")][0]
@@ -4346,7 +4350,7 @@ def sprint_problems(text):
     if -1 not in positions and positions != sorted(positions):
         out.append("el orden cambio")
     out += prd_block_problems(text, SP_BLOCKS)
-    if re.findall(r"timeout: ?(\d+)", text) != ["60000", "600000", "600000"] or "in the foreground" not in text:
+    if re.findall(r"timeout: ?(\d+)", text) != ["60000", "600000", "600000", "600000"] or "in the foreground" not in text:
         out.append("plazo: timeout: 60000 en general y 600000 solo para measure, y en primer plano")
     if "run_in_background" in text or "in the background" in flat_text.replace("(never in the background)", ""):
         out.append("segundo plano")
@@ -4469,7 +4473,6 @@ class A22Sprint(unittest.TestCase):
         self.assertEqual(mr.INSTALLED_TREE, mr.MANAGED_FILES + mr.STATE_FILES)
         self.assertEqual(len(mr.SKILL_PATHS), 2 * len(mr.SKILL_VERBS))
         self.assertIn(SPRINT, mr.SKILL_VERBS)
-        self.assertEqual(mr.PRODUCT_VERBS, ())
         proc = subprocess.run([sys.executable, "-B", BUILD, "--check"], cwd=ROOT, capture_output=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
 
@@ -4700,7 +4703,7 @@ class A22Sprint(unittest.TestCase):
         found = re.findall(r"timeout: ?(\d+)", real_text(SPRINT))
         self.assertEqual(found.count(P_TIMEOUT), 1)
         long_ones = [v for v in found if v != P_TIMEOUT]
-        self.assertEqual(len(long_ones), 2)
+        self.assertEqual(len(long_ones), 3)
         self.assertEqual(len(set(long_ones)), 1)
         self.assertGreater(int(long_ones[0]) / 1000, L.RUN_TIMEOUT)
         self.assertEqual(P_TIMEOUT, "60000")
@@ -4876,6 +4879,8 @@ class A22Sprint(unittest.TestCase):
                 ("sin parar con una ruta en docs/product", "stop without asking and without merging: the branch of the card must not touch",
                  "go on: the branch of the card may touch"),
                 ("sin la lista de rutas sensibles", "lists the sensitive paths of the full list of paths", "lists some paths"),
+                ("sin la barrera temprana de docs/product", "Then run the line of step 7 that ends with `-- docs/product` and show its output", "Then go on"),
+                ("sin el aviso de que verificar ejecuta codigo", "verifying the criteria runs code of the branch", "verifying the criteria reads the branch"),
                 ("sin la barrera de mayusculas", "if any of them is `docs/product` or begins with `docs/product`", "if any of them is `docs/other`"),
                 ("sin repetir los controles antes del merge", "first repeat the checks of step 7 that can change", "first go on with"),
                 ("sin parar con varias bases", "If the stderr of that line is not empty (for example because there are several merge bases), stop without asking and without merging.", ""),

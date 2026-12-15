@@ -136,11 +136,9 @@ def launcher_codes_in_code(path=LAUNCHER_PATH):
     return frozenset((returned_ints(path, broad=LAUNCHER_BROAD) - {LAUNCHER_CLAMP}) | exit_codes_dict(path))
 
 
-# Fase 13A, T17: la lista de exclusion queda VACIA (los tres comandos de producto, `prd`, `backlog` y `sprint`, ya estan documentados en
-# el README). Se conserva el nombre porque tests/test_phase13a_docs.py lo lee y exige que este vacia.
-PRODUCT_SUBCOMMANDS = ()
-SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in PRODUCT_SUBCOMMANDS)  # los diez (con `clear` y los tres de producto)
-ALL_COMMANDS = tuple(c for c in bc.COMMANDS if c not in PRODUCT_SUBCOMMANDS)  # los once (suma handoff)
+# Fase 13A (cierre): la lista de exclusion de los comandos de producto ya no existe (T17 la dejo vacia; el cierre la quito).
+SUBCOMMANDS = tuple(sl_cli.COMMANDS)  # los diez (con `clear` y los tres de producto)
+ALL_COMMANDS = tuple(bc.COMMANDS)  # los once (suma handoff)
 PREFIXES = tuple("/%s-" % p for p in bc.PREFIXES)  # /sl- y /synclayer-
 TERM_LEVEL, TERM_EFFORT, TERM_SESSION = p8.TERM_LEVEL, p8.TERM_EFFORT, p8.TERM_SESSION
 CLI_PARAMS_IN_CLAUDE = ("--target", "--cwd", "--show-paths", "--global", "--confirm")
