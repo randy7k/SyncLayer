@@ -2,6 +2,11 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 13B, T4)
+
+- 2026-12-16: `agents/shakespeare.md` gana la sección «Release notes» (prompt en inglés), condicionada a un encargo expreso de notas de release con la versión y la fecha exactas (la fecha la da solo el encargo, tomada de `sl_cli`): escribe solo `HISTORY.md` (renombra `## [Sin publicar]` a `## [X.Y.Z] - AAAA-MM-DD` y añade una nueva vacía encima, conservando lo que ya había y sin reescribir la sección), no escribe si ya existe esa versión o una mayor, nunca toca `product.json`, tarjetas ni `.synclayer/`, no copia caracteres ocultos, menciones, referencias, HTML ni imágenes, y su reporte lista solo el archivo y la versión (o por qué no escribió). En este modo no rigen «Documents» ni las reglas de ningún `CLAUDE.md`. Es un límite del prompt, no un control. Frontmatter sin cambios; manifiesto regenerado.
+- Pruebas: clase `B5Writer` en `tests/test_phase13_agents.py` (frases sobre la sección con mutantes ejecutados, conteo exacto de la frase repetida, contradicciones por patrones). Revisión: `salomon` aprobado con observaciones (7 Minor corregidos); `hector` sin Critical ni High (1 Medium POSIBLE abierto y 4 Low: 4 corregidos, 1 de diseño para T5). Límite abierto: el agente tiene `Write` y `Edit` sin guarda y en modo release lo limita solo el texto (mismo patrón que el Medium de T12; decisión del propietario pendiente). 13B: 4 de 12, global 94 %. Sin commitear. Sin verificar: el modelo real siguiendo la sección (G1).
+
 ### Añadido (Fase 13B, T3)
 
 - 2026-12-16: `sl_cli release notes` (un paso, sin huella): escribe `.synclayer/release-notes.md` con el marcador `<!-- synclayer-release-notes v1 -->` y el cuerpo de la sección `## [X.Y.Z]` de `HISTORY.md` de la última versión registrada, sin el título. Solo si el `.gitignore` de `.synclayer` es `exacto` y las notas están listas (3.3); si el destino existe debe ser un archivo regular, con un enlace duro y con el marcador, y si no no se toca. La única escritura nueva es `_release_notes_write` (temporal `O_EXCL` y `os.replace`; se reescribe en cada llamada).
