@@ -17,13 +17,15 @@ Solo biblioteca estandar, ASCII.
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] sprint [add CLAVE | drop CLAVE | set budget N | set days (N | -) | set branch NOMBRE
                                                                 | move CLAVE (todo | doing | done) | measure | next
                                                                 | start [--confirm TOKEN] | close [--confirm TOKEN]]
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] release [init NOMBRE-DE-RAMA | cut (major | minor | patch) | remote NOMBRE] [--confirm TOKEN]
 
 Este modulo tiene DOS clases de escritura, cada una con su funcion unica: (1) la configuracion, ui_config.write_config(target, data, etag)
 (T7, en _commit), sin el parametro de reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el
 usuario, a mano o con la UI); (2) el area del producto (Fase 13A), sl_product.write_area_file: docs/product/product.json en `prd approve` (T3, solo
 desde _prd_write, que solo llama _prd_approve) y, en `backlog admit` y `backlog cancel` (T4), product.json y la linea espejo de una tarjeta
 existente (solo desde _backlog_write, que solo llama _backlog_commit) y, en `sprint add`, `drop`, `set`, `start` (T5), `move` (T6), `measure` (T7) y `close` (T8), product.json y la linea espejo de una tarjeta
-(solo desde _sprint_write, que solo llama _sprint_commit). No abre ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
+(solo desde _sprint_write, que solo llama _sprint_commit) y, en `release init`, `cut` y `remote` (Fase 13B, T2), solo product.json (solo desde
+_release_write, que solo llama _release_two_step). No abre ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
 llaman _inherit_run (level --inherit) y _clear_run (clear, Fase 10): nunca borra carpetas. El UNICO camino a un proceso hijo es ui_jobs.run_job (T8), en dos funciones
 fijas: _run_ensayo (install.ps1 con -DryRun, ui_jobs.build_dryrun_argv) y _run_install (la instalacion real,
 build_apply_argv de este modulo: sin -DryRun y sin ningun otro parametro posible), con el entorno minimo de la UI local
@@ -426,6 +428,62 @@ MSG_SPRINT_CLOSE_MIRRORS = ("el sprint YA quedo cerrado y el registro de cierre 
                             "dice product.json (las muestra /sl-backlog); si revierte product.json en el control de versiones, tambien "
                             "debe borrar docs/product/sprints/s%d.md a mano")
 MSG_SPRINT_CLOSE_REVIEW = "Pendiente de la sesion: completar la seccion Review de docs/product/sprints/s%d.md"
+# Fase 13B, T2: `release` (estado), `release init NOMBRE-DE-RAMA`, `release cut (major|minor|patch)` y `release remote NOMBRE`. Los tres
+# ultimos son de dos pasos con huella (dominios `release-init`, `release` y `release-remote` de _digest). Todo estado sale de
+# sl_product.next_state y se escribe SOLO por _release_write (product.json). Ninguno lanza procesos, ejecuta el control de versiones ni lee
+# `.git/`: solo leen product.json, HISTORY.md de la raiz del proyecto y las tarjetas (titulos).
+RELEASE_MODES = ("init", "cut", "remote")
+RELEASE_HISTORY = "HISTORY.md"
+RELEASE_HISTORY_MAX_BYTES = 8 * 1024 * 1024
+RELEASE_UNRELEASED = "## [Sin publicar]"   # la linea completa y exacta
+_RELEASE_WORD_RE = re.compile("-|[a-z0-9_/][a-z0-9_/-]{0,63}")
+_RELEASE_HEADING_RE = re.compile("^## \\[([^\\]]*)\\][^\n]*", re.M)
+_RELEASE_DATED_RE = re.compile("## \\[[^\\]]*\\] - ([0-9]{4}-[0-9]{2}-[0-9]{2})\\Z")
+# Las lineas de la comprobacion de HISTORY.md (3.3): fijas, sin eco del contenido. Orden = el de la salida.
+RELEASE_NOTES_READY = "Notas: listas"
+RELEASE_NOTES_PROBLEMS = (
+    ("hidden", "Notas: titulo con caracteres ocultos"),
+    ("repeated", "Notas: seccion repetida"),
+    ("no_unreleased", "Notas: falta [Sin publicar]"),
+    ("missing", "Notas: faltan"),
+    ("order", "Notas: orden de secciones no valido"),
+    ("bad_date", "Notas: fecha no valida"),
+    ("bad_version", "Notas: version no valida"),
+    ("not_greater", "Notas: version no mayor"),
+)
+# Estados de la lectura de HISTORY.md que no son un texto: `absent` no impide (el release dice que faltan las notas); el resto detiene.
+RELEASE_HISTORY_STATES = {
+    "absent": "Notas: HISTORY.md ausente",
+    "link": "Notas: HISTORY.md es un enlace o tiene mas de un enlace duro: no se lee",
+    "not_file": "Notas: HISTORY.md no es un archivo normal",
+    "big": "Notas: HISTORY.md supera 8 MiB",
+    "not_utf8": "Notas: HISTORY.md no es UTF-8",
+    "unreadable": "Notas: HISTORY.md no se pudo leer",
+}
+MSG_RELEASE_TOKEN = ("Huella del plan de producto: %s. Confirmarlo es decision del usuario: hace falta su respuesta afirmativa a la "
+                     "pregunta de confirmacion de /sl-release.")
+MSG_RELEASE_CHANGED = ("el plan cambio desde que se mostro: no se escribio nada. Para ver el plan nuevo, el usuario vuelve a "
+                       "ejecutar /sl-release %s")
+MSG_RELEASE_NO_STATE = ("no hay docs/product/product.json: el usuario lo crea con /sl-release init NOMBRE-DE-RAMA (o aprueba un PRD "
+                        "con /sl-prd approve)")
+MSG_RELEASE_NO_BRANCH = ("no hay rama de integracion fijada: el usuario la fija con /sl-sprint set branch NOMBRE antes de registrar "
+                         "un release")
+MSG_RELEASE_INIT_EXISTS = ("ya existe docs/product/product.json: release init solo crea el estado de un proyecto que no lo tiene; no "
+                           "se escribio nada")
+MSG_RELEASE_BAD_BRANCH = ("valor invalido: rama de integracion: no es un nombre permitido (a-z, 0-9, _, - y /; sin los nombres "
+                          "reservados)")
+MSG_RELEASE_BAD_REMOTE = ("valor invalido: remoto: a-z, 0-9, _ y -, empieza por una letra, hasta 32 caracteres y sin los nombres de "
+                          "dispositivo de Windows (origin es el valor por defecto)")
+MSG_RELEASE_NOTES_NOT_READY = ("las notas del release no estan listas en HISTORY.md (ver las lineas Notas): no se escribio nada")
+MSG_RELEASE_BASE_UNKNOWN = "Version base: no se pudo determinar (ver la linea Notas)"
+MSG_RELEASE_OPEN_SPRINT = ("Aviso: hay un sprint abierto (s%d): sigue abierto despues del release y sus tarjetas sin terminar no "
+                           "entran en el")
+MSG_RELEASE_SAME_REMOTE = "Sin cambios: el remoto ya es %s y no se escribio nada"
+MSG_RELEASE_REMOTE_NOTE = ("Nota: SyncLayer no comprueba si el remoto existe ni a donde apunta; lo comprueba quien publica y el "
+                           "valor sale de docs/product/product.json del repositorio")
+MSG_RELEASE_LOCAL_NOTE = ("Nota: este comando solo registra el release en product.json: no hace commits ni etiquetas y no publica "
+                          "nada")
+MSG_RELEASE_SAVED_NOTE = MSG_BACKLOG_SAVED_NOTE   # el mismo texto: una sola fuente
 # Fase 13A, T7: `sprint measure` (tokens y tiempo medidos por tarjeta con las transcripciones de subagentes). Un paso (reversible).
 # La medida de una tarjeta es ACUMULADA (todos sus intervalos) y `measured_tokens` del sprint es lo medido EN ese sprint: solo este
 # cuenta contra el presupuesto (D18).
@@ -771,6 +829,13 @@ def build_parser():
                    help="add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start y close (en dos pasos, con huella) | move CLAVE todo|doing|done | next | measure")
     p.add_argument("first", nargs="?", default=None, type=_sprint_word_arg, metavar="CLAVE|budget|days|branch")
     p.add_argument("second", nargs="?", default=None, type=_sprint_word_arg, metavar="VALOR")
+    p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
+    # `release` (Fase 13B, T2): sin argumento el estado; init NOMBRE, cut major|minor|patch y remote NOMBRE (--confirm se acepta sin salir en
+    # el uso). La forma exacta la valida main antes de leer nada.
+    p = sub.add_parser("release", allow_abbrev=False, parents=[common], help="estado y registro del release del producto")
+    p.add_argument("mode", nargs="?", default=None, type=_release_mode_arg, metavar="init|cut|remote",
+                   help="init NOMBRE-DE-RAMA | cut major|minor|patch | remote NOMBRE (los tres en dos pasos, con huella)")
+    p.add_argument("first", nargs="?", default=None, type=_release_word_arg, metavar="NOMBRE|SALTO")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
 
@@ -4130,9 +4195,372 @@ def cmd_sprint(args, target):
     return _sprint_one_step(root, _sprint_card_plan(root, args.mode, args.first, info, an))
 
 
+# --- Fase 13B, T2: `release` ---
+
+def _release_load(root):
+    """product.json de <root>/docs/product/, leido SOLO con las funciones de lectura de sl_product: {state, etag} (state None y ETAG_ABSENT
+    si no existe) o None tras un mensaje fijo por stderr (ilegible, con enlace, demasiado grande o no valido). No escribe nada."""
+    try:
+        got = sl_product.read_area_file(root, STATE_REL)
+        if got is None:
+            return {"state": None, "etag": sl_product.ETAG_ABSENT}
+        return {"state": sl_product.parse_state(got.text), "etag": got.etag}
+    except sl_product.ProductError as exc:
+        _prd_error(STATE_LABEL, exc)
+        return None
+
+
+def _history_read(root):
+    """HISTORY.md de la raiz del proyecto (3.3): (estado, texto, sha256). Estado `ok` (texto sin BOM y con LF; sha256 del texto
+    canonico, asi que CRLF y BOM no cambian la huella) o uno de RELEASE_HISTORY_STATES (`absent`, `link` (enlace, reanalisis o mas de un
+    enlace duro), `not_file`, `big` (mas de 8 MiB), `not_utf8`, `unreadable`) con texto y sha None. Una sola lectura acotada de
+    ui_config.read_bounded_file (con la identidad del lstat previo); la carpeta del proyecto ya la valido _resolve_project."""
+    path = os.path.join(root, RELEASE_HISTORY)
+    try:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return "absent", None, None
+    except OSError:
+        return "unreadable", None, None
+    if _reparse(st):
+        return "link", None, None
+    if not stat.S_ISREG(st.st_mode):
+        return "not_file", None, None
+    if st.st_nlink != 1:
+        return "link", None, None
+    if st.st_size > RELEASE_HISTORY_MAX_BYTES:
+        return "big", None, None
+    status, raw, _stamp = ui_config.read_bounded_file(path, expect=st, max_bytes=RELEASE_HISTORY_MAX_BYTES)
+    if status == "ausente":
+        return "absent", None, None
+    if status is not None:
+        return "unreadable", None, None
+    if len(raw) > RELEASE_HISTORY_MAX_BYTES:
+        return "big", None, None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError:
+        return "not_utf8", None, None
+    if text.startswith(chr(0xFEFF)):
+        text = text[1:]
+    text = text.replace(chr(13) + chr(10), chr(10))
+    return "ok", text, hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _history_headings(text):
+    """[(posicion en el texto, nombre entre corchetes, linea)] de los titulos `## [x]` de HISTORY.md (sin partir todo el texto en lineas)."""
+    return [(found.start(), found.group(1), found.group(0)) for found in _RELEASE_HEADING_RE.finditer(text)]
+
+
+def _history_hidden(line):
+    """Verdadero si la linea trae controles, bidi, ancho cero u otros invisibles (visible_escapes los cambiaria) o un tabulador."""
+    return visible_escapes(line) != line or chr(9) in line
+
+
+def _history_tuple(name):
+    return tuple(int(part) for part in name.split("."))
+
+
+def _history_base(text):
+    """La version base de `release init`: la mayor `## [X.Y.Z]` valida del historial (por numeros, no por texto) o 0.0.0."""
+    found = [_history_tuple(name) for _, name, _ in _history_headings(text) if sl_product.VERSION_RE.fullmatch(name) is not None]
+    return "%d.%d.%d" % max(found) if found else "0.0.0"
+
+
+def _history_problems(text, new):
+    """Los problemas de 3.3 para publicar la version `new` (de RELEASE_NOTES_PROBLEMS, en su orden) o [] si las notas estan listas:
+    una sola `## [Sin publicar]`, ANTES de la seccion de la version nueva (una sola `## [new] - AAAA-MM-DD` con fecha valida); toda
+    otra `## [x]` es SemVer valida y menor que la nueva, sin repetidas; ningun titulo con caracteres ocultos (si lo hay, solo ese
+    problema: los titulos no son de fiar). Nunca el contenido."""
+    heads = _history_headings(text)
+    if any(_history_hidden(line) for _, _, line in heads):
+        return ["hidden"]
+    found = set()
+    unreleased = [index for index, _, line in heads if line == RELEASE_UNRELEASED]
+    if not unreleased:
+        found.add("no_unreleased")
+    elif len(unreleased) > 1:
+        found.add("repeated")
+    news = []
+    seen = set()
+    target = _history_tuple(new)
+    for index, name, line in heads:
+        if line == RELEASE_UNRELEASED:
+            continue
+        if sl_product.VERSION_RE.fullmatch(name) is None:
+            found.add("bad_version")
+            continue
+        if name == new:
+            news.append((index, line))
+        elif _history_tuple(name) > target:
+            found.add("not_greater")
+        if name in seen:
+            found.add("repeated")
+        seen.add(name)
+    if not news:
+        found.add("missing")
+    elif len(news) == 1:
+        dated = _RELEASE_DATED_RE.fullmatch(news[0][1])
+        valid = dated is not None
+        if valid:
+            try:
+                datetime.datetime.strptime(dated.group(1), "%Y-%m-%d")
+            except ValueError:
+                valid = False
+        if not valid:
+            found.add("bad_date")
+        if len(unreleased) == 1 and unreleased[0] > news[0][0]:
+            found.add("order")
+    return [key for key, _ in RELEASE_NOTES_PROBLEMS if key in found]
+
+
+def _release_cards(root, state):
+    """Las lineas de las tarjetas `done` sin release (claves e IDs; el titulo de cada una con BOARD_PREFIX y escapes visibles, o una
+    linea que dice que no se pudo leer): (cantidad, lineas con tope). Solo lee los archivos de esas tarjetas."""
+    keys = sorted((k for k, e in state["cards"].items() if e["state"] == "done" and e["release"] is None),
+                  key=lambda k: int(k[1:]))
+    lines = []
+    for key in keys:
+        ident = state["cards"][key]["id"]
+        lines.append("Tarjeta: %s %s" % (key, "sin ID" if ident is None else ident))
+        title = None
+        name = "%s-%s.md" % (key, state["cards"][key]["slug"])   # el archivo sale del estado, no de lo que haya en la carpeta
+        try:
+            got = sl_product.read_area_file(root, CARDS_SUB + "/" + name)
+            if got is not None:
+                title = sl_product.parse_card(got.text, name)["title"]
+        except sl_product.ProductError:
+            title = None
+        lines.append(BOARD_PREFIX + (visible_escapes(title) if title is not None else "(titulo no disponible: la tarjeta no se pudo leer)"))
+    return len(keys), _capped(lines)
+
+
+def _release_remote_line(state):
+    remote = sl_product.effective_remote(state)
+    return "Remoto: %s (%s)" % (remote, "fijado en product.json" if "remote" in state["config"] else "por defecto")
+
+
+def _release_status(root, info):
+    """`release` sin argumento: solo lectura. Con product.json: version, ultima version, rama de integracion, remoto, sprint abierto y las
+    tarjetas `done` sin release. Sin el: `Estado del producto: ausente`, la version base que daria `init` y el remoto por defecto."""
+    state = info["state"]
+    if state is None:
+        hist_state, text, _sha = _history_read(root)
+        _say("Estado del producto: ausente")
+        if hist_state == "ok":
+            _say("Version base: " + _history_base(text))
+        elif hist_state == "absent":
+            _say("Version base: 0.0.0")
+        else:
+            _say(MSG_RELEASE_BASE_UNKNOWN)
+            _say(RELEASE_HISTORY_STATES[hist_state])
+        _say("Remoto: %s (por defecto)" % sl_product.DEFAULT_REMOTE)
+        return 0
+    branch = state["config"]["integration_branch"]
+    _say("Version: " + state["version"])
+    _say("Ultima version: " + (state["releases"][-1]["version"] if state["releases"] else "ninguna"))
+    _say("Rama de integracion: " + (MSG_SPRINT_UNSET if branch is None else visible_escapes(branch)))
+    _say(_release_remote_line(state))
+    _say("Sprint abierto: " + ("si" if any(s["state"] == "open" for s in state["sprints"]) else "no"))
+    count, lines = _release_cards(root, state)
+    _say("Tarjetas sin release: %d" % count)
+    for line in lines:
+        _say(line)
+    return 0
+
+
+def _release_init_plan(root, info, value):
+    """El plan de `release init NOMBRE`: crea product.json de solo release (`prd` null, sin tarjetas ni sprints y SIN `config.remote`)
+    con la version base del historial y la rama dada. Se niega si product.json existe. Huella (dominio `release-init`): proyecto,
+    etag (ausente), version base y rama."""
+    if info["state"] is not None:
+        return _plan_result(False, 1, err=[MSG_RELEASE_INIT_EXISTS])
+    hist_state, text, _sha = _history_read(root)
+    if hist_state == "ok":
+        base = _history_base(text)
+    elif hist_state == "absent":
+        base = "0.0.0"
+    else:
+        return _plan_result(False, 1, out=[RELEASE_HISTORY_STATES[hist_state]])
+    try:
+        state = sl_product.initial_state()
+        state["version"] = base
+        state["config"]["integration_branch"] = value
+        new_text = sl_product.serialize_state(state)
+    except sl_product.ProductError as exc:
+        return _plan_result(False, 1, err=_error_lines(PLAN_LABEL, exc))
+    fp = _digest("release-init", os.path.normcase(root), info["etag"], base, value)[:12]
+    out = ["Version base: " + base, "Rama de integracion: " + visible_escapes(value),
+           "Se guardaria: docs/product/%s (se creara)" % STATE_REL, MSG_RELEASE_TOKEN % fp]
+    return _plan_result(True, 0, out=out, plan={"fp": fp, "writes": new_text, "etag": info["etag"],
+                                                "done": ["Estado del producto creado: version base %s, rama de integracion %s" % (
+                                                    base, visible_escapes(value))]})
+
+
+def _release_cut_plan(root, info, value):
+    """El plan de `release cut SALTO`: version nueva, el release en `releases` y `release` marcado en cada tarjeta `done` sin
+    release (sl_product.next_state, accion `release`). Exige product.json valido y rama de integracion fijada; con un sprint abierto
+    avisa y sigue. Las notas (3.3) deben estar listas en HISTORY.md: sin ellas se imprime `Notas: ...` y NO hay huella. Huella (dominio
+    `release`): proyecto, etag de product.json, el salto, el hash del historial y la fecha UTC del release. Escribe solo product.json."""
+    state = info["state"]
+    if state is None:
+        return _plan_result(False, 1, err=[MSG_RELEASE_NO_STATE])
+    branch = state["config"]["integration_branch"]
+    if branch is None:
+        return _plan_result(False, 1, err=[MSG_RELEASE_NO_BRANCH])
+    try:
+        new = sl_product.next_version(state["version"], value)
+        now = _utc_now()
+        new_text = sl_product.serialize_state(sl_product.next_state(state, "release", to=value, now=now))
+    except sl_product.ProductError as exc:
+        return _plan_result(False, 1, err=_error_lines(PLAN_LABEL, exc))
+    count, card_lines = _release_cards(root, state)
+    out = ["Version: %s -> %s" % (state["version"], new), "Etiqueta: v" + new, "Fecha: " + now[:10],
+           "Rama de integracion: " + visible_escapes(branch), "Tarjetas incluidas: %d" % count]
+    live = [s for s in state["sprints"] if s["state"] == "open"]
+    if live:
+        out.append(MSG_RELEASE_OPEN_SPRINT % live[0]["n"])
+    out += card_lines
+    hist_state, text, sha = _history_read(root)
+    if hist_state == "ok":
+        problems = _history_problems(text, new)
+        notes = [RELEASE_NOTES_READY] if not problems else [dict(RELEASE_NOTES_PROBLEMS)[key] for key in problems]
+    else:
+        problems = [hist_state]
+        notes = [RELEASE_HISTORY_STATES[hist_state]]
+    out += notes
+    if hist_state not in ("ok", "absent"):
+        return _plan_result(False, 1, out=out)
+    if problems:
+        return _plan_result(True, 0, out=out, plan={"fp": None, "writes": None, "etag": None, "done": []})
+    fp = _digest("release", os.path.normcase(root), info["etag"], value, sha, now[:10])[:12]
+    out.append("Se guardaria: docs/product/%s (se actualizara)" % STATE_REL)
+    out.append(MSG_RELEASE_TOKEN % fp)
+    return _plan_result(True, 0, out=out, plan={"fp": fp, "writes": new_text, "etag": info["etag"],
+                                                "done": ["Release registrado: v%s (%d tarjetas)" % (new, count), MSG_RELEASE_LOCAL_NOTE]})
+
+
+def _release_remote_plan(root, info, value):
+    """El plan de `release remote NOMBRE`: fija `config.remote` (origin lo quita) con next_state `set_remote`. Fijar el valor que ya
+    habia sale con 0 y no escribe. Huella (dominio `release-remote`): proyecto, etag de product.json y el valor nuevo."""
+    state = info["state"]
+    if state is None:
+        return _plan_result(False, 1, err=[MSG_RELEASE_NO_STATE])
+    try:
+        current = sl_product.effective_remote(state)
+        if value == current:
+            return _plan_result(False, 0, out=[MSG_RELEASE_SAME_REMOTE % value])
+        new_text = sl_product.serialize_state(sl_product.next_state(state, "set_remote", value=value))
+    except sl_product.ProductError as exc:
+        return _plan_result(False, 1, err=_error_lines(PLAN_LABEL, exc))
+    fp = _digest("release-remote", os.path.normcase(root), info["etag"], value)[:12]
+    out = ["Remoto: %s -> %s" % (current, value), "Se guardaria: docs/product/%s (se actualizara)" % STATE_REL, MSG_RELEASE_REMOTE_NOTE,
+           MSG_RELEASE_TOKEN % fp]
+    return _plan_result(True, 0, out=out, plan={"fp": fp, "writes": new_text, "etag": info["etag"],
+                                                "done": ["Remoto cambiado: %s -> %s" % (current, value), MSG_RELEASE_REMOTE_NOTE]})
+
+
+def _release_write(root, new_text, etag):
+    """La UNICA escritura de `release`: sl_product.write_area_file sobre product.json, con el etag leido (ETAG_ABSENT si no existia) y
+    sin reemplazar un archivo no valido. True si escribio; ante un ProductError imprime su mensaje fijo y devuelve False."""
+    try:
+        sl_product.write_area_file(root, STATE_REL, new_text, etag)
+    except sl_product.ProductError as exc:
+        for line in _error_lines(STATE_LABEL, exc):
+            _say(line, sys.stderr)
+        return False
+    return True
+
+
+def _release_two_step(root, build, confirm, again_command, value):
+    """Los dos pasos de `release init`, `cut` y `remote` (como `sprint start`): sin --confirm muestra el plan (y la huella, si la hay) y
+    no toca nada; con --confirm HUELLA, si las notas no estan listas o la huella no es la vigente sale con 1 sin escribir; si coincide,
+    vuelve a leer TODO, repite la validacion y exige la misma huella antes de escribir."""
+    info = _release_load(root)
+    if info is None:
+        return 1
+    first = build(root, info, value)
+    for line in first["out"]:
+        _say(line)
+    for line in first["err"]:
+        _say(line, sys.stderr)
+    if not first["ok"]:
+        return first["code"]
+    token = first["plan"]["fp"]
+    if confirm is None:
+        return 0
+    if token is None:
+        _say(MSG_RELEASE_NOTES_NOT_READY, sys.stderr)
+        return 1
+    if confirm != token:
+        _say(MSG_RELEASE_CHANGED % again_command, sys.stderr)
+        return 1
+    # Justo antes de escribir: se vuelve a leer todo y la huella debe seguir siendo la que el usuario vio.
+    again = _release_load(root)
+    if again is None:
+        return 1
+    redo = build(root, again, value)
+    if not redo["ok"] or redo["plan"]["fp"] != token:
+        _say(MSG_RELEASE_CHANGED % again_command, sys.stderr)
+        return 1
+    if not _release_write(root, redo["plan"]["writes"], redo["plan"]["etag"]):
+        return 1
+    for line in redo["plan"]["done"]:
+        _say(line)
+    _say("Guardado: docs/product/%s" % STATE_REL)
+    _say(MSG_RELEASE_SAVED_NOTE)
+    return 0
+
+
+def _release_mode_arg(value):
+    if value in RELEASE_MODES:
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
+def _release_word_arg(value):
+    if isinstance(value, str) and _RELEASE_WORD_RE.fullmatch(value) is not None:
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
+def _release_form_problem(mode, first, confirm):
+    """La forma de `release` ya parseada, sin leer nada: None si es una de las validas (release; init NOMBRE [--confirm HUELLA]; cut
+    major|minor|patch [--confirm HUELLA]; remote NOMBRE [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si el nombre de la
+    rama o del remoto no es valido (el llamador sale con 2 en los dos casos)."""
+    if mode is None:
+        return "usage" if (first is not None or confirm is not None) else None
+    if mode not in RELEASE_MODES or first is None:
+        return "usage"
+    if mode == "cut":
+        return None if first in sl_product.BUMPS else "usage"
+    if mode == "init":
+        return None if sl_product.valid_integration_branch(first) else MSG_RELEASE_BAD_BRANCH
+    if first == sl_product.DEFAULT_REMOTE or sl_product.valid_remote(first):
+        return None
+    return MSG_RELEASE_BAD_REMOTE
+
+
+def cmd_release(args, target):
+    """`release [init NOMBRE | cut SALTO | remote NOMBRE] [--confirm HUELLA]` (Fase 13B, T2). El proyecto es el de _resolve_project(--cwd).
+    Sin argumento: el estado del release, solo lectura. `init`, `cut` y `remote`: dos pasos con huella (dominios `release-init`, `release`
+    y `release-remote`). Todo estado sale de sl_product.next_state y se escribe SOLO por _release_write. No lanza procesos, no ejecuta el
+    control de versiones, no lee la carpeta interna del repositorio y no imprime nunca una URL."""
+    root, reason = _resolve_project(args.cwd, target)
+    if root is None:
+        _say(PROJECT_MESSAGES[reason], sys.stderr)
+        return 1
+    _say("Alcance: proyecto %s" % visible_escapes(root))
+    if args.mode is None:
+        info = _release_load(root)
+        return 1 if info is None else _release_status(root, info)
+    build = {"init": _release_init_plan, "cut": _release_cut_plan, "remote": _release_remote_plan}[args.mode]
+    return _release_two_step(root, build, args.confirm, "%s %s" % (args.mode, args.first), args.first)
+
+
 COMMANDS = {"status": cmd_status, "level": cmd_level, "alias": cmd_alias, "plans": cmd_plans,
             "dryrun": cmd_dryrun, "apply": cmd_apply, "clear": cmd_clear, "prd": cmd_prd, "backlog": cmd_backlog,
-            "sprint": cmd_sprint}
+            "sprint": cmd_sprint, "release": cmd_release}
 
 
 def main(argv=None):
@@ -4158,6 +4586,14 @@ def main(argv=None):
         if args.command == "sprint":
             # forma exacta antes de leer nada: una forma que no es de la lista es uso incorrecto; un valor de `set` que no vale, tambien (2)
             problem = _sprint_form_problem(args.mode, args.first, args.second, args.confirm)
+            if problem == "usage":
+                parser.error(MSG_USAGE)
+            if problem is not None:
+                _say(problem, sys.stderr)
+                return 2
+        if args.command == "release":
+            # forma exacta antes de leer nada: una forma que no es de la lista es uso incorrecto; un nombre de rama o de remoto que no vale, tambien (2)
+            problem = _release_form_problem(args.mode, args.first, args.confirm)
             if problem == "usage":
                 parser.error(MSG_USAGE)
             if problem is not None:

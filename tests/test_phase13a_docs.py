@@ -64,12 +64,14 @@ PLAN_PATH = r"2026-12-10-fase13-prd-y-flujo-del-producto"
 BRANCH = r"feat/producto-prd-sprints"
 # Los once comandos y los diez subcomandos: la verdad sale del codigo.
 COMMANDS = tuple(bc.COMMANDS)
-SUBCOMMANDS = tuple(sl_cli.COMMANDS)
+# ANDAMIO TEMPORAL (13B, T2): `release` fuera del conteo documentado hasta T10, que lo retira (ver p8r.RELEASE_PENDING).
+RELEASE_PENDING = p8r.RELEASE_PENDING
+SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in RELEASE_PENDING)
 PRODUCT = ("prd", "backlog", "sprint")
 # La Fase 13A cierra el 2026-12-15 con la suite completa corrida por modulos y en serie: 18 de 18 (T1 a T17 y el cierre).
 PHASE13A_CLOSED = 18
 
-# Afirmaciones que ningun documento puede hacer de la 13B: el plan esta aprobado (2026-12-15, 1 de 12) pero la fase no esta cerrada ni
+# Afirmaciones que ningun documento puede hacer de la 13B: el plan esta aprobado (2026-12-15, 2 de 12) pero la fase no esta cerrada ni
 # completa. La forma negada («no esta cerrada», «sin cerrar», «ni se cierra») no cuenta; sin el verbo en participio femenino tampoco (cerro).
 PHASE13A_CLAIMS = (
     (r"13B(?:(?!\bno\b|\bsin\b|\bni\b)[^;.]){0,40}\b(cerrad[ao]|complet[ao])\b",
@@ -524,7 +526,7 @@ def command_truth_problems():
         out.append("build_commands.COMMANDS tiene %d comandos, no once" % len(COMMANDS))
     if len(SUBCOMMANDS) != 10:
         out.append("sl_cli.COMMANDS tiene %d subcomandos, no diez" % len(SUBCOMMANDS))
-    if sorted(SUBCOMMANDS) != sorted(p8r.launcher.SUBCOMMANDS):
+    if sorted(SUBCOMMANDS) != sorted(c for c in p8r.launcher.SUBCOMMANDS if c not in RELEASE_PENDING):
         out.append("sl_cli.COMMANDS y launcher.SUBCOMMANDS difieren")
     if set(COMMANDS) != set(SUBCOMMANDS) | {"handoff"}:
         out.append("los comandos no son los subcomandos mas handoff")

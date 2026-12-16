@@ -842,10 +842,14 @@ SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MEASURE_MAX", "MESSAGES", "read_ar
               # Fase 13A, T6 (`sprint move` y `next`): el ID que se fijaria con el sprint abierto
               "card_id",
               # Fase 13A, T8 (`sprint close`): velocidad, tokens por punto, el registro de cierre y el arrastre (funciones puras)
-              "velocity", "tokens_per_point", "render_sprint_record", "carried_over", "check_sprint_record", "TOKEN_FIELDS")
+              "velocity", "tokens_per_point", "render_sprint_record", "carried_over", "check_sprint_record", "TOKEN_FIELDS",
+              # Fase 13B, T2 (`release`): salto de version, remoto efectivo y valido, version y remoto por defecto
+              "next_version", "BUMPS", "VERSION_RE", "valid_remote", "effective_remote", "DEFAULT_REMOTE")
 # Las funciones que llaman a la escritura del area y los nombres de sus cuatro argumentos (T3: `_prd_write`; T4: `_backlog_write`; T5: `_sprint_write`).
 WRITERS = {"_prd_write": ["root", "STATE_REL", "text", "etag"], "_backlog_write": ["root", "rel", "text", "etag"],
-           "_sprint_write": ["root", "rel", "text", "etag"]}
+           "_sprint_write": ["root", "rel", "text", "etag"],
+           # Fase 13B, T2: `_release_write` (la fija ademas release_problems de tests/test_sl_release.py)
+           "_release_write": ["root", "STATE_REL", "new_text", "etag"]}
 
 
 def product_problems(text):
@@ -903,7 +907,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(product_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 3)   # `_prd_write`, `_backlog_write` (T4) y `_sprint_write` (T5)
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 4)   # `_prd_write`, `_backlog_write` (T4), `_sprint_write` (T5) y `_release_write` (13B, T2)
         # el resto de los verificadores de sl_cli siguen limpios con el codigo nuevo
         for verifier in (tc.write_problems, tc.os_problems, tc.ui_config_problems, tc.process_problems, tc.mkdir_problems,
                          tc.scandir_problems, tc.unlink_problems, tc.ctypes_problems, tc.cwd_problems,

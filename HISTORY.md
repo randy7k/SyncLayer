@@ -2,6 +2,12 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 13B, T2)
+
+- 2026-12-16: `sl_cli release` (estado, `init`, `cut` y `remote`; los tres últimos en dos pasos con huella de los dominios `release-init`, `release` y `release-remote`), acción `release` en `sl_product.next_state` y `release` en `SUBCOMMANDS` del lanzador; la única escritura de `product.json` es `_release_write`.
+- Correcciones tras `salomon` y `hector`: una tarjeta con release no se reabre (`released`), la fecha UTC entra en la huella del corte y no puede ser anterior a la del último release (`release_date`), `## [Sin publicar]` exige la línea exacta, el título sale del slug del estado, `max_bytes` validado en `ui_config`, y el mensaje de plan cambiado lleva la orden completa. Sin `HISTORY.md` el estado dice `Notas: HISTORY.md ausente` (decisión).
+- Pruebas: `tests/test_sl_release.py`; andamio temporal `RELEASE_PENDING` en las pruebas de documentación hasta T10. Sin verificar: Claude Code real y la suite completa. Sin commitear.
+
 ### Añadido (Fase 13B, T1)
 
 - 2026-12-16: `config.remote` opcional en `tools/sl_product.py` (remoto configurable, decisión PE del plan de la 13B): ausente vale `origin`; si está, un nombre de hasta 32 caracteres, minúsculas, dígitos, `_` y `-`, que empieza por una letra y es distinto de `origin`. Acción `set_remote` de `next_state`, `valid_remote` y `effective_remote` (falla cerrado ante una clave inválida). Un `product.json` de la 13A sigue válido y serializa igual. Pruebas: clase `B13Remote` con mutantes ejecutados y referencia independiente en `tests/product_ref.py`.

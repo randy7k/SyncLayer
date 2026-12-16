@@ -74,7 +74,7 @@ FRONTS12 = (5, 2, 1)
 PHASE13A_DONE = 18  # cerrada el 2026-12-15: la suite completa corrio por modulos y en serie (4082 pruebas OK en 44 modulos)
 PHASE13A_UNITS = 18
 # Fase 13B (release y agentes, plan aprobado el 2026-12-15, rama feat/producto-release): PHASE13B_DONE sube en cada cierre de unidad (0 a 12).
-PHASE13B_DONE = 1
+PHASE13B_DONE = 2
 PHASE13B_UNITS = 12
 GLOBAL_PHASES = 14
 GLOBAL_DONE = 1100

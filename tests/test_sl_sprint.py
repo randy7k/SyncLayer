@@ -1581,8 +1581,8 @@ SPRINT_CONST = r"(SPRINT_|MSG_SPRINT_|_SPRINT_)"
 def sprint_problems(text):
     """La UNICA escritura de `sprint` es sl_product.write_area_file(root, rel, text, etag): una sola llamada, dentro de `_sprint_write`, con
     cuatro argumentos posicionales por nombre y sin palabras clave (sin `replace_invalid`); `_sprint_write` solo la llama `_sprint_commit`;
-    `_sprint_commit` solo lo llaman `_sprint_one_step` y `_sprint_two_step`; el recuento total de llamadas a la escritura del area es 3
-    (`_prd_write`, `_backlog_write` y `_sprint_write`). Defensa en profundidad (se esquiva con getattr, que cwd_problems prohibe); la
+    `_sprint_commit` solo lo llaman `_sprint_one_step` y `_sprint_two_step`; el recuento total de llamadas a la escritura del area es 4
+    (`_prd_write`, `_backlog_write`, `_sprint_write` y `_release_write`, 13B T2). Defensa en profundidad (se esquiva con getattr, que cwd_problems prohibe); la
     garantia es la prueba de comportamiento con el hook de eventos. Cada problema es (clase, detalle, linea)."""
     problems = []
     tree = ast.parse(text)
@@ -1598,7 +1598,7 @@ def sprint_problems(text):
         names = [a.id if isinstance(a, ast.Name) else None for a in call.args]
         if names != ["root", "rel", "text", "etag"] or call.keywords:
             problems.append(("sprint-write-args", None, call.lineno))
-    if len(calls) != 3:
+    if len(calls) != 4:
         problems.append(("write-total", len(calls), None))
     for node in ast.walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)):
@@ -1642,7 +1642,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(sprint_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 3)   # `_prd_write`, `_backlog_write` y `_sprint_write` (T5)
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 4)   # `_prd_write`, `_backlog_write`, `_sprint_write` (T5) y `_release_write` (13B, T2)
         self.assertEqual(process_or_git_problems(text), [])
         self.assertEqual(tp.product_problems(text), [])
         self.assertEqual(tb.backlog_problems(text), [])

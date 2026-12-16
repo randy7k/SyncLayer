@@ -1480,7 +1480,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(backlog_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 3)   # + `_sprint_write` (T5)
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 4)   # + `_sprint_write` (T5) y `_release_write` (13B, T2)
         self.assertEqual(tp.product_problems(text), [])
         for verifier in (tc.write_problems, tc.os_problems, tc.ui_config_problems, tc.process_problems, tc.mkdir_problems,
                          tc.scandir_problems, tc.unlink_problems, tc.ctypes_problems, tc.cwd_problems, tc.write_config_problems):

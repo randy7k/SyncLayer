@@ -254,3 +254,56 @@ REMOTES_INVALID = ["origin", "", "-x", "_x", "_a", "0", "1kb", "0x1f", "1e3", "9
 VERSIONS_VALID = ["0.0.0", "1.2.3", "10.20.30", "123456789.123456789.123456789", "0.0.123456789"]
 VERSIONS_INVALID = ["", "1.2", "1.2.3.4", "01.0.0", "1.02.3", "1.2.03", "v1.0.0", "1.0.0-rc", "1234567890.0.0",
                     "1.2345678901.0", "1.0.1234567890", "1.2.3\n", "a.b.c", "-1.0.0", "1..3"]
+
+
+# --- 13B, T2: release (referencias escritas a mano, sin importar sl_product) ---
+BUMPS = ("major", "minor", "patch")
+
+
+def ref_next_version(version, bump):
+    """Salto de version: major pone minor y patch a 0, minor pone patch a 0; None si el resultado no es una version valida
+    (un componente de mas de nueve cifras) o el salto no es uno de BUMPS."""
+    if bump not in BUMPS or not ref_version_ok(version):
+        return None
+    major, minor, patch = (int(part) for part in version.split("."))
+    if bump == "major":
+        major, minor, patch = major + 1, 0, 0
+    elif bump == "minor":
+        minor, patch = minor + 1, 0
+    else:
+        patch += 1
+    text = "%d.%d.%d" % (major, minor, patch)
+    return text if ref_version_ok(text) else None
+
+
+def ref_release(state, bump, date):
+    """Estado tras `release`: version nueva, una entrada {version, date, cards} en `releases` (claves por numero) y `release` marcado
+    en cada tarjeta `done` sin release. None si el salto desborda. No muta `state`."""
+    new = ref_next_version(state["version"], bump)
+    if new is None:
+        return None
+    out = clone(state)
+    keys = sorted((k for k, e in state["cards"].items() if e["state"] == "done" and e["release"] is None),
+                  key=lambda k: int(k[1:]))
+    for key in keys:
+        out["cards"][key]["release"] = new
+    out["version"] = new
+    out["releases"].append({"version": new, "date": date, "cards": keys})
+    return out
+
+
+def ref_history_headings(text):
+    """Los titulos `## [x]` de un HISTORY.md (CRLF y BOM tolerados): lista de (x, linea completa)."""
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    out = []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line.startswith("## [") and "]" in line:
+            out.append((line[4:line.index("]")], line))
+    return out
+
+
+def ref_base_version(text):
+    """Version base de `release init`: la mayor `## [X.Y.Z]` valida (por numeros, no por texto) o 0.0.0."""
+    found = [tuple(int(p) for p in name.split(".")) for name, _ in ref_history_headings(text) if ref_version_ok(name)]
+    return "%d.%d.%d" % max(found) if found else "0.0.0"

@@ -352,13 +352,16 @@ def _strict_same_file(expect, now):
     return (expect.st_ino, expect.st_dev) == (now.st_ino, now.st_dev) and now.st_nlink == 1
 
 
-def _read_file(path, expect=None):
+def _read_file(path, expect=None, max_bytes=None):
     """(estado, bytes, huella): estado None si se leyo; si no 'ausente', 'link', 'not_file' o 'unreadable'. La
     huella es (st_size, st_mtime_ns) del fstat tras leer. Una sola apertura de solo lectura (sin seguir enlaces
     donde el sistema lo permite) y como maximo CONFIG_MAX_BYTES + 1 bytes: el tope vale sobre lo leido, no sobre
     una medida previa. Con `expect` (un os.stat_result tomado antes por quien llama), la identidad del archivo
     ABIERTO debe ser la de `expect`: si el archivo se sustituyo entre aquel lstat y la apertura, da 'unreadable'. En ese modo la
-    identidad debe existir (st_ino distinto de 0; si no, 'unreadable') y el fstat del archivo abierto debe tener st_nlink == 1."""
+    identidad debe existir (st_ino distinto de 0; si no, 'unreadable') y el fstat del archivo abierto debe tener st_nlink == 1.
+    `max_bytes` (opcional, entero positivo; Fase 13B, T2: HISTORY.md, hasta 8 MiB) sustituye al tope CONFIG_MAX_BYTES."""
+    if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 1):
+        raise ValueError("max_bytes no valido")
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -382,7 +385,7 @@ def _read_file(path, expect=None):
                     and (expect is None or _strict_same_file(expect, now))):
                 chunks = []
                 total = 0
-                limit = CONFIG_MAX_BYTES + 1
+                limit = (CONFIG_MAX_BYTES if max_bytes is None else max_bytes) + 1
                 while total < limit:
                     chunk = os.read(fd, limit - total)
                     if not chunk:
@@ -401,7 +404,7 @@ def _read_file(path, expect=None):
     return outcome
 
 
-# Alias publico del lector endurecido (lo usa tools/sl_cli.py): mismo comportamiento, tope CONFIG_MAX_BYTES + 1.
+# Alias publico del lector endurecido (lo usa tools/sl_cli.py): mismo comportamiento, tope CONFIG_MAX_BYTES + 1 (o max_bytes + 1 si quien llama lo pasa).
 read_bounded_file = _read_file
 
 # Alias publicos de dos ayudantes de solo lectura (los usa tools/sl_product.py): enlace o punto de reanalisis, e

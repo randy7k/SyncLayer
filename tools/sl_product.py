@@ -152,6 +152,8 @@ _REASON_TEXT = (
     ("budget_exhausted", "el presupuesto de tokens esta agotado"),
     ("cap_expired", "el tope de dias del sprint vencio"),
     ("keys_exhausted", "no quedan claves de tarjeta"),
+    ("released", "la tarjeta ya esta en un release: no se reabre"),
+    ("release_date", "la fecha es anterior a la del ultimo release"),
     ("io_bad_path", "la ruta no es de la lista cerrada del area del producto"),
     ("io_unreadable", "no se pudo leer o comprobar la carpeta o el archivo"),
     ("io_link", "hay un enlace, una junction o un punto de reanalisis"),
@@ -1149,6 +1151,44 @@ def _set(state, action, value):
             config["remote"] = value
 
 
+BUMPS = ("major", "minor", "patch")
+
+
+def next_version(version, bump):
+    """Version siguiente (13B, T2): `major` pone minor y patch a 0, `minor` pone patch a 0, `patch` suma uno. `bump` es uno de BUMPS;
+    una version que no cumple VERSION_RE o un salto desconocido dan bad_value; si un componente pasa de nueve cifras, bad_version."""
+    if (type(version) is not str or VERSION_RE.fullmatch(version) is None or type(bump) is not str or bump not in BUMPS):
+        _fail("bad_value")
+    major, minor, patch = _version_tuple(version)
+    if bump == "major":
+        major, minor, patch = major + 1, 0, 0
+    elif bump == "minor":
+        minor, patch = minor + 1, 0
+    else:
+        patch += 1
+    text = "%d.%d.%d" % (major, minor, patch)
+    if VERSION_RE.fullmatch(text) is None:
+        _fail("bad_version")
+    return text
+
+
+def _release(state, bump, now):
+    """Registra un release: version nueva, una entrada {version, date, cards} en `releases` (la fecha es la de `now`; las claves,
+    por numero) y `release` marcado en cada tarjeta `done` que aun no tenia. Las demas tarjetas no se tocan; un sprint abierto sigue
+    abierto. Sin tarjetas nuevas tambien vale (cards vacio). La fecha no puede ser anterior a la de ningun release ya registrado
+    (release_date). Una tarjeta con release no se reabre despues (`_move`: released)."""
+    _require_timestamp(now)
+    version = next_version(state["version"], bump)
+    if state["releases"] and now[:10] < max(item["date"] for item in state["releases"]):
+        _fail("release_date")
+    keys = sorted((k for k, e in state["cards"].items() if e["state"] == "done" and e["release"] is None),
+                  key=lambda k: int(k[1:]))
+    for key in keys:
+        state["cards"][key]["release"] = version
+    state["version"] = version
+    state["releases"].append({"version": version, "date": now[:10], "cards": keys})
+
+
 def _start(state, now, estimates, deps):
     _require_timestamp(now)
     if type(estimates) is not dict:
@@ -1191,6 +1231,8 @@ def _move(state, key, to, now, deps, budget_exhausted, cap_expired):
     if live is None or live["state"] != "open":
         _fail("no_open_sprint")
     entry = _entry(state, key)
+    if entry["release"] is not None:
+        _fail("released")   # una tarjeta que ya salio en un release no se reabre (13B, T2)
     if entry["sprint"] != live["n"]:
         _fail("bad_transition")
     _require_timestamp(now)
@@ -1418,7 +1460,7 @@ def render_sprint_record(before, after):
     return "\n".join(lines)
 
 
-_ACTIONS = ("admit", "cancel", "add", "drop", "set_budget", "set_days", "set_branch", "set_remote", "start", "move", "measure", "close")
+_ACTIONS = ("admit", "cancel", "add", "drop", "set_budget", "set_days", "set_branch", "set_remote", "start", "move", "measure", "close", "release")
 
 
 def next_state(state, action, *, key=None, to=None, now=None, cards=None, deps=None, estimates=None,
@@ -1428,7 +1470,8 @@ def next_state(state, action, *, key=None, to=None, now=None, cards=None, deps=N
     `budget_exhausted` y `cap_expired` (bool) los decide quien llama con la ultima medida y el reloj.
     Los argumentos que protegen la integridad NO tienen valor por defecto que falle abierto: `prd_sha256` y `deps`
     en `admit`, `deps` en `cancel`, `estimates` y `deps` en `start`, `estimates` en `add` con el sprint abierto y
-    `deps`, `budget_exhausted` y `cap_expired` en `move ... doing` y `measures` y `sprint_tokens` en `measure` (T7); si faltan o
+    `deps`, `budget_exhausted` y `cap_expired` en `move ... doing`, `measures` y `sprint_tokens` en `measure` (T7) y `to` (el salto: `major`, `minor` o `patch`) y
+    `now` en `release` (13B, T2); si faltan o
     tienen un tipo incorrecto, `bad_value`.
     Lanza ProductError con el motivo; el estado de entrada y el resultado se validan.
 
@@ -1459,6 +1502,8 @@ def next_state(state, action, *, key=None, to=None, now=None, cards=None, deps=N
         _move(new, key, to, now, deps, budget_exhausted, cap_expired)
     elif action == "measure":
         _measure(new, measures, sprint_tokens)
+    elif action == "release":
+        _release(new, to, now)
     else:
         _close(new, now)
     problems = validate_state(new)

@@ -19,6 +19,8 @@ Reglas:
   budget N --show-paths`, tiene 5 elementos).
   Fase 13A, T6: `sprint move CLAVE (todo|doing|done)` y `sprint next` (mismo alfabeto; `sprint move c07 doing --show-paths` tiene 5 elementos).
   Fase 13A, T7 y T8: `sprint measure` (un paso) y `sprint close [--confirm HUELLA]` (dos pasos con huella); mismo alfabeto y mismo MAX_ARGS.
+  Fase 13B, T2: `release` (estado), `release init NOMBRE`, `release cut (major|minor|patch)` y `release remote NOMBRE`, los tres ultimos en dos pasos
+  con huella; mismo alfabeto. `release remote NOMBRE --confirm HUELLA --show-paths` tiene 6 elementos y MAX_ARGS lo rechaza (limite conocido).
   Con ellos `prd`, `backlog` y `sprint` quedan completos: el lanzador no decide nada de su gramatica, solo valida el alfabeto y delega.
 - Los argumentos del usuario tienen una lista cerrada y un alfabeto cerrado. `--target` y `--cwd` los fija este
   lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
@@ -73,7 +75,7 @@ import unicodedata
 if __name__ == "__main__":
     sys.tracebacklimit = 0
 
-SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", "prd", "backlog", "sprint")
+SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", "prd", "backlog", "sprint", "release")
 OPTION_FLAGS = ("--global", "--inherit", "--show-paths")
 CONFIRM_FLAG = "--confirm"
 MAX_ARGS = 5

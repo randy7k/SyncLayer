@@ -137,7 +137,10 @@ def launcher_codes_in_code(path=LAUNCHER_PATH):
 
 
 # Fase 13A (cierre): la lista de exclusion de los comandos de producto ya no existe (T17 la dejo vacia; el cierre la quito).
-SUBCOMMANDS = tuple(sl_cli.COMMANDS)  # los diez (con `clear` y los tres de producto)
+# ANDAMIO TEMPORAL (Fase 13B, T2): `release` ya es un subcomando de sl_cli y del lanzador pero el README, CLAUDE.md y las skills todavia no
+# lo documentan; hasta T10 (que documenta `release` en README) queda fuera del conteo documentado. T10 retira RELEASE_PENDING.
+RELEASE_PENDING = ("release",)
+SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in RELEASE_PENDING)  # los diez (con `clear` y los tres de producto)
 ALL_COMMANDS = tuple(bc.COMMANDS)  # los once (suma handoff)
 PREFIXES = tuple("/%s-" % p for p in bc.PREFIXES)  # /sl- y /synclayer-
 TERM_LEVEL, TERM_EFFORT, TERM_SESSION = p8.TERM_LEVEL, p8.TERM_EFFORT, p8.TERM_SESSION
@@ -866,6 +869,7 @@ class CodeTruth(unittest.TestCase):
 
     def test_the_subcommands_are_the_same_in_the_cli_and_the_launcher_and_are_ten(self):
         self.assertEqual(sorted(sl_cli.COMMANDS), sorted(launcher.SUBCOMMANDS))
+        self.assertEqual(sorted(SUBCOMMANDS + RELEASE_PENDING), sorted(sl_cli.COMMANDS))
         self.assertEqual(len(SUBCOMMANDS), 10)
         self.assertIn("clear", SUBCOMMANDS)
         # los comandos con skill son los subcomandos mas `handoff` (Fase 10: `clear` ya tiene skill)
