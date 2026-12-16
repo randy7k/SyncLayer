@@ -110,15 +110,15 @@ class AllowedPhase8Paths(unittest.TestCase):
         clear = [p for p in mr.SKILL_PATHS if p.endswith("-clear/SKILL.md")]
         self.assertEqual(len(clear), 2, clear)
         pattern = bm.ALLOWED.pattern
-        self.assertIn("handoff|clear|prd|backlog|sprint)", pattern)
-        no_clear = re.compile(pattern.replace("handoff|clear|prd|backlog|sprint)", "handoff|prd|backlog|sprint)"))
+        self.assertIn("handoff|clear|prd|backlog|sprint|release)", pattern)
+        no_clear = re.compile(pattern.replace("handoff|clear|prd|backlog|sprint|release)", "handoff|prd|backlog|sprint|release)"))
         for p in clear:
             self.assertTrue(bm.ALLOWED.match(p), p)
             self.assertIsNone(no_clear.match(p), "el mutante sin clear debe rechazar " + p)
         no_anchor = re.compile(pattern[:-2])
         self.assertIsNotNone(no_anchor.match(clear[0] + "x"))
         self.assertIsNone(bm.ALLOWED.match(clear[0] + "x"))
-        wide = re.compile(pattern.replace("handoff|clear|prd|backlog|sprint)", "handoff|[Cc]lear.*|prd|backlog|sprint)"))
+        wide = re.compile(pattern.replace("handoff|clear|prd|backlog|sprint|release)", "handoff|[Cc]lear.*|prd|backlog|sprint|release)"))
         for p in ("skills/sl-clears/SKILL.md", "skills/sl-Clear/SKILL.md"):
             self.assertIsNotNone(wide.match(p), p)
             self.assertIsNone(bm.ALLOWED.match(p), p)
@@ -130,7 +130,7 @@ class AllowedPhase8Paths(unittest.TestCase):
     def test_a18_the_product_verbs_are_allowed_and_the_counts_did_not_change(self):
         # Fase 13A, T10, A18: seis rutas nuevas pasan; los conteos suben de dos en dos (T11 prd, T12 backlog, T13 sprint): las
         # rutas de los verbos que aun no tienen skill no entran en los conteos.
-        self.assertEqual(len(mr.PRODUCT_ALLOWED_PATHS), 6)
+        self.assertEqual(len(mr.PRODUCT_ALLOWED_PATHS), 8)
         self.assertEqual(set(mr.PRODUCT_ALLOWED_PATHS) - set(mr.NEW_PATHS), set())
         self.assertEqual(mr.INSTALLED_TREE, mr.MANAGED_FILES + mr.STATE_FILES)
         self.assertEqual(len(mr.NEW_PATHS), len(mr.SKILL_PATHS) + 1)
@@ -143,8 +143,8 @@ class AllowedPhase8Paths(unittest.TestCase):
 
     def test_a18_mutants_of_the_product_alternatives_fail(self):
         pattern = bm.ALLOWED.pattern
-        self.assertEqual(pattern.count("|prd|backlog|sprint)"), 1)
-        for dropped in ("prd", "backlog", "sprint"):
+        self.assertEqual(pattern.count("|prd|backlog|sprint|release)"), 1)
+        for dropped in ("prd", "backlog", "sprint", "release"):
             mutant = re.compile(pattern.replace("|" + dropped, "", 1))
             lost = [p for p in mr.PRODUCT_ALLOWED_PATHS if "-" + dropped + "/" in p]
             self.assertEqual(len(lost), 2)

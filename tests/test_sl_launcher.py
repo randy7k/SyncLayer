@@ -1,6 +1,6 @@
 """Pruebas de synclayer/launcher.py, Fase 8 T9 (solo biblioteca estandar).
 
-Casos del plan docs/plans/2026-12-01-fase8-comandos-sl.md, seccion 3.11: 39 (puntero y clon invalidos: exit 1 con
+Casos del plan docs/plans/2026-12-01-fase8-comandos-sl.md, seccion 3.11: caso-39 (puntero y clon invalidos: exit 1 con
 mensaje fijo, sin rutas y sin lanzar nada), 40 (argumentos fuera del alfabeto: exit 2 sin eco y sin lanzar nada), 41
 (version de T9: el lanzador se COPIA a mano a un destino temporal, con un puntero sintetico que apunta al clon real;
 la version completa de T11, Case41InstalledEndToEnd, lo instala con install.ps1) y 49 (--cwd con espacios, comilla simple y caracteres no ASCII llega
@@ -242,7 +242,7 @@ class Base(unittest.TestCase):
 
 
 class Case39PointerAndClone(Base):
-    """Caso 39: sin puntero, ilegible, de mas de 64 KiB, clave de mas, source relativo, UNC o con control, enlace, clon
+    """Caso-39: sin puntero, ilegible, de mas de 64 KiB, clave de mas, source relativo, UNC o con control, enlace, clon
     sin tools/sl_cli.py: exit 1 con mensaje fijo, sin rutas y sin lanzar nada."""
 
     def refuse(self, message=L.MSG_POINTER):
@@ -1300,11 +1300,11 @@ class Case41InstalledEndToEnd(unittest.TestCase):
         files = [p for p, h in tree_hash(self.claude).items() if h != "<dir>"]
         self.assertEqual(len(files), mr.INSTALLED_TREE)
 
-    def test_a26_update_from_an_install_of_twentynine_adds_the_six_product_skills(self):
-        # Fase 13A, T16 (A26): origen previo SINTETICO = el repositorio sin las seis skills de prd, backlog y sprint (29 archivos).
+    def test_a26_update_from_a_previous_install_adds_the_product_skills(self):
+        # Fase 13A, T16 (A26): origen previo SINTETICO = el repositorio sin las seis skills de prd, backlog y sprint (desde la 13B, T5, el origen previo conserva las dos de release).
         # Se cuenta len(origen). Como en Q17, el resto de archivos del origen previo son los actuales: no cubre ACTUALIZAR.
         product_paths = [p for p in mr.NEW_PATHS if re.match(r"skills/(sl|synclayer)-(prd|backlog|sprint)/SKILL\.md\Z", p)]
-        self.assertEqual(sorted(product_paths), sorted(mr.PRODUCT_ALLOWED_PATHS))
+        self.assertEqual(sorted(product_paths), sorted(p for p in mr.PRODUCT_ALLOWED_PATHS if "-release/" not in p))
         self.assertEqual(len(product_paths), 6, product_paths)
         old = os.path.join(self.tmp, "old-source")
         os.makedirs(old)

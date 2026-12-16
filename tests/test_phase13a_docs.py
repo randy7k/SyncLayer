@@ -63,7 +63,7 @@ claude_bullets = p12.claude_bullets
 PLAN_PATH = r"2026-12-10-fase13-prd-y-flujo-del-producto"
 BRANCH = r"feat/producto-prd-sprints"
 # Los once comandos y los diez subcomandos: la verdad sale del codigo.
-COMMANDS = tuple(bc.COMMANDS)
+COMMANDS = tuple(c for c in bc.COMMANDS if c != "release")
 # ANDAMIO TEMPORAL (13B, T2): `release` fuera del conteo documentado hasta T10, que lo retira (ver p8r.RELEASE_PENDING).
 RELEASE_PENDING = p8r.RELEASE_PENDING
 SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in RELEASE_PENDING)
@@ -71,7 +71,7 @@ PRODUCT = ("prd", "backlog", "sprint")
 # La Fase 13A cierra el 2026-12-15 con la suite completa corrida por modulos y en serie: 18 de 18 (T1 a T17 y el cierre).
 PHASE13A_CLOSED = 18
 
-# Afirmaciones que ningun documento puede hacer de la 13B: el plan esta aprobado (2026-12-15, 4 de 12) pero la fase no esta cerrada ni
+# Afirmaciones que ningun documento puede hacer de la 13B: el plan esta aprobado (2026-12-15, 5 de 12) pero la fase no esta cerrada ni
 # completa. La forma negada («no esta cerrada», «sin cerrar», «ni se cierra») no cuenta; sin el verbo en participio femenino tampoco (cerro).
 PHASE13A_CLAIMS = (
     (r"13B(?:(?!\bno\b|\bsin\b|\bni\b)[^;.]){0,40}\b(cerrad[ao]|complet[ao])\b",
@@ -234,10 +234,10 @@ README_STRUCTURE_REQUIRED = (
     ("tests/test_phase13a_docs.py", r"test_phase13a_docs\.py"),
 )
 README_INSTALL_REQUIRED = (
-    ("35 archivos gestionados", r"\b35 archivos"),
-    ("37 archivos en el arbol instalado", r"\b37 archivos"),
-    ("veintidos skills", r"veintid.s skills"),
-    ("las seis skills de producto salen NUEVO al reinstalar", r"seis .{0,80}`?NUEVO`?|`?NUEVO`?.{0,200}\bseis\b"),
+    ("37 archivos gestionados", r"\b37 archivos"),
+    ("39 archivos en el arbol instalado", r"\b39 archivos"),
+    ("veinticuatro skills", r"veinticuatro skills"),
+    ("las ocho skills de producto y release salen NUEVO al reinstalar desde la Fase 12", r"ocho .{0,80}`?NUEVO`?|`?NUEVO`?.{0,200}\bocho\b"),
     ("quien reinstala ve ACTUALIZAR en el lanzador, las reglas y la guia", r"`?ACTUALIZAR`?.{0,400}lanzador.{0,300}reglas.{0,100}gu.a"),
     ("el lanzador instalado rechaza prd, backlog y sprint hasta reinstalar", r"rechaza.{0,80}`?prd`?.{0,40}`?backlog`?.{0,40}`?sprint`?"),
 )
@@ -398,8 +398,8 @@ FIX_STRUCTURE = "".join("- `%s`: x.\n" % n for n in (
     "tools/sl_product.py", "tests/product_ref.py", "tests/test_sl_product.py", "tests/test_sl_prd.py", "tests/test_sl_backlog.py",
     "tests/test_sl_sprint.py", "tests/test_sl_sprint_move.py", "tests/test_sl_measure.py", "tests/test_phase13_agents.py",
     "tests/test_sprint_git.py", "tests/test_phase13a_docs.py"))
-FIX_INSTALL = ("`install.ps1` copia 35 archivos; el arbol instalado es de 37 archivos, con veintidos skills. Quien reinstala ve seis `NUEVO` "
-               "(las skills de producto) y `ACTUALIZAR` en el lanzador, `" + nm.PLANNER + "`, las reglas y la guia. El lanzador instalado "
+FIX_INSTALL = ("`install.ps1` copia 37 archivos; el arbol instalado es de 39 archivos, con veinticuatro skills. Quien reinstala ve ocho `NUEVO` "
+               "(las skills de producto y de release) y `ACTUALIZAR` en el lanzador, `" + nm.PLANNER + "`, las reglas y la guia. El lanzador instalado "
                "rechaza `prd`, `backlog` y `sprint` hasta reinstalar.")
 FIX_TESTS = ("La Fase 13A suma `tests/test_phase13a_docs.py`; se verifico por modulos y la Fase 13A no tiene suite completa verde todavia.")
 FIX_CLAUDE = """  - Fase 13A, T17 (documentacion, A27; plan `docs/plans/2026-12-10-fase13-prd-y-flujo-del-producto.md`, rama `feat/producto-prd-sprints`; 17 de 18):

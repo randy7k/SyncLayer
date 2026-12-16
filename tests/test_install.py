@@ -416,9 +416,9 @@ class StaticChecks(unittest.TestCase):
         text = self.raw.decode("ascii").replace(chr(13) + chr(10), chr(10))
         m = re.search(r"^\$AllowedPattern = '(.*)'$", text, re.M)
         self.assertIsNotNone(m)
-        self.assertIn("handoff|clear|prd|backlog|sprint)", m.group(1))
+        self.assertIn("handoff|clear|prd|backlog|sprint|release)", m.group(1))
         ps = re.compile(m.group(1)[:-2] + chr(92) + "Z")
-        self.assertEqual(len(mr.PRODUCT_ALLOWED_PATHS), 6)
+        self.assertEqual(len(mr.PRODUCT_ALLOWED_PATHS), 8)
         for p in mr.PRODUCT_ALLOWED_PATHS:
             self.assertTrue(ps.match(p), p)
             self.assertTrue(bm.ALLOWED.match(p), p)

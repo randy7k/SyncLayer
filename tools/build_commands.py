@@ -9,8 +9,8 @@ Origen unico: tools/commands_src/<comando>.md (una plantilla por comando) y tool
 fragmento comun). Cada plantilla se genera dos veces, para los prefijos sl y synclayer: los gemelos difieren solo en
 el nombre. Marcadores: {{NAME}} (nombre completo, p. ej. sl-status) y {{COMMON}} (el fragmento comun); no hay mas, y
 cualquier {{ sobrante en la salida es un error. Salida ASCII, LF y un salto final. Los comandos de STANDALONE_COMMANDS
-(handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador. Los de HYBRID_COMMANDS (clear, Fase 10; prd, Fase 13A T11; backlog, T12; sprint, T13) tampoco usan
-{{COMMON}}, pero SI nombran el lanzador (sus lineas de invocacion); no pueden nombrar sl_cli ni install.ps1. Desde la Fase 13A (T10) la
+(handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador. Los de HYBRID_COMMANDS (clear, Fase 10; prd, Fase 13A T11; backlog, T12; sprint, T13; release, Fase 13B T5) tampoco usan
+{{COMMON}}, pero SI nombran el lanzador (sus lineas de invocacion); no pueden nombrar sl_cli ni install.ps1. SOLO la plantilla `release` admite ademas las lineas de RELEASE_ALLOWED (RELEASE_LINES mas tres de git de solo lectura o de escritura local), que incluyen `git push` y `gh` en lista cerrada; cualquier otro `gh` es un error en todas las clases. Desde la Fase 13A (T10) la
 clase hibrida admite ademas bloques cercados (las demas clases, ninguno) con ordenes de git, SOLO las de GIT_LINES (lista cerrada, plan 3.7: texto exacto, con los
 marcadores <ID>, <clave>, <N> y <rama-de-integracion> sin sustituir); cualquier otra linea cercada que nombre git es un error.
 `--check` compara con CRLF normalizado a LF (con core.autocrlf un checkout deja los archivos en CRLF; mismo criterio
@@ -33,10 +33,10 @@ import sys
 PREFIXES = ("sl", "synclayer")
 # Comandos con lanzador (T10), comandos sin el (T10b: handoff) y comandos hibridos (Fase 10: clear). La plantilla de un comando
 # sin lanzador no lleva el fragmento comun (que habla de lo que imprime el comando) ni la linea de invocacion, ni nombra el
-# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus lineas de invocacion: tres en clear, cinco en prd, seis en backlog, trece en sprint).
+# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus lineas de invocacion: tres en clear, cinco en prd, seis en backlog, trece en sprint; en release, la lista de RELEASE_ALLOWED).
 LAUNCHER_COMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
 STANDALONE_COMMANDS = ("handoff",)
-HYBRID_COMMANDS = ("clear", "prd", "backlog", "sprint")
+HYBRID_COMMANDS = ("clear", "prd", "backlog", "sprint", "release")
 # Ordenes de git de la lista cerrada de la Fase 13A (plan 3.7), tal como aparecen en un bloque cercado de la plantilla. Sin push,
 # fetch, pull, rebase, reset, stash, clean, checkout, restore, tag, branch -d/-D/-m, --force, -f, --no-verify, -c, -C ni config.
 # El mensaje del commit es de lista cerrada: una linea por mensaje, nunca texto libre. `merge` nombra la rama completa
@@ -68,7 +68,29 @@ GIT_LINES = (
     "git diff --name-only refs/heads/<rama-de-integracion>...refs/heads/card/<ID> -- docs/product",
     "git diff --name-only refs/heads/<rama-de-integracion>...refs/heads/card/<ID>",
 ) + tuple('git commit -m "%s" -- docs/product' % m for m in GIT_COMMIT_MESSAGES)
+# Fase 13B (T5, plan 3.4): lista cerrada PROPIA de la skill `release`, la unica que admite push, etiquetas y `gh`. GIT_LINES (22 lineas,
+# comun a clear, prd, backlog y sprint) NO cambia: ninguna skill de la 13A puede empujar ni etiquetar. Marcadores: <X.Y.Z> (de la linea
+# `Version:` de sl_cli), <rama-de-integracion> (de `Rama de integracion:`) y <remoto> (de `Remoto:`, que ademas debe salir como linea exacta
+# de `git remote`); <remoto> solo aparece en la linea del push. Prohibido (lo fija el texto de la skill y su prueba): push con --force, -f,
+# --force-with-lease, --tags, --all, --mirror, --delete, -d, --no-verify o un refspec con +; `git remote` con argumentos, git config,
+# ls-remote, credential; gh auth, config, api, repo, secret; gh release create con --repo.
+RELEASE_LINES = (
+    "git tag --list v<X.Y.Z>",
+    "git remote",
+    "git add -- docs/product HISTORY.md",
+    'git commit -m "release: v<X.Y.Z>" -- docs/product HISTORY.md',
+    'git commit -m "product: release init" -- docs/product',
+    'git commit -m "product: release remote" -- docs/product',
+    'git tag -a v<X.Y.Z> -m "v<X.Y.Z>"',
+    "git push --atomic <remoto> refs/heads/<rama-de-integracion> refs/tags/v<X.Y.Z>",
+    "gh --version",
+    'gh release create v<X.Y.Z> --verify-tag --title "v<X.Y.Z>" --notes-file .synclayer/release-notes.md',
+)
+# Las 13 ordenes que admite la skill `release`: las 10 propias mas tres de GIT_LINES (rama actual, arbol limpio y `git add -- docs/product`);
+# sin `switch` ni `merge`.
+RELEASE_ALLOWED = RELEASE_LINES + ("git branch --show-current", "git status --porcelain=v1 --untracked-files=all", "git add -- docs/product")
 _GIT_WORD = re.compile(r"(?<![\w-])git(?![\w-])", re.IGNORECASE)
+_GH_WORD = re.compile(r"(?<![\w-])gh(?![\w-])", re.IGNORECASE)
 COMMANDS = LAUNCHER_COMMANDS + STANDALONE_COMMANDS + HYBRID_COMMANDS
 SRC_DIR = ("tools", "commands_src")
 COMMON_NAME = "_common.md"
@@ -99,9 +121,9 @@ def _read_source(path):
 _FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
 
 
-def git_problems(template, closed=True):
-    """Lineas que nombran git y no estan permitidas. Con `closed` (clase hibrida) solo valen, dentro de un bloque cercado, las de
-    GIT_LINES (texto exacto); sin `closed` (clases con lanzador y standalone) ninguna. Cercas al estilo CommonMark: hasta 3 espacios
+def git_problems(template, closed=True, allowed=None):
+    """Lineas que nombran git o gh y no estan permitidas. Con `closed` (clase hibrida) solo valen, dentro de un bloque cercado, las de
+    `allowed` (por defecto GIT_LINES; la skill `release` pasa RELEASE_ALLOWED; texto exacto); sin `closed` (clases con lanzador y standalone) ninguna. Cercas al estilo CommonMark: hasta 3 espacios
     de sangria, 3 o mas comillas invertidas o tildes, cierre con el mismo caracter y longitud >=; una cerca sin cerrar llega al final.
     Un bloque de codigo con sangria de 4 o mas espacios (o tabulador) que nombre git siempre es un error. Lista vacia = cumple.
     Limites: es texto, no un parser de Markdown (g\\it, git partido en dos lineas o con comillas no se reconocen; `git-x` no cuenta
@@ -109,6 +131,7 @@ def git_problems(template, closed=True):
     nombra git fuera de una cerca con sangria menor de 4 no se verifica; tampoco <pre>/<code> ni el texto en linea con git. Una linea
     fuera de una cerca con tres comillas invertidas o ~~~ que no case con la forma admitida (tras una marca de lista o `>`, o con una
     comilla invertida en la linea de apertura) es un error en TODAS las clases."""
+    allowed = GIT_LINES if allowed is None else allowed
     out = []
     fence = None   # (caracter, longitud, sangria) mientras hay un bloque abierto
     for line in template.split("\n"):
@@ -120,16 +143,16 @@ def git_problems(template, closed=True):
                 # una cerca que CommonMark puede reconocer pero este verificador no (tras una marca de lista o `>`, o con una
                 # comilla invertida en el info string): se cierra por defecto, no se adivina la paridad de las cercas
                 out.append("cerca no reconocida: " + line[:60])
-            elif _GIT_WORD.search(line) and (line.startswith("    ") or line.startswith("\t")):
+            elif (_GIT_WORD.search(line) or _GH_WORD.search(line)) and (line.startswith("    ") or line.startswith("\t")):
                 out.append(line[:80])
         elif m and m.group(2)[0] == fence[0] and len(m.group(2)) >= fence[1] and not m.group(3).strip():
             fence = None
-        elif _GIT_WORD.search(line):
+        elif _GIT_WORD.search(line) or _GH_WORD.search(line):
             body = line
             for _ in range(fence[2]):
                 if body.startswith(" "):
                     body = body[1:]
-            if not closed or body not in GIT_LINES:
+            if not closed or body not in allowed:
                 out.append(line[:80])
     return out
 
@@ -140,7 +163,7 @@ def render(template, name, command, common):
         raise BuildError("comando desconocido: " + command[:40])
     if git_problems(common, closed=False):
         raise BuildError(COMMON_NAME + " lleva una orden de git o una cerca no reconocida")
-    if git_problems(template, closed=command in HYBRID_COMMANDS):
+    if git_problems(template, closed=command in HYBRID_COMMANDS, allowed=RELEASE_ALLOWED if command == "release" else None):
         raise BuildError("la plantilla de " + command + " lleva una orden de git no admitida (solo la clase hibrida admite la lista cerrada)")
     if command in STANDALONE_COMMANDS:
         if "{{COMMON}}" in template or "{{NAME}}" not in template:
@@ -175,7 +198,7 @@ def render(template, name, command, common):
 
 
 def expected(root):
-    """{ruta relativa con /: texto} de las veintidos skills."""
+    """{ruta relativa con /: texto} de las veinticuatro skills."""
     src = os.path.join(root, *SRC_DIR)
     common = _read_source(os.path.join(src, COMMON_NAME))
     out = {}

@@ -109,7 +109,7 @@ Cerrar el flujo del producto con **releases** y dejar los agentes, el catálogo 
 5. **Vista previa otra vez**: `Notas: listas` y `Huella del plan de producto: <12 hex>`.
 6. **Pregunta 1 (local)** con `AskUserQuestion`: versión, tarjetas incluidas y las acciones locales
    exactas (registrar la versión, commit de `docs/product` y `HISTORY.md`, etiqueta `vX.Y.Z`); dice que
-   **no** se publica nada con esta respuesta. «No hacer el release» primero, ninguna recomendada.
+   **no** se publica nada con esta respuesta. «No registrar» primero, ninguna recomendada.
 7. Sólo con «sí»: `launcher release cut <salto> --confirm <huella>`; `git add -- docs/product
    HISTORY.md`; `git commit -m "release: v<X.Y.Z>" -- docs/product HISTORY.md`; `git tag -a v<X.Y.Z> -m
    "v<X.Y.Z>"`. Si una falla, se detiene y lo dice; no reintenta ni improvisa.
