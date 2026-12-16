@@ -69,12 +69,12 @@ PRODUCT = ("prd", "backlog", "sprint")
 # La Fase 13A cierra el 2026-12-15 con la suite completa corrida por modulos y en serie: 18 de 18 (T1 a T17 y el cierre).
 PHASE13A_CLOSED = 18
 
-# Afirmaciones que ningun documento puede hacer de la 13B: no esta aprobada y no cuenta (el plan esta sin versionar). La forma
-# negada («no esta aprobada», «sin aprobar», «ni se cierra») no cuenta; sin el verbo en participio femenino tampoco (aprobo, cerro).
+# Afirmaciones que ningun documento puede hacer de la 13B: el plan esta aprobado (2026-12-15, 0 de 12) pero la fase no esta cerrada ni
+# completa. La forma negada («no esta cerrada», «sin cerrar», «ni se cierra») no cuenta; sin el verbo en participio femenino tampoco (cerro).
 PHASE13A_CLAIMS = (
-    (r"13B(?:(?!\bno\b|\bsin\b|\bni\b)[^;.]){0,40}\b(aprobad[ao]|cerrad[ao]|complet[ao])\b",
-     "la Fase 13B dada por aprobada o cerrada",
-     "La Fase 13B aprobada y cerrada en la rama."),
+    (r"13B(?:(?!\bno\b|\bsin\b|\bni\b)[^;.]){0,40}\b(cerrad[ao]|complet[ao])\b",
+     "la Fase 13B dada por cerrada o completa",
+     "La Fase 13B cerrada en la rama."),
 )
 
 
@@ -502,7 +502,7 @@ def readme_index_problems(md):
 
 
 def claims_problems(label, text):
-    """Ningun documento da la Fase 13B por aprobada, cerrada o completa (la 13A ya esta cerrada)."""
+    """Ningun documento da la Fase 13B por cerrada o completa (esta aprobada, 0 de 12; la 13A ya esta cerrada)."""
     f = flat(text)
     return ["%s: conserva una afirmacion que la 13A no puede hacer: %s" % (label, name)
             for rx, name, _s in PHASE13A_CLAIMS if re.search(rx, f)]
@@ -688,8 +688,9 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(readme_global_problems(good + NL + timeline), [])
 
     def test_the_claims_check_flags_an_approved_13b(self):
-        ok = "La Fase 13A esta cerrada: 18 de 18. La 13B no esta aprobada y no cuenta; su plan esta sin aprobar."
+        ok = "La Fase 13A esta cerrada: 18 de 18. La 13B esta aprobada, 0 de 12, y no esta cerrada ni completa."
         self.assertEqual(claims_problems("x", ok), [])
+        self.assertEqual(claims_problems("x", "La Fase 13B aprobada el 2026-12-15, plan versionado."), [])
         for rx, name, sample in PHASE13A_CLAIMS:
             with self.subTest(claim=name):
                 self.assertNotEqual(claims_problems("x", ok + " " + sample), [])

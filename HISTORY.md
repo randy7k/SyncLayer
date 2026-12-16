@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Añadido (alta de la Fase 13B, release y agentes)
+
+- 2026-12-15: alta de la Fase 13B (release, versiones, publicación y ampliación de agentes; plan `docs/plans/2026-12-10-fase13b-release-y-agentes.md`, aprobado por el propietario el 2026-12-15 con las decisiones PE, PG, PJ, PK y PM, rama `feat/producto-release` desde `main`). 12 unidades en tres frentes (A 3, B 5, C 4), 0 hechas; T1 no está lanzada. Sólo documentación: se actualizan el README (línea de tiempo y avance), `PLAN.md`, `CLAUDE.md` y las pruebas de documentación.
+- Avance: 0 de 12 en la 13B; global (1100 + 100 × 7 ÷ 8 + 100 × 18 ÷ 18 + 100 × 0 ÷ 12) ÷ 14 = (1100 + 87,5 + 100 + 0) ÷ 14 = 1287,5 ÷ 14 = 91,96 (se redondea a 92, 9 cuadros: 9,196 redondea a 9); fase 13B: 0 ÷ 12 = 0 (0 cuadros). Baja del 99 al sumar una fase: es lo esperado.
+- Pruebas: `PHASE13B_DONE` y `PHASE13B_UNITS` en `tests/test_phase9_docs.py` (14 fases); `tests/test_phase12_docs.py` y `tests/test_phase13a_docs.py` ajustados (el guardia de afirmaciones permite decir que el plan de la 13B está aprobado y prohíbe darla por terminada).
+- Sin verificar: nada de la 13B está implementado.
+
 ### Añadido (guarda planner)
 
 - 2026-12-14: modo `planner` en `hooks/agent_guard.py`, para el agente de planes: `Write`, `Edit`, `NotebookEdit` y `MultiEdit` sólo pasan sobre archivos `.md` bajo el `cwd` del payload, con lista negra (`.git`, `.claude`, `.githooks`, `.husky`, `.vscode`, `.venv`, `venv`, `node_modules`, `site-packages`, `.gitattributes`, `.gitmodules`, `.lfsconfig`, `.envrc`, `claude.md`, `claude.local.md`, nombres de dispositivo de Windows, `..`, `:`, `~`, caracteres no ASCII) y validación del `cwd`. Sólo exit 0 o 2, falla cerrado, tiempo acotado. `HOOK_SHA256` y el manifiesto se regeneraron; `agents/`, `rules/agentes.md` y `docs/agentes.md` no cambian.
