@@ -76,6 +76,11 @@ _PRD_ITEM_RE = re.compile(r"- (FR|NFR|AC)-([0-9]{2,4}): \S.*")
 
 STATE_KEYS = ("cards", "config", "prd", "releases", "schema", "sprints", "version")
 CONFIG_KEYS = ("budget_tokens", "cap_days", "integration_branch")
+# Claves opcionales de `config` (13B): ausente = DEFAULT_REMOTE; si esta, un nombre valido y distinto de `origin`.
+CONFIG_OPTIONAL_KEYS = ("remote",)
+DEFAULT_REMOTE = "origin"
+# Alfabeto cerrado, primer caracter una letra (PowerShell lee `1kb`, `0x1f` o `1e3` como numeros), sin `/`, `.`, `:` ni mayusculas, hasta 32 caracteres.
+REMOTE_RE = re.compile(r"(?=[a-z0-9_-]{1,32}\Z)[a-z][a-z0-9_-]*")
 CARD_STATE_KEYS = ("id", "intervals", "measure", "points", "release", "slug", "sprint", "state")
 SPRINT_KEYS = ("added", "budget_tokens", "cap_days", "closed", "committed", "dropped", "measured_tokens", "n",
                "points_committed", "points_done", "started", "state")
@@ -302,6 +307,25 @@ def valid_integration_branch(value):
     if value.split("/")[0] in _AMBIGUOUS_FIRST:
         return False
     return not any(_reserved_segment(part) for part in value.split("/"))
+
+
+def valid_remote(value):
+    """Remoto configurable (13B, 3.12): `REMOTE_RE`, no un dispositivo de Windows y distinto de `origin` (una sola
+    representacion por valor: ausente es `origin`)."""
+    if type(value) is not str or REMOTE_RE.fullmatch(value) is None:
+        return False
+    return value != DEFAULT_REMOTE and value not in _WINDOWS_DEVICES
+
+
+def effective_remote(state):
+    """Remoto efectivo del estado: `config.remote` o `origin` si falta. Falla cerrado (`invalid_state`) si la clave
+    esta y no es un remoto valido: nunca devuelve un valor que no pase `valid_remote`."""
+    config = state["config"]
+    if "remote" not in config:
+        return DEFAULT_REMOTE
+    if not valid_remote(config["remote"]):
+        _fail("invalid_state", [("config.remote", "bad_value")])
+    return config["remote"]
 
 
 def card_id(sprint, key, slug):
@@ -788,9 +812,11 @@ def validate_state(data):
             if not _valid_timestamp(prd["approved"]):
                 out.append(("prd.approved", "bad_timestamp"))
     config = data["config"]
-    if type(config) is not dict or set(config) != set(CONFIG_KEYS):
+    if type(config) is not dict or set(config) not in (set(CONFIG_KEYS), set(CONFIG_KEYS) | set(CONFIG_OPTIONAL_KEYS)):
         out.append(("config", "bad_keys"))
     else:
+        if "remote" in config and not valid_remote(config["remote"]):
+            out.append(("config.remote", "bad_value"))
         if config["budget_tokens"] is not None and not _int_in(config["budget_tokens"], 1, 10 ** 12):
             out.append(("config.budget_tokens", "bad_value"))
         if config["cap_days"] is not None and not _int_in(config["cap_days"], 1, 3650):
@@ -1110,10 +1136,17 @@ def _set(state, action, value):
         config["cap_days"] = value
         if live is not None:
             live["cap_days"] = value
-    else:
+    elif action == "set_branch":
         if not valid_integration_branch(value):
             _fail("bad_value")
         config["integration_branch"] = value
+    else:
+        if type(value) is str and value == DEFAULT_REMOTE:
+            config.pop("remote", None)
+        else:
+            if not valid_remote(value):
+                _fail("bad_value")
+            config["remote"] = value
 
 
 def _start(state, now, estimates, deps):
@@ -1385,7 +1418,7 @@ def render_sprint_record(before, after):
     return "\n".join(lines)
 
 
-_ACTIONS = ("admit", "cancel", "add", "drop", "set_budget", "set_days", "set_branch", "start", "move", "measure", "close")
+_ACTIONS = ("admit", "cancel", "add", "drop", "set_budget", "set_days", "set_branch", "set_remote", "start", "move", "measure", "close")
 
 
 def next_state(state, action, *, key=None, to=None, now=None, cards=None, deps=None, estimates=None,
@@ -1418,7 +1451,7 @@ def next_state(state, action, *, key=None, to=None, now=None, cards=None, deps=N
         _add(new, key, estimates)
     elif action == "drop":
         _drop(new, key)
-    elif action in ("set_budget", "set_days", "set_branch"):
+    elif action in ("set_budget", "set_days", "set_branch", "set_remote"):
         _set(new, action, value)
     elif action == "start":
         _start(new, now, estimates, deps)

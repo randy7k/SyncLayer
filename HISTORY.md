@@ -2,6 +2,13 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 13B, T1)
+
+- 2026-12-16: `config.remote` opcional en `tools/sl_product.py` (remoto configurable, decisión PE del plan de la 13B): ausente vale `origin`; si está, un nombre de hasta 32 caracteres, minúsculas, dígitos, `_` y `-`, que empieza por una letra y es distinto de `origin`. Acción `set_remote` de `next_state`, `valid_remote` y `effective_remote` (falla cerrado ante una clave inválida). Un `product.json` de la 13A sigue válido y serializa igual. Pruebas: clase `B13Remote` con mutantes ejecutados y referencia independiente en `tests/product_ref.py`.
+- Hallazgos de `hector` y `salomon` sobre T1 corregidos: primer carácter letra (PowerShell lee `1kb`, `0x1f` y `1e3` como números), `effective_remote` falla cerrado, `set_remote` compara con `type(value) is str`, pruebas del archivo (línea exacta, `parse_state`, clave repetida, `"remote": "origin"`) y motivo esperado por mutante.
+- Avance: 1 de 12 en la 13B (T1 hecha, frente A 1 de 3); global (1100 + 100 × 7 ÷ 8 + 100 × 18 ÷ 18 + 100 × 1 ÷ 12) ÷ 14 = (1100 + 87,5 + 100 + 8,33) ÷ 14 = 1295,83 ÷ 14 = 92,56 (se redondea a 93, 9 cuadros); fase 13B: 1 ÷ 12 = 8,33 (1 cuadro). `PHASE13B_DONE` = 1 en `tests/test_phase9_docs.py`; README y `PLAN.md` al día.
+- Sin verificar: PowerShell real, Claude Code real y la suite completa. T1 verificada por módulos, sin commitear al subir el avance.
+
 ### Añadido (alta de la Fase 13B, release y agentes)
 
 - 2026-12-15: alta de la Fase 13B (release, versiones, publicación y ampliación de agentes; plan `docs/plans/2026-12-10-fase13b-release-y-agentes.md`, aprobado por el propietario el 2026-12-15 con las decisiones PE, PG, PJ, PK y PM, rama `feat/producto-release` desde `main`). 12 unidades en tres frentes (A 3, B 5, C 4), 0 hechas; T1 no está lanzada. Sólo documentación: se actualizan el README (línea de tiempo y avance), `PLAN.md`, `CLAUDE.md` y las pruebas de documentación.

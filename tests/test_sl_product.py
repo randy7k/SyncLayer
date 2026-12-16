@@ -3360,5 +3360,215 @@ class T7Measure(unittest.TestCase):
         self.assertEqual(out["sprints"][0]["state"], "open")
 
 
+# --- Fase 13B, T1 (B13): remoto configurable en el esquema ---
+
+def remote_problems(mod):
+    """Comprueba el contrato de B13 contra el modulo `mod` (el real o un mutante). Devuelve la lista de fallos."""
+    out = []
+
+    def check(ok, what):
+        if not ok:
+            out.append(what)
+
+    def state_with(config):
+        data = pr.state_dict()
+        data["config"] = config
+        return data
+
+    base = {"budget_tokens": None, "cap_days": None, "integration_branch": None}
+    check(mod.validate_state(state_with(dict(base))) == [], "13A config valid")
+    for good in pr.REMOTES_VALID:
+        check(mod.valid_remote(good) is True, "valid_remote %r" % (good,))
+        check(mod.validate_state(state_with(dict(base, remote=good))) == [], "state remote %r" % (good,))
+    for bad in pr.REMOTES_INVALID:
+        check(mod.valid_remote(bad) is False, "invalid_remote %r" % (bad,))
+        problems = mod.validate_state(state_with(dict(base, remote=bad)))
+        check(problems == [("config.remote", "bad_value")], "state bad remote %r -> %r" % (bad, problems))
+    for extra in ("other", "origin2", "Remote", "remotes"):
+        check(mod.validate_state(state_with(dict(base, **{extra: "x"}))) != [], "extra key %s" % extra)
+        check(mod.validate_state(state_with(dict(base, remote="fork", **{extra: "x"}))) != [],
+              "extra key + remote %s" % extra)
+    check(mod.validate_state(state_with({"budget_tokens": None, "cap_days": None, "remote": "fork"})) != [],
+          "missing key")
+    # transiciones; cada llamada valida va en su propio try y registra el motivo
+    def attempt(what, fn):
+        try:
+            return fn()
+        except mod.ProductError as exc:
+            out.append("%s raises %s" % (what, exc.reason))
+            return None
+
+    state = pr.state_dict()
+    check(mod.effective_remote(state) == "origin", "effective default")
+    for value in pr.REMOTES_VALID:
+        out_state = attempt("set_remote %r" % (value,), lambda: mod.next_state(state, "set_remote", value=value))
+        if out_state is None:
+            continue
+        check(out_state["config"] == pr.ref_set_remote(state["config"], value), "set_remote %r" % (value,))
+        check(mod.effective_remote(out_state) == value, "effective %r" % (value,))
+        back = attempt("origin after %r" % (value,), lambda: mod.next_state(out_state, "set_remote", value="origin"))
+        if back is not None:
+            check(back == state and "remote" not in back["config"], "origin removes the key after %r" % (value,))
+    check(attempt("origin on absent", lambda: mod.next_state(state, "set_remote", value="origin")) == state,
+          "origin on absent is a no-op")
+    # effective_remote falla cerrado ante una clave invalida
+    for bad in ("origin", "Fork", "", None, 5, "1kb"):
+        broken = pr.state_dict()
+        broken["config"]["remote"] = bad
+        try:
+            got = mod.effective_remote(broken)
+            out.append("effective_remote returns %r for %r" % (got, bad))
+        except mod.ProductError as exc:
+            check(exc.reason == "invalid_state", "effective_remote reason for %r" % (bad,))
+    # valor hostil: una subclase de str con __eq__ que dice ser `origin` no quita la clave ni se acepta
+    class Hostile(str):
+        def __eq__(self, other):
+            return True
+
+        __hash__ = str.__hash__
+
+    keep = mod.next_state(state, "set_remote", value="fork")
+    try:
+        res = mod.next_state(keep, "set_remote", value=Hostile("x1"))
+        out.append("hostile subclass accepted: %r" % (res["config"],))
+    except mod.ProductError as exc:
+        check(exc.reason == "bad_value", "hostile subclass reason %s" % exc.reason)
+    for bad in pr.REMOTES_INVALID:
+        if bad == "origin":
+            continue
+        try:
+            mod.next_state(state, "set_remote", value=bad)
+            out.append("set_remote accepts %r" % (bad,))
+        except mod.ProductError as exc:
+            check(exc.reason == "bad_value", "set_remote %r reason %s" % (bad, exc.reason))
+    try:
+        mod.next_state(state, "set_remote")
+        out.append("set_remote without value")
+    except mod.ProductError as exc:
+        check(exc.reason == "bad_value", "set_remote without value: reason")
+    # el original no se muta
+    snapshot = pr.state_dict()
+    mod.next_state(snapshot, "set_remote", value="fork")
+    check(snapshot == pr.state_dict(), "input not mutated")
+    # initial_state y serializacion de la 13A
+    check(mod.initial_state()["config"] == base, "initial_state unchanged")
+    check('"remote"' not in mod.serialize_state(pr.state_dict()), "13A serialization without remote")
+    return out
+
+
+def load_mutant(replacements):
+    """Carga una copia de sl_product con las sustituciones de texto (cada ancla debe casar exactamente una vez)."""
+    import types
+    with open(MODULE_PATH, "r", encoding="ascii") as handle:
+        text = handle.read()
+    for old, new in replacements:
+        if text.count(old) != 1:
+            raise AssertionError("mutation anchor not unique: %r (%d)" % (old, text.count(old)))
+        text = text.replace(old, new)
+    module = types.ModuleType("sl_product_mutant")
+    module.__file__ = MODULE_PATH
+    exec(compile(text, MODULE_PATH, "exec"), module.__dict__)
+    return module
+
+
+class B13Remote(unittest.TestCase):
+    def test_the_contract_holds_for_the_real_module(self):
+        self.assertEqual(remote_problems(sp), [])
+
+    def test_valid_remote_matches_the_independent_reference(self):
+        for value in pr.REMOTES_VALID + pr.REMOTES_INVALID + ["a" * 32, "a" * 33, "-", "_", "A", "a-"]:
+            self.assertEqual(sp.valid_remote(value), pr.ref_remote_ok(value), repr(value))
+
+    def test_set_remote_matches_the_reference(self):
+        state = pr.state_dict()
+        for value in pr.REMOTES_VALID + ["origin"]:
+            out = sp.next_state(state, "set_remote", value=value)
+            self.assertEqual(out["config"], pr.ref_set_remote(state["config"], value))
+            self.assertEqual(sp.effective_remote(out), pr.ref_effective_remote(out["config"]))
+
+    def test_constants(self):
+        self.assertEqual(sp.DEFAULT_REMOTE, "origin")
+        self.assertEqual(sp.CONFIG_OPTIONAL_KEYS, ("remote",))
+        self.assertEqual(sp.CONFIG_KEYS, ("budget_tokens", "cap_days", "integration_branch"))
+
+    def test_a_13a_product_json_stays_valid_and_serializes_the_same(self):
+        state = pr.state_dict()
+        text = sp.serialize_state(state)
+        self.assertIn(' "config": {"budget_tokens": null, "cap_days": null, "integration_branch": null},\n', text)
+        self.assertNotIn("remote", text)
+        self.assertEqual(sp.parse_state(text), state)
+        self.assertEqual(sp.serialize_state(sp.parse_state(text)), text)
+        self.assertEqual(sp.initial_state()["config"],
+                         {"budget_tokens": None, "cap_days": None, "integration_branch": None})
+        self.assertEqual(sp.validate_state(sp.initial_state()), [])
+
+    def test_a_state_with_a_remote_round_trips(self):
+        state = sp.next_state(pr.state_dict(), "set_remote", value="fork")
+        text = sp.serialize_state(state)
+        self.assertIn(' "config": {"budget_tokens": null, "cap_days": null, "integration_branch": null, '
+                      '"remote": "fork"},\n', text)
+        self.assertEqual(sp.parse_state(text), state)
+        self.assertEqual(sp.serialize_state(sp.parse_state(text)), text)
+
+    def test_a_file_with_a_repeated_or_explicit_origin_remote_is_refused(self):
+        text = sp.serialize_state(sp.next_state(pr.state_dict(), "set_remote", value="fork"))
+        repeated = text.replace('"remote": "fork"', '"remote": "fork", "remote": "fork"')
+        with self.assertRaises(sp.ProductError) as cm:
+            sp.parse_state(repeated)
+        self.assertEqual(cm.exception.reason, "duplicate_key")
+        explicit = text.replace('"remote": "fork"', '"remote": "origin"')
+        with self.assertRaises(sp.ProductError) as cm:
+            sp.parse_state(explicit)
+        self.assertEqual(cm.exception.reason, "invalid_state")
+        self.assertEqual(list(cm.exception.problems), [("config.remote", "bad_value")])
+
+    def test_the_problem_does_not_echo_the_value(self):
+        data = pr.state_dict()
+        data["config"]["remote"] = "SECRET/value"
+        self.assertEqual(sp.validate_state(data), [("config.remote", "bad_value")])
+        with self.assertRaises(sp.ProductError) as cm:
+            sp.next_state(pr.state_dict(), "set_remote", value="SECRET/value")
+        self.assertNotIn("SECRET", err_text(cm.exception))
+
+    def test_mutants_are_caught_for_the_expected_reason(self):
+        digit = ("(?=[a-z0-9_-]{1,32}\\Z)[a-z][a-z0-9_-]*", "(?=[a-z0-9_-]{1,32}\\Z)[a-z0-9][a-z0-9_-]*")
+        slash = ("(?=[a-z0-9_-]{1,32}\\Z)[a-z][a-z0-9_-]*", "(?=[a-z0-9_/-]{1,32}\\Z)[a-z][a-z0-9_/-]*")
+        upper = ("(?=[a-z0-9_-]{1,32}\\Z)[a-z][a-z0-9_-]*", "(?=[A-Za-z0-9_-]{1,32}\\Z)[A-Za-z][A-Za-z0-9_-]*")
+        mutants = {
+            "drops the distinct-from-origin rule": ([
+                ("    return value != DEFAULT_REMOTE and value not in _WINDOWS_DEVICES",
+                 "    return value not in _WINDOWS_DEVICES")], "valid_remote"),
+            "admits a leading digit": ([digit], "invalid_remote '1kb'"),
+            "admits a slash": ([slash], "invalid_remote 'a/b'"),
+            "accepts uppercase": ([upper], "invalid_remote 'Origin'"),
+            "admits null": ([
+                ("    if type(value) is not str or REMOTE_RE.fullmatch(value) is None:\n        return False",
+                 "    if value is None:\n        return True\n"
+                 "    if type(value) is not str or REMOTE_RE.fullmatch(value) is None:\n        return False")],
+                "invalid_remote None"),
+            "admits another extra key": ([
+                ("set(config) not in (set(CONFIG_KEYS), set(CONFIG_KEYS) | set(CONFIG_OPTIONAL_KEYS))",
+                 "not set(CONFIG_KEYS) <= set(config)")], "extra key"),
+            "ignores the device names": ([("value not in _WINDOWS_DEVICES", "True")], "invalid_remote 'con'"),
+            "origin keeps the key": ([
+                ('            config.pop("remote", None)', '            config["remote"] = value')],
+                "origin after"),
+            "no bad_value for an invalid remote": ([
+                ('            if not valid_remote(value):\n                _fail("bad_value")\n', "")],
+                "reason invalid_state"),
+            "effective_remote does not fail closed": ([
+                ('    if not valid_remote(config["remote"]):\n        _fail("invalid_state", [("config.remote", "bad_value")])\n', "")],
+                "effective_remote returns"),
+            "set_remote trusts __eq__ of a subclass": ([
+                ("if type(value) is str and value == DEFAULT_REMOTE:", "if value == DEFAULT_REMOTE:")],
+                "hostile subclass"),
+        }
+        for name, (replacements, expected) in mutants.items():
+            with self.subTest(mutant=name):
+                mutant = load_mutant(replacements)
+                found = remote_problems(mutant)
+                self.assertTrue(any(expected in item for item in found), (name, expected, found[:5]))
+
+
 if __name__ == "__main__":
     unittest.main()

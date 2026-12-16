@@ -408,7 +408,8 @@ número.
 - B12. Guía de verificación en real: sección V8 (13A y 13B) con pasos y filas vacías en el registro.
 - B13. Esquema del remoto (`sl_product`, T1): `config` con las tres claves de la 13A es válido y su
   serialización no cambia byte a byte; con `remote` válido y distinto de `origin`, válido; inválidos:
-  `"remote": "origin"` (una sola representación), `null`, entero, vacío, `-x`, `Origin`, `a/b`, `a.b`,
+  `"remote": "origin"` (una sola representación), `null`, entero, vacío, `-x`, `_a`, `0`, `1kb`, `0x1f`,
+  `1e3`, `9a`, `Origin`, `a/b`, `a.b`,
   `a:b`, `con`, 33 caracteres, una clave extra distinta de `remote`; `next_state` con `set_remote`:
   `origin` quita la clave, un valor inválido da `bad_value`; `initial_state()` sin cambios; referencia
   independiente en `tests/product_ref.py` con el mismo corpus.
@@ -421,8 +422,9 @@ número.
 - **Campo:** `config.remote`, **opcional**. Ausente = `origin` (`DEFAULT_REMOTE`). Si está, es un nombre
   válido distinto de `origin` (una sola representación por valor: el `product.json` de un proyecto que
   nunca cambia el remoto queda byte a byte como en la 13A). `null` no se admite.
-- **Validación** (`sl_product.valid_remote`): `REMOTE_RE = (?=[a-z0-9_-]{1,32}\Z)[a-z0-9][a-z0-9_-]*`
-  (alfabeto cerrado, sin `-` inicial, sin `/`, `.`, `:` ni mayúsculas, hasta 32) y no es un nombre de
+- **Validación** (`sl_product.valid_remote`): `REMOTE_RE = (?=[a-z0-9_-]{1,32}\Z)[a-z][a-z0-9_-]*`
+  (alfabeto cerrado, el primer carácter es una **letra**: PowerShell puede leer `1kb`, `0x1f` o `1e3`
+  como números; sin `/`, `.`, `:` ni mayúsculas, hasta 32) y no es un nombre de
   dispositivo de Windows (`_WINDOWS_DEVICES` de `sl_product`). Es más estricto que `_VALUE_RE` del
   lanzador (`[a-z0-9_/-]{1,64}`), que lo deja pasar. Sin `/` porque un nombre con barra se confunde con
   `refs/remotes/<a>/<b>`; sin `.` ni `:` porque git podría leerlo como ruta o URL.

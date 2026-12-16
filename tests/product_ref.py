@@ -217,6 +217,40 @@ BRANCHES_INVALID = ["", "head", "card", "card/x", "card/", "Main", "release-1.0"
                     "0123456789abcdef" * 4, "a" * 7, "a" * 39, "a" * 41, "a" * 63, "1234567", "deadbee",
                     "refs", "heads", "tags", "remotes", "origin", "upstream", "refs/x", "heads/x", "tags/v1",
                     "remotes/o/x", "origin/main", "upstream/main"]
+def ref_remote_ok(value):
+    """Remoto configurable (13B, T1): str de 1 a 32 de [a-z0-9_-], que empieza por una letra, no es un
+    dispositivo de Windows y es distinto de `origin` (una sola representacion por valor)."""
+    if type(value) is not str or not 1 <= len(value) <= 32:
+        return False
+    if not all(c in "abcdefghijklmnopqrstuvwxyz0123456789_-" for c in value):
+        return False
+    if not ("a" <= value[0] <= "z"):
+        return False
+    return value != "origin" and value not in DEVICES
+
+
+def ref_set_remote(config, value):
+    """Referencia de `set_remote`: `origin` quita la clave; un valor valido distinto la fija; otro es bad_value
+    (devuelve None). No muta `config`."""
+    if value == "origin":
+        out = dict(config)
+        out.pop("remote", None)
+        return out
+    if not ref_remote_ok(value):
+        return None
+    out = dict(config)
+    out["remote"] = value
+    return out
+
+
+def ref_effective_remote(config):
+    return config.get("remote", "origin")
+
+
+REMOTES_VALID = ["upstream", "o", "fork", "my-fork", "my_fork", "a1", "x" * 32, "origin2", "console", "com10",
+                 "lpt10", "originx", "forigin"]
+REMOTES_INVALID = ["origin", "", "-x", "_x", "_a", "0", "1kb", "0x1f", "1e3", "9a", "Origin", "ORIGIN", "a/b", "a.b", "a:b", "con", "prn", "aux", "nul",
+                   "com1", "lpt9", "x" * 33, "a b", "a\n", "origin\n", "café", "a@b", None, 5, True, [], {}]
 VERSIONS_VALID = ["0.0.0", "1.2.3", "10.20.30", "123456789.123456789.123456789", "0.0.123456789"]
 VERSIONS_INVALID = ["", "1.2", "1.2.3.4", "01.0.0", "1.02.3", "1.2.03", "v1.0.0", "1.0.0-rc", "1234567890.0.0",
                     "1.2345678901.0", "1.0.1234567890", "1.2.3\n", "a.b.c", "-1.0.0", "1..3"]
