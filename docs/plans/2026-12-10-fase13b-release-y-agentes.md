@@ -40,7 +40,7 @@ Cerrar el flujo del producto con **releases** y dejar los agentes, el catálogo 
 1. `/sl-release` (y `/synclayer-release`): versión SemVer, notas en `HISTORY.md` escritas por
    `shakespeare`, commit de las notas y etiqueta local `vX.Y.Z`, y, cada uno con su propia
    confirmación, `git push` al remoto configurado y GitHub Release (D22).
-2. `sl_cli release` (estado, `init`, `cut`, `notes`, `remote`) sin ejecutar git (D24).
+2. `sl_cli release` (estado, `init`, `cut`, `notes`, `remote`, y la forma de sólo lectura `guard`) sin ejecutar git (D24).
 3. Remoto de publicación configurable en `product.json` (`config.remote`, PE = b).
 4. `agents/shakespeare.md` ampliado para las notas de release (D4, D25).
 5. La pregunta de release al cerrar un sprint (D16).
@@ -105,7 +105,10 @@ Cerrar el flujo del producto con **releases** y dejar los agentes, el catálogo 
 3. `git tag --list v<X.Y.Z>` debe salir vacío (la etiqueta no existe).
 4. **Notas**: delega en `shakespeare` (3.6) con la versión exacta de la línea `Version:`, la fecha y
    las rutas de las tarjetas listadas (como dato). Después, `git status` debe mostrar sólo
-   `HISTORY.md` modificado; si no, se detiene.
+   `HISTORY.md` modificado; si no, se detiene. La guarda (`release guard`) corre antes de delegar y
+   otra vez, antes de cualquier git, tras la respuesta del agente; si el valor cambia o no es
+   verificable, no corre ningún git y se detiene. Un repositorio con submódulos o un worktree
+   siempre sale `no verificable`: `cut` se detiene antes de delegar.
 5. **Vista previa otra vez**: `Notas: listas` y `Huella del plan de producto: <12 hex>`.
 6. **Pregunta 1 (local)** con `AskUserQuestion`: versión, tarjetas incluidas y las acciones locales
    exactas (registrar la versión, commit de `docs/product` y `HISTORY.md`, etiqueta `vX.Y.Z`); dice que
@@ -146,6 +149,7 @@ release init NOMBRE-DE-RAMA [--confirm HUELLA]   crea product.json de sólo rele
 release cut (major | minor | patch) [--confirm HUELLA]
 release notes                                    escribe .synclayer/release-notes.md
 release remote NOMBRE [--confirm HUELLA]         fija el remoto de publicación (origin lo quita)
+release guard                                    resumen de sólo lectura de .git (config, HEAD, hooks, info/exclude e info/attributes, configuración global de git)
 ```
 
 - `release` imprime `Version: A.B.C`, `Ultima version: <X.Y.Z | ninguna>`, `Rama de integracion:
@@ -172,7 +176,7 @@ release remote NOMBRE [--confirm HUELLA]         fija el remoto de publicación 
   escribir en cada llamada.
 - `release remote NOMBRE` (3.12): dos pasos con huella (dominio `release-remote`); con `--confirm`
   escribe `product.json` con `sl_product.next_state(..., "set_remote", value=NOMBRE)`.
-- Ninguna orden lanza procesos, ejecuta git ni lee `.git/` (D24). La versión viaja sólo como salto
+- Ninguna orden lanza procesos, ejecuta git ni lee `.git/` (D24), salvo la excepción acotada `release guard` (decisión del propietario, 2026-12-16): una forma de sólo lectura, desde una única función (`_git_guard`), que resume `.git/config`, `.git/HEAD`, los archivos regulares de `.git/hooks` (y los de la carpeta de `core.hooksPath` si está dentro del proyecto), el contenido de `.git/info/exclude` e `info/attributes` y los archivos de configuración global de git del usuario en `Guarda de .git: <12 hex>`; falla cerrado ante submódulos, worktree, `include`, `includeIf`, `worktreeConfig` o un `hooksPath` fuera del proyecto; la skill la corre antes y después de delegar en el agente de notas. La versión viaja sólo como salto
   (`major`, `minor`, `patch`): el lanzador no admite puntos.
 - Versión: `VERSION_RE` de `sl_product` (`(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2}`); un salto que
   desborde nueve cifras da exit 1.
@@ -442,7 +446,7 @@ número.
   serviría a los proyectos de la 13A que ya tienen `product.json`.
 - **Al shell:** el nombre viaja sólo como sustitución del marcador `<remoto>` de la línea del push, tras
   validar la línea `Remoto:` con la regex y comprobarlo en `git remote`. `sl_cli` nunca lanza git ni
-  lee `.git/` (D24): no sabe si el remoto existe ni a dónde apunta. `gh` no recibe el nombre (PM = b:
+  lee `.git/` (D24; única excepción: `release guard`, que no mira el remoto): no sabe si el remoto existe ni a dónde apunta. `gh` no recibe el nombre (PM = b:
   con varios remotos, aviso en la pregunta 3).
 - **Compatibilidad:** un `product.json` de la 13A (sin `remote`) sigue válido y no se reescribe. En
   sentido contrario, un `product.json` con `remote` escrito por la 13B es **inválido** para un clon de
@@ -542,6 +546,9 @@ necesita: `sl_product.py`, `sl_cli.py`, `build_commands.py`, `managed_ref.py` y 
 - **Objetivo:** 3.1 pasos 8 a 11, la forma `publish` y la tabla de fallos de 3.4, con el remoto
   configurado, la comprobación con `git remote` y PM = (b): la pregunta 3 se ofrece también con varios
   remotos, nombra el remoto del push y lleva el aviso fijo de que `gh` puede elegir otro repositorio.
+  Nota (guarda de `.git`): `git remote` lee `.git/config` y también `.git/remotes` y `.git/branches`; la guarda
+  (`release guard`) ya cambia de valor si esas entradas aparecen o desaparecen (lista de nombres de `.git/`),
+  así que la skill puede apoyarse en ella, pero NO ve su contenido ni lo que una configuración existente señala.
 - **Agente:** `sindri`. **Revisan:** `salomon` y `hector` (acciones externas, credenciales, remoto).
 - **Archivos:** `tools/commands_src/release.md`, las dos skills generadas, `tests/test_commands.py`,
   `install-manifest.json`.

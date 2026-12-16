@@ -1149,6 +1149,19 @@ class B4Launcher(unittest.TestCase):
         self.assertEqual(self.launch("release", "notes", "--confirm", ZERO)[0], 2)
         self.assertEqual(tl.tree_hash(self.decoy), before)
 
+    def test_guard_through_the_installed_launcher(self):
+        """Fase 13B: `release guard` por el lanzador instalado (mismo alfabeto, 2 elementos): solo lee, no escribe, y con el mismo valor dos veces."""
+        before = tl.tree_hash(self.proj)
+        code, out, err = self.launch("release", "guard")
+        self.assertEqual((code, err), (0, ""), out)
+        first = re.findall(r"^Guarda de \.git: ([0-9a-f]{12})$", out, re.M)
+        self.assertEqual(len(first), 1, out)
+        self.assertEqual(re.findall(r"^Guarda de \.git: ([0-9a-f]{12})$", self.launch("release", "guard")[1], re.M), first)
+        self.assertEqual(self.launch("release", "guard", "x")[0], 2)
+        self.assertEqual(self.launch("release", "guard", "--confirm", ZERO)[0], 2)
+        self.assertEqual(tl.tree_hash(self.proj), before)
+        self.assertEqual(tl.tree_hash(self.decoy), self.decoy_before)
+
 
 # ---------------------------------------------------------------------------------------------------------------
 # `release notes` (T3, caso B3)
@@ -1529,6 +1542,474 @@ class B3Notes(RBase):
             self.assertEqual(code, 0, (args, out))
             self.assertEqual(events, [], args)
         self.assertFalse(os.path.exists(self.dest))
+
+
+class GuardBase(RBase):
+    """Fase 13B, guarda de .git: `release guard` imprime `Guarda de .git: <12 hex>` (solo lectura de .git/config, HEAD, info/exclude y attributes,
+    los hooks y la carpeta de core.hooksPath y los dos archivos de git del usuario) o `no verificable` con exit 1. Nunca imprime contenido ni
+    rutas, nunca escribe."""
+
+    LINE = re.compile(r"^Guarda de \.git: ([0-9a-f]{12})$", re.M)
+
+    def mkgit(self, config=b"[core]\n\tbare = false\n", hooks=(("pre-commit", b"#!/bin/sh\n"),), exclude=None):
+        gdir = os.path.join(self.proj, ".git")
+        os.makedirs(gdir, exist_ok=True)
+        if config is not None:
+            self.put(os.path.join(gdir, "config"), config)
+        if hooks is not None:
+            os.makedirs(os.path.join(gdir, "hooks"), exist_ok=True)
+            for name, body in hooks:
+                self.put(os.path.join(gdir, "hooks", name), body)
+        if exclude is not None:
+            self.put(os.path.join(gdir, "info", "exclude"), exclude)
+        return gdir
+
+    @staticmethod
+    def put(path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    def guard(self):
+        code, out, err = self.rcli("guard")
+        found = self.LINE.findall(out)
+        return code, (found[0] if found else None), out, err
+
+    def value(self):
+        code, value, out, err = self.guard()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIsNotNone(value, out)
+        return value
+
+
+
+class B15Guard(GuardBase):
+    """Pruebas de comportamiento de `release guard` (ver GuardBase)."""
+
+    def test_it_prints_the_scope_and_twelve_hex_and_is_stable(self):
+        self.mkgit()
+        code, out, err = self.rcli("guard")
+        self.assertEqual((code, err), (0, ""), out)
+        lines = out.splitlines()
+        self.assertTrue(lines[0].startswith("Alcance: proyecto "), lines)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertRegex(lines[1], r"^Guarda de \.git: [0-9a-f]{12}$")
+        self.assertEqual(self.value(), self.value())
+
+    def test_every_watched_change_changes_the_value(self):
+        gdir = self.mkgit(exclude=b"x\n")
+        base = self.value()
+        steps = (
+            ("config", lambda: self.put(os.path.join(gdir, "config"), b"[core]\n\tfsmonitor = x\n")),
+            ("hook-edited", lambda: self.put(os.path.join(gdir, "hooks", "pre-commit"), b"#!/bin/sh\nx\n")),
+            ("hook-added", lambda: self.put(os.path.join(gdir, "hooks", "post-merge"), b"x")),
+            ("hook-removed", lambda: (os.remove(os.path.join(gdir, "hooks", "post-merge")), os.remove(os.path.join(gdir, "hooks", "pre-commit")))),
+            ("nonregular", lambda: os.makedirs(os.path.join(gdir, "hooks", "sub"))),
+            ("exclude-removed", lambda: os.remove(os.path.join(gdir, "info", "exclude"))),
+        )
+        seen = [base]
+        for label, step in steps:
+            with self.subTest(step=label):
+                step()
+                now = self.value()
+                self.assertNotIn(now, seen)
+                seen.append(now)
+
+    def test_a_change_that_is_undone_gives_the_same_value(self):
+        gdir = self.mkgit()
+        before = self.value()
+        self.put(os.path.join(gdir, "config"), b"changed")
+        self.assertNotEqual(self.value(), before)
+        self.put(os.path.join(gdir, "config"), b"[core]\n\tbare = false\n")
+        self.assertEqual(self.value(), before)
+
+    def test_hooks_absent_and_exclude_absent_are_valid_and_differ_from_an_empty_folder(self):
+        self.mkgit(hooks=None)
+        absent = self.value()
+        os.makedirs(os.path.join(self.proj, ".git", "hooks"))
+        self.assertNotEqual(self.value(), absent)
+
+    def test_the_value_does_not_depend_on_the_content_being_utf8(self):
+        self.mkgit(config=b"\xff\xfe\x00bin", hooks=(("h", b"\x80\x81"),))
+        self.value()
+
+    def test_it_is_not_verifiable_without_a_real_git_folder(self):
+        # sin .git no hay raiz de git: el proyecto es --cwd y no tiene la carpeta
+        shutil_rmtree(os.path.join(self.proj, ".git"))
+        code, value, out, err = self.guard()
+        self.assertEqual((code, value), (1, None), out)
+        self.assertIn("Guarda de .git: no verificable", out)
+        # un archivo puntero (worktree o submodulo)
+        self.put(os.path.join(self.proj, ".git"), b"gitdir: elsewhere\n")
+        code, value, out, err = self.guard()
+        self.assertEqual((code, value), (1, None), out)
+        self.assertIn("Guarda de .git: no verificable", out)
+
+    def test_it_is_not_verifiable_when_something_is_not_what_it_should_be(self):
+        cases = {
+            "config-is-a-folder": lambda g: (os.remove(os.path.join(g, "config")), os.makedirs(os.path.join(g, "config"))),
+            "hooks-is-a-file": lambda g: (shutil_rmtree(os.path.join(g, "hooks")), self.put(os.path.join(g, "hooks"), b"x")),
+            "config-too-big": lambda g: self.put(os.path.join(g, "config"), b"x" * (sl_cli.GUARD_FILE_MAX + 1)),
+            "hook-too-big": lambda g: self.put(os.path.join(g, "hooks", "big"), b"x" * (sl_cli.GUARD_FILE_MAX + 1)),
+        }
+        for label, mutate in cases.items():
+            with self.subTest(case=label):
+                shutil_rmtree(os.path.join(self.proj, ".git"))
+                gdir = self.mkgit()
+                mutate(gdir)
+                code, value, out, err = self.guard()
+                self.assertEqual((code, value), (1, None), out)
+                self.assertIn("Guarda de .git: no verificable", out)
+
+    def test_the_caps_on_entries_and_total_size_fail_closed(self):
+        gdir = self.mkgit(hooks=(("a", b"x"), ("b", b"x"), ("c", b"x")))
+        with mock.patch.object(sl_cli, "GUARD_ENTRY_MAX", 2):
+            code, value, out, err = self.guard_in_process()
+            self.assertEqual((code, value), (1, None), out)
+        self.put(os.path.join(gdir, "hooks", "a"), b"x" * 10)
+        with mock.patch.object(sl_cli, "GUARD_TOTAL_MAX", 5):
+            code, value, out, err = self.guard_in_process()
+            self.assertEqual((code, value), (1, None), out)
+        code, value, out, err = self.guard_in_process()
+        self.assertEqual(code, 0, out)
+
+    def guard_in_process(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home}):
+            code = sl_cli.main(["--target", self.target, "--cwd", self.proj, "release", "guard"])
+        found = self.LINE.findall(out.getvalue())
+        return code, (found[0] if found else None), out.getvalue(), err.getvalue()
+
+    def test_a_link_is_never_followed(self):
+        gdir = self.mkgit()
+        outside = os.path.join(self.tmp, "outside")
+        os.makedirs(outside)
+        self.put(os.path.join(outside, "config"), b"x")
+        shutil_rmtree(os.path.join(gdir, "hooks"))
+        try:
+            os.symlink(outside, os.path.join(gdir, "hooks"), target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("sin privilegio para crear enlaces simbolicos")
+        code, value, out, err = self.guard()
+        self.assertEqual((code, value), (1, None), out)
+
+    def test_nothing_of_the_content_or_the_paths_is_printed(self):
+        self.mkgit(config=("[remote \"fork\"]\n\turl = https://example.invalid/" + SECRET + "\n").encode("ascii"),
+                   hooks=((SECRET.lower() + "-hook", SECRET.encode("ascii")),))
+        code, out, err = self.rcli("guard")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertNotIn(SECRET, out + err)
+        self.assertNotIn(SECRET.lower(), out + err)
+        self.assertNotIn("http", out + err)
+        self.assertNotIn(os.path.join(self.proj, ".git"), out + err)
+
+    def test_the_grammar(self):
+        f = sl_cli._release_form_problem
+        self.assertIsNone(f("guard", None, None))
+        self.assertEqual(f("guard", "x", None), "usage")
+        self.assertEqual(f("guard", None, ZERO), "usage")
+        self.mkgit()
+        for args in (("guard", "x"), ("guard", "--confirm", ZERO), ("guard", "main")):
+            with self.subTest(args=args):
+                code, out, err = self.rcli(*args)
+                self.assertEqual(code, 2, (out, err))
+
+    def test_it_writes_nothing_and_runs_no_process_and_only_lists_the_hooks_folder(self):
+        gdir = self.mkgit()
+        before = self.snap()
+        gdir_before = tl.tree_hash(gdir)
+        wrapper = os.path.join(self.tmp, "audit_wrapper.py")
+        tc.write(wrapper, tc.AUDIT_WRAPPER.replace('"ctypes.dlopen", "ctypes.dlsym"}', '"ctypes.dlopen", "ctypes.dlsym", "os.scandir"}'))
+        env = dict(os.environ)
+        env["HOME"] = self.home
+        env["USERPROFILE"] = self.home
+        full = ["--target", self.target, "--cwd", self.proj, "release", "guard"]
+        proc = subprocess.run([sys.executable, "-I", "-B", wrapper, SCRIPT] + full, cwd=self.work, env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        marks = [l for l in proc.stderr.decode("utf-8").splitlines() if l.startswith(tc.AUDIT_MARK)]
+        self.assertEqual(len(marks), 1)
+        events = json.loads(marks[0][len(tc.AUDIT_MARK):])
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        # ningun open de escritura, ningun proceso, ningun otro cambio: solo listados de nombres de hooks y de .git (y .git/info si existe)
+        self.assertEqual([e[0] for e in events], ["os.scandir"] * 2, events)
+        self.assertEqual([os.path.normcase(os.path.abspath(e[1])) for e in events],
+                         [os.path.normcase(os.path.join(gdir, "hooks")), os.path.normcase(gdir)])
+        self.assertEqual(self.snap(), before)
+        self.assertEqual(tl.tree_hash(gdir), gdir_before)
+
+    def test_a_refusal_also_produces_no_write_event(self):
+        shutil_rmtree(os.path.join(self.proj, ".git"))
+        code, out, events = self.raudit(["guard"])
+        self.assertEqual((code, events), (1, []), out)
+
+
+class B15GuardHardening(GuardBase):
+    """Fase 13B, endurecimiento de `release guard`: cambios del mismo tamano, HEAD, el contenido de info/exclude y attributes, la carpeta de
+    core.hooksPath, la configuracion global de git, y los casos que fallan cerrado (modules, config.worktree, include, hookspath fuera del proyecto,
+    enlaces y junctions). Cada rama nueva tiene un mutante EJECUTADO: el codigo de sl_cli con esa rama quitada, que debe dejar de detectarlo."""
+
+    def setUp(self):
+        super().setUp()
+        self.gdir = os.path.join(self.proj, ".git")
+        self.clear_git()
+        self.mkgit()
+
+    # -- ejecucion en proceso con HOME y USERPROFILE temporales y sobre un modulo dado (el real o un mutante) --
+    def run_guard(self, module=None):
+        mod = module or sl_cli
+        with mock.patch.dict(os.environ, {"HOME": self.home, "USERPROFILE": self.home}):
+            return mod._git_guard(self.proj)
+
+    def junction(self, link, target):
+        winapi = __import__("_winapi") if os.name == "nt" else None
+        if winapi is None or not hasattr(winapi, "CreateJunction"):
+            self.skipTest("sin junctions (solo Windows)")
+        winapi.CreateJunction(target, link)
+
+    # -- escenarios: devuelven True si la guarda se porta como debe (detecta el cambio o falla cerrado) --
+    def clear_git(self):
+        """Borra .git aunque sea una junction (se quita con rmdir, sin seguirla)."""
+        try:
+            st = os.lstat(self.gdir)
+        except OSError:
+            return
+        if sl_cli.ui_config.is_link(st):
+            os.rmdir(self.gdir)
+        else:
+            shutil_rmtree(self.gdir)
+
+    def changes(self, mod, setup, change):
+        self.clear_git()
+        self.mkgit()
+        setup()
+        before = self.run_guard(mod)
+        change()
+        after = self.run_guard(mod)
+        return before is not None and after is not None and before != after
+
+    def refuses(self, mod, setup):
+        self.clear_git()
+        self.mkgit()
+        setup()
+        return self.run_guard(mod) is None
+
+    def drop_link(self, path):
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return
+        if sl_cli.ui_config.is_link(st):
+            os.rmdir(path)
+
+    def p(self, *parts):
+        return os.path.join(self.gdir, *parts)
+
+    def scenarios(self):
+        put = self.put
+        home_cfg = os.path.join(self.home, ".gitconfig")
+        xdg_cfg = os.path.join(self.home, ".config", "git", "config")
+        def hookspath_set():
+            put(self.p("config"), b"[core]\n\thooksPath = custom\n")
+            put(os.path.join(self.proj, "custom", "pre-commit"), b"a")
+        return {
+            "config-same-size": lambda mod: self.changes(mod, lambda: put(self.p("config"), b"[core]\n\tfsmonitor = a\n"),
+                                                         lambda: put(self.p("config"), b"[core]\n\tfsmonitor = b\n")),
+            "hook-same-size": lambda mod: self.changes(mod, lambda: None, lambda: put(self.p("hooks", "pre-commit"), b"#!/bin/sh\r")),
+            "head": lambda mod: self.changes(mod, lambda: put(self.p("HEAD"), b"ref: refs/heads/main\n"),
+                                             lambda: put(self.p("HEAD"), b"ref: refs/heads/other\n")),
+            "exclude-added": lambda mod: self.changes(mod, lambda: None, lambda: put(self.p("info", "exclude"), b"x\n")),
+            "exclude-same-size": lambda mod: self.changes(mod, lambda: put(self.p("info", "exclude"), b"a\n"),
+                                                          lambda: put(self.p("info", "exclude"), b"b\n")),
+            "attributes": lambda mod: self.changes(mod, lambda: put(self.p("info", "attributes"), b"* a\n"),
+                                                   lambda: put(self.p("info", "attributes"), b"* b\n")),
+            "global-gitconfig": lambda mod: self.changes(mod, lambda: put(home_cfg, b"[core]\n\tfsmonitor = a\n"),
+                                                         lambda: put(home_cfg, b"[core]\n\tfsmonitor = b\n")),
+            "global-xdg-config": lambda mod: self.changes(mod, lambda: None, lambda: put(xdg_cfg, b"")),
+            "hookspath-folder": lambda mod: self.changes(mod, hookspath_set, lambda: put(os.path.join(self.proj, "custom", "pre-commit"), b"b")),
+            "modules": lambda mod: self.refuses(mod, lambda: os.makedirs(self.p("modules", "sub"))),
+            "config-worktree": lambda mod: self.refuses(mod, lambda: put(self.p("config.worktree"), b"")),
+            "include": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[include]\n\tpath = ../x\n")),
+            "includeif": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[includeIf \"gitdir:/\"]\n\tpath = ../x\n")),
+            "worktreeconfig": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[extensions]\n\tworktreeConfig = true\n")),
+            "hookspath-outside": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[core]\n\thooksPath = ../elsewhere\n")),
+            "hookspath-absolute": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[core]\n\thooksPath = /tmp/h\n")),
+            "hookspath-twice": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[core]\n\thooksPath = a\n\thooksPath = b\n")),
+            "commondir": lambda mod: self.refuses(mod, lambda: put(self.p("commondir"), b"../x\n")),
+            "git-new-entry": lambda mod: self.changes(mod, lambda: None, lambda: put(self.p("remotes", "origin"), b"URL: x\n")),
+            "git-new-file": lambda mod: self.changes(mod, lambda: None, lambda: put(self.p("branches"), b"")),
+            "info-new-entry": lambda mod: self.changes(mod, lambda: put(self.p("info", "exclude"), b"a\n"), lambda: put(self.p("info", "sparse-checkout"), b"")),
+            "info-not-a-folder": lambda mod: self.refuses(mod, lambda: put(self.p("info"), b"x")),
+            "global-ignore": lambda mod: self.changes(mod, lambda: None, lambda: put(os.path.join(self.home, ".config", "git", "ignore"), b"x\n")),
+            "global-attributes": lambda mod: self.changes(mod, lambda: put(os.path.join(self.home, ".config", "git", "attributes"), b"* a\n"),
+                                                          lambda: put(os.path.join(self.home, ".config", "git", "attributes"), b"* b\n")),
+            "volatile-names": lambda mod: self.stable(mod),
+        }
+
+    def stable(self, mod):
+        """Una delegacion simulada que solo toca lo que git crea en el uso normal no cambia el valor."""
+        self.clear_git()
+        self.mkgit()
+        for sub in ("objects", "logs", "refs"):
+            os.makedirs(self.p(sub), exist_ok=True)
+        before = self.run_guard(mod)
+        for name in ("COMMIT_EDITMSG", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "index", "index.lock", "gc.log"):
+            self.put(self.p(name), b"x")
+        self.put(self.p("objects", "ab", "cdef"), b"x")
+        self.put(self.p("logs", "HEAD"), b"x")
+        self.put(self.p("refs", "heads", "main"), b"x")
+        return before is not None and self.run_guard(mod) == before
+
+    def link_scenarios(self):
+        """Los que necesitan una junction (solo Windows)."""
+        put = self.put
+        def hook_junction():
+            outside = os.path.join(self.tmp, "outside_hooks")
+            os.makedirs(outside, exist_ok=True)
+            self.junction(self.p("hooks", "linked"), outside)
+        def git_junction():
+            real = os.path.join(self.tmp, "real_git")
+            self.clear_git()
+            os.makedirs(real, exist_ok=True)
+            self.junction(self.gdir, real)
+        def hookspath_junction():
+            outside = os.path.join(self.tmp, "outside_custom")
+            os.makedirs(os.path.join(outside, "b"), exist_ok=True)
+            self.drop_link(os.path.join(self.proj, "custom"))
+            put(self.p("config"), b"[core]\n\thooksPath = custom/b\n")   # un ANCESTRO de la carpeta es la junction
+            self.junction(os.path.join(self.proj, "custom"), outside)
+        def hooks_dir_junction():
+            outside = os.path.join(self.tmp, "outside_hooks2")
+            os.makedirs(outside, exist_ok=True)
+            shutil_rmtree(self.p("hooks"))
+            self.junction(self.p("hooks"), outside)
+        return {
+            "hook-is-a-junction": lambda mod: self.refuses(mod, hook_junction),
+            "git-is-a-junction": lambda mod: self.refuses(mod, git_junction),
+            "hookspath-is-a-junction": lambda mod: self.refuses(mod, hookspath_junction),
+            "hooks-folder-is-a-junction": lambda mod: self.refuses(mod, hooks_dir_junction),
+        }
+
+    def test_the_real_guard_passes_every_scenario(self):
+        for name, scenario in self.scenarios().items():
+            with self.subTest(scenario=name):
+                self.assertTrue(scenario(sl_cli), name)
+
+    def test_the_real_guard_passes_the_junction_scenarios(self):
+        for name, scenario in self.link_scenarios().items():
+            with self.subTest(scenario=name):
+                self.assertTrue(scenario(sl_cli), name)
+
+    def test_a_valid_hookspath_inside_the_project_is_verifiable(self):
+        self.put(self.p("config"), b"[core]\n\thooksPath = tools/hooks\n")
+        self.assertIsNotNone(self.run_guard())                       # carpeta ausente: valido
+        self.put(os.path.join(self.proj, "tools", "hooks", "pre-commit"), b"x")
+        first = self.run_guard()
+        self.assertIsNotNone(first)
+        os.makedirs(os.path.join(self.proj, "tools", "hooks", "sub"))   # una carpeta dentro: nonregular, valido y distinto
+        second = self.run_guard()
+        self.assertNotIn(second, (None, first))
+
+    def test_absent_is_not_the_same_as_empty_for_every_file_that_is_hashed(self):
+        for label, path in (("exclude", self.p("info", "exclude")), ("attributes", self.p("info", "attributes")),
+                            ("HEAD", self.p("HEAD")), ("global", os.path.join(self.home, ".gitconfig")),
+                            ("global-xdg", os.path.join(self.home, ".config", "git", "config")), ("config", self.p("config"))):
+            with self.subTest(file=label):
+                if os.path.exists(path):
+                    os.remove(path)
+                absent = self.run_guard()
+                self.put(path, b"")
+                self.assertNotIn(self.run_guard(), (None, absent))
+                os.remove(path)
+
+    def test_a_subfolder_of_hooks_is_nonregular_and_is_not_followed(self):
+        os.makedirs(self.p("hooks", "sub"))
+        self.put(self.p("hooks", "sub", "inner"), b"a")
+        first = self.run_guard()
+        self.put(self.p("hooks", "sub", "inner"), b"b")
+        self.assertIsNotNone(first)
+        self.assertEqual(self.run_guard(), first)
+
+    def test_the_global_files_are_never_printed_and_unreadable_ones_fail_closed(self):
+        self.put(os.path.join(self.home, ".gitconfig"), ("[user]\n\tname = " + SECRET + "\n").encode("ascii"))
+        code, out, err = self.rcli("guard")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertNotIn(SECRET, out + err)
+        self.assertNotIn(self.home, out + err)
+        self.put(os.path.join(self.home, ".gitconfig"), b"x" * (sl_cli.GUARD_FILE_MAX + 1))
+        self.assertIsNone(self.run_guard())
+
+    # -- mutantes ejecutados: el codigo de sl_cli con una rama quitada deja de detectar su escenario --
+    def mutant(self, old, new, count=1, extra=()):
+        path = os.path.join(TOOLS, "sl_cli.py")
+        with open(path, "rb") as f:
+            source = f.read().decode("ascii").replace("\r\n", "\n")
+        self.assertEqual(source.count(old), count, old)
+        namespace = {"__name__": "sl_cli_mutant", "__file__": path}
+        mutated = source.replace(old, new)
+        for more_old, more_new in extra:
+            self.assertEqual(mutated.count(more_old), 1, more_old)
+            mutated = mutated.replace(more_old, more_new)
+        exec(compile(mutated, path, "exec"), namespace)
+        return type("Mutant", (), namespace)
+
+    MUTANTS = (
+        ("config-same-size", 'hashlib.sha256(config_raw).hexdigest() if config_raw is not None else "absent"', 'str(len(config_raw)) if config_raw is not None else "absent"', 1),
+        ("hook-same-size", "return (\"absent\", 0) if raw is None else (hashlib.sha256(raw).hexdigest(), len(raw))", "return (\"absent\", 0) if raw is None else (str(len(raw)), len(raw))", 1),
+        ("head", 'os.path.join(gdir, "HEAD"), ', "", 1),
+        ("exclude-same-size", 'os.path.join(gdir, "info", "exclude"), ', "", 1),
+        ("attributes", 'os.path.join(gdir, "info", "attributes"),', "", 1),
+        ("global-gitconfig", 'os.path.join(home, ".gitconfig"), ', "", 1),
+        ("global-xdg-config", 'os.path.join(home, ".config", "git", "config"),\n', "\n", 1),
+        ("global-ignore", 'os.path.join(home, ".config", "git", "ignore"), ', "", 1),
+        ("global-attributes", ', os.path.join(home, ".config", "git", "attributes")]', "]", 1),
+        ("commondir", 'for name in ("modules", "config.worktree", "commondir"):', 'for name in ("modules", "config.worktree"):', 1),
+        ("git-new-entry", "for folder in (gdir, os.path.join(gdir, \"info\")):", "for folder in (os.path.join(gdir, \"info\"),):", 1),
+        ("git-new-file", "for folder in (gdir, os.path.join(gdir, \"info\")):", "for folder in (os.path.join(gdir, \"info\"),):", 1),
+        ("info-new-entry", "for folder in (gdir, os.path.join(gdir, \"info\")):", "for folder in (gdir,):", 1),
+        ("info-not-a-folder", "    if status != \"ok\" or ui_config.is_link(st) or not stat.S_ISDIR(st.st_mode):\n        return None\n    names = []\n    try:\n        with os.scandir(folder)",
+         "    if status != \"ok\" or ui_config.is_link(st):\n        return None\n    if not stat.S_ISDIR(st.st_mode):\n        return \"absent\"\n    names = []\n    try:\n        with os.scandir(folder)", 1),
+        ("volatile-names", "        if name in _GUARD_VOLATILE:", "        if False:", 1),
+        ("hookspath-folder", "        if b\"hookspath\" in lowered:\n", "        if False:\n", 1),
+        ("modules", 'for name in ("modules", "config.worktree", "commondir"):', 'for name in ("config.worktree", "commondir"):', 1),
+        ("config-worktree", 'for name in ("modules", "config.worktree", "commondir"):', 'for name in ("modules", "commondir"):', 1),
+        ("include", 'if b"include" in lowered or b"worktreeconfig" in lowered:', 'if b"worktreeconfig" in lowered:', 1),
+        ("includeif", 'if b"include" in lowered or b"worktreeconfig" in lowered:', "if False:", 1),
+        ("worktreeconfig", 'if b"include" in lowered or b"worktreeconfig" in lowered:', 'if b"include" in lowered:', 1),
+        ("hookspath-outside", 'if any(p in ("", ".", "..") for p in parts) or value.startswith("/"):', 'if any(p in ("", ".") for p in parts) or value.startswith("/"):', 1),
+        ("hookspath-absolute", 'if any(p in ("", ".", "..") for p in parts) or value.startswith("/"):', 'if any(p in (".", "..") for p in parts):', 1),
+        ("hookspath-twice", "if len(lines) != 1 or raw.lower().count(b\"hookspath\") != 1:", "if len(lines) < 1:", 1),
+    )
+
+    def test_each_branch_has_an_executed_mutant_that_stops_detecting_it(self):
+        scenarios = self.scenarios()
+        self.assertEqual({m[0] for m in self.MUTANTS} - set(scenarios), set())
+        for name, old, new, count in self.MUTANTS:
+            with self.subTest(mutant=name):
+                mod = self.mutant(old, new, count)
+                self.assertTrue(scenarios[name](sl_cli), name)
+                self.assertFalse(scenarios[name](mod), "el mutante %s no rompe el escenario" % name)
+
+    def test_junction_mutants(self):
+        scenarios = self.link_scenarios()
+        for name, old, new in (
+                ("hook-is-a-junction", "        if est is None or estatus != \"ok\" or ui_config.is_link(est):\n            return None\n",
+                 "        if est is None or estatus != \"ok\":\n            return None\n"),
+                ("git-is-a-junction", "    if st is None or ui_config.is_link(st) or not stat.S_ISDIR(st.st_mode):\n        return None\n    for name in",
+                 "    if st is None or not stat.S_ISDIR(st.st_mode):\n        return None\n    for name in"),
+                ("hookspath-is-a-junction", "        if status != \"ok\" or ui_config.is_link(st):\n            return None\n    return os.path.join(root, *parts)",
+                 "        if status != \"ok\":\n            return None\n    return os.path.join(root, *parts)"),
+                ("hooks-folder-is-a-junction", "ui_config.is_link(st) or not stat.S_ISDIR(st.st_mode):\n        return None\n    names = []\n    try:\n        with os.scandir(hooks_dir)",
+                 "not stat.S_ISDIR(st.st_mode):\n        return None\n    names = []\n    try:\n        with os.scandir(hooks_dir)")):
+            with self.subTest(mutant=name):
+                extra = ()
+                if name == "git-is-a-junction":
+                    # la lista de nombres de .git tambien rechaza el enlace: el mutante la deja pasar
+                    extra = (("    if status != \"ok\" or ui_config.is_link(st) or not stat.S_ISDIR(st.st_mode):\n        return None\n    names = []\n    try:\n        with os.scandir(folder)",
+                              "    if status != \"ok\" or not stat.S_ISDIR(st.st_mode):\n        return None\n    names = []\n    try:\n        with os.scandir(folder)"),)
+                mod = self.mutant(old, new, extra=extra)
+                self.assertTrue(scenarios[name](sl_cli), name)
+                self.assertFalse(scenarios[name](mod), name)
 
 
 def shutil_rmtree(path):

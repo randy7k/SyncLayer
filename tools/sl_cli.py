@@ -17,7 +17,7 @@ Solo biblioteca estandar, ASCII.
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] sprint [add CLAVE | drop CLAVE | set budget N | set days (N | -) | set branch NOMBRE
                                                                 | move CLAVE (todo | doing | done) | measure | next
                                                                 | start [--confirm TOKEN] | close [--confirm TOKEN]]
-    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] release [init NOMBRE-DE-RAMA | cut (major | minor | patch) | notes | remote NOMBRE] [--confirm TOKEN]
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] release [init NOMBRE-DE-RAMA | cut (major | minor | patch) | notes | remote NOMBRE | guard] [--confirm TOKEN]
 
 Este modulo tiene DOS clases de escritura, cada una con su funcion unica: (1) la configuracion, ui_config.write_config(target, data, etag)
 (T7, en _commit), sin el parametro de reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el
@@ -90,7 +90,7 @@ borra si es un archivo regular con un solo enlace, sin enlaces ni reanalisis en 
 `written` del estado (_inspect_owned, _delete_owned); las rutas salen de unir la raiz validada con nombres de forma cerrada. Si
 alguna copia queda (editada, no regular o con un fallo), se conservan el estado y la configuracion y el codigo es 1. Con estado ausente
 o no valido no se borra nada (con estado Y configuracion ausentes no hay nada que quitar: exit 0). Nunca borra carpetas, no sigue
-enlaces y no llama a git.
+enlaces y no llama a git. Excepcion acotada (Fase 13B): `release guard` lee, SOLO desde _git_guard y sus ayudantes (_guard_bytes, _guard_file, _guard_folder, _hooks_path_folder), .git/config, .git/HEAD, .git/info/exclude y attributes, los archivos de .git/hooks (y de core.hooksPath dentro del proyecto) y, fuera del proyecto, ~/.gitconfig y ~/.config/git/config (bytes, con topes, sin enlaces, sin procesos) para resumirlos en 12 hex.
 
 `clear` (Fase 10, T1) borra <carpeta>/.synclayer/sl-handoff.md, el archivo de traspaso de /sl-clear, en dos pasos con huella
 (dominio `clear` de _digest: ata la carpeta, la ruta relativa y el hash canonico del contenido). La carpeta es --cwd TAL CUAL, SIN
@@ -433,9 +433,24 @@ MSG_SPRINT_CLOSE_REVIEW = "Pendiente de la sesion: completar la seccion Review d
 # Fase 13B, T2: `release` (estado), `release init NOMBRE-DE-RAMA`, `release cut (major|minor|patch)`, `release remote NOMBRE` y (T3)
 # `release notes`. Init, cut y remote son de dos pasos con huella (dominios `release-init`, `release` y `release-remote` de _digest). Todo
 # estado sale de sl_product.next_state y se escribe SOLO por _release_write (product.json); `notes` es de un paso y su unica escritura es
-# _release_notes_write (via ui_config.write_data_file). Ninguno lanza procesos, ejecuta el control de versiones ni lee `.git/`: solo leen
+# _release_notes_write (via ui_config.write_data_file). Ninguno lanza procesos, ejecuta el control de versiones ni leen `.git/` (salvo `guard`, ver abajo): solo leen
 # product.json, HISTORY.md de la raiz del proyecto y las tarjetas (titulos).
-RELEASE_MODES = ("init", "cut", "notes", "remote")
+# Fase 13B, guarda de .git: `release guard` imprime `Guarda de .git: <12 hex>`, un resumen de SOLO LECTURA de .git/config, .git/HEAD, el contenido de
+# .git/info/exclude y .git/info/attributes, los archivos de .git/hooks (y de la carpeta de core.hooksPath si cae dentro del proyecto) y los dos
+# archivos de git del usuario (~/.gitconfig y ~/.config/git/config). La SKILL de /sl-release lo corre antes y despues de delegar en el agente de
+# notas (que no tiene guarda de escritura): un cambio ahi ejecutaria codigo en el siguiente git. Es la UNICA excepcion a 'sl_cli no lee .git':
+# solo en _git_guard y sus ayudantes (la prueba lo fija con mutantes). Heuristica, no sandbox: no ve archivos ignorados, rutas fuera del proyecto salvo los dos nombres fijos de git del usuario, refs ni otros archivos de .git/.
+GUARD_LINE = "Guarda de .git: %s"
+GUARD_UNVERIFIABLE = "no verificable"
+GUARD_FILE_MAX = 262144
+GUARD_TOTAL_MAX = 4 * 1024 * 1024
+GUARD_ENTRY_MAX = 512
+_GUARD_HOOKS_RE = re.compile("[A-Za-z0-9_./-]{1,200}")
+# Nombres que git crea o quita en el uso normal (editar, fusionar, traer, bloquear): no entran en el listado de nombres de la guarda.
+_GUARD_VOLATILE = frozenset(("COMMIT_EDITMSG", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE", "SQUASH_MSG",
+                             "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "index", "index.lock", "HEAD.lock", "config.lock",
+                             "packed-refs.lock", "shallow.lock", "gc.pid", "gc.log"))
+RELEASE_MODES = ("init", "cut", "notes", "remote", "guard")
 RELEASE_HISTORY = "HISTORY.md"
 RELEASE_HISTORY_MAX_BYTES = 8 * 1024 * 1024
 RELEASE_UNRELEASED = "## [Sin publicar]"   # la linea completa y exacta
@@ -854,8 +869,8 @@ def build_parser():
     # `release` (Fase 13B, T2): sin argumento el estado; init NOMBRE, cut major|minor|patch y remote NOMBRE (--confirm se acepta sin salir en
     # el uso). La forma exacta la valida main antes de leer nada.
     p = sub.add_parser("release", allow_abbrev=False, parents=[common], help="estado y registro del release del producto")
-    p.add_argument("mode", nargs="?", default=None, type=_release_mode_arg, metavar="init|cut|notes|remote",
-                   help="init NOMBRE-DE-RAMA | cut major|minor|patch | remote NOMBRE (los tres en dos pasos, con huella) | notes (un paso)")
+    p.add_argument("mode", nargs="?", default=None, type=_release_mode_arg, metavar="init|cut|notes|remote|guard",
+                   help="init NOMBRE-DE-RAMA | cut major|minor|patch | remote NOMBRE (los tres en dos pasos, con huella) | notes (un paso) | guard (solo lectura)")
     p.add_argument("first", nargs="?", default=None, type=_release_word_arg, metavar="NOMBRE|SALTO")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
@@ -1255,7 +1270,7 @@ def _agent_files(folder):
     """([(nombre, ruta)] de los archivos regulares *.md de `folder` sin seguir enlaces, desbordado, error). Mira como mucho
     AGENT_SCAN_LIMIT entradas (desbordado si hay mas); una carpeta ausente no es error, cualquier otro fallo si, y tambien
     toda entrada que no sea un archivo regular (subcarpeta, enlace, junction): no se sigue y deja el resultado sin
-    verificar. Los archivos regulares que no son *.md se ignoran. Solo nombra: no abre nada. Unico uso de os.scandir."""
+    verificar. Los archivos regulares que no son *.md se ignoran. Solo nombra: no abre nada. Uno de los TRES usos de os.scandir (los otros son _guard_folder y _guard_names, la guarda de la Fase 13B)."""
     found = []
     return_error = False
     try:
@@ -4593,6 +4608,188 @@ def _release_notes_write(root, body):
     return True
 
 
+def _guard_bytes(path):
+    """(estado, bytes) de un archivo regular de la guarda: ("absent", None) si no existe, ("ok", datos) si se leyo (un solo enlace duro, sin
+    seguir enlaces, hasta GUARD_FILE_MAX bytes) y (None, None) si no se puede leer con esos topes (falla cerrado)."""
+    st, status = _lstat_status(path)
+    if status == "absent":
+        return "absent", None
+    if st is None or ui_config.is_link(st) or not stat.S_ISREG(st.st_mode):
+        return None, None
+    state, raw, _stamp = ui_config.read_bounded_file(path, expect=st, max_bytes=GUARD_FILE_MAX)
+    if state is not None or raw is None or len(raw) > GUARD_FILE_MAX:
+        return None, None
+    return "ok", raw
+
+
+def _guard_file(path):
+    """(valor, tamano): sha256 en hex del contenido, `absent` si no existe o None si no se puede leer (ver _guard_bytes)."""
+    state, raw = _guard_bytes(path)
+    if state is None:
+        return None, 0
+    return ("absent", 0) if raw is None else (hashlib.sha256(raw).hexdigest(), len(raw))
+
+
+def _guard_folder(hooks_dir):
+    """([[nombre, hash | "nonregular"]] en orden ordinal, bytes leidos) de una carpeta de hooks, `absent` (cadena) si no existe, o None si no
+    se puede asegurar: no es una carpeta real, es un enlace o reanalisis, tiene mas de GUARD_ENTRY_MAX entradas, una entrada es un enlace o
+    reanalisis, o una lectura falla o pasa los topes. Una entrada que no es archivo regular (una carpeta) cuenta como `nonregular` y no se sigue."""
+    st, status = _lstat_status(hooks_dir)
+    if status == "absent":
+        return "absent", 0
+    if status != "ok" or ui_config.is_link(st) or not stat.S_ISDIR(st.st_mode):
+        return None
+    names = []
+    try:
+        with os.scandir(hooks_dir) as entries:
+            for entry in entries:
+                if len(names) >= GUARD_ENTRY_MAX:
+                    return None
+                names.append(entry.name)
+    except OSError:
+        return None
+    listing = []
+    total = 0
+    for name in sorted(names):
+        path = os.path.join(hooks_dir, name)
+        est, estatus = _lstat_status(path)
+        if est is None or estatus != "ok" or ui_config.is_link(est):
+            return None
+        if not stat.S_ISREG(est.st_mode):
+            listing.append([name, "nonregular"])
+            continue
+        value, size = _guard_file(path)
+        total += size
+        if value is None or value == "absent" or total > GUARD_TOTAL_MAX:
+            return None
+        listing.append([name, value])
+    return listing, total
+
+
+def _guard_names(folder):
+    """[[nombre, tipo]] en orden ordinal de las entradas de `folder` (SIN contenido; tipo `dir`, `file`, `link` u `other`; sin los nombres de
+    _GUARD_VOLATILE), `absent` (cadena) si no existe, o None si no es una carpeta real, es un enlace, tiene mas de GUARD_ENTRY_MAX entradas o
+    una lectura falla."""
+    st, status = _lstat_status(folder)
+    if status == "absent":
+        return "absent"
+    if status != "ok" or ui_config.is_link(st) or not stat.S_ISDIR(st.st_mode):
+        return None
+    names = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if len(names) >= GUARD_ENTRY_MAX:
+                    return None
+                names.append(entry.name)
+    except OSError:
+        return None
+    listing = []
+    for name in sorted(names):
+        if name in _GUARD_VOLATILE:
+            continue
+        est, estatus = _lstat_status(os.path.join(folder, name))
+        if est is None or estatus != "ok":
+            return None
+        kind = "link" if ui_config.is_link(est) else "dir" if stat.S_ISDIR(est.st_mode) else "file" if stat.S_ISREG(est.st_mode) else "other"
+        listing.append([name, kind])
+    return listing
+
+
+def _hooks_path_folder(root, raw):
+    """La carpeta que core.hooksPath de .git/config nombra, como ruta bajo `root`, o None si no se puede resolver DENTRO del proyecto: debe haber
+    exactamente una aparicion de `hookspath` (sin distinguir mayusculas), con la forma `hookspath = valor` en su linea y un valor relativo de
+    caracteres [A-Za-z0-9_./-] sin `..`, `.` ni segmentos vacios, y cada carpeta de la cadena hasta ella no puede ser un enlace ni un reanalisis."""
+    lines = [l for l in raw.decode("latin-1").split(chr(10)) if "hookspath" in l.lower()]
+    if len(lines) != 1 or raw.lower().count(b"hookspath") != 1:
+        return None
+    key, sep, value = lines[0].partition("=")
+    value = value.strip()
+    if sep != "=" or key.strip().lower() != "hookspath" or _GUARD_HOOKS_RE.fullmatch(value) is None:
+        return None
+    parts = value.split("/")
+    if any(p in ("", ".", "..") for p in parts) or value.startswith("/"):
+        return None
+    cur = root
+    for part in parts:
+        cur = os.path.join(cur, part)
+        st, status = _lstat_status(cur)
+        if status == "absent":
+            break
+        if status != "ok" or ui_config.is_link(st):
+            return None
+    return os.path.join(root, *parts)
+
+
+def _git_guard(root):
+    """Fase 13B: resumen de 12 hex de lo que podria hacer que el siguiente git ejecute codigo ajeno, o None si no se puede asegurar. Mira, solo
+    leyendo bytes (ademas, la lista ordenada de NOMBRES y tipos, sin contenido, del primer nivel de .git y de .git/info, salvo los nombres de _GUARD_VOLATILE) (no exige UTF-8): .git/config, .git/HEAD, .git/info/exclude y .git/info/attributes (el CONTENIDO; ausente es distinto de vacio),
+    los archivos de .git/hooks y los de la carpeta de core.hooksPath si .git/config la fija (dentro del proyecto) y, FUERA del proyecto, los dos
+    archivos de git del usuario `~/.gitconfig`, `~/.config/git/config`, `~/.config/git/ignore` y `~/.config/git/attributes` (nombres fijos; HOME sale de os.path.expanduser; ausente es distinto de
+    presente; no se imprime ni se sigue nada de ellos; $XDG_CONFIG_HOME no se lee). Falla cerrado (None) si: `.git` no es una carpeta real
+    (ausente, archivo puntero de worktree o submodulo, enlace o reanalisis), existe .git/modules, .git/config.worktree o .git/commondir, `.git/info` no es una carpeta, .git/config trae `include`,
+    `includeif` o `worktreeconfig`, o `hookspath` que no se resuelve dentro del proyecto, una entrada de una carpeta de hooks es un enlace o un
+    reanalisis, o una lectura falla o pasa los topes. No lanza procesos ni git y no escribe. Unica funcion de este modulo que mira dentro de `.git`."""
+    gdir = os.path.join(root, GIT_MARKER)
+    st = _lstat(gdir)
+    if st is None or ui_config.is_link(st) or not stat.S_ISDIR(st.st_mode):
+        return None
+    for name in ("modules", "config.worktree", "commondir"):
+        if _lstat_kind(os.path.join(gdir, name)) != "absent":
+            return None
+    total = 0
+    state, config_raw = _guard_bytes(os.path.join(gdir, "config"))
+    if state is None:
+        return None
+    parts = [hashlib.sha256(config_raw).hexdigest() if config_raw is not None else "absent"]
+    total += 0 if config_raw is None else len(config_raw)
+    folders = [os.path.join(gdir, "hooks")]
+    if config_raw is not None:
+        lowered = config_raw.lower()
+        if b"include" in lowered or b"worktreeconfig" in lowered:
+            return None
+        if b"hookspath" in lowered:
+            extra = _hooks_path_folder(root, config_raw)
+            if extra is None:
+                return None
+            folders.append(extra)
+    for folder in folders:
+        got = _guard_folder(folder)
+        if got is None:
+            return None
+        listing, size = got
+        total += size
+        parts.append(listing)
+    for folder in (gdir, os.path.join(gdir, "info")):
+        names = _guard_names(folder)
+        if names is None:
+            return None
+        parts.append(names)
+    home = os.path.expanduser("~")
+    if not home or home == "~":
+        return None
+    files = [os.path.join(gdir, "HEAD"), os.path.join(gdir, "info", "exclude"), os.path.join(gdir, "info", "attributes"),
+             os.path.join(home, ".gitconfig"), os.path.join(home, ".config", "git", "config"),
+             os.path.join(home, ".config", "git", "ignore"), os.path.join(home, ".config", "git", "attributes")]
+    for path in files:
+        value, size = _guard_file(path)
+        total += size
+        if value is None or total > GUARD_TOTAL_MAX:
+            return None
+        parts.append(value)
+    return _digest("release-guard", parts)[:12]
+
+
+def _release_guard(root):
+    """`release guard`: imprime la linea GUARD_LINE con los 12 hex y sale 0, o con `no verificable` y sale 1. Solo lectura, sin eco de rutas ni contenido."""
+    value = _git_guard(root)
+    if value is None:
+        _say(GUARD_LINE % GUARD_UNVERIFIABLE)
+        return 1
+    _say(GUARD_LINE % value)
+    return 0
+
+
 def _release_notes(root):
     """`release notes`: de un solo paso (solo escribe un archivo de datos que se regenera en cada llamada). Exige product.json valido con
     al menos un release registrado y las notas de esa version listas en HISTORY.md (3.3: si no, imprime las lineas `Notas:` y sale con 1
@@ -4656,11 +4853,11 @@ def _release_word_arg(value):
 
 def _release_form_problem(mode, first, confirm):
     """La forma de `release` ya parseada, sin leer nada: None si es una de las validas (release; init NOMBRE [--confirm HUELLA]; cut
-    major|minor|patch [--confirm HUELLA]; notes (sin argumento ni huella); remote NOMBRE [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si el nombre de la
+    major|minor|patch [--confirm HUELLA]; notes y guard (sin argumento ni huella); remote NOMBRE [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si el nombre de la
     rama o del remoto no es valido (el llamador sale con 2 en los dos casos)."""
     if mode is None:
         return "usage" if (first is not None or confirm is not None) else None
-    if mode == "notes":
+    if mode in ("notes", "guard"):
         return "usage" if (first is not None or confirm is not None) else None   # de un solo paso: sin argumento ni huella
     if mode not in RELEASE_MODES or first is None:
         return "usage"
@@ -4678,7 +4875,7 @@ def cmd_release(args, target):
     Sin argumento: el estado del release, solo lectura. `init`, `cut` y `remote`: dos pasos con huella (dominios `release-init`, `release`
     y `release-remote`). Todo estado sale de sl_product.next_state y se escribe SOLO por _release_write. `notes`: un paso, escribe solo
     .synclayer/release-notes.md (_release_notes_write). No lanza procesos, no ejecuta el
-    control de versiones, no lee la carpeta interna del repositorio y no imprime nunca una URL."""
+    control de versiones y no imprime nunca una URL. Solo `guard` mira dentro de la carpeta interna del repositorio (_git_guard, ver GUARD_LINE)."""
     root, reason = _resolve_project(args.cwd, target)
     if root is None:
         _say(PROJECT_MESSAGES[reason], sys.stderr)
@@ -4689,6 +4886,8 @@ def cmd_release(args, target):
         return 1 if info is None else _release_status(root, info)
     if args.mode == "notes":
         return _release_notes(root)
+    if args.mode == "guard":
+        return _release_guard(root)
     build = {"init": _release_init_plan, "cut": _release_cut_plan, "remote": _release_remote_plan}[args.mode]
     return _release_two_step(root, build, args.confirm, "%s %s" % (args.mode, args.first), args.first)
 

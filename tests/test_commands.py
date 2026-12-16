@@ -145,7 +145,8 @@ SP_GIT_LINES = tuple(b for b in SP_BLOCKS if b.startswith("git "))
 REL_COMMIT_CUT = 'git commit -m "release: v<X.Y.Z>" -- docs/product HISTORY.md'
 REL_COMMIT_INIT = 'git commit -m "product: release init" -- docs/product'
 REL_COMMIT_REMOTE = 'git commit -m "product: release remote" -- docs/product'
-REL_BLOCKS = (LAUNCH + " release", "git status --porcelain=v1 --untracked-files=all", "git branch --show-current",
+REL_GUARD = LAUNCH + " release guard"
+REL_BLOCKS = (LAUNCH + " release", "git status --porcelain=v1 --untracked-files=all", "git branch --show-current", REL_GUARD,
               LAUNCH + " release cut <salto>", "git tag --list v<X.Y.Z>", LAUNCH + " release cut <salto> --confirm <huella>",
               "git add -- docs/product HISTORY.md", REL_COMMIT_CUT, 'git tag -a v<X.Y.Z> -m "v<X.Y.Z>"',
               LAUNCH + " release init <nombre>", LAUNCH + " release init <nombre> --confirm <huella>", "git add -- docs/product", REL_COMMIT_INIT,
@@ -5151,8 +5152,38 @@ R_CUT = (
     "else. Never ask it to commit, to tag or to push.",
     "The output may list only the path `HISTORY.md` (modified); any other path that appears, disappears or changes",
     "means the agent wrote something besides `HISTORY.md`: list those paths in Spanish, undo nothing and stop.",
-    "These checks do not see the folder `.git/` (its configuration and hooks), the files that git ignores and the paths outside the "
-    "project: say so to the user in Spanish. Do not edit `HISTORY.md` yourself.",
+    "These checks do not see the files that git ignores, the paths outside the project or the content of the other files of the folder `.git/` such as "
+    "the refs (the guard covers its configuration, `HEAD`, its hooks, `info/exclude`, `info/attributes`, the names of the entries of `.git/` and "
+    "`.git/info/` and the git configuration files of the user, and not what that configuration points to): say so to the user in Spanish. "
+    "Do not edit `HISTORY.md` yourself.",
+    "It covers `.git/config`, `.git/HEAD`, the files of `.git/hooks` and of the folder of `core.hooksPath` when it is inside the project, "
+    "the content of `.git/info/exclude` and `.git/info/attributes`, the sorted names and kinds (never the content) of the entries of `.git/` and of "
+    "`.git/info/` (a new file there changes the value; the names that git creates and removes in normal use, such as `COMMIT_EDITMSG`, `FETCH_HEAD`, "
+    "`ORIG_HEAD` and `index`, are left out) and the git configuration files of the user (`~/.gitconfig`, `~/.config/git/config`, "
+    "`~/.config/git/ignore` and `~/.config/git/attributes`).",
+    "It does not cover ignored files (a new `.gitignore` with `*` hides the files that it plants), paths outside the project, the content of the "
+    "other files of `.git/` such as the refs, the programs and files that an existing git configuration points to (`core.fsmonitor`, "
+    "`filter.*.clean`, `gpg.program`, `ssh` or `credential.helper` programs, and the files and folders that the configuration of the user "
+    "includes or sets with `hooksPath`), a `HOME` that differs from `USERPROFILE`, `XDG_CONFIG_HOME`, the `GIT_CONFIG_*` variables, the "
+    "configuration of the system, a change made by another process such as an editor, or a change made and undone between the two runs; it is "
+    "a heuristic, not a sandbox, and the real control, a guard on the writing tool of the agent, is still pending.",
+    "A repository with submodules or a worktree (`.git` is a pointer file, or `.git/modules`, `.git/config.worktree` or `.git/commondir` exists), a `.git/info` that is not a folder, a "
+    "`.git/config` with `include`, `includeIf` or `worktreeConfig`, or a `core.hooksPath` that does not resolve inside the project prints "
+    "`no verificable`.",
+    "(a repository with submodules or a worktree always ends here: `cut` stops before delegating)",
+    "Run the current branch line again: it must print exactly the name that the line `Rama de integracion:` printed; if it fails, prints "
+    "nothing or prints another name, run no git command and stop, and tell the user in Spanish that the release is recorded in "
+    "`docs/product/product.json` but the branch changed, so the commit and the tag are missing.",
+    "The guard line, used by step 4 of `major`, `minor` or `patch`: run exactly this line each time that step asks for it:",
+    "It prints the line `Guarda de .git: <12 hex>` (12 lowercase hexadecimal characters) and exits with 0, or prints `Guarda de .git: no "
+    "verificable` and exits with 1. It only reads.",
+    "first run the guard line and keep its single line `Guarda de .git: <12 hex>`; if it exits with a code other than 0 or does not print "
+    "exactly that form, stop before delegating and tell the user in Spanish that the folder `.git` could not be verified",
+    "Right after the agent replies, and before any git command (the git status line below included), run the guard line again: its output "
+    "must be exactly the line kept before.",
+    "run no git command at all and stop: tell the user in Spanish that `.git/config` or `.git/hooks` changed during the delegation and "
+    "that `HISTORY.md` may be modified.",
+    "Unless the guard stopped the command, always run and compare it before any stop of this step,",
     "its lines `Version:` and `Fecha:` must be identical to those of step 2; it must print the line `Huella del plan de producto: <12 "
     "hex>.`",
     "A fingerprint of the plan is the 12 lowercase hexadecimal characters of the line `Huella del plan de producto: <12 hex>.` that the "
@@ -5215,8 +5246,10 @@ R_PRESENCE = (RULE_PHRASE, DELIM_PHRASE, DATA_LINE, R_FORMS, P_RUN, P_ALCANCE) +
 # orden de la skill: cada marca debe aparecer despues de la anterior
 R_ORDER = (
     "With no arguments: run exactly this line", "The git status line, used by", "The current branch line, used by",
-    "With `major`, `minor` or `patch`", "Step 1, the checks: run the line of the form with no arguments",
-    "Step 2, the preview: run exactly this line", "Step 3, the tag:", "Step 4, the release notes:", "Step 5, the preview again:",
+    "The guard line, used by", "With `major`, `minor` or `patch`", "Step 1, the checks: run the line of the form with no arguments",
+    "Step 2, the preview: run exactly this line", "Step 3, the tag:", "Step 4, the release notes:",
+    "first run the guard line and keep", "delegate to the documentation agent", "Right after the agent replies, and before any git command",
+    "Run the git status line again and compare.", "Step 5, the preview again:",
     "Step 6, the question:", "Step 7, the registration, the commit and the tag:",
     "With `init` followed by a name", "Step 1, the checks: run the current branch line", "Step 2, the preview: run exactly this line",
     "Step 3, the question:", "Step 4, the creation and the commit:",
@@ -5288,6 +5321,11 @@ def release_problems(text):
             break
         at = found + 1
     out += release_order_problems(text)
+    confirm_at = text.find("```\n" + REL_BLOCKS[6] + "\n```")
+    branch_again = text.find("Run the current branch line again")
+    add_at = text.find("```\n" + REL_BLOCKS[7] + "\n```")
+    if not (0 <= confirm_at < branch_again < add_at):
+        out.append("la rama se repite entre --confirm y git add")
     if re.findall(r"timeout: ?(\d+)", text) != [R_TIMEOUT] or "in the foreground" not in text:
         out.append("plazo: una sola vez timeout: %s y en primer plano" % R_TIMEOUT)
     if "run_in_background" in text or "in the background" in flat_text.replace("(never in the background)", ""):
@@ -5481,7 +5519,7 @@ class B6Release(unittest.TestCase):
     def test_the_verifier_catches_the_structural_mutants(self):
         base = real_text(RELEASE)
         cut_q = "Step 6, the question:"
-        confirm = REL_BLOCKS[5]
+        confirm = REL_BLOCKS[6]
         cases = (
             ("sin la opcion de no registrar primero", base.replace("`No registrar` first and `Registrar el release` second", "`Registrar el release` first and `No registrar` second")),
             ("sin la opcion de no crear primero", base.replace("`No crear` first and `Crear el estado del producto` second", "`Crear el estado del producto` first and `No crear` second")),
@@ -5498,7 +5536,34 @@ class B6Release(unittest.TestCase):
             ("gh", base + "\n```\ngh --version\n```\n"),
             ("dos ordenes en un bloque", base.replace("```\ngit tag --list v<X.Y.Z>\n```", "```\ngit tag --list v<X.Y.Z>\ngit tag --list v<X.Y.Z>\n```")),
             ("el paso 6 despues del paso 7", base.replace(cut_q, "@@").replace("Step 7, the registration, the commit and the tag:", cut_q).replace("@@", "Step 7, the registration, the commit and the tag:")),
-            ("bloques en otro orden", base.replace("```\n" + confirm + "\n```", "```\n@@\n```").replace("```\n" + REL_BLOCKS[3] + "\n```", "```\n" + confirm + "\n```").replace("```\n@@\n```", "```\n" + REL_BLOCKS[3] + "\n```")),
+            ("bloques en otro orden", base.replace("```\n" + confirm + "\n```", "```\n@@\n```").replace("```\n" + REL_BLOCKS[4] + "\n```", "```\n" + confirm + "\n```").replace("```\n@@\n```", "```\n" + REL_BLOCKS[4] + "\n```")),
+        )
+        for label, mutant in cases:
+            with self.subTest(label=label):
+                self.assertNotEqual(mutant, base)
+                self.assertNotEqual(release_problems(mutant), [], label)
+
+    def test_the_guard_runs_before_and_after_the_delegation_and_before_the_first_git_command(self):
+        """Guarda de .git: antes de delegar, y de nuevo tras la respuesta del agente y ANTES del `git status` del paso 4 (mutantes ejecutados)."""
+        base = real_text(RELEASE)
+        self.assertEqual(release_problems(base), [])
+        again = "Right after the agent replies, and before any git command"
+        status = "Run the git status line again and compare."
+        a = base.index(again)
+        a_end = base.index("\n\n", a) + 2
+        moved = base[:a] + base[a_end:]
+        s = moved.index(status)
+        s_end = moved.index("\n\n", s) + 2
+        cases = (
+            ("la segunda guarda despues del git status", moved[:s_end] + base[a:a_end] + moved[s_end:]),
+            ("sin la segunda guarda", moved),
+            ("sin repetir la rama antes de git add", base.replace("Run the current branch line again", "Skip the line")),
+            ("rama repetida tras git add", base.replace("Run the current branch line again: it must print", "Then, after git add, it must print")),
+            ("sin la primera guarda", base.replace("first run the guard line and keep its single line `Guarda de .git: <12 hex>`; ", "")),
+            ("sin parar ante una guarda distinta", base.replace("run no git command at all and stop", "go on")),
+            ("sin el bloque de la guarda", base.replace("```\n" + REL_GUARD + "\n```", "")),
+            ("la guarda dentro de otro bloque", base.replace("```\n" + REL_GUARD + "\n```", "```\n" + REL_GUARD + "\n" + REL_BLOCKS[1] + "\n```")),
+            ("el git status sin la excepcion de la guarda", base.replace("Unless the guard stopped the command, always run", "Always run")),
         )
         for label, mutant in cases:
             with self.subTest(label=label):
@@ -5537,9 +5602,9 @@ class B6Release(unittest.TestCase):
                 ("release con el nombre de prd", base, RELEASE, "sl-prd"),
                 ("prd con las ordenes de release", real_text(PRD), RELEASE, "sl-release"),
                 ("status con el nombre de release", real_text("status"), RELEASE, "sl-release"),
-                ("sin la linea de cut", mutate(base, REL_BLOCKS[3], REL_BLOCKS[0]), RELEASE, "sl-release"),
-                ("huella pegada", mutate(base, REL_BLOCKS[5], REL_BLOCKS[5].replace(" <huella>", " abc")), RELEASE, "sl-release"),
-                ("salto pegado", mutate(base, REL_BLOCKS[3], REL_BLOCKS[3].replace("<salto>", "major")), RELEASE, "sl-release"),
+                ("sin la linea de cut", mutate(base, REL_BLOCKS[4], REL_BLOCKS[0]), RELEASE, "sl-release"),
+                ("huella pegada", mutate(base, REL_BLOCKS[6], REL_BLOCKS[6].replace(" <huella>", " abc")), RELEASE, "sl-release"),
+                ("salto pegado", mutate(base, REL_BLOCKS[4], REL_BLOCKS[4].replace("<salto>", "major")), RELEASE, "sl-release"),
                 ("subcomando antes", mutate(base, REL_BLOCKS[0], LAUNCH + " --global release"), RELEASE, "sl-release"),
                 ("sl_cli nombrado", base + "\nsl_cli\n", RELEASE, "sl-release"),
                 ("opcion que no ensena", base + "\nUse --global.\n", RELEASE, "sl-release")):

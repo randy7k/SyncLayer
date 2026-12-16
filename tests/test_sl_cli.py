@@ -1228,8 +1228,9 @@ def cwd_problems(text):
             dotted = _dotted(node.func)
             if dotted == "os.scandir":
                 first = node.args[0] if node.args else None
-                if not (_enclosing_function(node, parents) == "_agent_files" and len(node.args) == 1 and
-                        not node.keywords and isinstance(first, ast.Name) and first.id == "folder"):
+                where = _enclosing_function(node, parents)
+                if not (where in ("_agent_files", "_guard_folder", "_guard_names") and len(node.args) == 1 and not node.keywords and
+                        isinstance(first, ast.Name) and first.id == ("hooks_dir" if where == "_guard_folder" else "folder")):
                     problems.append(("call", dotted, line))
             elif dotted in ("os.listdir", "os.walk", "os.chdir", "os.getcwd", "os.getcwdb"):
                 problems.append(("call", dotted, line))
@@ -1361,8 +1362,9 @@ def unlink_problems(text):
 
 
 def scandir_problems(text):
-    """Fase 9, T2 (M-B): UNICA llamada a os.scandir, dentro de `_agent_files`, con un argumento posicional (`folder`) y sin
-    palabras clave. Solo lista nombres: el modulo no abre nada para escribir (write_problems lo sigue vigilando).
+    """Fase 9, T2 (M-B): llamadas a os.scandir, una dentro de `_agent_files` con un argumento posicional (`folder`) y, desde la Fase 13B,
+    otra dentro de `_guard_folder` (`hooks_dir`, la carpeta de hooks de la guarda de .git), las tres sin palabras clave (la tercera, `_guard_names`, lista nombres de .git y .git/info). Solo listan nombres: el modulo no abre nada para escribir
+    (write_problems lo sigue vigilando).
     Cada problema es (clase, detalle, linea)."""
     problems = []
     tree = ast.parse(text)
@@ -1371,14 +1373,69 @@ def scandir_problems(text):
         for child in ast.iter_child_nodes(node):
             parents[id(child)] = node
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _dotted(n.func) == "os.scandir"]
-    if len(calls) != 1:
-        problems.append(("scandir-count", len(calls), calls[1].lineno if len(calls) > 1 else None))
+    allowed = {"_agent_files": "folder", "_guard_folder": "hooks_dir", "_guard_names": "folder"}
+    if len(calls) != len(allowed):
+        problems.append(("scandir-count", len(calls), calls[len(allowed)].lineno if len(calls) > len(allowed) else None))
+    seen = []
     for call in calls:
-        if _enclosing_function(call, parents) != "_agent_files":
+        where = _enclosing_function(call, parents)
+        seen.append(where)
+        if where not in allowed:
             problems.append(("scandir-where", None, call.lineno))
-        if len(call.args) != 1 or call.keywords or not (isinstance(call.args[0], ast.Name) and
-                                                         call.args[0].id == "folder"):
+        if where not in allowed or len(call.args) != 1 or call.keywords or not (
+                isinstance(call.args[0], ast.Name) and call.args[0].id == allowed[where]):
             problems.append(("scandir-args", None, call.lineno))
+    if sorted(w for w in seen if w in allowed) != sorted(allowed):
+        problems.append(("scandir-each", None, None))
+    return problems
+
+
+GUARD_READERS = {"GIT_MARKER": {"_resolve_project", "_warn_rejected_project", "_git_guard"}, "GUARD_LINE": {"_release_guard"}}
+# quien puede llamar a cada funcion de la guarda (una funcion se puede llamar a si misma)
+GUARD_CALLERS = {"_release_guard": {"cmd_release"}, "_git_guard": {"_release_guard"}, "_guard_folder": {"_git_guard"}, "_guard_names": {"_git_guard"},
+                 "_guard_file": {"_guard_folder", "_git_guard"}, "_guard_bytes": {"_guard_file", "_git_guard"},
+                 "_hooks_path_folder": {"_git_guard"}}
+# las UNICAS cadenas (nombres de archivo y palabras) que las funciones de la guarda pueden contener: leer otra ruta es un cambio de la lista
+GUARD_CONSTANTS = {"absent", "ok", "nonregular", "", ".", "..", "/", "=", "hookspath", "latin-1", ".config", ".gitconfig", "HEAD", "attributes",
+                   "config", "config.worktree", "exclude", "git", "hooks", "info", "modules", "release-guard", "~", b"hookspath", b"include",
+                   b"worktreeconfig", "commondir", "ignore", "dir", "file", "link", "other"}
+GUARD_FUNCTIONS = ("_git_guard", "_guard_bytes", "_guard_file", "_guard_folder", "_guard_names", "_hooks_path_folder")
+# `..` y `~` solo donde hacen falta: el rechazo de segmentos de hooksPath y el expanduser del HOME
+GUARD_DOTS = {"..": {"_hooks_path_folder"}, "~": {"_git_guard"}}
+
+
+def git_guard_problems(text):
+    """Fase 13B (excepcion acotada a 'sl_cli no lee .git'): el nombre `.git` (GIT_MARKER) solo se usa en las dos funciones que miran si
+    existe (solo lstat) y en `_git_guard`, que es la unica que lee dentro de `.git`; GUARD_LINE solo en `_release_guard`; `_git_guard` solo la
+    llama `_release_guard`, y `_release_guard` solo `cmd_release`. (Un literal `.git` suelto lo ve la prueba de las constantes de git.) Defensa en
+    profundidad (se esquiva); la garantia es la prueba de comportamiento con el hook de eventos. Cada problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in GUARD_READERS:
+            where = _enclosing_function(node, parents)
+            if where not in GUARD_READERS[node.id]:
+                problems.append(("guard-name-where", node.id, node.lineno))
+        if isinstance(node, ast.Name) and node.id in GUARD_CALLERS:
+            where = _enclosing_function(node, parents)
+            if where != node.id and where not in GUARD_CALLERS[node.id]:
+                problems.append(("guard-caller", node.id, node.lineno))
+    for fn in tree.body:
+        if isinstance(fn, ast.FunctionDef) and fn.name in GUARD_FUNCTIONS:
+            doc = ast.get_docstring(fn, clean=False)
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and node.value != doc \
+                        and node.value not in GUARD_CONSTANTS:
+                    problems.append(("guard-constant", fn.name, node.lineno))
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in GUARD_DOTS \
+                        and fn.name not in GUARD_DOTS[node.value]:
+                    problems.append(("guard-dots", fn.name, node.lineno))
+    if sorted(f.name for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in GUARD_FUNCTIONS) != sorted(GUARD_FUNCTIONS):
+        problems.append(("guard-functions", None, None))
     return problems
 
 
@@ -1694,10 +1751,20 @@ class ModuleContract(unittest.TestCase):
             "keyword": base.replace("os.scandir(folder)", "os.scandir(path=folder)"),
             "none": base.replace("os.scandir(folder)", "iter(())"),
             "dot": base + "\nos.scandir('.')\n",
+            "guard-other-argument": base.replace("os.scandir(hooks_dir)", "os.scandir(gdir)"),
+            "guard-keyword": base.replace("os.scandir(hooks_dir)", "os.scandir(path=hooks_dir)"),
+            "guard-none": base.replace("os.scandir(hooks_dir)", "iter(())"),
+            "guard-elsewhere": base + "\ndef _other(hooks_dir):\n    return os.scandir(hooks_dir)\n",
+            "guard-moved": base.replace("def _guard_folder(", "def _guard_other(").replace("_guard_folder(", "_guard_other("),
+            "names-moved": base.replace("def _guard_names(", "def _guard_other(").replace("_guard_names(", "_guard_other("),
+            "names-elsewhere": base + "\ndef _other2(folder):\n    return os.scandir(folder)\n",
         }
         for name, body in mutants.items():
             with self.subTest(mutant=name):
                 self.assertNotEqual(scandir_problems(body), [])
+        for name in ("guard-other-argument", "guard-keyword", "guard-elsewhere", "guard-moved", "names-moved"):
+            with self.subTest(cwd=name):
+                self.assertNotEqual(cwd_problems(mutants[name]), [])
         self.assertNotEqual(cwd_problems(mutants["dot"]), [])
         self.assertNotEqual(cwd_problems(mutants["elsewhere"]), [])
         self.assertNotEqual(write_problems(base + "\nopen(_p, 'w')\n"), [])
@@ -1774,29 +1841,64 @@ class ModuleContract(unittest.TestCase):
         # Fase 12, T4 (D50): GITIGNORE_LINE y GITIGNORE_NAME (el nombre del archivo que solo se lee) hablan de git pero no lo ejecutan
         gi_exempt = set()
         for n in ast.walk(tree):
-            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in ("GITIGNORE_LINE", "GITIGNORE_NAME")
+            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in ("GITIGNORE_LINE", "GITIGNORE_NAME", "GUARD_LINE")
                                                  for t in n.targets):
                 gi_exempt.update(id(c) for c in ast.walk(n) if isinstance(c, ast.Constant))
-        self.assertEqual(len([n for n in git_consts if id(n) in gi_exempt]), 2)
+        self.assertEqual(len([n for n in git_consts if id(n) in gi_exempt]), 3)   # GITIGNORE_LINE, GITIGNORE_NAME y (Fase 13B) GUARD_LINE
         # ... y solo se USAN dentro de _gitignore_state y cmd_clear
         users = {}
         for fn in ast.walk(tree):
             if isinstance(fn, ast.FunctionDef):
                 for n in ast.walk(fn):
-                    if isinstance(n, ast.Name) and n.id in ("GITIGNORE_LINE", "GITIGNORE_NAME") and isinstance(n.ctx, ast.Load):
+                    if isinstance(n, ast.Name) and n.id in ("GITIGNORE_LINE", "GITIGNORE_NAME", "GUARD_LINE") and isinstance(n.ctx, ast.Load):
                         users.setdefault(n.id, set()).add(fn.name)
         # Fase 13B, T3: `release notes` imprime la misma linea del estado del .gitignore (solo texto, no ejecuta nada)
-        self.assertEqual(users, {"GITIGNORE_LINE": {"cmd_clear", "_release_notes"}, "GITIGNORE_NAME": {"_gitignore_state"}})
+        self.assertEqual({k: v for k, v in users.items() if k != "GUARD_LINE"},
+                         {"GITIGNORE_LINE": {"cmd_clear", "_release_notes"}, "GITIGNORE_NAME": {"_gitignore_state"}})
         git_consts = [n for n in git_consts if id(n) not in gi_exempt]
+        # Fase 13B: las cadenas de las funciones de la guarda de .git (nombres de archivo de git) las fija GUARD_CONSTANTS en git_guard_problems
+        guard_ids = set()
+        for fn in tree.body:
+            if isinstance(fn, ast.FunctionDef) and fn.name in GUARD_FUNCTIONS:
+                guard_ids.update(id(c) for c in ast.walk(fn) if isinstance(c, ast.Constant))
+        git_consts = [n for n in git_consts if id(n) not in guard_ids]
         exempted = [n for n in git_consts if id(n) in exempt]
         self.assertEqual(len(exempted), 2, [n.value for n in exempted])
         git_consts = [n for n in git_consts if id(n) not in exempt]
         self.assertEqual([n.value for n in git_consts], [".git"])
         uses = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "GIT_MARKER"
                 and isinstance(n.ctx, ast.Load)]
-        # dos usos: _resolve_project y el aviso de _warn_rejected_project (la misma candidata, solo lstat)
-        self.assertEqual(len(uses), 2)
+        # tres usos: _resolve_project y el aviso de _warn_rejected_project (la misma candidata, solo lstat) y, desde la Fase 13B, _git_guard
+        self.assertEqual(len(uses), 3)
+        self.assertEqual(git_guard_problems(text), [])
+        self.assertEqual(users.get("GUARD_LINE"), {"_release_guard"})
         self.assertNotIn("getcwd", text)
+
+    def test_the_git_guard_exception_is_limited_to_its_function(self):
+        """Fase 13B: fuera de `_git_guard` leer dentro de `.git` sigue prohibido (mutantes ejecutados sobre el verificador)."""
+        base = source_text()
+        self.assertEqual(git_guard_problems(base), [])
+        mutants = {
+            "read-config-elsewhere": base + "\ndef _sneaky(root):\n    return open(os.path.join(root, GIT_MARKER, 'config'), 'rb')\n",
+            "marker-in-another-reader": base.replace("def _release_notes(root):", "def _release_notes(root):\n    _x = os.path.join(root, GIT_MARKER)", 1),
+            "reads-packed-refs": base.replace("os.path.join(gdir, \"HEAD\")", "os.path.join(gdir, \"packed-refs\")", 1),
+            "reads-a-dotfile-of-the-user": base.replace("os.path.join(home, \".gitconfig\")", "os.path.join(home, \".ssh\")", 1),
+            "reads-the-xdg-variable": base.replace("os.path.join(home, \".config\", \"git\", \"config\")", "os.path.join(home, \".config\", \"git\", \"credentials\")", 1),
+            "helper-from-elsewhere": base.replace("def _release_notes(root):", "def _release_notes(root):\n    _x = _guard_file(root)", 1),
+            "folder-from-elsewhere": base.replace("def _release_notes(root):", "def _release_notes(root):\n    _x = _guard_folder(root)", 1),
+            "hookspath-from-elsewhere": base.replace("def _release_notes(root):", "def _release_notes(root):\n    _x = _hooks_path_folder(root, b'')", 1),
+            "guard-from-status": base.replace("def _release_status(root, info):", "def _release_status(root, info):\n    _g = _git_guard(root)", 1),
+            "line-elsewhere": base.replace("def _release_notes(root):", "def _release_notes(root):\n    _l = GUARD_LINE", 1),
+            "names-from-elsewhere": base.replace("def _release_notes(root):", "def _release_notes(root):\n    _x = _guard_names(root)", 1),
+            "dots-outside-hookspath": base.replace("def _guard_names(folder):", "def _guard_names(folder):\n    _d = '..'", 1),
+            "tilde-outside-git-guard": base.replace("def _guard_names(folder):", "def _guard_names(folder):\n    _d = '~'", 1),
+            "reads-another-global-file": base.replace("os.path.join(home, \".config\", \"git\", \"ignore\")", "os.path.join(home, \".config\", \"git\", \"hosts\")", 1),
+            "release-guard-from-notes": base.replace("def _release_notes(root):", "def _release_notes(root):\n    _r = _release_guard(root)", 1),
+        }
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(body, base)
+                self.assertNotEqual(git_guard_problems(body), [])
 
     def test_write_verifier_catches_mutants(self):
         base = source_text()
