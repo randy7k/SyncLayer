@@ -627,6 +627,46 @@ def write_config(target, data, etag, replace_invalid=False):
     return hashlib.sha256(body).hexdigest()
 
 
+_DATA_NAME_RE = re.compile("[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}\\Z")
+
+
+def write_data_file(folder, name, data, check):
+    """Graba `data` (bytes) como <folder>/<name> con el patron de write_config (Fase 13B, T3: el archivo de notas de `release notes`).
+    `folder` es una carpeta absoluta que no sea enlace ni junction; `name` es un nombre simple (sin separadores). El destino no
+    existe o es un archivo normal con un solo enlace duro. El unico archivo que se abre para grabar es un temporal aleatorio
+    `.<name>.<16 hex>.tmp` de la misma carpeta (O_EXCL, 0600). Justo antes de os.replace se repiten la identidad de la carpeta, las
+    comprobaciones del destino y `check()` (un callable sin argumentos que debe devolver exactamente True; si no, ConfigError('changed')).
+    Cualquier fallo, tambien Ctrl+C (BaseException), borra solo ese temporal. No lee ni compara contenido: eso lo hace `check`.
+    Lanza ConfigError (mensaje fijo, sin ruta ni contenido). Limites: como write_config (ventana entre la ultima comprobacion y
+    os.replace; un Ctrl+C entre os.open y la asignacion del descriptor puede dejar un temporal sin dueno) y NO repite la cadena de
+    carpetas por encima de `folder` (la validan quien llama y `check`)."""
+    if (type(name) is not str or _DATA_NAME_RE.match(name) is None or type(data) is not bytes or not callable(check)):
+        raise ConfigError("bad_argument")
+    folder_before = _folder_state(folder)
+    dest = os.path.join(folder, name)
+    _check_destination(dest)
+    tmp = os.path.join(folder, "." + name + "." + os.urandom(8).hex() + ".tmp")
+    owned = True
+    try:
+        fd = _open_temporary(tmp)
+        if fd is None:
+            owned = False   # el nombre ya existia y no es nuestro: no se toca
+            raise ConfigError("tmp_create")
+        if not _fill_temporary(fd, data):
+            raise ConfigError("write")
+        if not _same_identity(folder_before, _folder_state(folder)):
+            raise ConfigError("changed")
+        _check_destination(dest)
+        if check() is not True:
+            raise ConfigError("changed")
+        if not _replace(tmp, dest):
+            raise ConfigError("replace")
+    except BaseException:
+        if owned:
+            _unlink_temporary(tmp)
+        raise
+
+
 def _same_place(a, b):
     try:
         if os.path.samefile(a, b):

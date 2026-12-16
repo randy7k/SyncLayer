@@ -2,6 +2,11 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 13B, T3)
+
+- 2026-12-16: `sl_cli release notes` (un paso, sin huella): escribe `.synclayer/release-notes.md` con el marcador `<!-- synclayer-release-notes v1 -->` y el cuerpo de la sección `## [X.Y.Z]` de `HISTORY.md` de la última versión registrada, sin el título. Solo si el `.gitignore` de `.synclayer` es `exacto` y las notas están listas (3.3); si el destino existe debe ser un archivo regular, con un enlace duro y con el marcador, y si no no se toca. La única escritura nueva es `_release_notes_write` (temporal `O_EXCL` y `os.replace`; se reescribe en cada llamada).
+- Pruebas: clase `B3Notes` y verificador estático `release_notes_problems` con mutantes ejecutados en `tests/test_sl_release.py`; los verificadores compartidos de `tests/test_sl_cli.py` admiten esas llamadas solo dentro del escritor. La escritura va por el ayudante `ui_config.write_data_file` (patrón de `write_config`, limpia su temporal también ante Ctrl+C); `sl_cli` no relaja ningún verificador. Correcciones tras `salomon` y `hector`: cuerpo con caracteres ocultos o de más de 125000 caracteres se rechaza con motivo fijo, y la cuenta de `_resolve_project` en `tests/test_sl_project.py` pasa a 9. Sin commitear ni re-revisar. Sin verificar: Claude Code real, la rama POSIX y la suite completa.
+
 ### Añadido (Fase 13B, T2)
 
 - 2026-12-16: `sl_cli release` (estado, `init`, `cut` y `remote`; los tres últimos en dos pasos con huella de los dominios `release-init`, `release` y `release-remote`), acción `release` en `sl_product.next_state` y `release` en `SUBCOMMANDS` del lanzador; la única escritura de `product.json` es `_release_write`.

@@ -17,7 +17,7 @@ Solo biblioteca estandar, ASCII.
     python -I -B tools/sl_cli.py --target DIR [--cwd DIR] sprint [add CLAVE | drop CLAVE | set budget N | set days (N | -) | set branch NOMBRE
                                                                 | move CLAVE (todo | doing | done) | measure | next
                                                                 | start [--confirm TOKEN] | close [--confirm TOKEN]]
-    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] release [init NOMBRE-DE-RAMA | cut (major | minor | patch) | remote NOMBRE] [--confirm TOKEN]
+    python -I -B tools/sl_cli.py --target DIR [--cwd DIR] release [init NOMBRE-DE-RAMA | cut (major | minor | patch) | notes | remote NOMBRE] [--confirm TOKEN]
 
 Este modulo tiene DOS clases de escritura, cada una con su funcion unica: (1) la configuracion, ui_config.write_config(target, data, etag)
 (T7, en _commit), sin el parametro de reemplazo (queda falso): no hay forma de reemplazar un archivo que no se entiende (lo arregla el
@@ -25,7 +25,9 @@ usuario, a mano o con la UI); (2) el area del producto (Fase 13A), sl_product.wr
 desde _prd_write, que solo llama _prd_approve) y, en `backlog admit` y `backlog cancel` (T4), product.json y la linea espejo de una tarjeta
 existente (solo desde _backlog_write, que solo llama _backlog_commit) y, en `sprint add`, `drop`, `set`, `start` (T5), `move` (T6), `measure` (T7) y `close` (T8), product.json y la linea espejo de una tarjeta
 (solo desde _sprint_write, que solo llama _sprint_commit) y, en `release init`, `cut` y `remote` (Fase 13B, T2), solo product.json (solo desde
-_release_write, que solo llama _release_two_step). No abre ningun archivo para escribir por su cuenta. El UNICO borrado es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
+_release_write, que solo llama _release_two_step) y, en `release notes` (T3), una tercera ruta propia: el archivo de datos
+<proyecto>/.synclayer/release-notes.md, solo desde _release_notes_write, que delega la escritura (temporal exclusivo y reemplazo atomico, como write_config) en
+ui_config.write_data_file y solo escribe con el archivo de exclusion de .synclayer `exacto`. No abre ningun archivo para escribir por su cuenta. El UNICO borrado de archivos del usuario es os.unlink dentro de _delete_owned (Fase 9, T3), que solo
 llaman _inherit_run (level --inherit) y _clear_run (clear, Fase 10): nunca borra carpetas. El UNICO camino a un proceso hijo es ui_jobs.run_job (T8), en dos funciones
 fijas: _run_ensayo (install.ps1 con -DryRun, ui_jobs.build_dryrun_argv) y _run_install (la instalacion real,
 build_apply_argv de este modulo: sin -DryRun y sin ningun otro parametro posible), con el entorno minimo de la UI local
@@ -428,11 +430,12 @@ MSG_SPRINT_CLOSE_MIRRORS = ("el sprint YA quedo cerrado y el registro de cierre 
                             "dice product.json (las muestra /sl-backlog); si revierte product.json en el control de versiones, tambien "
                             "debe borrar docs/product/sprints/s%d.md a mano")
 MSG_SPRINT_CLOSE_REVIEW = "Pendiente de la sesion: completar la seccion Review de docs/product/sprints/s%d.md"
-# Fase 13B, T2: `release` (estado), `release init NOMBRE-DE-RAMA`, `release cut (major|minor|patch)` y `release remote NOMBRE`. Los tres
-# ultimos son de dos pasos con huella (dominios `release-init`, `release` y `release-remote` de _digest). Todo estado sale de
-# sl_product.next_state y se escribe SOLO por _release_write (product.json). Ninguno lanza procesos, ejecuta el control de versiones ni lee
-# `.git/`: solo leen product.json, HISTORY.md de la raiz del proyecto y las tarjetas (titulos).
-RELEASE_MODES = ("init", "cut", "remote")
+# Fase 13B, T2: `release` (estado), `release init NOMBRE-DE-RAMA`, `release cut (major|minor|patch)`, `release remote NOMBRE` y (T3)
+# `release notes`. Init, cut y remote son de dos pasos con huella (dominios `release-init`, `release` y `release-remote` de _digest). Todo
+# estado sale de sl_product.next_state y se escribe SOLO por _release_write (product.json); `notes` es de un paso y su unica escritura es
+# _release_notes_write (via ui_config.write_data_file). Ninguno lanza procesos, ejecuta el control de versiones ni lee `.git/`: solo leen
+# product.json, HISTORY.md de la raiz del proyecto y las tarjetas (titulos).
+RELEASE_MODES = ("init", "cut", "notes", "remote")
 RELEASE_HISTORY = "HISTORY.md"
 RELEASE_HISTORY_MAX_BYTES = 8 * 1024 * 1024
 RELEASE_UNRELEASED = "## [Sin publicar]"   # la linea completa y exacta
@@ -484,6 +487,24 @@ MSG_RELEASE_REMOTE_NOTE = ("Nota: SyncLayer no comprueba si el remoto existe ni 
 MSG_RELEASE_LOCAL_NOTE = ("Nota: este comando solo registra el release en product.json: no hace commits ni etiquetas y no publica "
                           "nada")
 MSG_RELEASE_SAVED_NOTE = MSG_BACKLOG_SAVED_NOTE   # el mismo texto: una sola fuente
+# Fase 13B, T3: `release notes` escribe <proyecto>/.synclayer/release-notes.md (marcador y el cuerpo de la seccion de la ultima version
+# registrada de HISTORY.md) SOLO si el .gitignore de .synclayer es `exacto`; la unica escritura es _release_notes_write.
+RELEASE_NOTES_FILE = "release-notes.md"
+RELEASE_NOTES_MARKER = "<!-- synclayer-release-notes v1 -->"
+MSG_RELEASE_NO_RELEASE = ("no hay ningun release registrado en product.json: el usuario lo registra con /sl-release cut (major, minor o "
+                          "patch) antes de escribir las notas")
+RELEASE_NOTES_BODY_MAX = 125000   # el tope de caracteres de las notas de un GitHub Release
+RELEASE_NOTES_HIDDEN = "Notas: cuerpo con caracteres ocultos"
+RELEASE_NOTES_BIG = "Notas: cuerpo demasiado grande"
+MSG_RELEASE_NOTES_EMPTY = "la seccion de esa version en HISTORY.md no tiene cuerpo: no se escribio nada"
+MSG_RELEASE_NOTES_GITIGNORE = ("el archivo de exclusion de la carpeta .synclayer no es el esperado: no se escribio nada, porque el archivo de notas podria "
+                               "versionarse. El usuario lo deja como un asterisco y un salto de linea (lo crea /sl-clear)")
+MSG_RELEASE_NOTES_TARGET = ("release-notes.md ya existe y no es un archivo de SyncLayer (archivo normal, un solo enlace duro, con el "
+                            "marcador en la primera linea) o no se pudo comprobar: no se toco")
+MSG_RELEASE_NOTES_CHANGED = "el destino o el archivo de exclusion de la carpeta .synclayer cambio mientras se escribia: no se cambio el archivo"
+MSG_RELEASE_NOTES_FAILED = "no se pudo escribir release-notes.md: no se cambio el archivo"
+MSG_RELEASE_NOTES_NOTE = ("Nota: el archivo es un dato generado desde HISTORY.md, se reescribe en cada llamada y no se versiona (la "
+                          "carpeta .synclayer esta ignorada)")
 # Fase 13A, T7: `sprint measure` (tokens y tiempo medidos por tarjeta con las transcripciones de subagentes). Un paso (reversible).
 # La medida de una tarjeta es ACUMULADA (todos sus intervalos) y `measured_tokens` del sprint es lo medido EN ese sprint: solo este
 # cuenta contra el presupuesto (D18).
@@ -833,8 +854,8 @@ def build_parser():
     # `release` (Fase 13B, T2): sin argumento el estado; init NOMBRE, cut major|minor|patch y remote NOMBRE (--confirm se acepta sin salir en
     # el uso). La forma exacta la valida main antes de leer nada.
     p = sub.add_parser("release", allow_abbrev=False, parents=[common], help="estado y registro del release del producto")
-    p.add_argument("mode", nargs="?", default=None, type=_release_mode_arg, metavar="init|cut|remote",
-                   help="init NOMBRE-DE-RAMA | cut major|minor|patch | remote NOMBRE (los tres en dos pasos, con huella)")
+    p.add_argument("mode", nargs="?", default=None, type=_release_mode_arg, metavar="init|cut|notes|remote",
+                   help="init NOMBRE-DE-RAMA | cut major|minor|patch | remote NOMBRE (los tres en dos pasos, con huella) | notes (un paso)")
     p.add_argument("first", nargs="?", default=None, type=_release_word_arg, metavar="NOMBRE|SALTO")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
@@ -4512,6 +4533,115 @@ def _release_two_step(root, build, confirm, again_command, value):
     return 0
 
 
+def _release_notes_body(text, version):
+    """El cuerpo de la seccion `## [version]` de HISTORY.md (texto canonico): lo que hay entre su titulo (sin incluirlo) y el siguiente
+    titulo `## [x]` o el final, sin lineas en blanco al principio ni al final y con un salto final; None si la seccion no esta o no tiene
+    cuerpo. Solo texto: no escribe ni lee nada."""
+    heads = _history_headings(text)
+    for index, (pos, name, line) in enumerate(heads):
+        if name == version:
+            end = heads[index + 1][0] if index + 1 < len(heads) else len(text)
+            lines = text[pos + len(line):end].split(chr(10))
+            while lines and not lines[0].strip():
+                lines.pop(0)
+            while lines and not lines[-1].strip():
+                lines.pop()
+            return chr(10).join(lines) + chr(10) if lines else None
+    return None
+
+
+def _release_notes_target_ok(dest):
+    """Verdadero si `dest` no existe o es un archivo regular, sin reanalisis, con UN enlace duro y que empieza por el marcador (una sola
+    lectura acotada al marcador, con la identidad del lstat previo). Un fallo de lstat que no es ausencia es falso. Solo lectura."""
+    st, kind = _lstat_status(dest)
+    if kind == "absent":
+        return True
+    if st is None or _reparse(st) or not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        return False
+    marker = RELEASE_NOTES_MARKER.encode("ascii")
+    status, head, _stamp = ui_config.read_bounded_file(dest, expect=st, max_bytes=len(marker))
+    return status is None and head.startswith(marker)
+
+
+def _release_notes_write(root, body):
+    """La UNICA escritura de `release notes` (Fase 13B, T3): <root>/.synclayer/release-notes.md = RELEASE_NOTES_MARKER, un salto de linea
+    y `body`. Solo si _gitignore_state(root) es `exacto` (carpeta real sin reanalisis) y el destino no existe o ya es un archivo de
+    SyncLayer (_release_notes_target_ok). Las dos cosas se comprueban antes y vuelven a comprobarse justo antes de publicar: el
+    temporal aleatorio (O_EXCL, 0600), su grabacion, esa repeticion (el callback `check`), el reemplazo y el borrado del temporal ante
+    cualquier fallo, tambien Ctrl+C, son de ui_config.write_data_file (como write_config). Este modulo no abre, reemplaza ni borra nada.
+    True si escribio; si no, imprime un mensaje fijo por stderr y devuelve False sin tocar el destino. Sin procesos ni control de versiones."""
+    folder = os.path.join(root, HANDOFF_DIR)
+    dest = os.path.join(folder, RELEASE_NOTES_FILE)
+    data = (RELEASE_NOTES_MARKER + chr(10) + body).encode("utf-8")
+    if _gitignore_state(root) != "exacto":
+        _say(MSG_RELEASE_NOTES_GITIGNORE, sys.stderr)
+        return False
+    if not _release_notes_target_ok(dest):
+        _say(MSG_RELEASE_NOTES_TARGET, sys.stderr)
+        return False
+    check = lambda: _gitignore_state(root) == "exacto" and _release_notes_target_ok(dest)
+    try:
+        ui_config.write_data_file(folder, RELEASE_NOTES_FILE, data, check)
+    except ui_config.ConfigError as exc:
+        if exc.reason == "changed":
+            _say(MSG_RELEASE_NOTES_CHANGED, sys.stderr)
+        elif exc.reason in ("link", "not_file", "hardlink", "unreadable", "target"):
+            _say(MSG_RELEASE_NOTES_TARGET, sys.stderr)
+        else:
+            _say(MSG_RELEASE_NOTES_FAILED, sys.stderr)
+        return False
+    return True
+
+
+def _release_notes(root):
+    """`release notes`: de un solo paso (solo escribe un archivo de datos que se regenera en cada llamada). Exige product.json valido con
+    al menos un release registrado y las notas de esa version listas en HISTORY.md (3.3: si no, imprime las lineas `Notas:` y sale con 1
+    sin escribir), un cuerpo no vacio y el .gitignore de .synclayer `exacto`. No imprime el cuerpo."""
+    info = _release_load(root)
+    if info is None:
+        return 1
+    state = info["state"]
+    if state is None:
+        _say(MSG_RELEASE_NO_STATE, sys.stderr)
+        return 1
+    if not state["releases"]:
+        _say(MSG_RELEASE_NO_RELEASE, sys.stderr)
+        return 1
+    version = state["releases"][-1]["version"]
+    hist_state, text, _sha = _history_read(root)
+    if hist_state != "ok":
+        _say(RELEASE_HISTORY_STATES[hist_state])
+        _say(MSG_RELEASE_NOTES_NOT_READY, sys.stderr)
+        return 1
+    problems = _history_problems(text, version)
+    if problems:
+        for key in problems:
+            _say(dict(RELEASE_NOTES_PROBLEMS)[key])
+        _say(MSG_RELEASE_NOTES_NOT_READY, sys.stderr)
+        return 1
+    body = _release_notes_body(text, version)
+    if body is None:
+        _say(MSG_RELEASE_NOTES_EMPTY, sys.stderr)
+        return 1
+    # el cuerpo es dato del repositorio y llegara a un tercero: sin caracteres ocultos (controles, bidi, ancho cero; el tabulador vale) y con tope
+    if len(body) > RELEASE_NOTES_BODY_MAX or any(visible_escapes(line) != line for line in body.split(chr(10))):
+        _say(RELEASE_NOTES_BIG if len(body) > RELEASE_NOTES_BODY_MAX else RELEASE_NOTES_HIDDEN)
+        _say(MSG_RELEASE_NOTES_NOT_READY, sys.stderr)
+        return 1
+    ignore = _gitignore_state(root)
+    _say(GITIGNORE_LINE % ignore)
+    if ignore != "exacto":
+        _say(MSG_RELEASE_NOTES_GITIGNORE, sys.stderr)
+        return 1
+    if not _release_notes_write(root, body):
+        return 1
+    _say("Escrito: %s/%s" % (HANDOFF_DIR, RELEASE_NOTES_FILE))
+    _say("Version: " + version)
+    _say("Lineas: %d" % body.count(chr(10)))
+    _say(MSG_RELEASE_NOTES_NOTE)
+    return 0
+
+
 def _release_mode_arg(value):
     if value in RELEASE_MODES:
         return value
@@ -4526,10 +4656,12 @@ def _release_word_arg(value):
 
 def _release_form_problem(mode, first, confirm):
     """La forma de `release` ya parseada, sin leer nada: None si es una de las validas (release; init NOMBRE [--confirm HUELLA]; cut
-    major|minor|patch [--confirm HUELLA]; remote NOMBRE [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si el nombre de la
+    major|minor|patch [--confirm HUELLA]; notes (sin argumento ni huella); remote NOMBRE [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si el nombre de la
     rama o del remoto no es valido (el llamador sale con 2 en los dos casos)."""
     if mode is None:
         return "usage" if (first is not None or confirm is not None) else None
+    if mode == "notes":
+        return "usage" if (first is not None or confirm is not None) else None   # de un solo paso: sin argumento ni huella
     if mode not in RELEASE_MODES or first is None:
         return "usage"
     if mode == "cut":
@@ -4542,9 +4674,10 @@ def _release_form_problem(mode, first, confirm):
 
 
 def cmd_release(args, target):
-    """`release [init NOMBRE | cut SALTO | remote NOMBRE] [--confirm HUELLA]` (Fase 13B, T2). El proyecto es el de _resolve_project(--cwd).
+    """`release [init NOMBRE | cut SALTO | notes | remote NOMBRE] [--confirm HUELLA]` (Fase 13B, T2 y T3). El proyecto es el de _resolve_project(--cwd).
     Sin argumento: el estado del release, solo lectura. `init`, `cut` y `remote`: dos pasos con huella (dominios `release-init`, `release`
-    y `release-remote`). Todo estado sale de sl_product.next_state y se escribe SOLO por _release_write. No lanza procesos, no ejecuta el
+    y `release-remote`). Todo estado sale de sl_product.next_state y se escribe SOLO por _release_write. `notes`: un paso, escribe solo
+    .synclayer/release-notes.md (_release_notes_write). No lanza procesos, no ejecuta el
     control de versiones, no lee la carpeta interna del repositorio y no imprime nunca una URL."""
     root, reason = _resolve_project(args.cwd, target)
     if root is None:
@@ -4554,6 +4687,8 @@ def cmd_release(args, target):
     if args.mode is None:
         info = _release_load(root)
         return 1 if info is None else _release_status(root, info)
+    if args.mode == "notes":
+        return _release_notes(root)
     build = {"init": _release_init_plan, "cut": _release_cut_plan, "remote": _release_remote_plan}[args.mode]
     return _release_two_step(root, build, args.confirm, "%s %s" % (args.mode, args.first), args.first)
 

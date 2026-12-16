@@ -4,7 +4,8 @@ Casos B1, B2, B4 y B14 del plan docs/plans/2026-12-10-fase13b-release-y-agentes.
 `release init NOMBRE-DE-RAMA`, `release cut (major|minor|patch)` y `release remote NOMBRE` (los tres en dos pasos con huella de dominios
 `release-init`, `release` y `release-remote`), la accion `release` de `sl_product.next_state`, la comprobacion de HISTORY.md, el alta de
 `release` en el lanzador y los verificadores estaticos con mutantes ejecutados y el hook de eventos del interprete.
-`release notes` es de la T3 y todavia no existe.
+`release notes` (T3, caso B3) escribe .synclayer/release-notes.md por _release_notes_write: temporal O_EXCL y os.replace, solo con el
+.gitignore de .synclayer `exacto`; sus verificadores estaticos (con mutantes ejecutados) y el hook de eventos estan al final.
 Cada prueba usa carpetas temporales con HOME y USERPROFILE temporales y nunca toca ~/.claude ni este repositorio como proyecto.
 El archivo es ASCII y no lleva ningun nombre de agente como literal (esta en PARAMETRIZED de tests/test_rename.py).
 """
@@ -52,6 +53,9 @@ def history_text(new="1.1.0", date=TODAY, older=("1.0.0",), unreleased=True):
     for version in older:
         out += ["## [%s] - 2026-11-01" % version, "", "- antes", ""]
     return "\n".join(out)
+
+
+RELEASED = {"version": "1.1.0", "date": TODAY, "cards": ["c01"]}
 
 
 def done_entry(slug="a", ident="s1-c01-a", release=None):
@@ -997,11 +1001,19 @@ class B4Grammar(RBase):
         self.assertIsNone(f("remote", "fork", None))
         self.assertIsNone(f("remote", "origin", ZERO))
         self.assertEqual(f("remote", None, None), "usage")
-        self.assertEqual(f("notes", None, None), "usage")   # `notes` es de la T3: aun no existe
+        # `notes` (T3) es de un solo paso: sin nombre ni huella
+        self.assertIsNone(f("notes", None, None))
+        self.assertEqual(f("notes", "x", None), "usage")
+        self.assertEqual(f("notes", None, ZERO), "usage")
+        self.assertEqual(f("notes", "major", ZERO), "usage")
 
-    def test_notes_does_not_exist_yet(self):
-        code, out, err = self.rcli("notes")
-        self.assertEqual((code, out), (2, ""))
+    def test_notes_with_an_argument_or_a_token_is_exit_2_and_reads_nothing(self):
+        self.product(version="1.1.0", releases=[RELEASED])
+        before = self.snap()
+        for args in (["notes", "x"], ["notes", "major"], ["notes", "--confirm", ZERO], ["notes", "x", "--confirm", ZERO],
+                     ["notes", "--global"]):
+            self.assertEqual(self.rcli(*args)[0], 2, args)
+        self.assertEqual(self.snap(), before)
 
     def test_a_version_never_travels_as_a_number(self):
         self.product()
@@ -1022,7 +1034,7 @@ class B4Grammar(RBase):
         self.assertEqual(sorted(tl.L.SUBCOMMANDS), sorted(sl_cli.COMMANDS))
         self.assertEqual(len(tl.L.SUBCOMMANDS), 11)
 
-    FORMS = (["release"], ["release", "init", "main"], ["release", "init", "feat/x"], ["release", "init", "main", "--confirm", ZERO],
+    FORMS = (["release"], ["release", "notes"], ["release", "notes", "--show-paths"], ["release", "init", "main"], ["release", "init", "feat/x"], ["release", "init", "main", "--confirm", ZERO],
              ["release", "cut", "major"], ["release", "cut", "patch", "--confirm", ZERO], ["release", "remote", "fork"],
              ["release", "remote", "origin"], ["release", "remote", "fork", "--confirm", ZERO], ["release", "--show-paths"],
              ["release", "cut", "minor", "--show-paths"], ["release", "init", "main", "--show-paths"])
@@ -1115,6 +1127,414 @@ class B4Launcher(unittest.TestCase):
         self.assertEqual((state["version"], state["config"].get("remote")), ("1.1.0", "fork"))
         self.assertEqual(tl.tree_hash(self.decoy), self.decoy_before)
 
+    def test_notes_through_the_installed_launcher(self):
+        """T3: `release notes` por el lanzador instalado: sin estado y sin .synclayer sale 1 sin escribir; con el .gitignore exacto escribe."""
+        self.assertEqual(self.launch("release", "notes")[0], 1)   # sin product.json
+        code, out, err = self.launch("release", "init", "main")
+        self.assertEqual(self.launch("release", "init", "main", "--confirm", TOKEN_RE.findall(out)[0])[0], 0)
+        tl.write(os.path.join(self.proj, "HISTORY.md"), history_text("1.1.0", older=("1.0.0",)))
+        code, out, err = self.launch("release", "cut", "minor")
+        self.assertEqual(self.launch("release", "cut", "minor", "--confirm", TOKEN_RE.findall(out)[0])[0], 0)
+        syn = os.path.join(self.proj, ".synclayer")
+        self.assertEqual(self.launch("release", "notes")[0], 1)   # sin .synclayer: no lo crea
+        self.assertFalse(os.path.exists(syn))
+        tl.write(os.path.join(syn, ".gitignore"), b"*\n")
+        before = tl.tree_hash(self.decoy)
+        code, out, err = self.launch("release", "notes")
+        self.assertEqual((code, err), (0, ""), out)
+        with open(os.path.join(syn, "release-notes.md"), "rb") as f:
+            self.assertEqual(f.read(), (MARKER + "\n- cambio nuevo\n").encode("ascii"))
+        self.assertEqual(self.launch("release", "notes", "--show-paths")[0], 0)
+        self.assertEqual(self.launch("release", "notes", "x")[0], 2)
+        self.assertEqual(self.launch("release", "notes", "--confirm", ZERO)[0], 2)
+        self.assertEqual(tl.tree_hash(self.decoy), before)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# `release notes` (T3, caso B3)
+# ---------------------------------------------------------------------------------------------------------------
+
+MARKER = "<!-- synclayer-release-notes v1 -->"
+NOTES_REL = os.path.join(".synclayer", "release-notes.md")
+
+
+class B3Notes(RBase):
+    def setUp(self):
+        super().setUp()
+        self.syn = os.path.join(self.proj, ".synclayer")
+        self.dest = os.path.join(self.syn, "release-notes.md")
+
+    def ready(self, history=None, releases=(RELEASED,), version="1.1.0", ignore=b"*\n"):
+        """product.json con los releases dados, HISTORY.md valido y un .synclayer con el .gitignore indicado (None: sin carpeta)."""
+        cards = {"c01": done_entry(release=releases[-1]["version"])} if releases and releases[-1]["cards"] else None
+        self.product(version=version, releases=releases, cards=cards)
+        self.put_history(history if history is not None else history_text(version))
+        if ignore is not None:
+            os.makedirs(self.syn, exist_ok=True)
+            with open(os.path.join(self.syn, ".gitignore"), "wb") as f:
+                f.write(ignore)
+
+    def notes(self):
+        with open(self.dest, "rb") as f:
+            return f.read()
+
+    def listing(self):
+        return sorted(os.listdir(self.syn)) if os.path.isdir(self.syn) else None
+
+    def refused(self, *needles, code=1):
+        before = self.snap()
+        got, out, err = self.rcli("notes")
+        self.assertEqual(got, code, (out, err))
+        self.assertEqual(self.snap(), before)
+        for needle in needles:
+            self.assertIn(needle, out + err)
+        return out, err
+
+    # -- lo que escribe --
+    def test_writes_the_marker_and_the_body_of_the_last_release_without_the_title(self):
+        self.ready()
+        code, out, err = self.rcli("notes")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.notes(), (MARKER + "\n- cambio nuevo\n").encode("ascii"))
+        self.assertEqual(self.listing(), [".gitignore", "release-notes.md"])
+        self.assertIn("Escrito: .synclayer/release-notes.md", out)
+        self.assertIn("Version: 1.1.0", out)
+        self.assertIn("Lineas: 1", out)
+        self.assertIn("Gitignore de .synclayer: exacto", out)
+        self.assertNotIn("cambio nuevo", out)   # nunca imprime el cuerpo
+
+    def test_the_body_is_only_that_section_with_inner_blank_lines_and_without_outer_ones(self):
+        body = ["", "", "### Agregado", "", "- uno", "- dos", "", "### Corregido", "", "- tres  ", "", ""]
+        text = "\n".join(["# Historial", "", "## [Sin publicar]", "", "- nada", "", "## [1.1.0] - %s" % TODAY] + body +
+                         ["## [1.0.0] - 2026-11-01", "", "- antes", ""])
+        self.ready(history=text)
+        self.assertEqual(self.rcli("notes")[0], 0)
+        self.assertEqual(self.notes().decode("utf-8"), MARKER + "\n### Agregado\n\n- uno\n- dos\n\n### Corregido\n\n- tres  \n")
+
+    def test_the_last_section_of_the_file_and_the_last_registered_version_are_used(self):
+        text = "\n".join(["## [Sin publicar]", "", "## [1.1.0] - %s" % TODAY, "", "- ultima", ""])
+        self.ready(history=text, releases=(RELEASED,))
+        self.assertEqual(self.rcli("notes")[0], 0)
+        self.assertEqual(self.notes().decode("utf-8"), MARKER + "\n- ultima\n")
+        self.product(version="1.2.0", releases=[{"version": "1.0.0", "date": "2026-11-01", "cards": []},
+                                                 {"version": "1.2.0", "date": TODAY, "cards": []}])
+        self.put_history(history_text("1.2.0", older=("1.0.0",)))
+        self.assertEqual(self.rcli("notes")[0], 0)
+        self.assertEqual(self.notes().decode("utf-8"), MARKER + "\n- cambio nuevo\n")
+
+    def test_crlf_and_bom_in_history_give_a_clean_lf_body(self):
+        self.ready()
+        self.put_history(history_text("1.1.0"), crlf=True, bom=True)
+        self.assertEqual(self.rcli("notes")[0], 0)
+        data = self.notes()
+        self.assertEqual(data, (MARKER + "\n- cambio nuevo\n").encode("ascii"))
+        self.assertNotIn(b"\r", data)
+
+    def test_it_is_rewritten_on_every_call_and_leaves_no_temporary(self):
+        self.ready()
+        self.assertEqual(self.rcli("notes")[0], 0)
+        first = self.notes()
+        self.assertEqual(self.rcli("notes")[0], 0)
+        self.assertEqual(self.notes(), first)
+        self.put_history(history_text("1.1.0").replace("- cambio nuevo", "- otro texto"))
+        self.assertEqual(self.rcli("notes")[0], 0)
+        self.assertEqual(self.notes(), (MARKER + "\n- otro texto\n").encode("ascii"))
+        self.assertEqual(self.listing(), [".gitignore", "release-notes.md"])
+
+    def test_it_changes_nothing_else(self):
+        self.ready()
+        before = self.snap()
+        history = self.read_history_bytes()
+        state = tc.tree_hash(os.path.join(self.proj, "docs"))
+        self.assertEqual(self.rcli("notes")[0], 0)
+        after = self.snap()
+        self.assertEqual({k: v for k, v in after.items() if k != "proj"}, {k: v for k, v in before.items() if k != "proj"})
+        self.assertEqual(self.read_history_bytes(), history)
+        self.assertEqual(tc.tree_hash(os.path.join(self.proj, "docs")), state)
+
+    # -- lo que lo detiene --
+    def test_a_gitignore_that_is_not_exact_stops_it_and_writes_nothing(self):
+        cases = (("ausente", None), ("ausente", "folder-without-file"), ("distinto", b"*\r\n"), ("distinto", b"*"),
+                 ("distinto", b"*\n*\n"), ("distinto", b"\xef\xbb\xbf*\n"), ("distinto", b""))
+        for state, ignore in cases:
+            with self.subTest(state=state, ignore=ignore):
+                shutil_rmtree(self.syn)
+                self.ready(ignore=None if ignore in (None, "folder-without-file") else ignore)
+                if ignore == "folder-without-file":
+                    os.makedirs(self.syn, exist_ok=True)
+                out, err = self.refused("Gitignore de .synclayer: " + state)
+                self.assertIn("no se escribio nada", err)
+                self.assertNotIn("release-notes.md", " ".join(self.listing() or []))
+
+    def test_a_linked_synclayer_folder_stops_it(self):
+        self.ready(ignore=None)
+        real = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(real)
+        with open(os.path.join(real, ".gitignore"), "wb") as f:
+            f.write(b"*\n")
+        self.make_link_dir(self.syn, real)
+        before = tc.tree_hash(real)
+        self.refused("Gitignore de .synclayer: no verificable")
+        self.assertEqual(tc.tree_hash(real), before)
+
+    def test_no_state_no_release_or_a_bad_history_stops_it_with_fixed_lines(self):
+        self.ready()
+        os.remove(self.state_path)
+        self.refused("product.json")
+        self.product(version="1.0.0", releases=())
+        self.refused("ningun release")
+        self.ready()
+        os.remove(self.history)
+        out, _err = self.refused("HISTORY.md ausente")
+        self.ready(history=history_text("1.1.0", unreleased=False))
+        self.refused("Notas: falta [Sin publicar]")
+        self.ready(history=history_text("1.2.0", older=("1.0.0",)))
+        self.refused("Notas: faltan")
+        self.ready(history=history_text("1.1.0", date="2026-13-40"))
+        self.refused("Notas: fecha no valida")
+        self.ready(history=history_text("1.1.0", older=("1.1.0",)))
+        self.refused("Notas: seccion repetida")
+        self.assertNotIn("release-notes.md", self.listing())
+
+    def test_an_empty_section_stops_it(self):
+        self.ready(history="\n".join(["## [Sin publicar]", "", "## [1.1.0] - %s" % TODAY, "", "", "## [1.0.0] - 2026-11-01", "", "- a", ""]))
+        self.refused("no tiene cuerpo")
+
+    def test_a_state_that_is_not_valid_stops_it(self):
+        self.ready()
+        with open(self.state_path, "wb") as f:
+            f.write(b"{}")
+        self.refused()
+
+    # -- el destino --
+    def test_a_destination_that_is_not_ours_is_never_touched(self):
+        self.ready()
+        for data in (b"mi archivo\n", b"", (" " + MARKER + "\n").encode("ascii"), MARKER.encode("ascii")[:-1]):
+            with self.subTest(data=data):
+                with open(self.dest, "wb") as f:
+                    f.write(data)
+                self.refused("no se toco")
+                self.assertEqual(self.notes(), data)
+                self.assertEqual(self.listing(), [".gitignore", "release-notes.md"])
+
+    def test_a_destination_with_the_marker_is_replaced(self):
+        self.ready()
+        with open(self.dest, "wb") as f:
+            f.write((MARKER + "\nviejo\n").encode("ascii"))
+        self.assertEqual(self.rcli("notes")[0], 0)
+        self.assertEqual(self.notes(), (MARKER + "\n- cambio nuevo\n").encode("ascii"))
+
+    def test_a_destination_that_is_a_folder_is_never_touched(self):
+        self.ready()
+        os.makedirs(os.path.join(self.dest, "x"))
+        self.refused("no se toco")
+        self.assertTrue(os.path.isdir(os.path.join(self.dest, "x")))
+
+    def test_a_destination_with_two_hard_links_is_never_touched(self):
+        self.ready()
+        with open(self.dest, "wb") as f:
+            f.write((MARKER + "\nviejo\n").encode("ascii"))
+        twin = os.path.join(self.tmp, "twin.md")
+        try:
+            os.link(self.dest, twin)
+        except (OSError, NotImplementedError, AttributeError) as exc:
+            self.skipTest("no se pudo crear el enlace duro: %s" % exc)
+        before = (self.notes(), tc.tree_hash(self.tmp))
+        self.refused("no se toco")
+        self.assertEqual((self.notes(), tc.tree_hash(self.tmp)), before)
+
+    def test_a_destination_that_is_a_link_is_never_touched(self):
+        self.ready()
+        real = os.path.join(self.tmp, "real-folder")
+        self.make_link_dir(self.dest, real)
+        before = tc.tree_hash(real)
+        self.refused("no se toco")
+        self.assertEqual(tc.tree_hash(real), before)
+
+    # -- fallos a mitad de camino --
+    def test_a_failing_replace_leaves_no_temporary_and_the_old_file(self):
+        self.ready()
+        with open(self.dest, "wb") as f:
+            f.write((MARKER + "\nviejo\n").encode("ascii"))
+        before = self.snap()
+        with mock.patch("os.replace", side_effect=OSError("x")):
+            code, out, err = self.rin(["notes"])
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn("no se pudo escribir", err)
+        self.assertEqual(self.snap(), before)
+        self.assertEqual(self.listing(), [".gitignore", "release-notes.md"])
+
+    def test_a_failing_write_leaves_no_temporary(self):
+        self.ready()
+        before = self.snap()
+        with mock.patch("os.write", side_effect=OSError("x")):
+            code, out, err = self.rin(["notes"])
+        self.assertEqual(code, 1, (out, err))
+        self.assertEqual(self.snap(), before)
+        self.assertEqual(self.listing(), [".gitignore"])
+
+    def test_a_failing_open_of_the_temporary_is_a_fixed_message(self):
+        self.ready()
+        before = self.snap()
+        real = os.open
+
+        def fail_on_create(path, flags, *rest):
+            if flags & os.O_CREAT:
+                raise OSError(SECRET)
+            return real(path, flags, *rest)
+        with mock.patch("os.open", fail_on_create):
+            code, out, err = self.rin(["notes"])
+        self.assertEqual(code, 1, (out, err))
+        self.assertNotIn(SECRET, out + err)
+        self.assertEqual(self.snap(), before)
+
+    def test_a_change_between_the_checks_and_the_publication_keeps_the_old_file(self):
+        self.ready()
+        before = self.snap()
+        with mock.patch.object(sl_cli, "_release_notes_target_ok", side_effect=[True, False]):
+            code, out, err = self.rin(["notes"])
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn("cambio mientras se escribia", err)
+        self.assertEqual(self.snap(), before)
+        self.assertEqual(self.listing(), [".gitignore"])
+        real = sl_cli._gitignore_state
+        calls = []
+
+        def flip(folder):
+            calls.append(folder)
+            return real(folder) if len(calls) < 3 else "distinto"
+        with mock.patch.object(sl_cli, "_gitignore_state", flip):
+            code, out, err = self.rin(["notes"])
+        self.assertEqual(code, 1, (out, err))
+        self.assertEqual(self.snap(), before)
+        self.assertEqual(self.listing(), [".gitignore"])
+
+    def test_a_change_after_the_temporary_keeps_an_old_file_of_ours_intact(self):
+        self.ready()
+        old = (MARKER + "\nviejo\n").encode("ascii")
+        with open(self.dest, "wb") as f:
+            f.write(old)
+        before = self.snap()
+        with mock.patch.object(sl_cli, "_release_notes_target_ok", side_effect=[True, False]):
+            code, out, err = self.rin(["notes"])
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn("cambio mientras se escribia", err)
+        self.assertEqual(self.notes(), old)
+        self.assertEqual(self.snap(), before)
+        self.assertEqual(self.listing(), [".gitignore", "release-notes.md"])
+
+    def test_ctrl_c_during_the_replace_removes_only_the_temporary(self):
+        self.ready()
+        old = (MARKER + "\nviejo\n").encode("ascii")
+        with open(self.dest, "wb") as f:
+            f.write(old)
+        before = self.snap()
+        with mock.patch("os.replace", side_effect=KeyboardInterrupt):
+            code, out, err = self.rin(["notes"])
+        self.assertEqual(code, 130)
+        self.assertEqual(self.notes(), old)
+        self.assertEqual(self.snap(), before)
+        self.assertEqual(self.listing(), [".gitignore", "release-notes.md"])
+
+    def test_a_body_with_hidden_characters_stops_it_but_a_tab_is_fine(self):
+        for char in ("\u202e", "\u200b", "\x07", "\x1b", "\u2028", "\x00"):
+            with self.subTest(char=repr(char)):
+                shutil_rmtree(self.syn)
+                self.ready(history=history_text("1.1.0").replace("- cambio nuevo", "- cambio" + char + "nuevo"))
+                out, err = self.refused("Notas: cuerpo con caracteres ocultos")
+                self.assertNotIn("cambio", out + err)
+                self.assertNotEqual(self.listing(), None)
+                self.assertNotIn("release-notes.md", self.listing())
+        shutil_rmtree(self.syn)
+        self.ready(history=history_text("1.1.0").replace("- cambio nuevo", "- cambio\tnuevo"))
+        self.assertEqual(self.rcli("notes")[0], 0)
+        self.assertEqual(self.notes().decode("utf-8"), MARKER + "\n- cambio\tnuevo\n")
+
+    def test_the_body_has_a_size_cap(self):
+        self.ready(history=history_text("1.1.0").replace("- cambio nuevo", "a" * 124999))
+        self.assertEqual(self.rcli("notes")[0], 0)
+        self.assertEqual(len(self.notes().decode("utf-8")), len(MARKER) + 1 + 125000)
+        os.remove(self.dest)
+        self.put_history(history_text("1.1.0").replace("- cambio nuevo", "a" * 125000))
+        self.refused("Notas: cuerpo demasiado grande")
+
+    def test_the_helper_refuses_a_bad_name_a_linked_folder_and_a_false_check(self):
+        self.ready()
+        ui = sl_cli.ui_config
+        for name in ("", "a/b", "..", "a b", "x" * 80, 5):
+            with self.assertRaises(ui.ConfigError):
+                ui.write_data_file(self.syn, name, b"x", lambda: True)
+        with self.assertRaises(ui.ConfigError):
+            ui.write_data_file(self.syn, "f.md", "texto", lambda: True)
+        with self.assertRaises(ui.ConfigError):
+            ui.write_data_file(os.path.join(self.tmp, "no-existe"), "f.md", b"x", lambda: True)
+        before = tc.tree_hash(self.syn)
+        for check in (lambda: False, lambda: None, lambda: 1):
+            with self.assertRaises(ui.ConfigError) as caught:
+                ui.write_data_file(self.syn, "f.md", b"x", check)
+            self.assertEqual(caught.exception.reason, "changed")
+        self.assertEqual(tc.tree_hash(self.syn), before)
+        ui.write_data_file(self.syn, "f.md", b"x", lambda: True)
+        self.assertEqual(self.listing(), [".gitignore", "f.md"])
+
+    def test_the_temporary_is_in_the_same_folder_and_created_exclusively(self):
+        self.ready()
+        seen = []
+        real = os.open
+
+        def spy(path, flags, *rest):
+            seen.append((path, flags))
+            return real(path, flags, *rest)
+        with mock.patch("os.open", spy):
+            self.assertEqual(self.rin(["notes"])[0], 0)
+        mine = [s for s in seen if os.path.dirname(s[0]) == self.syn and s[1] & os.O_CREAT]
+        self.assertEqual(len(mine), 1, seen)
+        self.assertTrue(mine[0][1] & os.O_EXCL)
+        self.assertTrue(mine[0][1] & os.O_WRONLY)
+        self.assertRegex(os.path.basename(mine[0][0]), r"^\.release-notes\.md\.[0-9a-f]{16}\.tmp$")
+
+    # -- hook de eventos del interprete --
+    def test_audit_only_the_temporary_and_its_replace_and_no_process(self):
+        self.ready()
+        code, out, events = self.raudit(["notes"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual([e[0] for e in events], ["open", "os.rename"], events)
+        opened, renamed = events
+        for path in (opened[1], renamed[1], renamed[2]):
+            self.assertEqual(os.path.normcase(os.path.dirname(os.path.abspath(path))), os.path.normcase(self.syn), events)
+        self.assertRegex(os.path.basename(opened[1]), r"^\.release-notes\.md\.[0-9a-f]{16}\.tmp$")
+        self.assertEqual(renamed[1], opened[1])
+        self.assertEqual(os.path.basename(renamed[2]), "release-notes.md")
+        self.assertFalse([e for e in events if e[0] == "subprocess.Popen"])
+        self.assertEqual(self.notes(), (MARKER + "\n- cambio nuevo\n").encode("ascii"))
+
+    def test_audit_a_refusal_produces_no_event_at_all(self):
+        for ignore in (None, b"*"):
+            with self.subTest(ignore=ignore):
+                shutil_rmtree(self.syn)
+                self.ready(ignore=ignore)
+                code, out, events = self.raudit(["notes"])
+                self.assertEqual(code, 1, out)
+                self.assertEqual(events, [])
+        self.ready(ignore=b"*\n")
+        with open(self.dest, "wb") as f:
+            f.write(b"ajeno\n")
+        code, out, events = self.raudit(["notes"])
+        self.assertEqual((code, events), (1, []))
+
+    def test_audit_the_other_release_forms_never_write_the_notes(self):
+        self.ready()
+        for args in ([], ["remote", "fork"], ["cut", "minor"]):
+            code, out, events = self.raudit(args)
+            self.assertEqual(code, 0, (args, out))
+            self.assertEqual(events, [], args)
+        self.assertFalse(os.path.exists(self.dest))
+
+
+def shutil_rmtree(path):
+    import shutil
+    shutil.rmtree(path, ignore_errors=True)
+
 
 # ---------------------------------------------------------------------------------------------------------------
 # verificadores estaticos con mutantes ejecutados
@@ -1177,10 +1597,105 @@ def release_problems(text):
     return problems
 
 
+WRITER = "_release_notes_write"
+UI_WRITE_ORDER = ["_folder_state", "_check_destination", "_open_temporary", "_fill_temporary", "_same_identity", "_folder_state",
+                  "_check_destination", "check", "_replace", "_unlink_temporary"]
+
+
+def _call_names(func, wanted):
+    """Los nombres de las llamadas simples de `func` que estan en `wanted`, en orden de aparicion en el texto."""
+    found = [(n.lineno, n.col_offset, n.func.id) for n in ast.walk(func) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in wanted]
+    return [name for _, _, name in sorted(found)]
+
+
+def release_notes_problems(text):
+    """La escritura de `release notes` (T3): `_release_notes_write` no usa `os` (ni sl_product, STATE_REL, ui_jobs, ui_server ni subprocess)
+    y escribe con UNA llamada a ui_config.write_data_file(folder, RELEASE_NOTES_FILE, data, check) sin palabras clave, con `check` una
+    lambda asignada una sola vez que llama a `_gitignore_state` y a `_release_notes_target_ok`; esas dos comprobaciones tambien se llaman
+    ANTES de esa llamada. El escritor solo lo llama `_release_notes`, con (root, body), y `_release_notes` exige `exacto` y revisa el
+    cuerpo (visible_escapes) ANTES de llamarlo. Nada del modulo llama a write_data_file fuera del escritor. Defensa en profundidad:
+    comprueba el ORDEN de las llamadas por posicion en el texto, no por flujo de control; la garantia es la prueba de comportamiento con
+    el hook de eventos. Cada problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    writer = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == WRITER]
+    if len(writer) != 1:
+        return [("writer-count", len(writer), None)]
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and tc._dotted(n.func) == "ui_config.write_data_file"]
+    if len(calls) != 1 or tc._enclosing_function(calls[0], parents) != WRITER:
+        problems.append(("write-data-file-count", len(calls), None))
+    for call in calls:
+        names = [a.id if isinstance(a, ast.Name) else None for a in call.args]
+        if names != ["folder", "RELEASE_NOTES_FILE", "data", "check"] or call.keywords:
+            problems.append(("write-data-file-args", names, call.lineno))
+    for node in ast.walk(writer[0]):
+        if isinstance(node, ast.Name) and node.id in ("os", "sl_product", "STATE_REL", "ui_jobs", "ui_server", "subprocess"):
+            parent = parents.get(id(node))
+            if not (node.id == "os" and isinstance(parent, ast.Attribute) and parent.attr == "path"):   # os.path.join de las rutas: si
+                problems.append(("forbidden-name", node.id, node.lineno))
+    assigns = [n for n in ast.walk(writer[0]) if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "check" for t in n.targets)]
+    if len(assigns) != 1 or not isinstance(assigns[0].value, ast.Lambda):
+        problems.append(("check-assign", len(assigns), None))
+    else:
+        inside = {n.func.id for n in ast.walk(assigns[0].value) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        if not {"_gitignore_state", "_release_notes_target_ok"} <= inside:
+            problems.append(("check-body", sorted(inside), assigns[0].lineno))
+    if calls:
+        in_check = {id(n) for n in ast.walk(assigns[0].value)} if len(assigns) == 1 else set()
+        before = [n.func.id for n in ast.walk(writer[0]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.lineno < calls[0].lineno
+                  and id(n) not in in_check and n.func.id in ("_gitignore_state", "_release_notes_target_ok")]
+        if sorted(before) != ["_gitignore_state", "_release_notes_target_ok"]:
+            problems.append(("checks-before-write", sorted(before), None))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)) and (node.id if isinstance(node, ast.Name) else node.attr) == WRITER:
+            if tc._enclosing_function(node, parents) not in ("_release_notes", WRITER):
+                problems.append(("writer-caller", None, node.lineno))
+        if isinstance(node, ast.Call) and tc._dotted(node.func) == WRITER:
+            if [a.id if isinstance(a, ast.Name) else None for a in node.args] != ["root", "body"] or node.keywords:
+                problems.append(("writer-args", None, node.lineno))
+    notes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_release_notes"]
+    if len(notes) != 1:
+        problems.append(("notes-count", len(notes), None))
+    else:
+        src = ast.get_source_segment(text, notes[0]) or ""
+        write_at = src.find(WRITER + "(")
+        for needle in ('"exacto"', "visible_escapes("):
+            if src.find(needle) < 0 or src.find(needle) > write_at:
+                problems.append(("before-write", needle, notes[0].lineno))
+    return problems
+
+
+def ui_write_problems(text):
+    """ui_config.write_data_file: las llamadas de comprobacion y escritura salen en el ORDEN de UI_WRITE_ORDER (carpeta, destino,
+    temporal, grabacion, identidad de la carpeta, destino otra vez, `check`, reemplazo, y el borrado del temporal), el manejador es
+    `except BaseException` (incluye Ctrl+C) y solo tiene un os.replace y ningun otro os.unlink. Orden por posicion en el texto, no por
+    flujo de control. Cada problema es (clase, detalle, linea)."""
+    tree = ast.parse(text)
+    fns = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "write_data_file"]
+    if len(fns) != 1:
+        return [("count", len(fns), None)]
+    problems = []
+    order = _call_names(fns[0], set(UI_WRITE_ORDER))
+    if order != UI_WRITE_ORDER:
+        problems.append(("order", order, fns[0].lineno))
+    handlers = [h for h in ast.walk(fns[0]) if isinstance(h, ast.ExceptHandler)]
+    if [h.type.id if isinstance(h.type, ast.Name) else None for h in handlers] != ["BaseException"]:
+        problems.append(("handler", None, fns[0].lineno))
+    for node in ast.walk(fns[0]):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os" and node.attr not in ("path", "urandom"):
+            problems.append(("os-attr", node.attr, node.lineno))
+    return problems
+
+
 class StaticGuarantees(unittest.TestCase):
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(release_problems(text), [])
+        self.assertEqual(release_notes_problems(text), [])
         self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 4)   # prd, backlog, sprint y release
         self.assertEqual(tp.product_problems(text), [])
         self.assertEqual(tb.backlog_problems(text), [])
@@ -1220,6 +1735,65 @@ class StaticGuarantees(unittest.TestCase):
                 self.assertNotEqual(body, base)
                 self.assertNotEqual(release_problems(body) + tp.product_problems(body), [], name)
         self.assertEqual(release_problems(base), [])
+
+    def test_the_notes_verifier_catches_mutants(self):
+        base = tc.source_text()
+        self.assertEqual(release_notes_problems(base), [])
+
+        def swap(old, new):
+            self.assertEqual(base.count(old), 1, old)
+            return base.replace(old, new)
+        guard = '    if _gitignore_state(root) != "exacto":\n        _say(MSG_RELEASE_NOTES_GITIGNORE, sys.stderr)\n        return False\n    if not _release_notes_target_ok(dest):'
+        mutants = {
+            "second-call": base + "\nui_config.write_data_file(1, 2, 3, 4)\n",
+            "call-elsewhere": base + "\ndef _sneaky(folder, data, check):\n    return ui_config.write_data_file(folder, RELEASE_NOTES_FILE, data, check)\n",
+            "other-name": swap("ui_config.write_data_file(folder, RELEASE_NOTES_FILE, data, check)", "ui_config.write_data_file(folder, 'x.md', data, check)"),
+            "keyword": swap("ui_config.write_data_file(folder, RELEASE_NOTES_FILE, data, check)", "ui_config.write_data_file(folder, RELEASE_NOTES_FILE, data, check=check)"),
+            "no-check": swap("ui_config.write_data_file(folder, RELEASE_NOTES_FILE, data, check)", "ui_config.write_data_file(folder, RELEASE_NOTES_FILE, data, lambda: True)"),
+            "weak-check": swap('check = lambda: _gitignore_state(root) == "exacto" and _release_notes_target_ok(dest)', "check = lambda: True"),
+            "check-not-a-lambda": swap('check = lambda: _gitignore_state(root) == "exacto" and _release_notes_target_ok(dest)', "check = None"),
+            "os-in-the-writer": swap("    data = (RELEASE_NOTES_MARKER", "    os.replace('a', 'b')\n    data = (RELEASE_NOTES_MARKER"),
+            "product-in-the-writer": swap("    data = (RELEASE_NOTES_MARKER", "    sl_product.ETAG_ABSENT\n    data = (RELEASE_NOTES_MARKER"),
+            "no-first-check": swap(guard, "    if not _release_notes_target_ok(dest):"),
+            "other-caller": base + "\ndef _sneaky(root, body):\n    return _release_notes_write(root, body)\n",
+            "other-args": swap("if not _release_notes_write(root, body):", "if not _release_notes_write(root, text):"),
+            "no-exact-check": swap('    if ignore != "exacto":', "    if False:"),
+            "no-body-check": swap("any(visible_escapes(line) != line for line in body.split(chr(10)))", "False"),
+        }
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(body, base)
+                self.assertNotEqual(release_notes_problems(body), [], name)
+
+    def test_the_ui_helper_verifier_catches_mutants(self):
+        base = tc.source_text(os.path.join(TOOLS, "ui_config.py"))
+        self.assertEqual(ui_write_problems(base), [])
+
+        def swap(old, new):
+            self.assertEqual(base.count(old), 1, old)
+            return base.replace(old, new)
+        mutants = {
+            "no-check": swap("        if check() is not True:\n            raise ConfigError(\"changed\")\n", ""),
+            "check-after-replace": swap("        if check() is not True:\n            raise ConfigError(\"changed\")\n        if not _replace(tmp, dest):\n            raise ConfigError(\"replace\")\n",
+                                        "        if not _replace(tmp, dest):\n            raise ConfigError(\"replace\")\n        if check() is not True:\n            raise ConfigError(\"changed\")\n"),
+            "no-identity": swap("        if not _same_identity(folder_before, _folder_state(folder)):\n            raise ConfigError(\"changed\")\n", ""),
+        }
+        mutants["exception-only"] = base.replace("    except BaseException:\n        if owned:\n            _unlink_temporary(tmp)\n        raise\n\n\ndef _same_place",
+                                                 "    except Exception:\n        if owned:\n            _unlink_temporary(tmp)\n        raise\n\n\ndef _same_place")
+        mutants["os-in-helper"] = base.replace("    tmp = os.path.join(folder, \".\" + name", "    os.remove(folder)\n    tmp = os.path.join(folder, \".\" + name")
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(body, base)
+                self.assertNotEqual(ui_write_problems(body), [], name)
+
+    def test_the_writer_module_keeps_the_shared_rules_unrelaxed(self):
+        # T3 (decision del propietario): el modulo no abre, reemplaza ni borra por su cuenta: UN solo os.unlink (en _delete_owned) y ningun os.open/os.replace
+        base = tc.source_text()
+        self.assertEqual(len(re.findall(r"\bos\.unlink\(", base)), 1)
+        for pattern in (r"\bos\.open\b", r"\bos\.replace\b", r"\bos\.write\b", r"\bos\.rename\b"):
+            self.assertIsNone(re.search(pattern, base), pattern)
+        for verifier in (tc.write_problems, tc.os_problems, tc.unlink_problems):
+            self.assertNotEqual(verifier(base + "\ndef _release_notes_write2(tmp, flags):\n    os.open(tmp, flags, 0o600)\n    os.replace(tmp, tmp)\n    os.unlink(tmp)\n"), [])
 
     def test_the_four_write_calls_are_the_closed_list(self):
         tree = ast.parse(tc.source_text())

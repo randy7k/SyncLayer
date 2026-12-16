@@ -1785,7 +1785,8 @@ class ModuleContract(unittest.TestCase):
                 for n in ast.walk(fn):
                     if isinstance(n, ast.Name) and n.id in ("GITIGNORE_LINE", "GITIGNORE_NAME") and isinstance(n.ctx, ast.Load):
                         users.setdefault(n.id, set()).add(fn.name)
-        self.assertEqual(users, {"GITIGNORE_LINE": {"cmd_clear"}, "GITIGNORE_NAME": {"_gitignore_state"}})
+        # Fase 13B, T3: `release notes` imprime la misma linea del estado del .gitignore (solo texto, no ejecuta nada)
+        self.assertEqual(users, {"GITIGNORE_LINE": {"cmd_clear", "_release_notes"}, "GITIGNORE_NAME": {"_gitignore_state"}})
         git_consts = [n for n in git_consts if id(n) not in gi_exempt]
         exempted = [n for n in git_consts if id(n) in exempt]
         self.assertEqual(len(exempted), 2, [n.value for n in exempted])
