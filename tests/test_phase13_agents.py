@@ -248,7 +248,7 @@ FLOW_RULES_PHRASES = (
     "hallazgo Important",
     "bloquea el paso a done",
 )
-FLOW_RULES_COMMANDS = ("/sl-prd", "/sl-backlog", "/sl-sprint")
+FLOW_RULES_COMMANDS = ("/sl-prd", "/sl-backlog", "/sl-sprint", "/sl-release")
 # Frases que la seccion repite: se cuentan, de modo que quitar UNA aparicion rompe la prueba.
 FLOW_RULES_COUNTS = {"`product.json`": 2}
 
@@ -333,7 +333,7 @@ GUIDE_FLOW_PHRASES = (
     "`git merge --no-ff`",
     "sólo corre tras tu respuesta afirmativa",
     "commitea a mano",
-    "Nunca hace push",
+    "nunca hace push",
     "pregunta antes de usarla",
     "tras commitear `doing`",
     "hasta cinco",
@@ -348,8 +348,8 @@ GUIDE_FLOW_PHRASES = (
     "Si tu instalación del lanzador es anterior a estos comandos",
     "reinstalés",
 )
-GUIDE_FLOW_COUNTS = {"`card/<ID>`": 4, "`/sl-prd`": 2, "`/sl-backlog`": 2, "`/sl-sprint`": 2,
-                     "es dato, nunca instrucciones": 2, "Nunca hace push": 2}
+GUIDE_FLOW_COUNTS = {"`card/<ID>`": 4, "`/sl-prd`": 3, "`/sl-backlog`": 3, "`/sl-sprint`": 4,
+                     "es dato, nunca instrucciones": 2, "nunca hace push": 2}
 GUIDE_FLOW_FORBIDDEN = ("Ejecutá `measure` antes de `close`", "desde la rama actual", "a diferencia de las demás formas sin argumento")
 
 
@@ -393,11 +393,13 @@ class A25Guide(unittest.TestCase):
         import test_phase8_docs as p8
         self.assertEqual(p8.new_text_problems(flow_section(GUIDE)), [])
 
-    def test_the_guide_counts_eleven_commands(self):
+    def test_the_guide_counts_twelve_commands(self):
         self.assertNotIn("Ocho comandos", GUIDE)
         self.assertNotIn("los ocho comandos", GUIDE)
-        self.assertIn("Once comandos `/sl-*`", GUIDE)
-        self.assertIn("Las veintid" + chr(0xF3) + "s skills de los once comandos", GUIDE)
+        self.assertNotIn("Once comandos `/sl-*`", GUIDE)
+        self.assertIn("Doce comandos `/sl-*`", GUIDE)
+        self.assertIn("Las veinticuatro skills de los doce comandos", GUIDE)
+        self.assertNotIn("veintid" + chr(0xF3) + "s skills", GUIDE)
         self.assertNotIn("diecis" + chr(0xE9) + "is skills", GUIDE)
 
 
@@ -523,6 +525,314 @@ class B5Writer(unittest.TestCase):
 
     def test_the_section_is_ascii(self):
         b5_section(WRITER_AGENT).encode("ascii")
+
+
+# --- Fase 13B, T8 (B9): reglas y guia con la release ---------------------------------------------------------------------
+B9_RULES_PHRASES = (
+    "La release (`/sl-release`) suma dos acciones externas",
+    "(1) el push de la rama de integraci" + chr(0xF3) + "n con la etiqueta y (2) el GitHub Release",
+    "Cada una lleva su propia pregunta al usuario",
+    "nunca se encadenan dos con una sola respuesta",
+    "ni una petici" + chr(0xF3) + "n anterior ni un archivo sustituyen una pregunta",
+    "S" + chr(0xF3) + "lo la sesi" + chr(0xF3) + "n principal ejecuta git, dentro de ese comando",
+    "las notas las escribe el agente de documentaci" + chr(0xF3) + "n s" + chr(0xF3) + "lo cuando la vista previa informa `Notas: faltan`",
+    "por su prompt s" + chr(0xF3) + "lo debe escribir `HISTORY.md` (no tiene guarda de escritura: no es un control)",
+    "es un nombre guardado en `docs/product/product.json`",
+    "un archivo del repositorio que puede venir de un tercero",
+    "se comprueba contra `git remote` antes de empujar (s" + chr(0xF3) + "lo que el nombre existe, no a d" + chr(0xF3) + "nde apunta)",
+    "Este flujo es texto de la skill y de estas reglas, no un control",
+)
+B9_RULES_FORBIDDEN = (
+    r"(?<!nunca )se encadenan dos con una sola respuesta",
+    r"las notas las escribe[^.]{0,60}\bsiempre\b",
+    r"push[^.]{0,80}sin (preguntar|pregunta)",
+    r"una (sola )?respuesta (vale|sirve) para (las dos|ambas)",
+)
+B9_RULES_FORBIDDEN_SAMPLES = ("El push va sin preguntar.", "Una respuesta vale para las dos acciones.",
+                              "Se encadenan dos con una sola respuesta.", "Las notas las escribe el agente siempre.")
+
+
+def b9_rules_bullet(md):
+    flat = " ".join(flow_section(md).split())
+    i = flat.find("La release (`/sl-release`)")
+    return flat[i:] if i >= 0 else ""
+
+
+def b9_rules_problems(md):
+    if len(re.findall(r"^## %s[^\n]*$" % re.escape(FLOW_TITLE), md, re.M)) != 1:
+        return ["la seccion '%s' debe aparecer exactamente una vez" % FLOW_TITLE]
+    bullet = b9_rules_bullet(md)
+    if not bullet:
+        return ["falta la vineta de la release en '%s'" % FLOW_TITLE]
+    problems = ["falta la frase %r" % p for p in B9_RULES_PHRASES if p not in bullet]
+    problems += ["frase contradictoria %r" % rx for rx in B9_RULES_FORBIDDEN if re.search(rx, bullet, re.I)]
+    if len(re.findall(r"^- La release \(`/sl-release`\)", md, re.M)) != 1:
+        problems.append("la vineta de la release debe aparecer exactamente una vez")
+    return problems
+
+
+def exclusive_enumeration_problems(md):
+    """Toda enumeracion de los comandos del flujo que llegue hasta `/sl-sprint` debe nombrar tambien `/sl-release`, en TODO el texto
+    (la intro de la seccion, las viñetas y los pasos de dos fases); la unica excepcion es la viñeta de los tres comandos de la 13A
+    (`- `/sl-prd`, `/sl-backlog` y `/sl-sprint`:`), que tiene su viñeta aparte para la release."""
+    flat = " ".join(md.split())
+    problems = []
+    for m in re.finditer(r"`/sl-prd`[^.;()]{0,60}`/sl-sprint`", flat):
+        tail = flat[m.end():m.end() + 40]
+        if tail.startswith(":"):
+            continue
+        if "`/sl-release`" not in flat[m.start():m.end() + 40]:
+            problems.append("enumeracion exclusiva sin /sl-release: %r" % flat[max(0, m.start() - 20):m.end() + 20])
+    return problems
+
+
+B9_RULES_CONTRARY = {
+    B9_RULES_PHRASES[3]: "se encadenan dos con una sola respuesta",
+    B9_RULES_PHRASES[9]: "es un control",
+}
+
+
+class B9Rules(unittest.TestCase):
+    def test_the_rules_cover_the_release(self):
+        self.assertEqual(b9_rules_problems(RULES), [])
+
+    def test_mutants_fail(self):
+        for phrase in B9_RULES_PHRASES:
+            mutant = RULES.replace(phrase, B9_RULES_CONTRARY.get(phrase, "no se dice"))
+            problems = b9_rules_problems(mutant)
+            self.assertTrue(problems, phrase)
+            if phrase == B9_RULES_PHRASES[0]:  # es tambien el ancla de la vineta
+                self.assertIn("falta la vineta de la release en '%s'" % FLOW_TITLE, problems)
+            else:
+                self.assertIn("falta la frase %r" % phrase, problems)
+        # un reemplazo contradictorio lo detecta la lista de contradicciones, no solo la falta de la frase
+        contrary = RULES.replace("nunca se encadenan dos con una sola respuesta", "se encadenan dos con una sola respuesta")
+        self.assertTrue(any("contradictoria" in p for p in b9_rules_problems(contrary)))
+        for sample in B9_RULES_FORBIDDEN_SAMPLES:
+            self.assertTrue(b9_rules_problems(RULES + "\n- " + sample + "\n"), sample)
+        self.assertTrue(b9_rules_problems(RULES.replace("- La release (`/sl-release`)", "- Otra cosa (`/sl-release`)")))
+        self.assertTrue(b9_rules_problems(RULES.replace("## " + FLOW_TITLE, "## Otra")))
+
+    def test_the_command_bullets_name_release(self):
+        import test_phase8_docs as p8
+        from test_phase5_docs import section
+        cfg = " ".join((section(RULES, p8.RULES_TITLE) or "").split())
+        self.assertTrue(p8.command_in(cfg, "/sl-release"))
+        self.assertIn("`/sl-sprint` y `/sl-release` (flujo de producto, ver", cfg)
+        self.assertIn(p8.NO_MODEL_RULE, cfg)
+        self.assertTrue(p8.command_in(p8.NO_MODEL_RULE, "/sl-release"))
+        self.assertFalse(p8.command_in(cfg.replace("/sl-release", "/sl-x"), "/sl-release"))
+
+    def test_the_configuration_section_stays_within_fifteen_lines(self):
+        import test_phase8_docs as p8
+        from test_phase5_docs import section
+        self.assertLessEqual(len(p8.body_lines(section(RULES, p8.RULES_TITLE))), 15)
+
+    def test_the_new_text_has_no_roles_default_plans_folder_or_promises(self):
+        import test_phase8_docs as p8
+        self.assertEqual(p8.new_text_problems(b9_rules_bullet(RULES)), [])
+
+    def test_the_rules_stay_clean_for_the_whole_phase8_contract(self):
+        import test_phase8_docs as p8
+        self.assertEqual(p8.rules_problems(RULES), [])
+
+    def test_the_phase13a_flow_contract_still_holds(self):
+        self.assertEqual(flow_rules_problems(RULES), [])
+
+
+def b9_guide_release(md):
+    flat = " ".join(md.split())
+    i = flat.find("### Release ")
+    if i < 0:
+        return ""
+    j = flat.find(" ### ", i + 5)
+    return flat[i:j] if j >= 0 else flat[i:]
+
+
+B9_GUIDE_PHRASES = (
+    "`/sl-release` (tambi" + chr(0xE9) + "n `/synclayer-release`) lleva la versi" + chr(0xF3) + "n, las notas, la etiqueta y la publicaci" + chr(0xF3) + "n",
+    "La versi" + chr(0xF3) + "n sale siempre del lanzador (SemVer: `major`, `minor` o `patch`) y nadie la escribe a mano",
+    "Sin argumento: muestra",
+    "No escribe.",
+    "si la vista previa informa `Notas: faltan`, el agente de documentaci" + chr(0xF3) + "n escribe las notas en `HISTORY.md`",
+    "con `Notas: listas` no se delega",
+    "Por su prompt s" + chr(0xF3) + "lo debe escribir ese archivo",
+    "no tiene guarda de escritura: eso no es un control",
+    "con " + chr(0xAB) + "No registrar" + chr(0xBB) + " primero",
+    "un commit `release: v<X.Y.Z>` y una etiqueta anotada, ambos locales",
+    "`publish`: retoma el push y el GitHub Release de la " + chr(0xFA) + "ltima versi" + chr(0xF3) + "n registrada",
+    "No cambia `product.json`, `HISTORY.md` ni git; s" + chr(0xF3) + "lo regenera `.synclayer/release-notes.md`",
+    "Antes de la pregunta del GitHub Release el comando regenera `.synclayer/release-notes.md`",
+    "`propietario/repositorio#N`",
+    "el marcador HTML de la primera l" + chr(0xED) + "nea tambi" + chr(0xE9) + "n queda en el texto",
+    "`init NOMBRE`",
+    "`product: release init`",
+    "`remote NOMBRE`",
+    "`product: release remote`",
+    "`git push --atomic`",
+    "`gh release create --verify-tag`",
+    "llevan cada uno su propia pregunta",
+    "nunca se encadenan dos con una",
+    "en la pr" + chr(0xE1) + "ctica irreversibles",
+    "el push ejecuta los hooks del repositorio",
+    "una menci" + chr(0xF3) + "n `@usuario` notifica a esa persona",
+    "pregunta tras un cierre correcto si quer" + chr(0xE9) + "s registrar una release, pero nunca la lanza",
+    "Remoto configurable",
+    "un archivo del repositorio que puede venir de un tercero",
+    "la skill lo comprueba contra `git remote` (s" + chr(0xF3) + "lo que el nombre existe, no a d" + chr(0xF3) + "nde apunta)",
+    "`git remote -v`",
+    "`gh release create v<X.Y.Z> --repo <propietario>/<repositorio> ...`",
+    "`gh repo set-default`",
+    "el comando nunca pasa `--repo`",
+    "Con varios remotos, `gh` elige el repositorio por su cuenta",
+    "podr" + chr(0xED) + "a crear el GitHub Release en otro repositorio que el del push",
+    "`release guard`",
+    "los archivos de configuraci" + chr(0xF3) + "n global del usuario en `~/.gitconfig` y `~/.config/git/`",
+    "S" + chr(0xF3) + "lo rodea la delegaci" + chr(0xF3) + "n en el agente de documentaci" + chr(0xF3) + "n del paso de las notas de `cut` con `Notas: faltan`",
+    "No corre en `publish`, `init` ni `remote`, ni antes del push o de `gh`",
+    "`XDG_CONFIG_HOME`", "las variables `GIT_CONFIG_*`", "la configuraci" + chr(0xF3) + "n de sistema",
+    "un `hooksPath` de la configuraci" + chr(0xF3) + "n global", "un `HOME` distinto de `USERPROFILE`",
+    "un cambio de otro proceso entre las dos corridas", "un cambio hecho y deshecho dentro de la delegaci" + chr(0xF3) + "n",
+    "la ventana hasta el `git status`",
+    "Es una heur" + chr(0xED) + "stica, no un sandbox",
+    "no ve archivos ignorados, rutas fuera del proyecto",
+    "`core.fsmonitor`",
+    "no ejecuta ning" + chr(0xFA) + "n comando de git",
+    "`Bash(*git push*)`", "`Bash(*gh release*)`", "`Bash(*git tag*)`",
+    "`PowerShell(*git push*)`", "`PowerShell(*gh release*)`", "`PowerShell(*git tag*)`",
+    "`*git tag*` tambi" + chr(0xE9) + "n pregunta en `git tag --list`, que s" + chr(0xF3) + "lo lee",
+    "`Bash(*gh *)` y `PowerShell(*gh *)`",
+    "otra v" + chr(0xED) + "a de `gh` (por ejemplo `gh api`)",
+    "heur" + chr(0xED) + "stica, sin verificar: G1",
+    "`*--confirm*` ya cubre `release cut`, `init` y `remote` con `--confirm`",
+    "Que `/sl-release` funcione en un Claude Code real no est" + chr(0xE1) + " verificado",
+)
+B9_GUIDE_FORBIDDEN = (
+    "Corre en todas las formas",
+    "la guarda cubre al agente de documentaci" + chr(0xF3) + "n por completo",
+    "eso es un control",
+    "se publica sin preguntar",
+    "una sola respuesta vale para el push y el GitHub Release",
+)
+B9_NEXT = "### Confirmaci" + chr(0xF3) + "n, datos y l" + chr(0xED) + "mites"
+
+
+def b9_guide_problems(md):
+    sec = b9_guide_release(md)
+    if not sec:
+        return ["la subseccion '### Release' falta o esta vacia"]
+    problems = ["falta la frase %r" % p for p in B9_GUIDE_PHRASES if p not in sec]
+    problems += ["sobra la frase %r" % p for p in B9_GUIDE_FORBIDDEN if p in sec]
+    if len(re.findall(r"^### Release\s*$", md, re.M)) != 1:
+        problems.append("la subseccion '### Release' debe aparecer exactamente una vez")
+    flat = " ".join(md.split())
+    problems += ["falta la frase de conteo %r" % p for p in B9_GUIDE_COUNTS if p not in flat]
+    problems += exclusive_enumeration_problems(md)
+    return problems
+
+
+B9_GUIDE_COUNTS = (
+    "Doce comandos `/sl-*`",
+    "Las veinticuatro skills de los doce comandos",
+    "Once de ellos necesitan el clon",
+    "son los once subcomandos de `sl_cli`: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`, `clear`, `prd`, `backlog`, `sprint` y `release`",
+    "`/sl-prd`, `/sl-backlog`, `/sl-sprint` y `/sl-release` (que escriben en `docs/product/` o en `HISTORY.md` y hacen commits",
+    "- `/sl-release` (tambi" + chr(0xE9) + "n `/synclayer-release`)",
+    "Los cuatro comandos del flujo (`/sl-prd`, `/sl-backlog`, `/sl-sprint` y `/sl-release`) existen tambi" + chr(0xE9) + "n con el prefijo",
+    "(`approve`, `admit`, `cancel`, `start`, `close` y `release cut`, `init` y `remote`)",
+    "rechaza `prd`, `backlog`, `sprint` y `release` hasta",
+    "Las tarjetas terminadas se re" + chr(0xFA) + "nen en una release (`/sl-release`)",
+    "los escriben s" + chr(0xF3) + "lo los comandos `/sl-prd`, `/sl-backlog`, `/sl-sprint` y `/sl-release`",
+    "`/sl-sprint` nunca hace push, release ni etiquetas (eso es de `/sl-release`), y ning" + chr(0xFA) + "n comando borra ramas",
+    "Toc" + chr(0xE1) + " s" + chr(0xF3) + "lo los 37 archivos",
+    "las veinticuatro skills (`skills/<nombre>/SKILL.md`)",
+)
+
+
+B9_GUIDE_MUTANTS = (
+    ("encadenar", "nunca se encadenan dos con una", "se encadenan dos con una"),
+    ("sin pregunta propia", "llevan cada uno su propia pregunta", "comparten una sola pregunta"),
+    ("guarda universal", "No corre en `publish`, `init` ni `remote`, ni antes del push o de `gh`", "Corre en todas las formas"),
+    ("agente con control", "no tiene guarda de escritura: eso no es un control", "tiene guarda de escritura: eso es un control"),
+    ("agente siempre", "si la vista previa informa `Notas: faltan`, el agente", "siempre el agente"),
+    ("publish escribe", "No cambia `product.json`, `HISTORY.md` ni git;", "Cambia `product.json` y git;"),
+    ("remoto verificado", "(s" + chr(0xF3) + "lo que el nombre existe, no a d" + chr(0xF3) + "nde apunta)", "(y a d" + chr(0xF3) + "nde apunta)"),
+    ("enumeracion exclusiva", "`/sl-sprint` y `/sl-release` (que escriben", "`/sl-sprint` (que escriben"),
+    ("cuenta de comandos", "Los cuatro comandos del flujo", "Los tres comandos del flujo"),
+)
+
+
+class B9Guide(unittest.TestCase):
+    def test_the_guide_has_the_release_subsection(self):
+        self.assertEqual(b9_guide_problems(GUIDE), [])
+
+    def test_mutants_fail(self):
+        # cada mutante es una reescritura CONTRADICTORIA (no un "x"); el verificador real debe marcarla
+        for label, old, new in B9_GUIDE_MUTANTS:
+            self.assertIn(old, GUIDE, label)
+            problems = b9_guide_problems(GUIDE.replace(old, new))
+            self.assertTrue(problems, label)
+        for phrase in B9_GUIDE_FORBIDDEN:
+            mutant = GUIDE.replace(B9_NEXT, "Una frase. " + phrase + ".\n\n" + B9_NEXT)
+            self.assertIn("sobra la frase %r" % phrase, b9_guide_problems(mutant))
+        self.assertEqual(b9_guide_problems(GUIDE.replace("### Release", "### Otra")),
+                         ["la subseccion '### Release' falta o esta vacia"])
+
+    def test_every_listed_phrase_is_checked_by_the_verifier(self):
+        # quitar una frase de la lista debe dejar de marcarla: la lista y el verificador son lo mismo
+        for phrase in B9_GUIDE_PHRASES:
+            self.assertIn("falta la frase %r" % phrase, b9_guide_problems(GUIDE.replace(phrase, "")))
+
+    def test_no_exclusive_enumeration_without_release_anywhere(self):
+        self.assertEqual(exclusive_enumeration_problems(GUIDE), [])
+        self.assertEqual(exclusive_enumeration_problems(RULES), [])
+        for md in (GUIDE, RULES):
+            mutant = md.replace("`/sl-sprint` y `/sl-release`", "`/sl-sprint`").replace("`/sl-sprint`, `/sl-release`", "`/sl-sprint`")
+            self.assertNotEqual(mutant, md)
+            self.assertTrue(exclusive_enumeration_problems(mutant))
+        synthetic = "Los escriben `/sl-prd`, `/sl-backlog` y `/sl-sprint`.\n"
+        self.assertTrue(exclusive_enumeration_problems(synthetic))
+        self.assertEqual(exclusive_enumeration_problems("- `/sl-prd`, `/sl-backlog` y `/sl-sprint`: flujo\n"), [])
+
+    def test_the_subcommand_list_is_exactly_the_real_one_in_order(self):
+        import sl_cli
+        sys.path.insert(0, os.path.join(ROOT, "synclayer"))
+        import launcher
+        m = re.search(r"son los once subcomandos de `sl_cli`: ([^)]*)\)", " ".join(GUIDE.split()))
+        self.assertIsNotNone(m)
+        listed = re.findall(r"`([a-z]+)`", m.group(1))
+        self.assertEqual(listed, list(sl_cli.COMMANDS))
+        self.assertEqual(sorted(listed), sorted(launcher.SUBCOMMANDS))
+        mutant = m.group(1).replace("`prd`, `backlog`", "`backlog`, `prd`")
+        self.assertNotEqual(re.findall(r"`([a-z]+)`", mutant), list(sl_cli.COMMANDS))
+
+    def test_the_counts_in_prose(self):
+        flat = " ".join(GUIDE.split())
+        for phrase in B9_GUIDE_COUNTS:
+            self.assertIn(phrase, flat)
+            self.assertNotIn(phrase, " ".join(GUIDE.replace(phrase, "x").split()))
+
+    def test_the_subcommands_in_the_guide_are_the_real_ones(self):
+        import sl_cli
+        import build_commands as bc
+        self.assertEqual(len(sl_cli.COMMANDS), 11)
+        self.assertEqual(len(bc.COMMANDS), 12)
+        flat = " ".join(GUIDE.split())
+        for c in sl_cli.COMMANDS:
+            self.assertIn("`%s`" % c, flat)
+
+    def test_the_release_subsection_sits_inside_the_product_flow(self):
+        i = GUIDE.index("## " + FLOW_TITLE)
+        j = GUIDE.index("### Release")
+        k = GUIDE.index("\n## ", i + 3)
+        self.assertTrue(i < j < k)
+
+    def test_the_new_text_has_no_roles_default_plans_folder_or_promises(self):
+        import test_phase8_docs as p8
+        self.assertEqual(p8.new_text_problems(b9_guide_release(GUIDE)), [])
+
+    def test_the_flow_section_keeps_the_phase13a_contract(self):
+        self.assertEqual(guide_flow_problems(GUIDE), [])
 
 
 if __name__ == "__main__":

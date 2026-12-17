@@ -56,7 +56,7 @@ GUIDE_HISTORIC_PHRASES = (
 )
 
 # H1 (T10, ultima ronda): ninguna regla siempre cargada debia dejar al modelo correr el lanzador fuera de la skill.
-NO_MODEL_RULE = ("`/sl-level`, `/sl-alias`, `/sl-plans`, `/sl-dryrun`, `/sl-apply`, `/sl-clear`, `/sl-prd`, `/sl-backlog` y `/sl-sprint` los invoca s" + O + "lo el usuario. "
+NO_MODEL_RULE = ("`/sl-level`, `/sl-alias`, `/sl-plans`, `/sl-dryrun`, `/sl-apply`, `/sl-clear`, `/sl-prd`, `/sl-backlog`, `/sl-sprint` y `/sl-release` los invoca s" + O + "lo el usuario. "
                  "No ejecutes por tu cuenta `~/.claude/synclayer/launcher.py`, `tools/sl_cli.py` ni `install.ps1` con otra "
                  "orden que `status`; si te piden cambiar la configuraci" + O + "n o instalar, nombra el comando y deja que "
                  "el usuario lo escriba.")
@@ -259,7 +259,8 @@ class SyntheticBaselines(unittest.TestCase):
         for command in RULES_HANDOFF_COMMANDS:
             mutants["sin " + command + " ni su regla"] = base.replace(command, "/sl-x")
         mutants["regla del modelo sin /sl-clear"] = base.replace("`/sl-apply`, `/sl-clear`, `/sl-prd`", "`/sl-apply`, `/sl-prd`")
-        mutants["regla del modelo sin /sl-sprint"] = base.replace("`/sl-backlog` y `/sl-sprint` los invoca", "`/sl-backlog` los invoca")
+        mutants["regla del modelo sin /sl-release"] = base.replace("`/sl-sprint` y `/sl-release` los invoca", "`/sl-sprint` los invoca")
+        mutants["regla del modelo sin /sl-sprint"] = base.replace("`/sl-backlog`, `/sl-sprint` y `/sl-release` los invoca", "`/sl-backlog` y `/sl-release` los invoca")
         mutants["regla de traspaso sin el segundo archivo"] = base.replace("`.synclayer/sl-handoff.md`", "`x`")
         mutants["regla de traspaso sin el segundo resume"] = base.replace("`/sl-clear resume`", "`/sl-handoff resume`")
         # Quitar SOLO la aparicion en prosa (la primera) de cada termino con otra aparicion en una frase fija.

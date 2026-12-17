@@ -206,11 +206,11 @@ def layout_problems(md):
 
 # --- guia docs/agentes.md (archivo gestionado y transformado) ------------------------------------------------------------
 GUIDE_REQUIRED = (
-    ("once comandos (la guia sumo los tres del flujo de producto en la Fase 13A, T15)", r"\bOnce comandos\b|\bonce comandos\b"),
+    ("doce comandos (la guia sumo `release` en la Fase 13B, T8)", r"\bDoce comandos\b|\bdoce comandos\b"),
     ("/sl-clear", r"`/sl-clear`"),
     ("/sl-clear resume", r"`/sl-clear resume`"),
     ("el prefijo /synclayer-clear", r"/synclayer-clear"),
-    ("veintidos skills", r"veintid.s skills"),
+    ("veinticuatro skills", r"veinticuatro skills"),
     ("el archivo de traspaso", r"\.synclayer/sl-handoff\.md"),
     ("clear: sin verificar en su vineta", r"- `/sl-clear.{0,2500}(sin verificar|no verificad|no est. verificad)"),
 )
