@@ -71,7 +71,7 @@ PRODUCT = ("prd", "backlog", "sprint")
 # La Fase 13A cierra el 2026-12-15 con la suite completa corrida por modulos y en serie: 18 de 18 (T1 a T17 y el cierre).
 PHASE13A_CLOSED = 18
 
-# Afirmaciones que ningun documento puede hacer de la 13B: el plan esta aprobado (2026-12-15, 5 de 12) pero la fase no esta cerrada ni
+# Afirmaciones que ningun documento puede hacer de la 13B: el plan esta aprobado (2026-12-15, 6 de 12) pero la fase no esta cerrada ni
 # completa. La forma negada («no esta cerrada», «sin cerrar», «ni se cierra») no cuenta; sin el verbo en participio femenino tampoco (cerro).
 PHASE13A_CLAIMS = (
     (r"13B(?:(?!\bno\b|\bsin\b|\bni\b)[^;.]){0,40}\b(cerrad[ao]|complet[ao])\b",

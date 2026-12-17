@@ -614,7 +614,9 @@ class B1Cut(RBase):
 
     def test_a_failed_write_prints_the_fixed_message_and_exit_1(self):
         self.ready()
-        token = self.rtoken("cut", "minor")
+        code, out, err = self.rin(["cut", "minor"])
+        self.assertEqual((code, err), (0, ""), out)
+        token = TOKEN_RE.findall(out)[0]
         with mock.patch.object(sp, "write_area_file", side_effect=sp.ProductError("io_changed")):
             code, out, err = self.rin(["cut", "minor", "--confirm", token])
         self.assertEqual(code, 1)
@@ -1253,6 +1255,19 @@ class B3Notes(RBase):
         self.assertEqual(self.rcli("notes")[0], 0)
         self.assertEqual(self.notes(), (MARKER + "\n- otro texto\n").encode("ascii"))
         self.assertEqual(self.listing(), [".gitignore", "release-notes.md"])
+
+    def test_h1_a_cwd_that_is_not_the_project_root_is_refused_without_writing(self):
+        self.ready()
+        sub = os.path.join(self.proj, "sub")
+        os.makedirs(sub)
+        before = self.snap()
+        code, out, err = self.rcli("notes", cwd=sub)
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn("raiz del proyecto", err)
+        self.assertNotIn(sub, out + err)
+        self.assertFalse(os.path.exists(self.dest))
+        self.assertEqual(self.snap(), before)
+        self.assertEqual(self.rcli("notes")[0], 0)   # desde la raiz si escribe
 
     def test_it_changes_nothing_else(self):
         self.ready()

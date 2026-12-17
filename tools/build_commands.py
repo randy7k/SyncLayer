@@ -82,7 +82,7 @@ RELEASE_LINES = (
     'git commit -m "product: release init" -- docs/product',
     'git commit -m "product: release remote" -- docs/product',
     'git tag -a v<X.Y.Z> -m "v<X.Y.Z>"',
-    "git push --atomic <remoto> refs/heads/<rama-de-integracion> refs/tags/v<X.Y.Z>",
+    "git push --atomic --no-follow-tags --recurse-submodules=no <remoto> refs/heads/<rama-de-integracion> refs/tags/v<X.Y.Z>",
     "gh --version",
     'gh release create v<X.Y.Z> --verify-tag --title "v<X.Y.Z>" --notes-file .synclayer/release-notes.md',
 )

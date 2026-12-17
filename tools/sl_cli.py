@@ -513,7 +513,10 @@ RELEASE_NOTES_HIDDEN = "Notas: cuerpo con caracteres ocultos"
 RELEASE_NOTES_BIG = "Notas: cuerpo demasiado grande"
 MSG_RELEASE_NOTES_EMPTY = "la seccion de esa version en HISTORY.md no tiene cuerpo: no se escribio nada"
 MSG_RELEASE_NOTES_GITIGNORE = ("el archivo de exclusion de la carpeta .synclayer no es el esperado: no se escribio nada, porque el archivo de notas podria "
-                               "versionarse. El usuario lo deja como un asterisco y un salto de linea (lo crea /sl-clear)")
+                               "versionarse. El usuario lo deja como un asterisco y un salto de linea (lo crea /sl-clear) y despues retoma la publicacion de las notas con la forma "
+                               "publish del comando de release (/sl-release publish o /synclayer-release publish)")
+MSG_RELEASE_NOTES_CWD = ("las notas se escriben en la raiz del proyecto y la publicacion las lee con una ruta relativa: el usuario debe "
+                         "iniciar la sesion en la raiz del proyecto; no se escribio nada")
 MSG_RELEASE_NOTES_TARGET = ("release-notes.md ya existe y no es un archivo de SyncLayer (archivo normal, un solo enlace duro, con el "
                             "marcador en la primera linea) o no se pudo comprobar: no se toco")
 MSG_RELEASE_NOTES_CHANGED = "el destino o el archivo de exclusion de la carpeta .synclayer cambio mientras se escribia: no se cambio el archivo"
@@ -1131,6 +1134,11 @@ def _resolve_project(cwd, target):
         if _lstat(os.path.join(claude, *mark.split("/"))) is not None:
             return None, "global_marks"
     return root, None
+
+
+def _cwd_is_root(cwd, root):
+    """`cwd` y la raiz resuelta del proyecto son la misma carpeta (por identidad). Solo lee; un fallo es falso."""
+    return _same_folder(cwd, root)
 
 
 def _resolve_folder(cwd, target):
@@ -4885,6 +4893,9 @@ def cmd_release(args, target):
         info = _release_load(root)
         return 1 if info is None else _release_status(root, info)
     if args.mode == "notes":
+        if not _cwd_is_root(args.cwd, root):
+            _say(MSG_RELEASE_NOTES_CWD, sys.stderr)
+            return 1
         return _release_notes(root)
     if args.mode == "guard":
         return _release_guard(root)

@@ -1196,7 +1196,7 @@ def cwd_problems(text):
             if node.attr == "cwd":
                 call = parents.get(id(node))
                 allowed = (isinstance(node.value, ast.Name) and node.value.id == "args" and isinstance(call, ast.Call)
-                           and _dotted(call.func) in ("_resolve_project", "_resolve_folder", "_warn_rejected_project") and not call.keywords and
+                           and _dotted(call.func) in ("_resolve_project", "_resolve_folder", "_warn_rejected_project", "_cwd_is_root") and not call.keywords and
                            bool(call.args) and call.args[0] is node)
                 if allowed:
                     if _dotted(call.func) in resolve_calls:
