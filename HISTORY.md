@@ -2,6 +2,10 @@
 
 ## [Sin publicar]
 
+### Añadido (Fase 13B, T7)
+
+- 2026-12-17: T7 de la Fase 13B (B8): `/sl-sprint close` y `/synclayer-sprint close` suman el paso 7. Solo si el usuario eligió cerrar, el paso 5 salió 0 y el commit del paso 6 salió bien con `git status` sin rutas pendientes, y la línea `Rama de integracion:` de las comprobaciones del paso 1 no dice `sin fijar`, preguntan con `AskUserQuestion` si registrar una release («No ahora» primero, ninguna opción recomendada). En cualquier otro caso el paso se omite entero; con `sin fijar` no preguntan y solo avisan. Pase lo que pase, la skill nunca lanza `/sl-release`, `/synclayer-release`, `release`, `git tag`, `git push` ni `gh`: solo dice en español que el usuario puede escribir `/sl-release <major|minor|patch>` por su cuenta y que nada se etiquetó ni publicó. La pregunta no confirma nada de la release. `RELEASE_LINES` y `GIT_LINES` sin cambio; `sl_cli` y el lanzador sin cambio. Pruebas: `test_b8_close_asks_about_a_release_and_never_starts_it` (18 mutantes ejecutados, con el motivo concreto) y `sprint_problems` ampliado (seis preguntas sin opción recomendada; el paso 7 no lleva texto fuera de las frases fijadas). Manifiesto regenerado. Avance: 13B 7 de 12, frente B 4 de 5, global 96 %.
+
 ### Añadido (Fase 13B, T6)
 
 - 2026-12-17: T6 de la Fase 13B (B6 entero): `/sl-release` y `/synclayer-release` suman los pasos 8 a 11 de `cut` (comprobación del remoto con `git remote`, pregunta 2 de push, pregunta 3 de GitHub Release con `release notes` antes, cierre) y la forma `publish` para la última versión registrada. Una pregunta por acción externa («No empujar» y «No crear el GitHub Release» primero, ninguna recomendada); ninguna respuesta vale para dos acciones. El remoto sale de la línea `Remoto:` y se revalida; si no es `origin` la pregunta de push trae un aviso fijo; con varios remotos la pregunta 3 se hace igual con el aviso de que `gh` puede elegir otro repositorio. Ante un fallo de push o `gh`, mensaje fijo con el código y sin citar la salida; sin reintentos.

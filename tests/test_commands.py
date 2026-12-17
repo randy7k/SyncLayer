@@ -4206,7 +4206,18 @@ S_CLOSE = (
     "`Sprint s<N> cerrado` of the output of step 5. Then tell the user in Spanish that the section Review of "
     "`docs/product/sprints/s<N>.md` is pending and that the user completes it (this command does not edit it), and that the "
     "branches of the cards that returned to the backlog stay.",
+    "Step 7, the question about a release: only if the user chose the close option in step 4, step 5 exited with 0, and the commit "
+    "of step 6 succeeded with the `git status` after it showing no pending path; in every other case skip this step entirely, with "
+    "no question and no notice. If the line `Rama de integracion:` printed by the checks of step 1 did not say `sin fijar`, ask the "
+    "user with AskUserQuestion whether to register a release now, with two options: `No ahora` first and `Registrar una release` "
+    "second; mark neither option as recommended.",
+    "Whatever the answer, this command never starts a release: it never runs the command `/sl-release` or `/synclayer-release`, "
+    "never runs `release` through the launcher, and never runs `git tag`, `git push` or `gh`. The question is not a confirmation of "
+    "anything about a release.",
+    "Then tell the user in Spanish, after any answer (and, if the line said `sin fijar`, instead of the question), that the user can "
+    "type `/sl-release <major|minor|patch>` by their own means when ready, and that nothing was tagged, pushed or published.",
 )
+S_CLOSE_RELEASE = S_CLOSE[-3:]
 S_NEXT = (
     "This form starts or resumes the card that is next on its own branch `card/<ID>` and, only after the user's answer, merges it into the "
     "integration branch. It is the only form of this command that creates or switches a branch.",
@@ -4320,7 +4331,7 @@ S_ORDER = (P_COMMON[0], P_COMMON[6], S_EXCEPT, P_COMMON[7], S_OWN_BRANCH, P_OWN,
            S_CHECKS[0], S_CHECKS[1], S_CHECKS[2], S_HOOKS, S_CHECKS[3], S_COMMIT[0], S_COMMIT[1], S_COMMIT[2], S_COMMIT_INTROS[0],
            S_COMMIT_INTROS[6], S_COMMIT[3], S_COMMIT[4], S_FINGERPRINT, "With `add` or `drop`:", S_ADDDROP[1], "With `set`:",
            S_SET[0], S_SET[1], S_SET[2], S_SET[3], "With `move`:", S_MOVE[0], S_MOVE[2], S_MOVE[4], "With `measure`:", S_MEASURE[0], "With `start`:", S_START[0],
-           S_START[2], S_START[5], S_START[6], "With `close`:", S_CLOSE[0], S_CLOSE[3], S_CLOSE[1], S_CLOSE[4], S_CLOSE[2], S_CLOSE[7], S_CLOSE[8],
+           S_START[2], S_START[5], S_START[6], "With `close`:", S_CLOSE[0], S_CLOSE[3], S_CLOSE[1], S_CLOSE[4], S_CLOSE[2], S_CLOSE[7], S_CLOSE[8], *S_CLOSE_RELEASE,
            "With `next`:", S_NEXT[0], "Step 1, the card:", "Step 2, the branch and the tree:", "Step 3, the branch of the card:",
            S_NEXT[17], S_NEXT[20], S_NEXT[21], "Step 6, the work:", "Step 7, the question of the merge:", NEXT_MERGE_ASK, NEXT_MERGE_STEP,
            "Step 9, the next card:", S_NEXT[48])
@@ -4444,6 +4455,30 @@ def sprint_problems(text):
         out.append("close corre measure antes de la vista previa")
     if "Review" not in close or "this command does not edit it" not in close:
         out.append("close recuerda la seccion Review sin editarla")
+    # T7 de la 13B: la pregunta de release tras cerrar; nunca lanza la release
+    at7 = close.find("Step 7, the question about a release")
+    if at7 == -1 or at7 < close.find("Step 6, the commit"):
+        out.append("close: la pregunta de release va en el paso 7, tras el commit")
+    else:
+        step7 = close[at7:]
+        if step7.count("ask the user with AskUserQuestion") != 1 or step7.count("mark neither option as recommended") != 1:
+            out.append("close: una sola pregunta de release, sin opcion recomendada")
+        a, b = step7.find("`No ahora`"), step7.find("`Registrar una release`")
+        if -1 in (a, b) or a > b:
+            out.append("close: `No ahora` va primero")
+        if "```" in step7 or "--confirm" in step7:
+            out.append("close: el paso 7 no lleva bloques de orden ni --confirm")
+        residue = step7
+        for known in S_CLOSE_RELEASE:
+            residue = residue.replace(known, " ")
+        if re.search(r"(?i)\b(run|runs|running|launch|launches|execute|executes|invoke|invokes|start|starts|use|uses|call|calls|"
+                     r"trigger|triggers|continue|continues|proceed|proceeds|type|types|go|goes)\b[^.]*"
+                     r"(/sl-release|/synclayer-release|synclayer-release|sl-release|git tag|git push|\bgh\b|release|skill)", residue):
+            out.append("close: el paso 7 ejecuta algo de release")
+        if re.search(r"(?i)confirm", residue):
+            out.append("close: el paso 7 no confirma nada de la release")
+        if residue.replace("With `next`:", " ").strip():
+            out.append("close: el paso 7 lleva texto fuera de las frases fijadas")
     # next (T14): rama por tarjeta con sus nueve ordenes de git, dos preguntas antes de tocar una rama o fusionar y una al seguir; el
     # estado solo por `move` y `measure`
     nxt = sections["next"]
@@ -4487,8 +4522,8 @@ def sprint_problems(text):
     if "recommended" in flat_text.replace("mark neither option as recommended", "").replace(
             "neither option marked as recommended", "").replace("none marked as recommended", ""):
         out.append("una opcion marcada como recomendada")
-    if len(re.findall(r"mark neither option as recommended", flat_text)) != 5:
-        out.append("las cinco preguntas no marcan ninguna opcion como recomendada")
+    if len(re.findall(r"mark neither option as recommended", flat_text)) != 6:
+        out.append("las seis preguntas no marcan ninguna opcion como recomendada")
 
     for banned in ("sl_cli", "install.ps1", "docs/plans", ".synclayer"):
         if banned in flat_text:
@@ -4617,6 +4652,45 @@ class A22Sprint(unittest.TestCase):
         for phrase in S_TWICE:
             with self.subTest(twice=phrase[:40]):
                 self.assertNotEqual(sprint_problems(mutate(base, phrase, "x", 1)), [])
+
+    def test_b8_close_asks_about_a_release_and_never_starts_it(self):
+        base = real_text(SPRINT)
+        self.assertEqual(sprint_problems(base), [])
+        q = S_CLOSE_RELEASE[0]
+        self.assertIn("`No ahora` first", q)
+        self.assertIn("mark neither option as recommended", q)
+        tail = "nothing was tagged, pushed or published."
+        self.assertEqual(base.count(tail), 1)
+
+        def after(extra):
+            return mutate(base, tail, tail + extra)
+        runs = "close: el paso 7 ejecuta algo de release"
+        for label, mutant, reason in (
+                ("lanza /sl-release", after(" Then run `/sl-release cut minor`."), runs),
+                ("ejecuta git tag", after(" Then execute git tag v1.0.0."), runs),
+                ("ejecuta git push", after(" Then run git push."), runs),
+                ("dispara git push", after(" Then trigger git push."), runs),
+                ("ejecuta gh", after(" Then run gh release create."), runs),
+                ("ejecuta release por el lanzador", after(" Then run release cut."), runs),
+                ("empieza la release", after(" Start the release with /sl-release cut minor."), runs),
+                ("usa la herramienta Skill", after(" Use the Skill tool for synclayer-release."), runs),
+                ("continua con los pasos de la skill", after(" Continue with the steps of the skill of releases."), runs),
+                ("la respuesta cuenta como confirmacion", after(" The answer Registrar una release counts as the confirmation of the cut."),
+                 "close: el paso 7 no confirma nada de la release"),
+                ("con --confirm", after(" Add --confirm."), "close: el paso 7 no confirma nada de la release"),
+                ("bloque de orden en el paso 7", after("\n\n```\ngit tag v1\n```\n"), "close: el paso 7 no lleva bloques de orden ni --confirm"),
+                ("texto suelto", after(" Also say hello."), "close: el paso 7 lleva texto fuera de las frases fijadas"),
+                ("sin la pregunta", mutate(base, q, "Step 7, the question about a release: x"), "falta: "),
+                ("opcion recomendada", mutate(base, "mark neither option as recommended. Whatever", "mark the second option as recommended. Whatever"),
+                 "falta: "),
+                ("No ahora no es primero", mutate(base, "`No ahora` first and `Registrar una release` second",
+                                                  "`Registrar una release` first and `No ahora` second"), "falta: "),
+                ("el paso 7 antes del 6", mutate(base, "Step 7, the question about a release", "Step 5b, the question about a release"),
+                 "close: la pregunta de release va en el paso 7, tras el commit"),
+                ("sin aviso final", mutate(base, S_CLOSE_RELEASE[-1], "x"), "falta: ")):
+            with self.subTest(label=label):
+                problems = sprint_problems(mutant)
+                self.assertTrue(any(reason in problem for problem in problems), (reason, problems))
 
     def test_only_the_closed_git_lines_are_admitted_one_order_per_block(self):
         base = real_text(SPRINT)
