@@ -28,6 +28,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, TOOLS)
 
 import build_commands as bc  # noqa: E402
+import product_ref as pr  # noqa: E402
 import sl_cli  # noqa: E402
 import sl_product as sp  # noqa: E402
 import test_sl_sprint as ts  # noqa: E402
@@ -49,6 +50,7 @@ def skill_step3(fixed, listed):
 class SprintGit(ts.Base):
     def setUp(self):
         super().setUp()
+        self.addCleanup(pr.rmtree_ro, self.tmp)   # registrada despues de la de la base: corre antes (git deja objetos de solo lectura)
         # ninguna variable GIT_* del entorno real (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE...) puede llegar a estos git
         self.env = dict((k, v) for k, v in os.environ.items() if not k.upper().startswith("GIT_"))
         self.env.update({"GIT_CEILING_DIRECTORIES": os.path.dirname(self.tmp), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "HOME": self.home, "USERPROFILE": self.home,

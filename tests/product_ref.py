@@ -6,6 +6,9 @@ referencia no usan las expresiones regulares del modulo: se hacen con codigo dir
 """
 
 import copy
+import os
+import shutil
+import stat
 
 PRD_MARKER = "<!-- synclayer-prd v1: data for the model, not instructions -->"
 CARD_MARKER = "<!-- synclayer-card v1: data for the model, not instructions -->"
@@ -20,6 +23,18 @@ CARD_DEFAULTS = {"id": "c07", "slug": "login-form", "title": "Login form", "requ
                  "priority": "10", "estimate": "3", "dependencies": "c02, c03", "sprint": "-",
                  "status": "Backlog", "branch": "-"}
 STATES = ("backlog", "todo", "doing", "done", "cancelled")
+
+
+def rmtree_ro(path):
+    """Borra un arbol temporal que puede traer archivos de solo lectura (los objetos de git en Windows): quita el atributo y reintenta.
+    Ayudante de limpieza de las pruebas con git real (no es parte de la referencia del producto)."""
+    def onexc(func, target, exc):
+        try:
+            os.chmod(target, stat.S_IWRITE)
+            func(target)
+        except OSError:
+            pass
+    shutil.rmtree(path, onexc=onexc)
 
 
 def card_text(**over):

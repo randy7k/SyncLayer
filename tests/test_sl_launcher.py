@@ -1148,6 +1148,7 @@ class Case41InstalledEndToEnd(unittest.TestCase):
             self.skipTest("el clon esta bajo un punto de reanalisis")
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="sl-t11-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(pr.rmtree_ro, self.tmp)   # corre antes: git (A26 y B10) deja objetos de solo lectura
         self.claude = os.path.join(self.tmp, "claude")
         os.makedirs(self.claude)
         self.home = os.path.join(self.tmp, "home")
@@ -1467,6 +1468,146 @@ class Case41InstalledEndToEnd(unittest.TestCase):
         self.assertEqual(final["sprints"][0]["state"], "closed")
         other = "c02" if key == "c01" else "c01"
         self.assertEqual((final["cards"][key]["state"], final["cards"][other]["state"]), ("done", "backlog"))
+        # el HOME senuelo no se toco en todo el recorrido
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
+
+    def test_b10_update_from_a_previous_install_adds_the_two_release_skills(self):
+        # Fase 13B, T9 (B10): origen previo SINTETICO = el repositorio sin las dos skills de release (los conteos salen de
+        # tests/managed_ref.py). Como en Q17 y A26, el resto de archivos del origen previo son los actuales: no cubre ACTUALIZAR.
+        release_paths = [p for p in mr.NEW_PATHS if re.match(r"skills/(sl|synclayer)-release/SKILL\.md\Z", p)]
+        self.assertEqual(sorted(release_paths), sorted(p for p in mr.PRODUCT_ALLOWED_PATHS if "-release/" in p))
+        self.assertEqual(len(release_paths), 2, release_paths)
+        old = os.path.join(self.tmp, "old-source")
+        os.makedirs(old)
+        shutil.copyfile(INSTALL, os.path.join(old, "install.ps1"))
+        manifest = json.loads(read(os.path.join(ROOT, "install-manifest.json")))
+        manifest["files"] = [e for e in manifest["files"] if e["path"] not in release_paths]
+        origin = len(manifest["files"])
+        self.assertEqual(origin, mr.MANAGED_FILES - 2)
+        write(os.path.join(old, "install-manifest.json"), (json.dumps(manifest, indent=2) + "\n").encode("ascii"))
+        for e in manifest["files"]:
+            write(os.path.join(old, *e["path"].split("/")), read(os.path.join(ROOT, *e["path"].split("/"))))
+        proc = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                               os.path.join(old, "install.ps1"), "-Target", self.claude], cwd=self.work, env=self.env(),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        out = proc.stdout.decode("utf-8", "replace")
+        self.assertEqual(proc.returncode, 0, out + proc.stderr.decode("utf-8", "replace"))
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % origin, out.splitlines())
+        for rel in release_paths:
+            self.assertFalse(os.path.exists(os.path.join(self.claude, *rel.split("/"))), rel)
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Resumen: NUEVO=2 IGUAL=%d ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % origin, out.splitlines())
+        for rel in release_paths:
+            self.assertEqual(read(os.path.join(self.claude, *rel.split("/"))),
+                             read(os.path.join(ROOT, *rel.split("/"))).replace(b"\r\n", b"\n"), rel)
+        files = [p for p, h in tree_hash(self.claude).items() if h != "<dir>"]
+        self.assertEqual(len(files), mr.INSTALLED_TREE)
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
+
+    def test_b10_the_installed_launcher_runs_the_release_flow(self):
+        # Fase 13B, T9 (B10): instalacion real a una carpeta temporal y, con el lanzador INSTALADO, release init, remote, cut, notes y guard
+        # en un proyecto temporal con git aislado y un HOME senuelo intacto. Sin red y sin `gh`. La skill (las tres preguntas, los commits
+        # y el push) no corre aqui: el push con git real lo prueba tests/test_release_git.py.
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % mr.MANAGED_FILES, out.splitlines())
+        self.assertEqual(len([p for p, h in tree_hash(self.claude).items() if h != "<dir>"]), mr.INSTALLED_TREE)
+        proj = os.path.join(self.tmp, "proj")
+        os.makedirs(proj)
+        env = self.product_env()
+        git = shutil.which("git")
+        if git:
+            for args in (["init", "-q"], ["symbolic-ref", "HEAD", "refs/heads/main"]):
+                self.assertEqual(subprocess.run([git] + args, cwd=proj, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                                stderr=subprocess.PIPE, timeout=60).returncode, 0)
+        else:
+            os.makedirs(os.path.join(proj, ".git"))
+        area = os.path.join(proj, "docs", "product")
+        state_path = os.path.join(area, "product.json")
+        history = os.path.join(proj, "HISTORY.md")
+        token_re = re.compile(r"Huella del plan de producto: ([0-9a-f]{12})\.")
+
+        def go(*args, expect=0):
+            proc = subprocess.run([sys.executable, "-I", "-B", self.installed] + list(args), cwd=proj, env=env,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+            out, err = proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
+            self.assertEqual(proc.returncode, expect, "%s: %s%s" % (args, out, err))
+            return out, err
+
+        def two_steps(*args):
+            snapshot = tree_hash(proj)
+            out, err = go(*args)
+            self.assertEqual(tree_hash(proj), snapshot, args)   # la vista previa no escribe
+            found = token_re.findall(out)
+            self.assertEqual(len(found), 1, out)
+            go(*(list(args) + ["--confirm", "0" * 12]), expect=1)
+            self.assertEqual(tree_hash(proj), snapshot, args)   # la huella falsa no escribe
+            go(*(list(args) + ["--confirm", found[0]]))
+            return out
+
+        def state():
+            return sp.parse_state(read(state_path).decode("ascii"))
+
+        def history_text(*versions):
+            lines = ["# Historial", "", "## [Sin publicar]", "", "### Pendiente", "", "- nada", ""]
+            for version in versions:
+                lines += ["## [%s] - 2026-12-16" % version, "", "- cambio %s" % version, ""]
+            return "\n".join(lines).encode("utf-8")
+
+        write(history, history_text("1.0.0"))
+        out, err = go("release")
+        self.assertIn("Estado del producto: ausente", out.splitlines())
+        self.assertIn("Version base: 1.0.0", out.splitlines())
+        # init: dos pasos
+        two_steps("release", "init", "main")
+        self.assertEqual((state()["version"], state()["config"]["integration_branch"], "remote" in state()["config"]), ("1.0.0", "main", False))
+        self.assertIn("Remoto: origin (por defecto)", go("release")[0].splitlines())
+        # remote: dos pasos
+        two_steps("release", "remote", "publico")
+        self.assertEqual(state()["config"]["remote"], "publico")
+        self.assertIn("Remoto: publico (fijado en product.json)", go("release")[0].splitlines())
+        # una tarjeta terminada: escritura directa del archivo de pruebas, validada con sp.validate_state (no hay un camino de sl_cli corto)
+        data = state()
+        data["cards"] = {"c01": {"slug": "login", "state": "done", "sprint": None, "points": 3, "id": "s1-c01-login", "intervals": [],
+                                 "measure": None, "release": None}}
+        self.assertEqual(sp.validate_state(data), [])
+        write(state_path, sp.serialize_state(data))
+        write(os.path.join(area, "cards", "c01-login.md"), pr.card_text(id="c01", slug="login", dependencies="-"))
+        # cut: sin notas no hay huella; con notas, dos pasos
+        out, err = go("release", "cut", "minor")
+        self.assertIn("Notas: faltan", out.splitlines())
+        self.assertEqual(token_re.findall(out), [])
+        write(history, history_text("1.1.0", "1.0.0"))
+        go("release", "cut", "1.1.0", expect=2)
+        utc_day = lambda: datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        day_before = utc_day()
+        out = two_steps("release", "cut", "minor")
+        day_after = utc_day()
+        self.assertIn("Version: 1.0.0 -> 1.1.0", out.splitlines())
+        self.assertIn("Etiqueta: v1.1.0", out.splitlines())
+        self.assertIn("Tarjetas incluidas: 1", out.splitlines())
+        final = state()
+        self.assertEqual((final["version"], final["config"]["remote"], final["cards"]["c01"]["release"]), ("1.1.0", "publico", "1.1.0"))
+        self.assertIn(final["releases"][0]["date"], {day_before, day_after})   # la fecha UTC del registro, no comparada consigo misma
+        self.assertEqual(final["releases"], [{"version": "1.1.0", "date": final["releases"][0]["date"], "cards": ["c01"]}])
+        self.assertEqual(sp.validate_state(final), [])
+        # notes: sin .synclayer no escribe (exit 1); con el .gitignore exacto escribe el cuerpo de la seccion 1.1.0
+        syn = os.path.join(proj, ".synclayer")
+        go("release", "notes", expect=1)
+        self.assertFalse(os.path.exists(syn))
+        write(os.path.join(syn, ".gitignore"), "*\n")
+        out, err = go("release", "notes")
+        self.assertIn("Version: 1.1.0", out.splitlines())
+        self.assertEqual(read(os.path.join(syn, "release-notes.md")), b"<!-- synclayer-release-notes v1 -->\n- cambio 1.1.0\n")
+        go("release", "notes", "x", expect=2)
+        # guard: solo lectura, mismo valor dos veces (necesita un .git real)
+        if git:
+            before = tree_hash(proj)
+            first = re.findall(r"^Guarda de \.git: ([0-9a-f]{12})$", go("release", "guard")[0], re.M)
+            self.assertEqual(len(first), 1)
+            self.assertEqual(re.findall(r"^Guarda de \.git: ([0-9a-f]{12})$", go("release", "guard")[0], re.M), first)
+            self.assertEqual(tree_hash(proj), before)
         # el HOME senuelo no se toco en todo el recorrido
         self.assertEqual(tree_hash(self.decoy), self.decoy_before)
 
