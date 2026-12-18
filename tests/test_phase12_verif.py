@@ -1139,8 +1139,19 @@ def load_rules():
     return readme_rules(read_text(README))
 
 
+V8_TITLE = "V8: producto y release"   # la seccion V8 la juzga tests/test_phase13b_verif.py; este archivo juzga el resto de la guia
+
+
+def strip_v8(md):
+    """La guia sin la seccion `## V8: ...` (hasta el siguiente `## `) y sin las filas `| V8-k |` del registro."""
+    m = re.search(r"^## " + re.escape(V8_TITLE) + r"[ \t]*\n(.*?)(?=^## |\Z)", mask_fences(md), re.S | re.M)
+    if m:
+        md = md[:m.start()] + md[m.end():]
+    return re.sub(r"(?m)^\| V8-\d+ \|.*\n", "", md)
+
+
 def guide_text():
-    return read_text(GUIDE)
+    return strip_v8(read_text(GUIDE))
 
 
 # ============================================================== pruebas ==============================================================

@@ -1704,7 +1704,8 @@ class NoHiddenChars(unittest.TestCase):
                   os.path.join(HERE, "test_sl_sprint_move.py"),
                   os.path.join(HERE, "test_sl_measure.py"), os.path.join(HERE, "test_sprint_git.py"),
                   os.path.join(HERE, "test_sl_release.py"), os.path.join(HERE, "test_release_git.py"),
-                  os.path.join(HERE, "test_phase13b_docs.py")]
+                  os.path.join(HERE, "test_phase13b_docs.py"),
+                  os.path.join(HERE, "test_phase13b_verif.py")]
         self.assertGreaterEqual(len(found), 10)
         for part in ("skills", "synclayer", "commands_src", "sl_cli.py", "build_commands.py"):
             self.assertTrue(any(part in os.path.relpath(f, ROOT).split(os.sep) for f in found), part)
