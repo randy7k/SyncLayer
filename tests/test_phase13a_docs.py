@@ -62,16 +62,15 @@ claude_bullets = p12.claude_bullets
 
 PLAN_PATH = r"2026-12-10-fase13-prd-y-flujo-del-producto"
 BRANCH = r"feat/producto-prd-sprints"
-# Los once comandos y los diez subcomandos: la verdad sale del codigo.
-COMMANDS = tuple(c for c in bc.COMMANDS if c != "release")
-# ANDAMIO TEMPORAL (13B, T2): `release` fuera del conteo documentado hasta T10, que lo retira (ver p8r.RELEASE_PENDING).
-RELEASE_PENDING = p8r.RELEASE_PENDING
-SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in RELEASE_PENDING)
+# Los doce comandos y los once subcomandos (13B, T10: el andamio RELEASE_PENDING se retiro): la verdad sale del codigo.
+# Los conteos de la 13A (once y diez) quedan como historia; los fija ahora tests/test_phase13b_docs.py.
+COMMANDS = tuple(bc.COMMANDS)
+SUBCOMMANDS = tuple(sl_cli.COMMANDS)
 PRODUCT = ("prd", "backlog", "sprint")
 # La Fase 13A cierra el 2026-12-15 con la suite completa corrida por modulos y en serie: 18 de 18 (T1 a T17 y el cierre).
 PHASE13A_CLOSED = 18
 
-# Afirmaciones que ningun documento puede hacer de la 13B: el plan esta aprobado (2026-12-15, 9 de 12) pero la fase no esta cerrada ni
+# Afirmaciones que ningun documento puede hacer de la 13B: el plan esta aprobado (2026-12-15, 10 de 12) pero la fase no esta cerrada ni
 # completa. La forma negada («no esta cerrada», «sin cerrar», «ni se cierra») no cuenta; sin el verbo en participio femenino tampoco (cerro).
 PHASE13A_CLAIMS = (
     (r"13B(?:(?!\bno\b|\bsin\b|\bni\b)[^;.]){0,40}\b(cerrad[ao]|complet[ao])\b",
@@ -198,10 +197,10 @@ README_LIMITS_STALE = (
 
 # "Comandos": once comandos, diez subcomandos, las filas salen del codigo.
 README_CMD_REQUIRED = (
-    ("son once comandos", r"\bson once\b.{0,100}comandos|once comandos"),
-    ("veintidos skills", r"veintid.s skills"),
-    ("diez subcomandos de sl_cli", r"diez subcomandos"),
-    ("el lanzador acepta los mismos diez", r"lanzador acepta los mismos diez"),
+    ("son doce comandos", r"\bson doce\b.{0,100}comandos|doce comandos"),
+    ("veinticuatro skills", r"veinticuatro skills"),
+    ("once subcomandos de sl_cli", r"once subcomandos"),
+    ("el lanzador acepta los mismos once", r"lanzador acepta los mismos once"),
     ("prd, backlog y sprint los invoca solo el usuario", r"`sprint`.{0,160}invoca\w* s.lo el usuario"),
     ("la fila de prd dice que escribe product.json", r"\| `prd` \|.{0,900}product\.json"),
     ("la fila de backlog nombra admit y cancel", r"\| `backlog` \|.{0,1200}admit.{0,600}cancel"),
@@ -217,7 +216,10 @@ README_CMD_STALE = (
     (r"Son ocho y cada uno", "ocho comandos (ahora son once)", "Son ocho y cada uno existe con dos prefijos."),
     (r"Los siete subcomandos de", "siete subcomandos (ahora son diez)", "Los siete subcomandos de `tools/sl_cli.py` son `status`."),
     (r"lanzador acepta los mismos siete", "el lanzador acepta siete (ahora diez)", "el lanzador acepta los mismos siete."),
-    (r"diecis.is skills en total", "dieciseis skills en total (ahora veintidos)", "dieciseis skills en total."),
+    (r"diecis.is skills en total", "dieciseis skills en total (ahora veinticuatro)", "dieciseis skills en total."),
+    (r"\bSon once comandos", "once comandos (ahora son doce)", "Son once comandos y cada uno existe con dos prefijos."),
+    (r"Los diez subcomandos de", "diez subcomandos (ahora son once)", "Los diez subcomandos de `tools/sl_cli.py` son `status`."),
+    (r"lanzador acepta los mismos diez", "el lanzador acepta diez (ahora once)", "el lanzador acepta los mismos diez."),
 )
 
 README_STRUCTURE_REQUIRED = (
@@ -390,9 +392,9 @@ def _sub_table():
     return "| Subcomando | Que hace | Escribe |\n|---|---|---|\n" + "".join(rows[c] for c in SUBCOMMANDS)
 
 
-FIX_CMD = ("Los comandos `/sl-*` ... Son once comandos y cada uno existe con dos prefijos: veintidos skills en total (ver [Flujo de producto](#flujo-de-producto)).\n\n"
+FIX_CMD = ("Los comandos `/sl-*` ... Son doce comandos y cada uno existe con dos prefijos: veinticuatro skills en total (ver [Flujo de producto](#flujo-de-producto)).\n\n"
            + _cmd_table() + "\nLos comandos `level`, `handoff`, `prd`, `backlog` y `sprint` los invoca solo el usuario.\n\n"
-           "Los diez subcomandos de `tools/sl_cli.py` ...; el lanzador acepta los mismos diez. `prd`, `backlog` y `sprint` escriben en dos "
+           "Los once subcomandos de `tools/sl_cli.py` ...; el lanzador acepta los mismos once. `prd`, `backlog` y `sprint` escriben en dos "
            "pasos con huella.\n\n" + _sub_table())
 FIX_STRUCTURE = "".join("- `%s`: x.\n" % n for n in (
     "tools/sl_product.py", "tests/product_ref.py", "tests/test_sl_product.py", "tests/test_sl_prd.py", "tests/test_sl_backlog.py",
@@ -520,13 +522,13 @@ def readme_global_problems(md):
 
 
 def command_truth_problems():
-    """La verdad del codigo: once comandos, diez subcomandos, lanzador y sl_cli iguales."""
+    """La verdad del codigo: doce comandos, once subcomandos, lanzador y sl_cli iguales."""
     out = []
-    if len(COMMANDS) != 11:
-        out.append("build_commands.COMMANDS tiene %d comandos, no once" % len(COMMANDS))
-    if len(SUBCOMMANDS) != 10:
-        out.append("sl_cli.COMMANDS tiene %d subcomandos, no diez" % len(SUBCOMMANDS))
-    if sorted(SUBCOMMANDS) != sorted(c for c in p8r.launcher.SUBCOMMANDS if c not in RELEASE_PENDING):
+    if len(COMMANDS) != 12:
+        out.append("build_commands.COMMANDS tiene %d comandos, no doce" % len(COMMANDS))
+    if len(SUBCOMMANDS) != 11:
+        out.append("sl_cli.COMMANDS tiene %d subcomandos, no once" % len(SUBCOMMANDS))
+    if sorted(SUBCOMMANDS) != sorted(p8r.launcher.SUBCOMMANDS):
         out.append("sl_cli.COMMANDS y launcher.SUBCOMMANDS difieren")
     if set(COMMANDS) != set(SUBCOMMANDS) | {"handoff"}:
         out.append("los comandos no son los subcomandos mas handoff")

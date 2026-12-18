@@ -74,11 +74,12 @@ def bullet_of(sec, rx):
 # --- README: "Comandos" -------------------------------------------------------------------------------------------------
 COMMANDS_REQUIRED = (
     # Fase 13A, T17: el README suma los tres comandos de producto (once comandos, diez subcomandos); lo fija tests/test_phase13a_docs.py.
-    ("son once comandos", r"\bSon once\b"),
+    # Fase 13B, T10: el README suma `release` (doce comandos, once subcomandos); lo fija tests/test_phase13b_docs.py.
+    ("son doce comandos", r"\bSon doce\b"),
     ("dieciseis skills", r"diecis.is skills"),
     ("clear es hibrida", r"h.brida.{0,300}clear|clear.{0,300}h.brida"),
     ("la fila de /sl-clear", r"`/sl-clear` y `/synclayer-clear`"),
-    ("diez subcomandos de sl_cli", r"Los diez subcomandos de `tools/sl_cli\.py`"),
+    ("once subcomandos de sl_cli", r"Los once subcomandos de `tools/sl_cli\.py`"),
     ("handoff sin subcomando", r"`?handoff`? no tiene subcomando"),
     ("clear: dos pasos con huella", r"clear.{0,600}Huella del borrado"),
     ("clear: no ejecuta /clear", r"no ejecuta `?/clear`?"),
@@ -348,9 +349,9 @@ class ReadmeCommands(unittest.TestCase):
                 self.assertNotEqual(mutated, self.md)
                 self.assertIn("README Comandos: falta: " + label, commands_problems(mutated))
 
-    def test_the_tables_cover_eleven_commands_and_ten_subcommands(self):
-        self.assertEqual(len(p8r.ALL_COMMANDS), 11)
-        self.assertEqual(len(p8r.SUBCOMMANDS), 10)
+    def test_the_tables_cover_twelve_commands_and_eleven_subcommands(self):
+        self.assertEqual(len(p8r.ALL_COMMANDS), 12)
+        self.assertEqual(len(p8r.SUBCOMMANDS), 11)
         self.assertIn("clear", p8r.ALL_COMMANDS)
         sec = section(self.md, COMMANDS_TITLE)
         mutated = self.md.replace(sec, sec.replace("`/synclayer-clear`", "`/x`"), 1)
