@@ -1,19 +1,21 @@
 {
  "cards": {
-  "c01": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "spike-medio-escritura-trello", "sprint": null, "state": "backlog"},
-  "c02": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "vista-previa-tablero", "sprint": null, "state": "backlog"},
-  "c03": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "correspondencia-tarjetas-tablero", "sprint": null, "state": "backlog"},
-  "c04": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "escritura-trello", "sprint": null, "state": "backlog"},
-  "c05": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "comando-integracion-tablero", "sprint": null, "state": "backlog"},
+  "c01": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "spike-medio-escritura-trello", "sprint": 1, "state": "todo"},
+  "c02": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "vista-previa-tablero", "sprint": 1, "state": "todo"},
+  "c03": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "correspondencia-tarjetas-tablero", "sprint": 1, "state": "todo"},
+  "c04": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "escritura-trello", "sprint": 1, "state": "todo"},
+  "c05": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "comando-integracion-tablero", "sprint": 1, "state": "todo"},
   "c06": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "guarda-escritura-agentes", "sprint": null, "state": "backlog"},
   "c07": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "mods-opcionales-fase14", "sprint": null, "state": "backlog"},
   "c08": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "history-secciones-versionadas", "sprint": null, "state": "backlog"},
   "c09": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "verificaciones-en-real", "sprint": null, "state": "backlog"}
  },
- "config": {"budget_tokens": null, "cap_days": null, "integration_branch": null},
+ "config": {"budget_tokens": 6000000, "cap_days": 14, "integration_branch": "main"},
  "prd": {"approved": "2026-12-19T04:55:27Z", "sha256": "61ab6fb8e2c4f6ba854a7671858a1d5c22ca4fe94837bf056c8e11929a137749"},
  "releases": [],
  "schema": 1,
- "sprints": [],
+ "sprints": [
+  {"added": [], "budget_tokens": 6000000, "cap_days": 14, "closed": null, "committed": ["c01", "c02", "c03", "c04", "c05"], "dropped": [], "measured_tokens": null, "n": 1, "points_committed": null, "points_done": null, "started": null, "state": "planning"}
+ ],
  "version": "1.0.0"
 }
