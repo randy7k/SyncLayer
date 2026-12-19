@@ -7,8 +7,8 @@ priority: 10
 estimate: 3
 dependencies: -
 sprint: s1
-status: To Do
-branch: -
+status: In Progress
+branch: card/s1-c01-spike-medio-escritura-trello
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
