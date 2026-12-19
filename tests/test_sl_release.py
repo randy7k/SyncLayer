@@ -805,6 +805,26 @@ class B2History(RBase):
                 self.assertNotIn("\u202e", out)
                 self.assertNotIn("\u200b", out)
 
+    def test_an_unterminated_heading_is_a_bad_version_and_not_ready(self):
+        base = history_text()
+        cases = [
+            ("unterminated after the sections", base + "\n## [1.0.0\n- leaked\n]\n"),
+            ("unterminated inside the new body", history_text().replace("- cambio nuevo", "- cambio nuevo\n## [1.0.0\n- leaked\n]")),
+            ("bare opener", base + "\n## [\n"),
+            ("unterminated at the end without newline", base + "\n## [1.0.0"),
+        ]
+        for name, text in cases:
+            for crlf in (False, True):
+                with self.subTest(case=name, crlf=crlf):
+                    code, notes, out, err = self.notes(text, crlf=crlf)
+                    self.assertEqual((code, notes), (0, ["Notas: version no valida"]), out + err)
+                    self.assertEqual(TOKEN_RE.findall(out), [])
+        with self.subTest(case="bom"):
+            code, notes, out, err = self.notes(base + "\n## [1.0.0\n- leaked\n]\n", bom=True)
+            self.assertEqual(notes, ["Notas: version no valida"])
+        code, notes, out, err = self.notes(base)
+        self.assertEqual(notes, ["Notas: listas"])
+
     def test_a_title_with_another_valid_date_is_not_ready_and_gives_no_token(self):
         # con el reloj fijado: la fecha del titulo debe ser la fecha UTC de la release (la `Fecha:` de la vista previa)
         self.product()
@@ -1537,6 +1557,13 @@ class B3Notes(RBase):
         self.ready(history=history_text("1.1.0").replace("- cambio nuevo", "- cambio\tnuevo"))
         self.assertEqual(self.rcli("notes")[0], 0)
         self.assertEqual(self.notes().decode("utf-8"), MARKER + "\n- cambio\tnuevo\n")
+
+    def test_an_unterminated_heading_never_leaks_into_the_published_notes(self):
+        text = history_text("1.1.0").replace("- cambio nuevo", "- cambio nuevo\n## [1.0.0\n- leaked\n]")
+        self.ready(history=text)
+        out, err = self.refused("Notas: version no valida")
+        self.assertNotIn("leaked", out + err)
+        self.assertNotIn("release-notes.md", self.listing())
 
     def test_the_body_has_a_size_cap(self):
         self.ready(history=history_text("1.1.0").replace("- cambio nuevo", "a" * 124999))

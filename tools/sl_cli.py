@@ -194,6 +194,7 @@ try:
     import ui_jobs  # noqa: E402
     import ui_server  # noqa: E402
     import sl_product  # noqa: E402
+    import sl_board  # noqa: E402
 
     _ALIAS_RE = re.compile(ui_config.ALIAS_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
     _PLANS_RE = re.compile(ui_config.PLANS_DIR_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
@@ -327,6 +328,21 @@ BOARD_COLUMNS = (BOARD_NEW,) + sl_product.STATES
 MSG_BOARD_END = "Fin del tablero: %d lineas"
 MSG_BOARD_CUT = ("Tablero recortado: se muestran %d de %d tarjetas (el tope de salida es de %d caracteres); el usuario ve el resto "
                  "en docs/product/cards/")
+# Tarjeta c02: `backlog preview` (vista previa de solo lectura de los campos del tablero: titulo, estado, puntos, tokens y release con sus
+# notas). Los textos son fijos y no llevan ruta ni dato de un archivo.
+MSG_PREVIEW_END = "Fin de la vista previa: %d lineas"
+MSG_PREVIEW_CUT = ("Vista previa recortada: se muestran %d de %d lineas (el tope de salida es de %d caracteres); lo recortado no fue "
+                   "revisado, no debe enviarse y su texto completo esta en HISTORY.md y en los archivos de tarjeta")
+MSG_PREVIEW_NOTES_CUT = "Notas de release recortadas, sin revisar: %s"
+MSG_PREVIEW_NO_STATE = "no hay docs/product/product.json: no hay tarjetas admitidas que mostrar"
+MSG_PREVIEW_CARD = ("una tarjeta admitida no se pudo leer, no es valida, esta repetida o difiere de product.json: no se genero la "
+                    "vista previa")
+MSG_PREVIEW_BAD = "el estado del producto no tiene la forma esperada: no se genero la vista previa"
+MSG_PREVIEW_WARNING = ("Aviso: las notas de release y los titulos son texto libre del repositorio y salen tal cual: pueden nombrar rutas y "
+                       "archivos, traer una mencion @usuario, una referencia #N o propietario/repositorio#N, enlaces, imagenes, HTML o "
+                       "posibles secretos; revisarlos antes de publicarlos es tarea del usuario")
+PREVIEW_NOTES_STATES = {"absent": "ausentes", "too_big": "demasiado grandes", "hidden_chars": "con caracteres ocultos",
+                        "history_unreadable": "HISTORY.md no se pudo leer"}
 MSG_BACKLOG_NO_PRD = "no hay docs/product/PRD.md: no hay nada que admitir"
 MSG_ADMIT_REFUSED = ("no se admitio nada: hay tarjetas con problemas (ver las lineas Problema); el usuario las corrige y vuelve a "
                      "ejecutar /sl-backlog admit")
@@ -459,7 +475,8 @@ RELEASE_HISTORY = "HISTORY.md"
 RELEASE_HISTORY_MAX_BYTES = 8 * 1024 * 1024
 RELEASE_UNRELEASED = "## [Sin publicar]"   # la linea completa y exacta
 _RELEASE_WORD_RE = re.compile("-|[a-z0-9_/][a-z0-9_/-]{0,63}")
-_RELEASE_HEADING_RE = re.compile("^## \\[([^\\]]*)\\][^\n]*", re.M)
+_RELEASE_HEADING_RE = re.compile("^## \\[([^\\]\n]*)\\][^\n]*", re.M)
+_HEADING_OPENER_RE = re.compile("^## \\[", re.M)
 _RELEASE_DATED_RE = re.compile("## \\[[^\\]]*\\] - ([0-9]{4}-[0-9]{2}-[0-9]{2})\\Z")
 # Las lineas de la comprobacion de HISTORY.md (3.3): fijas, sin eco del contenido. Orden = el de la salida.
 RELEASE_NOTES_READY = "Notas: listas"
@@ -758,7 +775,7 @@ def _prd_mode_arg(value):
 
 
 def _backlog_mode_arg(value):
-    if value in ("admit", "cancel"):
+    if value in ("admit", "cancel", "preview"):
         return value
     raise argparse.ArgumentTypeError(MSG_USAGE)
 
@@ -864,8 +881,8 @@ def build_parser():
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     # `backlog` (Fase 13A, T4): sin argumento el tablero; `admit`; `cancel CLAVE` (--confirm se acepta pero no sale en el uso).
     p = sub.add_parser("backlog", allow_abbrev=False, parents=[common], help="tablero, admision y cancelacion de tarjetas")
-    p.add_argument("mode", nargs="?", default=None, type=_backlog_mode_arg, metavar="admit|cancel",
-                   help="admit: admite las tarjetas nuevas; cancel CLAVE: cancela una (en dos pasos, con huella)")
+    p.add_argument("mode", nargs="?", default=None, type=_backlog_mode_arg, metavar="admit|cancel|preview",
+                   help="admit: admite las tarjetas nuevas; cancel CLAVE: cancela una (en dos pasos, con huella); preview: vista previa de solo lectura de los campos del tablero")
     p.add_argument("key", nargs="?", default=None, type=_backlog_key_arg, metavar="CLAVE")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     # `sprint` (Fase 13A, T5): sin argumento el estado; add CLAVE, drop CLAVE, set budget N, set days N|-, set branch NOMBRE y start
@@ -3324,9 +3341,10 @@ def _board_rows(info, an, keys=None):
     return [line for _, line in rows]
 
 
-def _say_rows(rows):
+def _say_rows(rows, end=MSG_BOARD_END, cut_message=MSG_BOARD_CUT):
     """Las lineas de tarjeta ya con BOARD_PREFIX, hasta BOARD_MAX_CHARS (unidades UTF-16 con su salto), el cierre `Fin del tablero: N
-    lineas` (N = las que salieron) y, si se recorto, MSG_BOARD_CUT. Solo imprime lo que recibe (que ya trae titulos escapados)."""
+    lineas` (N = las que salieron) y, si se recorto, MSG_BOARD_CUT. Solo imprime lo que recibe (que ya trae titulos escapados).
+    `end` y `cut_message` solo los cambia la vista previa de `backlog preview` (mismo tope, otro cierre)."""
     shown = []
     used = 0
     total = 0
@@ -3341,9 +3359,10 @@ def _say_rows(rows):
             cut = True
     for line in shown:
         _say(line)
-    _say(MSG_BOARD_END % len(shown))
+    _say(end % len(shown))
     if cut:
-        _say(MSG_BOARD_CUT % (len(shown), total, BOARD_MAX_CHARS))
+        _say(cut_message % (len(shown), total, BOARD_MAX_CHARS))
+    return len(shown)
 
 
 def _backlog_board(info, an):
@@ -3519,8 +3538,92 @@ def _backlog_two_step(root, build, confirm, again_command, info, an):
     return 0
 
 
+def _preview_notes(root, versions):
+    """Las notas de cada version de `versions` como (estado, texto o None) de sl_board.NOTES_STATES: el cuerpo de la seccion `## [X.Y.Z]`
+    de HISTORY.md con las mismas comprobaciones de `release notes` (tope y sin caracteres ocultos). Solo lectura."""
+    notes = {}
+    if not versions:
+        return notes
+    hist_state, text, _sha = _history_read(root)
+    heads = _history_headings(text) if hist_state == "ok" else None   # una sola vez para todas las versiones
+    for version in versions:
+        if hist_state != "ok":
+            notes[version] = ("absent" if hist_state == "absent" else "history_unreadable", None)
+            continue
+        body = _release_notes_body(text, version, heads)
+        if body is None:
+            notes[version] = ("absent", None)
+        elif len(body) > RELEASE_NOTES_BODY_MAX:
+            notes[version] = ("too_big", None)
+        elif any(visible_escapes(ln) != ln for ln in body.split(chr(10))) or sl_product.has_hidden_chars(body):
+            notes[version] = ("hidden_chars", None)
+        else:
+            notes[version] = ("ok", body)
+    return notes
+
+
+def _backlog_preview(root, info):
+    """`backlog preview` (tarjeta c02): la vista previa de solo lectura de lo que un tablero externo veria de cada tarjeta admitida:
+    clave, titulo, estado, puntos, tokens (suma de los cuatro campos, acumulada) y release con sus notas. Las lineas de datos llevan
+    BOARD_PREFIX y pasan por visible_escapes; ninguna lleva una ruta. Nunca imprime descripcion, criterios, slug, ID, rama, requisito,
+    prioridad, dependencias, sprint ni el PRD. No escribe, no lanza procesos y no abre red. Un estado ausente, una tarjeta admitida
+    ilegible o un estado con forma inesperada dan exit 1 sin vista previa parcial."""
+    state = info["state"]
+    if state is None:
+        _say(MSG_PREVIEW_NO_STATE, sys.stderr)
+        return 1
+    an = _backlog_analyze(info)
+    admitted = set(state["cards"])
+    if an["cancel_blocked"] & admitted:
+        # como `cancel`: un archivo repetido, ilegible o ausente, o un slug o espejo distinto de product.json (scope file o divergence)
+        # de una tarjeta admitida (tambien cancelada, P3: se lista con estado Cancelled); nunca un titulo de un archivo que no es la
+        # tarjeta de esa entrada
+        _say(MSG_PREVIEW_CARD, sys.stderr)
+        return 1
+    cards = dict((k, v) for k, v in an["valid"].items() if k in admitted)
+    versions = sorted(set(e["release"] for e in state["cards"].values() if e["release"] is not None))
+    try:
+        rows = sl_board.preview_rows(state, cards, _preview_notes(root, versions))
+    except sl_board.BoardError as exc:
+        _say(MSG_PREVIEW_CARD if exc.reason == "missing_card" else MSG_PREVIEW_BAD, sys.stderr)
+        return 1
+    lines = []
+    blocks = []
+    seen = []
+    # Formato: los cinco primeros campos de una fila son de alfabeto cerrado y el titulo (texto libre) va ULTIMO tras `titulo: `, asi
+    # que ningun titulo puede pasar por otro campo ni por otra fila; las lineas de notas llevan `> ` tras el prefijo y el encabezado
+    # `Notas de la release X:` nunca empieza asi, de modo que una linea de HISTORY.md no puede imitar una fila ni un encabezado.
+    for row in rows:
+        points = "sin puntos" if row["points"] is None else "%d puntos" % row["points"]
+        tokens = "sin medir" if row["tokens"] is None else "%d tokens" % row["tokens"]
+        rel = row["release"]
+        release = "sin release" if rel is None else "release " + rel["version"]
+        lines.append(BOARD_PREFIX + " | ".join((row["key"], row["status"], points, tokens, release)) + " | titulo: "
+                     + visible_escapes(row["title"]))
+        if rel is not None and rel["version"] not in seen:
+            seen.append(rel["version"])
+            head = BOARD_PREFIX + "Notas de la release %s:" % rel["version"]
+            if rel["notes_state"] != "ok":
+                blocks.append((rel["version"], [head + " " + PREVIEW_NOTES_STATES[rel["notes_state"]]]))
+            else:
+                blocks.append((rel["version"], [head] + [BOARD_PREFIX + "> " + visible_escapes(line)
+                                                          for line in rel["notes"].rstrip(chr(10)).split(chr(10))]))
+    _say(MSG_PREVIEW_WARNING)
+    shown = _say_rows(lines + [line for _, block in blocks for line in block], MSG_PREVIEW_END, MSG_PREVIEW_CUT)
+    # un recorte nunca termina en silencio dentro de las notas: se dice de que releases quedo algo sin mostrar (ni revisar)
+    position = len(lines)
+    cut_versions = []
+    for version, block in blocks:
+        position += len(block)
+        if position > shown:
+            cut_versions.append(version)
+    if cut_versions:
+        _say(MSG_PREVIEW_NOTES_CUT % ", ".join(cut_versions))
+    return 0
+
+
 def cmd_backlog(args, target):
-    """`backlog [admit [--confirm HUELLA] | cancel CLAVE [--confirm HUELLA]]` (Fase 13A, T4). El proyecto es el de _resolve_project(--cwd).
+    """`backlog [admit [--confirm HUELLA] | cancel CLAVE [--confirm HUELLA] | preview]` (Fase 13A, T4; `preview` en el sprint s1, c02). El proyecto es el de _resolve_project(--cwd).
     Sin argumento: el tablero y la comprobacion, solo lectura. `admit` y `cancel`: dos pasos con huella (dominios `admit` y `cancel`).
     Limites: `Siguiente clave` solo cuenta las claves de product.json y de los archivos con nombre de forma cerrada (el prefijo `cNN-`
     de un archivo ignorado no cuenta); borrar el archivo de una tarjeta conocida bloquea `admit` (contrato de next_state).
@@ -3534,6 +3637,8 @@ def cmd_backlog(args, target):
     info = _backlog_load(root)
     if info is None:
         return 1
+    if args.mode == "preview":
+        return _backlog_preview(root, info)
     an = _backlog_analyze(info)
     if args.mode is None:
         return _backlog_board(info, an)
@@ -4357,6 +4462,9 @@ def _history_problems(text, new, date=None):
     if any(_history_hidden(line) for _, _, line in heads):
         return ["hidden"]
     found = set()
+    complete = set(index for index, _, _ in heads)
+    if any(opener.start() not in complete for opener in _HEADING_OPENER_RE.finditer(text)):
+        found.add("bad_version")   # `## [` sin titulo completo (p. ej. sin `]` en la linea): no se acepta ni se absorbe en las notas
     unreleased = [index for index, _, line in heads if line == RELEASE_UNRELEASED]
     if not unreleased:
         found.add("no_unreleased")
@@ -4595,11 +4703,12 @@ def _release_two_step(root, build, confirm, again_command, value):
     return 0
 
 
-def _release_notes_body(text, version):
+def _release_notes_body(text, version, heads=None):
     """El cuerpo de la seccion `## [version]` de HISTORY.md (texto canonico): lo que hay entre su titulo (sin incluirlo) y el siguiente
     titulo `## [x]` o el final, sin lineas en blanco al principio ni al final y con un salto final; None si la seccion no esta o no tiene
-    cuerpo. Solo texto: no escribe ni lee nada."""
-    heads = _history_headings(text)
+    cuerpo. `heads` (opcional) son los titulos ya calculados de `text` con _history_headings. Solo texto: no escribe ni lee nada."""
+    if heads is None:
+        heads = _history_headings(text)
     for index, (pos, name, line) in enumerate(heads):
         if name == version:
             end = heads[index + 1][0] if index + 1 < len(heads) else len(text)
@@ -4972,6 +5081,8 @@ def main(argv=None):
                 parser.error(MSG_USAGE)
             if (args.mode == "admit" and args.key is not None) or (args.mode == "cancel" and args.key is None):
                 parser.error(MSG_USAGE)
+            if args.mode == "preview" and (args.key is not None or args.confirm is not None):
+                parser.error(MSG_USAGE)   # `backlog preview` es de solo lectura: sin clave ni --confirm
         if args.command == "sprint":
             # forma exacta antes de leer nada: una forma que no es de la lista es uso incorrecto; un valor de `set` que no vale, tambien (2)
             problem = _sprint_form_problem(args.mode, args.first, args.second, args.confirm)
