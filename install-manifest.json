@@ -85,11 +85,11 @@
     },
     {
       "path": "skills/sl-prd/SKILL.md",
-      "sha256": "1c80c275374d064d60f7bd2f52c8a7551c4c197f073b4174e658b32dde82ee29"
+      "sha256": "fe6a5299a0657cb29acb3065f55fecc7c88fd845023828d7ed184f359b334d3e"
     },
     {
       "path": "skills/sl-release/SKILL.md",
-      "sha256": "0953f1e7ab30e80b60df4eeba9700efa2cd401fc31605ab9b879876f1c87bd5f"
+      "sha256": "240e56412a85e9e1df35eb09b5d95c10b589dbbf08eb0aa1e850eab90d4816ea"
     },
     {
       "path": "skills/sl-sprint/SKILL.md",
@@ -133,11 +133,11 @@
     },
     {
       "path": "skills/synclayer-prd/SKILL.md",
-      "sha256": "c9a73fe2a4db7b4caf1072296dd28956cf1f4453476be1126fc32262e07ad501"
+      "sha256": "0c553dcfda077797e8260824e3a88b06e158e7828fb7e0c57658f7948151fcf4"
     },
     {
       "path": "skills/synclayer-release/SKILL.md",
-      "sha256": "c5318642b0db64f60012ec2dcb045f587cc4e03e268815d04260db1268680500"
+      "sha256": "8984f0d31f5195d98d8e5fc570985592c394260ed26f0ca75d041b3624b84953"
     },
     {
       "path": "skills/synclayer-sprint/SKILL.md",

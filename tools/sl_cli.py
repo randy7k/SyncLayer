@@ -446,9 +446,10 @@ GUARD_FILE_MAX = 262144
 GUARD_TOTAL_MAX = 4 * 1024 * 1024
 GUARD_ENTRY_MAX = 512
 _GUARD_HOOKS_RE = re.compile("[A-Za-z0-9_./-]{1,200}")
-# Una SECCION [include] o [includeIf ...] de .git/config (sobre el texto en minusculas): una linea que, tras espacios, empieza por `[` y el nombre de
-# la seccion. Una URL o un valor con la palabra `include` no es una seccion.
-_GUARD_INCLUDE_RE = re.compile(rb"^[ \t]*\[[ \t]*(include|includeif)(?=[ \t.\"\]])", re.M)
+# Una SECCION [include] o [includeIf ...] de .git/config (sobre el texto en minusculas), buscada SIN ancla de linea: git acepta un BOM al inicio,
+# varias secciones en una linea (`[core] [include]`, `[core][include]path=x`) y el CR suelto. Una URL o un valor con la palabra `include` no es
+# una seccion. `[ include ]` espaciado puede dar positivo: es seguro (falla cerrado).
+_GUARD_INCLUDE_RE = re.compile(rb"\[[ \t]*(include|includeif)(?=[ \t.\"\]])")
 # Nombres que git crea o quita en el uso normal (editar, fusionar, traer, bloquear): no entran en el listado de nombres de la guarda.
 _GUARD_VOLATILE = frozenset(("COMMIT_EDITMSG", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE", "SQUASH_MSG",
                              "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "index", "index.lock", "HEAD.lock", "config.lock",
@@ -482,6 +483,8 @@ RELEASE_HISTORY_STATES = {
     "not_utf8": "Notas: HISTORY.md no es UTF-8",
     "unreadable": "Notas: HISTORY.md no se pudo leer",
 }
+HISTORY_STATE_PREFIX = "Notas: HISTORY.md "
+MSG_PRD_HISTORY = "no se pudo leer HISTORY.md para la version base: %s; corrigelo o muevelo para aprobar el PRD"
 MSG_RELEASE_TOKEN = ("Huella del plan de producto: %s. Confirmarlo es decision del usuario: hace falta su respuesta afirmativa a la "
                      "pregunta de confirmacion de /sl-release.")
 MSG_RELEASE_CHANGED = ("el plan cambio desde que se mostro: no se escribio nada. Para ver el plan nuevo, el usuario vuelve a "
@@ -3023,14 +3026,14 @@ def _prd_lines(info):
 def _prd_fingerprint(root, info):
     """La huella de `prd approve` (12 hex): dominio `prd` (distinto de plan, plan-project, inherit y clear: una huella de otro
     dominio no la confirma), el proyecto (normcase), el hash canonico del PRD, el etag de product.json y, si `prd approve` va a CREAR el
-    estado, la version base tomada de HISTORY.md (`info["base"]`; vacia si product.json ya existe): un cambio de HISTORY.md invalida la huella."""
+    estado, la version base tomada de HISTORY.md (`info["base"]`; vacia si product.json ya existe): un cambio de la version base (la mayor `## [X.Y.Z]` de HISTORY.md) invalida la huella."""
     return _digest("prd", os.path.normcase(root), info["sha"], info["state_etag"], info.get("base") or "")[:12]
 
 
 def _prd_with_base(root, info):
     """Pone en `info["base"]` la version base de un product.json que `prd approve` va a crear (la misma regla de `release init`: la mayor
     `## [X.Y.Z]` de HISTORY.md por numeros, o 0.0.0 sin HISTORY.md o sin versiones); None si product.json ya existe. Con un HISTORY.md que no
-    se puede leer imprime su linea `Notas:` y devuelve False (no se crea un estado con una version dudosa)."""
+    se puede leer dice por stderr MSG_PRD_HISTORY (vocabulario de PRD, sin el prefijo `Notas:`) y devuelve False (no se crea un estado con una version dudosa)."""
     info["base"] = None
     if info["state"] is not None:
         return True
@@ -3040,7 +3043,10 @@ def _prd_with_base(root, info):
     elif hist_state == "absent":
         info["base"] = "0.0.0"
     else:
-        _say(RELEASE_HISTORY_STATES[hist_state])
+        reason = RELEASE_HISTORY_STATES[hist_state]
+        if reason.startswith(HISTORY_STATE_PREFIX):
+            reason = reason[len(HISTORY_STATE_PREFIX):]
+        _say(MSG_PRD_HISTORY % reason, sys.stderr)
         return False
     return True
 
@@ -4707,9 +4713,9 @@ def _guard_folder(hooks_dir):
     return listing, total
 
 
-def _guard_names(folder):
+def _guard_names(folder, volatile=True):
     """[[nombre, tipo]] en orden ordinal de las entradas de `folder` (SIN contenido; tipo `dir`, `file`, `link` u `other`; sin los nombres de
-    _GUARD_VOLATILE), `absent` (cadena) si no existe, o None si no es una carpeta real, es un enlace, tiene mas de GUARD_ENTRY_MAX entradas o
+    _GUARD_VOLATILE salvo con `volatile` falso, que cuenta TODA entrada), `absent` (cadena) si no existe, o None si no es una carpeta real, es un enlace, tiene mas de GUARD_ENTRY_MAX entradas o
     una lectura falla."""
     st, status = _lstat_status(folder)
     if status == "absent":
@@ -4727,7 +4733,7 @@ def _guard_names(folder):
         return None
     listing = []
     for name in sorted(names):
-        if name in _GUARD_VOLATILE:
+        if volatile and name in _GUARD_VOLATILE:
             continue
         est, estatus = _lstat_status(os.path.join(folder, name))
         if est is None or estatus != "ok":
@@ -4780,7 +4786,7 @@ def _git_guard(root):
             return None
     # Formas viejas de configurar remotos (.git/remotes/<nombre>, .git/branches/<nombre>): sin contenido hasheado, asi que cualquier entrada falla cerrado.
     for name in ("branches", "remotes"):
-        got = _guard_names(os.path.join(gdir, name))
+        got = _guard_names(os.path.join(gdir, name), False)
         if got is None or (got != "absent" and got):
             return None
     total = 0

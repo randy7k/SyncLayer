@@ -171,7 +171,7 @@ class ReleaseGit(tr.RBase):
         self.assertEqual(self.subject(), "product: release remote")
         self.assertTrue(self.clean())
         # el agente de documentacion renombra [Sin publicar]: HISTORY.md queda modificado y sin commit
-        self.put_history(tr.history_text("1.1.0", older=("1.0.0",)))
+        self.put_dated_history("1.1.0")
         preview = self.confirm("cut", "minor")
         new = self.label(preview, "Version").split(" -> ")[1]
         self.assertEqual(self.label(preview, "Etiqueta"), "v" + new)
@@ -221,7 +221,7 @@ class ReleaseGit(tr.RBase):
         self.confirm("init", "main")
         self.git("add", "--", "docs/product")
         self.git("commit", "-q", "-m", "init", "--", "docs/product")
-        self.put_history(tr.history_text("1.1.0", older=("1.0.0",)))
+        self.put_dated_history("1.1.0")
         preview = self.confirm("cut", "minor")
         version = self.label(preview, "Version").split(" -> ")[1]
         status = "\n".join(self.lines())

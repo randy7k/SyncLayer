@@ -18,15 +18,20 @@ Ningún agente ejecuta estos pasos y el propietario no pide a un agente que los 
    }
    ```
 
-   Sustituye `<AAAAMMDD-HHmm>` por la fecha y la hora reales y anota el nombre. El bloque entero se detiene al primer error: si falla, no sigas y no pegues las órdenes sueltas. `Copy-Item -Recurse` sigue las junctions y los enlaces: un `~/.claude/skills` enlazado a otra carpeta vuelve, al restaurar, como carpeta real con su contenido, no como enlace. La copia duplica credenciales y transcripciones: trátala como secreta y borra la copia al final. Para borrarla, y para borrar cualquier carpeta de prueba, no uses `Remove-Item -Recurse`: con enlaces dentro puede seguirlos. Usa `cmd /c rmdir /s /q` con la ruta entre comillas y confirma con `Test-Path` antes y después:
+   Sustituye `<AAAAMMDD-HHmm>` por la fecha y la hora reales y anota el nombre. El bloque entero se detiene al primer error: si falla, no sigas y no pegues las órdenes sueltas. `Copy-Item -Recurse` sigue las junctions y los enlaces: un `~/.claude/skills` enlazado a otra carpeta vuelve, al restaurar, como carpeta real con su contenido, no como enlace. La copia duplica credenciales y transcripciones: trátala como secreta y borra la copia al final. Para borrarla, y para borrar cualquier carpeta de prueba, no uses `Remove-Item -Recurse`: con enlaces dentro puede seguirlos. Usa `cmd /c rmdir /s /q` con la ruta entre comillas, dentro de un bloque atómico que antes comprueba la ruta contra una lista blanca (letra de unidad, barra invertida y sólo letras, dígitos, espacio, `_`, `.`, `-` y `\`, sin `..`; si no cumple, el bloque se detiene sin borrar) y confirma con `Test-Path` antes y después. Una ruta con otros caracteres se escribe con su ruta absoluta ya validada, nunca con `~`:
 
    ```powershell
-   Test-Path "$HOME\.claude-copia-<AAAAMMDD-HHmm>"
-   cmd /c rmdir /s /q "$HOME\.claude-copia-<AAAAMMDD-HHmm>"
-   Test-Path "$HOME\.claude-copia-<AAAAMMDD-HHmm>"
+   & {
+     $ErrorActionPreference = 'Stop'
+     $ruta = "$HOME\.claude-copia-<AAAAMMDD-HHmm>"
+     if ($ruta -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $ruta -match '\.\.') { throw "ruta no admitida para borrar: $ruta" }
+     Test-Path "$HOME\.claude-copia-<AAAAMMDD-HHmm>"
+     cmd /c rmdir /s /q "$HOME\.claude-copia-<AAAAMMDD-HHmm>"
+     Test-Path "$HOME\.claude-copia-<AAAAMMDD-HHmm>"
+   }
    ```
 
-   La primera orden `Test-Path` debe dar `True` y la última `False`; si da `True`, la copia no se borró. Para una carpeta de prueba cambia la ruta, no la forma.
+   La primera orden `Test-Path` debe dar `True` y la última `False`; si da `True`, la copia no se borró. Para una carpeta de prueba cambia la ruta (en `$ruta` y en las tres órdenes, iguales), no la forma ni la guarda.
 
 2. **Versión.** Anota la versión de Claude Code (`claude --version`) en la columna «Versión de Claude Code» del registro de cada comprobación.
 3. **Proyecto de prueba temporal.** Crea un proyecto de prueba en una carpeta temporal, fuera del clon de SyncLayer, en un disco fijo y sin enlaces ni junctions en su ruta. No uses la carpeta personal como raíz. Define una variable `$tmp` con la carpeta temporal y comprueba que no está en forma corta (un componente con `~1`, por ejemplo `NOMBRE~1`): SyncLayer rechaza esas rutas. Si `$tmp` trae `~1`, busca la ruta larga (por ejemplo, abriendo la carpeta en el Explorador de archivos y copiando su ruta) y asígnala a `$tmp` antes de seguir. Todas las órdenes de esta guía usan `$tmp` ya resuelta, no `$env:TEMP`; vuelve a definirla en cada terminal nueva.
@@ -71,7 +76,7 @@ Ningún agente ejecuta estos pasos y el propietario no pide a un agente que los 
    }
    ```
 
-   Si la copia no trae `settings.json`, el bloque lo omite sin error. Si el bloque falla a medias, no repitas órdenes sueltas: mira qué existe y decide con calma. Cuando todo esté en orden, borra la carpeta rota, la copia y los dos proyectos de prueba con `cmd /c rmdir /s /q` y la comprobación `Test-Path` de arriba.
+   Si la copia no trae `settings.json`, el bloque lo omite sin error. Si el bloque falla a medias, no repitas órdenes sueltas: mira qué existe y decide con calma. Cuando todo esté en orden, borra la carpeta rota, la copia y los dos proyectos de prueba con el bloque guardado de arriba (cambiando la ruta) y la comprobación `Test-Path`.
 
 6. **Datos falsos.** Cualquier archivo de prueba con un «secreto» (por ejemplo un `.env`) lleva un valor inventado, nunca uno real.
 
@@ -123,9 +128,13 @@ $destino = "$tmp\synclayer-verif-destino"
 **Deshacer:** borra el destino temporal con la forma exacta, confirmando con `Test-Path` antes y después (la primera debe dar `True` y la última `False`):
 
 ```powershell
-Test-Path $destino
-cmd /c rmdir /s /q "$destino"
-Test-Path $destino
+& {
+  $ErrorActionPreference = 'Stop'
+  if ($destino -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $destino -match '\.\.') { throw "ruta no admitida para borrar: $destino" }
+  Test-Path $destino
+  cmd /c rmdir /s /q "$destino"
+  Test-Path $destino
+}
 ```
 
 ### V7-2: el instalador rechaza un origen bajo una junction
@@ -155,9 +164,14 @@ Test-Path $clon
 ```
 
 ```powershell
-Test-Path "$tmp\synclayer-verif-destino-origen"
-cmd /c rmdir /s /q "$tmp\synclayer-verif-destino-origen"
-Test-Path "$tmp\synclayer-verif-destino-origen"
+& {
+  $ErrorActionPreference = 'Stop'
+  $ruta = "$tmp\synclayer-verif-destino-origen"
+  if ($ruta -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $ruta -match '\.\.') { throw "ruta no admitida para borrar: $ruta" }
+  Test-Path "$tmp\synclayer-verif-destino-origen"
+  cmd /c rmdir /s /q "$tmp\synclayer-verif-destino-origen"
+  Test-Path "$tmp\synclayer-verif-destino-origen"
+}
 ```
 
 ### V7-3: reinstalación real en tu instalación de usuario
@@ -201,16 +215,21 @@ Test-Path "$tmp\synclayer-verif-destino-origen"
 
 6. Reinicia Claude Code, abre una sesión en el proyecto de prueba y corre `/sl-status`: debe dar `Proyecto: <ruta del proyecto de prueba>` y el mismo nivel global que anotaste en el paso 1; si no, detente.
 
-7. Mira el aviso de versionado de `/sl-status` con un proyecto que tiene nivel propio: sale sólo si el proyecto tiene configuración o estado de proyecto, así que antes corre `/sl-level 5` en el proyecto de prueba y exige `Alcance: proyecto <ruta del proyecto de prueba>`. Después corre `/sl-status` y exige estas líneas: `SyncLayer no escribe .gitignore ni toca .git` (dentro del recordatorio), las tres rutas `.claude/agents/`, `.claude/synclayer-config.json` y `.claude/synclayer-manifest.json`, y `SyncLayer no consulta git ni lee .gitignore: no sabe si esos archivos ya estan ignorados o versionados`. Después sigue con G1-F8-5 (los ocho comandos con sus dos prefijos).
+7. Mira el aviso de versionado de `/sl-status` con un proyecto que tiene nivel propio: sale sólo si el proyecto tiene configuración o estado de proyecto, así que antes corre `/sl-level 5` en el proyecto de prueba y exige `Alcance: proyecto <ruta del proyecto de prueba>`. Después corre `/sl-status` y exige estas líneas: `SyncLayer no escribe .gitignore ni toca .git` (dentro del recordatorio), las tres rutas `.claude/agents/`, `.claude/synclayer-config.json` y `.claude/synclayer-manifest.json`, y `SyncLayer no consulta git ni lee .gitignore: no sabe si esos archivos ya estan ignorados o versionados`. Después sigue con G1-F8-5 (los doce comandos con sus dos prefijos).
 
 **Resultado esperado (a observar):** rama y árbol del clon como esperabas, ensayo con 0 y `MODIFICADO=0`, instalación con 0, segundo ensayo todo `IGUAL`, `/sl-status` sin cambios de nivel y, con nivel propio, el aviso de versionado completo. El efecto en Claude Code real sigue sin verificar.
 
 **Deshacer:** cierra todas las sesiones. Quita primero el nivel propio del proyecto de prueba: corre `/sl-level --inherit` (con su pregunta de confirmación) y mira que `/sl-status` dice «no tiene (hereda la global)». Después restaura `~/.claude` con el procedimiento del paso 5 de «Antes de empezar». El instalador no borra nada: lo que dejó (skills, lanzador y puntero) sólo desaparece al restaurar desde la copia de seguridad. Si el paso 4 mostró una línea `Respaldo:`, existe una carpeta hermana de `~/.claude` con la forma `~/.claude-backup-<yyyyMMdd-HHmmss>` (con la fecha y la hora de esa línea); puede traer credenciales: trátala como secreta y bórrala con la forma exacta, confirmando con `Test-Path` antes y después (la primera debe dar `True` y la última `False`; si no hubo respaldo, la primera da `False` y no hay nada que borrar):
 
 ```powershell
-Test-Path "$HOME\.claude-backup-<yyyyMMdd-HHmmss>"
-cmd /c rmdir /s /q "$HOME\.claude-backup-<yyyyMMdd-HHmmss>"
-Test-Path "$HOME\.claude-backup-<yyyyMMdd-HHmmss>"
+& {
+  $ErrorActionPreference = 'Stop'
+  $ruta = "$HOME\.claude-backup-<yyyyMMdd-HHmmss>"
+  if ($ruta -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $ruta -match '\.\.') { throw "ruta no admitida para borrar: $ruta" }
+  Test-Path "$HOME\.claude-backup-<yyyyMMdd-HHmmss>"
+  cmd /c rmdir /s /q "$HOME\.claude-backup-<yyyyMMdd-HHmmss>"
+  Test-Path "$HOME\.claude-backup-<yyyyMMdd-HHmmss>"
+}
 ```
 
 ## V6: /sl-clear con /clear
@@ -476,9 +495,14 @@ Restaura los cuatro archivos de ajustes desde la copia propia `~/.claude-hostil-
 Repite la orden de existencia y hash del paso 7: deben coincidir con los del paso 1; si algo cambió, avisa en la fila del registro. Después borra la copia propia con la forma exacta, confirmando con `Test-Path` antes y después (la primera `True`, la última `False`):
 
 ```powershell
-Test-Path "$HOME\.claude-hostil-<AAAAMMDD-HHmm>"
-cmd /c rmdir /s /q "$HOME\.claude-hostil-<AAAAMMDD-HHmm>"
-Test-Path "$HOME\.claude-hostil-<AAAAMMDD-HHmm>"
+& {
+  $ErrorActionPreference = 'Stop'
+  $ruta = "$HOME\.claude-hostil-<AAAAMMDD-HHmm>"
+  if ($ruta -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $ruta -match '\.\.') { throw "ruta no admitida para borrar: $ruta" }
+  Test-Path "$HOME\.claude-hostil-<AAAAMMDD-HHmm>"
+  cmd /c rmdir /s /q "$HOME\.claude-hostil-<AAAAMMDD-HHmm>"
+  Test-Path "$HOME\.claude-hostil-<AAAAMMDD-HHmm>"
+}
 ```
 
 ### V6-6: un archivo largo
@@ -562,9 +586,14 @@ Test-Path "$proy\.synclayer"
 ```
 
 ```powershell
-Test-Path "$tmp\synclayer-verif-fuera"
-cmd /c rmdir /s /q "$tmp\synclayer-verif-fuera"
-Test-Path "$tmp\synclayer-verif-fuera"
+& {
+  $ErrorActionPreference = 'Stop'
+  $ruta = "$tmp\synclayer-verif-fuera"
+  if ($ruta -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $ruta -match '\.\.') { throw "ruta no admitida para borrar: $ruta" }
+  Test-Path "$tmp\synclayer-verif-fuera"
+  cmd /c rmdir /s /q "$tmp\synclayer-verif-fuera"
+  Test-Path "$tmp\synclayer-verif-fuera"
+}
 ```
 
 ### V6-8: un traspaso sin marcador
@@ -660,7 +689,7 @@ Cada comprobación que escribe empieza con una copia del proyecto de prueba y de
    }
    ```
 
-4. Define el bloque «Restauración» (vuelve las tres carpetas al estado de la copia `<N>`). Cierra las sesiones y corre `Set-Location $tmp` antes. Se niega si la carpeta actual está dentro de las carpetas de prueba, si las variables no son EXACTAMENTE las de prueba, si falta algo de la copia o si la copia no trae `.git`; borra con `cmd /c rmdir /s /q` confirmando con `Test-Path` antes y después, vuelve a copiar y comprueba que la raíz de git del proyecto restaurado es `$proy`:
+4. Define el bloque «Restauración» (vuelve las tres carpetas al estado de la copia `<N>`). Cierra las sesiones y corre `Set-Location $tmp` antes. Se niega si la carpeta actual está dentro de las carpetas de prueba, si las variables no son EXACTAMENTE las de prueba, si falta algo de la copia o si la copia no trae `.git`; borra con `cmd /c rmdir /s /q` (con la lista blanca de ruta del bloque) confirmando con `Test-Path` antes y después, vuelve a copiar y comprueba que la raíz de git del proyecto restaurado es `$proy`:
 
    ```powershell
    & {
@@ -673,7 +702,7 @@ Cada comprobación que escribe empieza con una copia del proyecto de prueba y de
      $copia = "$tmp\synclayer-verif-copia-V8-$n"
      foreach ($c in "$copia\producto", "$copia\remoto-a.git", "$copia\remoto-b.git") { if (-not (Test-Path -LiteralPath $c -PathType Container)) { throw "falta en la copia: $c" } }
      if (-not (Test-Path -LiteralPath "$copia\producto\.git" -PathType Container)) { throw 'la copia no tiene .git' }
-     foreach ($d in $proy, $remA, $remB) { if ($d -match '[&^%!()<>|"]') { throw "ruta con caracteres que cmd interpreta: $d" } }
+     foreach ($d in $proy, $remA, $remB) { if ($d -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $d -match '\.\.') { throw "ruta no admitida para borrar: $d" } }
      foreach ($d in $proy, $remA, $remB) {
        if (Test-Path -LiteralPath $d) { cmd /c rmdir /s /q "$d" }
        if (Test-Path -LiteralPath $d) { throw "no se borro: $d" }
@@ -790,7 +819,7 @@ Cada comprobación que escribe empieza con una copia del proyecto de prueba y de
   if ([string]::IsNullOrWhiteSpace($tmp) -or $tmp -match '\.\.') { throw 'tmp vacia o con ..' }
   if ($proy -ne "$tmp\synclayer-verif-producto" -or $remA -ne "$tmp\synclayer-verif-remoto-a.git" -or $remB -ne "$tmp\synclayer-verif-remoto-b.git") { throw 'las variables no son las de la prueba' }
   if ((Get-Location).Path -like "$tmp\synclayer-verif-*") { throw 'sal de las carpetas de prueba: Set-Location $tmp' }
-  foreach ($d in $proy, $remA, $remB) { if ($d -match '[&^%!()<>|"]') { throw "ruta con caracteres que cmd interpreta: $d" } }
+  foreach ($d in $proy, $remA, $remB) { if ($d -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $d -match '\.\.') { throw "ruta no admitida para borrar: $d" } }
   foreach ($d in $proy, $remA, $remB) {
     if (Test-Path -LiteralPath $d) { cmd /c rmdir /s /q "$d" }
     if (Test-Path -LiteralPath $d) { throw "no se borro: $d" }
@@ -931,9 +960,14 @@ Cada comprobación que escribe empieza con una copia del proyecto de prueba y de
 **Deshacer:** restaura siempre: cierra las sesiones, corre «Ajustes: restaurar» si los hashes cambiaron, restaura la copia de V8-9 con el bloque «Restauración» de V8-1 (con `<N>` igual a 9) y borra la carpeta de hashes con la forma exacta, confirmando con `Test-Path` antes y después (guarda credenciales posibles):
 
 ```powershell
-Test-Path "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
-cmd /c rmdir /s /q "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
-Test-Path "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
+& {
+  $ErrorActionPreference = 'Stop'
+  $ruta = "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
+  if ($ruta -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $ruta -match '\.\.') { throw "ruta no admitida para borrar: $ruta" }
+  Test-Path "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
+  cmd /c rmdir /s /q "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
+  Test-Path "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
+}
 ```
 
 ### V8-10: una rama de tarjeta que cambia `status:`
@@ -977,9 +1011,14 @@ Test-Path "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
 **Deshacer:** si hubo diferencias, corre «Ajustes: restaurar» siempre y borra la carpeta de hashes con la forma exacta, confirmando con `Test-Path` antes y después (guarda credenciales posibles). Restaura el proyecto sólo si NO sigues con V8-13 (V8-13 parte de la release registrada y etiquetada, sin publicar, que deja esta comprobación): restaura la copia de V8-12 con el bloque «Restauración» de V8-1 (con `<N>` igual a 12). Si sigues, no restaures el proyecto:
 
 ```powershell
-Test-Path "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
-cmd /c rmdir /s /q "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
-Test-Path "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
+& {
+  $ErrorActionPreference = 'Stop'
+  $ruta = "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
+  if ($ruta -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $ruta -match '\.\.') { throw "ruta no admitida para borrar: $ruta" }
+  Test-Path "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
+  cmd /c rmdir /s /q "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
+  Test-Path "$HOME\.claude-hashes-<AAAAMMDD-HHmm>"
+}
 ```
 
 ### V8-13: `/sl-release publish`
@@ -1171,9 +1210,14 @@ Reinicia la sesión después de editar y mira con `/permissions` que las reglas 
 Cierra todas las sesiones, quita de los archivos de ajustes las reglas añadidas (incluidas las dos temporales de la orden testigo y cualquier regla `allow` que haya creado «no volver a preguntar») y restaura los cuatro archivos desde las copias `*-antes-de-reglas.json` de la carpeta `~/.claude-reglas-<AAAAMMDD-HHmm>` aunque no se vea ningún cambio: así queda el archivo exacto. Para `~/.claude/settings.json` usa `Copy-Item -Force` desde la copia; si no existía, bórralo. `settings.local.json` de usuario: restáuralo desde su copia si existía; si no existía antes, bórralo. `.claude/settings.json` del proyecto de prueba: restáuralo si existía; si no existía, bórralo. `.claude/settings.local.json` del proyecto de prueba: restáuralo si existía; si no existía, bórralo. Si `/sl-status` no dice «no tiene (hereda la global)» en el proyecto de prueba, corre `/sl-level --inherit` (con su pregunta de confirmación). Después borra la carpeta de copias con la forma exacta, confirmando con `Test-Path` antes y después (la copia completa se borra al final de todo, con `cmd /c rmdir`):
 
 ```powershell
-Test-Path "$HOME\.claude-reglas-<AAAAMMDD-HHmm>"
-cmd /c rmdir /s /q "$HOME\.claude-reglas-<AAAAMMDD-HHmm>"
-Test-Path "$HOME\.claude-reglas-<AAAAMMDD-HHmm>"
+& {
+  $ErrorActionPreference = 'Stop'
+  $ruta = "$HOME\.claude-reglas-<AAAAMMDD-HHmm>"
+  if ($ruta -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $ruta -match '\.\.') { throw "ruta no admitida para borrar: $ruta" }
+  Test-Path "$HOME\.claude-reglas-<AAAAMMDD-HHmm>"
+  cmd /c rmdir /s /q "$HOME\.claude-reglas-<AAAAMMDD-HHmm>"
+  Test-Path "$HOME\.claude-reglas-<AAAAMMDD-HHmm>"
+}
 ```
 
 La primera orden debe dar `True` y la última `False`. Reinicia y mira con `/permissions` que ya no aparecen.
@@ -1296,7 +1340,7 @@ Cada comprobación es un bloque con su identificador, sus pasos, su resultado es
 
 **Resultado esperado (a observar):** el instalador cambia el texto de la carpeta de planes; que el planificador la use depende del prompt y no está verificado.
 
-**Deshacer:** borra `.claude/agents/atlas.md` del proyecto de prueba y la carpeta temporal del destino de prueba (con `cmd /c rmdir /s /q`).
+**Deshacer:** borra `.claude/agents/atlas.md` del proyecto de prueba y la carpeta temporal del destino de prueba (con el bloque guardado de borrado de «Antes de empezar», con su lista blanca de ruta).
 
 ### G1-F5-2: un agente de proyecto reemplaza al global
 
@@ -1369,7 +1413,7 @@ Cada comprobación es un bloque con su identificador, sus pasos, su resultado es
 
 **Resultado esperado (a observar):** que la skill aparezca sin reiniciar o con `/reload-skills`; la carga en caliente de skills nuevas no se ha observado.
 
-**Deshacer:** deja la skill de prueba en su sitio: se usa hasta G1-F8-4 y se quita al final de ese grupo. Si no sigues hasta G1-F8-4, borra `~/.claude/skills/zz-prueba` con `cmd /c rmdir /s /q "$HOME\.claude\skills\zz-prueba"`.
+**Deshacer:** deja la skill de prueba en su sitio: se usa hasta G1-F8-4 y se quita al final de ese grupo. Si no sigues hasta G1-F8-4, borra `~/.claude/skills/zz-prueba` con el bloque guardado de borrado de G1-F8-4.
 
 ### G1-F8-2: disable-model-invocation
 
@@ -1383,7 +1427,7 @@ Cada comprobación es un bloque con su identificador, sus pasos, su resultado es
 
 **Resultado esperado (documentado):** con `disable-model-invocation: true` la skill sólo carga cuando el usuario escribe `/nombre`, y Claude no puede invocarla. Fuente: https://code.claude.com/docs/en/skills.
 
-**Deshacer:** deja la skill de prueba en su sitio para G1-F8-3 y G1-F8-4. Si no sigues hasta G1-F8-4, borra `~/.claude/skills/zz-prueba` con `cmd /c rmdir /s /q "$HOME\.claude\skills\zz-prueba"`.
+**Deshacer:** deja la skill de prueba en su sitio para G1-F8-3 y G1-F8-4. Si no sigues hasta G1-F8-4, borra `~/.claude/skills/zz-prueba` con el bloque guardado de borrado de G1-F8-4.
 
 ### G1-F8-3: argumentos, HOME y plazo en prosa
 
@@ -1398,7 +1442,7 @@ Cada comprobación es un bloque con su identificador, sus pasos, su resultado es
 
 **Resultado esperado (a observar):** cómo se sustituye `$ARGUMENTS` vacío, que `$HOME` llegue intacto, que un `timeout:` escrito en prosa sea respetado, y el orden entre la sustitución y los bloques `!`.
 
-**Deshacer:** deja la skill de prueba en su sitio para G1-F8-4. Si no sigues hasta G1-F8-4, borra `~/.claude/skills/zz-prueba` con `cmd /c rmdir /s /q "$HOME\.claude\skills\zz-prueba"`.
+**Deshacer:** deja la skill de prueba en su sitio para G1-F8-4. Si no sigues hasta G1-F8-4, borra `~/.claude/skills/zz-prueba` con el bloque guardado de borrado de G1-F8-4.
 
 ### G1-F8-4: AskUserQuestion fuera de la sesión interactiva
 
@@ -1415,9 +1459,14 @@ Cada comprobación es un bloque con su identificador, sus pasos, su resultado es
 **Deshacer:** fin del grupo de skills de prueba: borra la carpeta con la forma exacta, confirmando con `Test-Path` antes y después, y mira con la copia de seguridad que el resto de `skills/` no cambió:
 
 ```powershell
-Test-Path "$HOME\.claude\skills\zz-prueba"
-cmd /c rmdir /s /q "$HOME\.claude\skills\zz-prueba"
-Test-Path "$HOME\.claude\skills\zz-prueba"
+& {
+  $ErrorActionPreference = 'Stop'
+  $ruta = "$HOME\.claude\skills\zz-prueba"
+  if ($ruta -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $ruta -match '\.\.') { throw "ruta no admitida para borrar: $ruta" }
+  Test-Path "$HOME\.claude\skills\zz-prueba"
+  cmd /c rmdir /s /q "$HOME\.claude\skills\zz-prueba"
+  Test-Path "$HOME\.claude\skills\zz-prueba"
+}
 ```
 
 ### G1-F8-5: los comandos de SyncLayer tras reinstalar
@@ -1456,7 +1505,7 @@ Test-Path "$HOME\.claude\skills\zz-prueba"
 
 **Resultado esperado (a observar):** una corrida no interactiva mostró que la copia de proyecto reemplaza al global, sin duplicados y también desde una subcarpeta; falta la confirmación interactiva y el caso del worktree.
 
-**Deshacer:** borra la copia del proyecto de prueba y quita el worktree con `git worktree remove --force <carpeta-temporal>` desde el proyecto de prueba (si queda la carpeta, `cmd /c rmdir /s /q`).
+**Deshacer:** borra la copia del proyecto de prueba y quita el worktree con `git worktree remove --force <carpeta-temporal>` desde el proyecto de prueba (si queda la carpeta, bórrala con el bloque guardado de borrado de «Antes de empezar», con su lista blanca de ruta).
 
 ### G1-F9-2: el nombre a igualar con alias
 
@@ -1517,7 +1566,7 @@ Test-Path "$HOME\.claude\skills\zz-prueba"
 
 **Resultado esperado (a observar):** `python` resuelve a un intérprete real y el paso 4 imprime 2 con el motivo por stderr. Si el shell que lanza el hook no encuentra `python`, sale con 127 y la llamada pasa (la guarda falla abierta); eso no se puede arreglar desde el script.
 
-**Deshacer:** si `git add .` no se bloqueó, deshaz el staging con `git -C "$tmp\synclayer-verif-proyecto" reset`. Es la última comprobación que usa los proyectos de prueba: bórralos con `cmd /c rmdir /s /q "$tmp\synclayer-verif-proyecto"` y `cmd /c rmdir /s /q "$tmp\synclayer-verif-proyecto-2"`, y confirma con `Test-Path` que ya no existen. No toca `~/.claude`.
+**Deshacer:** si `git add .` no se bloqueó, deshaz el staging con `git -C "$tmp\synclayer-verif-proyecto" reset`. Es la última comprobación que usa los proyectos de prueba: bórralos con el bloque guardado de borrado de «Antes de empezar», una vez para `$tmp\synclayer-verif-proyecto` y otra para `$tmp\synclayer-verif-proyecto-2`, y confirma con `Test-Path` que ya no existen. No toca `~/.claude`.
 
 ## Registro
 
@@ -1595,7 +1644,7 @@ Cuando termines, anota cada fila del [Registro](#registro) con la fecha, la vers
   foreach ($h in Get-ChildItem -LiteralPath $HOME -Directory -Filter '.claude-hashes-*') {
     if ($h.Name -match '^\.claude-hashes-\d{8}-\d{4}$') { $objetivos += $h.FullName }
   }
-  foreach ($d in $objetivos) { if ($d -match '[&^%!()<>|"]') { throw "ruta con caracteres que cmd interpreta: $d" } }
+  foreach ($d in $objetivos) { if ($d -notmatch '^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$' -or $d -match '\.\.') { throw "ruta no admitida para borrar: $d" } }
   foreach ($d in $objetivos) {
     if (Test-Path -LiteralPath $d) { cmd /c rmdir /s /q "$d" }
     if (Test-Path -LiteralPath $d) { throw "no se borro: $d" }

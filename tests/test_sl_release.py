@@ -120,6 +120,15 @@ class RBase(tb.Base):
             full += ["--cwd", value]
         return tc.run(full + ["release"] + list(args), cwd=self.work, home=self.home)
 
+    def put_dated_history(self, new, older=("1.0.0",)):
+        """HISTORY.md con la seccion `new` fechada con la `Fecha:` que imprime la vista previa de `release cut minor` (reloj real de
+        un proceso hijo), no con el reloj de la prueba: asi no falla si el dia UTC cambia entre importar el modulo y correr la prueba."""
+        self.put_history(history_text(None, older=older))
+        code, out, err = self.rcli("cut", "minor")
+        found = re.findall(r"^Fecha: (\d{4}-\d{2}-\d{2})$", out, re.M)
+        self.assertEqual((code, len(found)), (0, 1), out + err)
+        self.put_history(history_text(new, date=found[0], older=older))
+
     def rtoken(self, *args):
         code, out, err = self.rcli(*args)
         self.assertEqual((code, err), (0, ""), out)
@@ -1125,6 +1134,15 @@ class B4Launcher(unittest.TestCase):
         self.state = os.path.join(self.proj, "docs", "product", "product.json")
         self.decoy_before = tl.tree_hash(self.decoy)
 
+    def put_dated_history_launcher(self, new):
+        """Como RBase.put_dated_history, por el lanzador: la fecha sale de la `Fecha:` de la vista previa, no del reloj de la prueba."""
+        history = os.path.join(self.proj, "HISTORY.md")
+        tl.write(history, history_text(None, older=("1.0.0",)))
+        code, out, err = self.launch("release", "cut", "minor")
+        found = re.findall(r"^Fecha: (\d{4}-\d{2}-\d{2})$", out, re.M)
+        self.assertEqual((code, len(found)), (0, 1), out + err)
+        tl.write(history, history_text(new, date=found[0], older=("1.0.0",)))
+
     def launch(self, *args):
         env = dict(os.environ)
         env["HOME"] = self.home
@@ -1145,7 +1163,7 @@ class B4Launcher(unittest.TestCase):
         code, out, err = self.launch("release", "remote", "fork")
         self.assertEqual((code, err), (0, ""), out)
         self.assertEqual(self.launch("release", "remote", "fork", "--confirm", TOKEN_RE.findall(out)[0])[0], 0)
-        tl.write(os.path.join(self.proj, "HISTORY.md"), history_text("1.1.0", older=("1.0.0",)))
+        self.put_dated_history_launcher("1.1.0")
         code, out, err = self.launch("release", "cut", "minor")
         self.assertEqual((code, err), (0, ""), out)
         before = tl.tree_hash(self.proj)
@@ -1165,7 +1183,7 @@ class B4Launcher(unittest.TestCase):
         self.assertEqual(self.launch("release", "notes")[0], 1)   # sin product.json
         code, out, err = self.launch("release", "init", "main")
         self.assertEqual(self.launch("release", "init", "main", "--confirm", TOKEN_RE.findall(out)[0])[0], 0)
-        tl.write(os.path.join(self.proj, "HISTORY.md"), history_text("1.1.0", older=("1.0.0",)))
+        self.put_dated_history_launcher("1.1.0")
         code, out, err = self.launch("release", "cut", "minor")
         self.assertEqual(self.launch("release", "cut", "minor", "--confirm", TOKEN_RE.findall(out)[0])[0], 0)
         syn = os.path.join(self.proj, ".synclayer")
@@ -1900,7 +1918,15 @@ class B15GuardHardening(GuardBase):
             "hookspath-twice": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[core]\n\thooksPath = a\n\thooksPath = b\n")),
             "commondir": lambda mod: self.refuses(mod, lambda: put(self.p("commondir"), b"../x\n")),
             "include-upper": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"  [INCLUDE]\n\tpath = ../x\n")),
+            # Fail-closed ACEPTADO: git rechaza `[ includeIf ... ]` con espacios tras `[`, pero la guarda lo trata como include (positivo seguro).
             "includeif-spaced": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[ includeIf \"gitdir:x\" ]\n\tpath = ../x\n")),
+            "include-bom": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"\xef\xbb\xbf[include]\n\tpath = ../x\n")),
+            "include-same-line-core": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[core] [include]\n\tpath = ../x\n")),
+            "include-same-line-glued": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[core][include]path=../x\n")),
+            "include-lone-cr": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[core]\r[include]\r\tpath = ../x\r")),
+            "remotes-index": lambda mod: self.refuses(mod, lambda: put(self.p("remotes", "index"), b"URL: x\n")),
+            "remotes-fetch-head": lambda mod: self.refuses(mod, lambda: put(self.p("remotes", "FETCH_HEAD"), b"URL: x\n")),
+            "branches-index": lambda mod: self.refuses(mod, lambda: put(self.p("branches", "index"), b"URL: x\n")),
             "url-with-include-word": lambda mod: self.passes(mod, lambda: put(
                 self.p("config"), b"[remote \"origin\"]\n\turl = https://example.com/acme/include-tools.git\n")),
             "remotes-entry": lambda mod: self.refuses(mod, lambda: put(self.p("remotes", "origin"), b"URL: x\n")),
@@ -2040,7 +2066,18 @@ class B15GuardHardening(GuardBase):
         ("info-new-entry", "for folder in (gdir, os.path.join(gdir, \"info\")):", "for folder in (gdir,):", 1),
         ("info-not-a-folder", "    if status != \"ok\" or ui_config.is_link(st) or not stat.S_ISDIR(st.st_mode):\n        return None\n    names = []\n    try:\n        with os.scandir(folder)",
          "    if status != \"ok\" or ui_config.is_link(st):\n        return None\n    if not stat.S_ISDIR(st.st_mode):\n        return \"absent\"\n    names = []\n    try:\n        with os.scandir(folder)", 1),
-        ("volatile-names", "        if name in _GUARD_VOLATILE:", "        if False:", 1),
+        ("volatile-names", "        if volatile and name in _GUARD_VOLATILE:", "        if False:", 1),
+        ("remotes-index", "_guard_names(os.path.join(gdir, name), False)", "_guard_names(os.path.join(gdir, name))", 1),
+        ("remotes-fetch-head", "_guard_names(os.path.join(gdir, name), False)", "_guard_names(os.path.join(gdir, name))", 1),
+        ("branches-index", "_guard_names(os.path.join(gdir, name), False)", "_guard_names(os.path.join(gdir, name))", 1),
+        ("include-bom", '_GUARD_INCLUDE_RE = re.compile(rb"\\[[ \\t]*(include|includeif)(?=[ \\t.\\"\\]])")',
+         '_GUARD_INCLUDE_RE = re.compile(rb"^[ \\t]*\\[[ \\t]*(include|includeif)(?=[ \\t.\\"\\]])", re.M)', 1),
+        ("include-same-line-core", '_GUARD_INCLUDE_RE = re.compile(rb"\\[[ \\t]*(include|includeif)(?=[ \\t.\\"\\]])")',
+         '_GUARD_INCLUDE_RE = re.compile(rb"^[ \\t]*\\[[ \\t]*(include|includeif)(?=[ \\t.\\"\\]])", re.M)', 1),
+        ("include-same-line-glued", '_GUARD_INCLUDE_RE = re.compile(rb"\\[[ \\t]*(include|includeif)(?=[ \\t.\\"\\]])")',
+         '_GUARD_INCLUDE_RE = re.compile(rb"^[ \\t]*\\[[ \\t]*(include|includeif)(?=[ \\t.\\"\\]])", re.M)', 1),
+        ("include-lone-cr", '_GUARD_INCLUDE_RE = re.compile(rb"\\[[ \\t]*(include|includeif)(?=[ \\t.\\"\\]])")',
+         '_GUARD_INCLUDE_RE = re.compile(rb"^[ \\t]*\\[[ \\t]*(include|includeif)(?=[ \\t.\\"\\]])", re.M)', 1),
         ("hookspath-folder", "        if b\"hookspath\" in lowered:\n", "        if False:\n", 1),
         ("modules", 'for name in ("modules", "config.worktree", "commondir"):', 'for name in ("config.worktree", "commondir"):', 1),
         ("config-worktree", 'for name in ("modules", "config.worktree", "commondir"):', 'for name in ("modules", "commondir"):', 1),

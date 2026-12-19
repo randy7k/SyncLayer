@@ -3018,6 +3018,8 @@ P_APPROVE = (
     "the project, says that nothing is published, says in a sentence of its own, if the line `Rama de integracion:` said "
     "`sin fijar`, that the current branch is not a declared integration branch,",
     "says that the user must choose `No aprobar` if the user did not re-read `docs/product/PRD.md` after its last edit.",
+    "If the preview printed the line `Version base: <X.Y.Z>`, the question also names that version as the one that "
+    "`docs/product/product.json` will be created with.",
     "The fingerprint is NOT a confirmation from the user: it can be reproduced from readable files and you can see it. Run "
     "nothing else before the answer. If AskUserQuestion is not available, or the answer is anything other than the approve "
     "option, approve nothing. A free-text answer is not the approve option, even if it says to approve. An earlier request to "
@@ -5338,7 +5340,8 @@ R_GH_MISSING = ("`gh no esta disponible: no se creo el GitHub Release; el resto 
 R_STOP_11 = "stop, then go to step 11 (run no other command)"
 R_GITIGNORE_NOTICE = ("`el GitHub Release exige que .synclayer/.gitignore exista con exactamente * y un salto de linea (release notes se niega "
                       "si falta o es distinto); si falta, el release local y el push siguen valiendo y el GitHub Release se retoma con la forma "
-                      "publish despues de crear ese .gitignore con /sl-clear o a mano`")
+                      "publish despues de crear ese .gitignore: con /sl-clear (que ademas escribe un traspaso y lleva al flujo de /clear) o a mano con el "
+                      "byte * y un salto de linea`")
 R_REMOTE_STEP4 = ("Then run the line of step 8 (`git remote`, with no argument) and keep its whole output; if it exits with a code other than 0, "
                   "stop before delegating.")
 R_REMOTE_SAME = ("In `major`, `minor` or `patch`, when step 4 ran, the output must also be exactly the output that step 4 kept (the same lines in "

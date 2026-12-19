@@ -1869,6 +1869,72 @@ class Case28To29V7V6(unittest.TestCase):
             with self.subTest(s=s):
                 self.fails(self.good.replace("## " + T_V7 + NL, "## " + T_V7 + NL + NL + s + NL, 1), "agente")
 
+# Todo `cmd /c rmdir /s /q` de la guia ENTERA va dentro de un bloque con una guarda de LISTA BLANCA antes: la ruta debe cumplir
+# `^[A-Za-z]:\\[A-Za-z0-9 _.\\-]+$` y no llevar `..`; si no, el bloque se detiene sin borrar. La ruta que se comprueba es la que se borra: una
+# variable (`$d`, `$destino`) se comprueba tal cual y una ruta literal se asigna antes a `$ruta`, con el MISMO texto.
+RM_WHITELIST = "'^[A-Za-z]:" + chr(92) * 2 + "[A-Za-z0-9 _." + chr(92) * 2 + "-]+$'"
+RM_TARGET = re.compile(r'cmd /c rmdir /s /q "([^"\n]+)"')
+
+
+def rm_guard(var):
+    return "if (" + var + " -notmatch " + RM_WHITELIST + " -or " + var + " -match '" + chr(92) + "." + chr(92) + ".')"
+
+
+def rmdir_guard_problems(md):
+    problems = []
+    for m in FENCE.finditer(md):
+        block = m.group(0)
+        for rm in RM_TARGET.finditer(block):
+            target = rm.group(1)
+            var = target if re.fullmatch(r"\$[A-Za-z]+", target) else "$ruta"
+            if var == "$ruta" and ("$ruta = " + chr(34) + target + chr(34)) not in block:
+                problems.append("rmdir /s /q sin `$ruta = ` con la misma ruta: " + target)
+            at = block.find(rm_guard(var))
+            if at < 0 or at > rm.start():
+                problems.append("rmdir /s /q sin la guarda de lista blanca antes: " + target)
+            if "& {" not in block or "$ErrorActionPreference = 'Stop'" not in block:
+                problems.append("rmdir /s /q fuera de un bloque atomico: " + target)
+    return problems
+
+
+class RmdirWhitelistGuard(unittest.TestCase):
+    """La guarda de lista blanca antes de cada `cmd /c rmdir /s /q` de la guia real, con mutantes que la quitan o la desvian."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.md = read_text(GUIDE)   # la guia ENTERA, V8 incluida
+
+    def test_the_real_guide_guards_every_recursive_rmdir(self):
+        self.assertEqual(rmdir_guard_problems(self.md), [])
+        self.assertGreaterEqual(len(RM_TARGET.findall(self.md)), 13)
+
+    def test_the_whitelist_is_the_one_asked_for_and_replaces_the_blacklist(self):
+        self.assertEqual(RM_WHITELIST, "'^[A-Za-z]:" + chr(92) * 2 + "[A-Za-z0-9 _." + chr(92) * 2 + "-]+$'")
+        self.assertNotIn("que cmd interpreta", self.md)
+
+    def test_mutants_are_caught(self):
+        guard = rm_guard("$ruta")
+        self.assertIn(guard, self.md)
+        first = RM_TARGET.search(self.md).group(0)
+        fence = next(m.group(0) for m in FENCE.finditer(self.md) if first in m.group(0))
+        loop = rm_guard("$d")
+        self.assertIn(loop, self.md)
+        mutants = {
+            "sin guarda": self.md.replace(guard, "$null", 1),
+            "sin el chequeo de ..": self.md.replace(guard, guard.replace(" -or $ruta -match '" + chr(92) + "." + chr(92) + ".'", ""), 1),
+            "lista negra": self.md.replace(guard, "if ($ruta -match '[&^%!()<>|" + chr(34) + "]')", 1),
+            "guarda de otra variable": self.md.replace(guard, rm_guard("$otra"), 1),
+            "guarda en el bucle quitada": self.md.replace(loop, "$null", 1),
+            "ruta distinta a la borrada": self.md.replace("$ruta = " + chr(34) + "$HOME" + chr(92) + ".claude-copia-", "$ruta = " + chr(34) + "$HOME" + chr(92) + ".otra-", 1),
+            "guarda despues del rmdir": self.md.replace(first, "x " + first, 1).replace(guard, "$null", 1),
+            "valla nueva sin guarda": self.md + chr(10) + FENCE_MARK + "powershell" + chr(10) + 'cmd /c rmdir /s /q "$HOME' + chr(92) + 'x"' + chr(10) + FENCE_MARK + chr(10),
+            "fuera de un bloque atomico": self.md.replace(fence, fence.replace("& {", "{", 1), 1),
+        }
+        for name, mutant in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(mutant, self.md)
+                self.assertTrue(rmdir_guard_problems(mutant), name)
+
 
 class ThisFileIsClean(unittest.TestCase):
     def test_the_file_is_ascii_and_has_no_hidden_characters(self):

@@ -1397,7 +1397,7 @@ GUARD_CALLERS = {"_release_guard": {"cmd_release"}, "_git_guard": {"_release_gua
                  "_hooks_path_folder": {"_git_guard"}}
 # las UNICAS cadenas (nombres de archivo y palabras) que las funciones de la guarda pueden contener: leer otra ruta es un cambio de la lista
 GUARD_CONSTANTS = {"absent", "ok", "nonregular", "", ".", "..", "/", "=", "hookspath", "latin-1", ".config", ".gitconfig", "HEAD", "attributes",
-                   "config", "config.worktree", "exclude", "git", "hooks", "info", "modules", "release-guard", "~", b"hookspath", b"include",
+                   "config", "config.worktree", "exclude", "git", "hooks", "info", "modules", "release-guard", "~", b"hookspath",
                    b"worktreeconfig", "commondir", "ignore", "dir", "file", "link", "other", "branches", "remotes"}
 GUARD_FUNCTIONS = ("_git_guard", "_guard_bytes", "_guard_file", "_guard_folder", "_guard_names", "_hooks_path_folder")
 # `..` y `~` solo donde hacen falta: el rechazo de segmentos de hooksPath y el expanduser del HOME
@@ -1890,8 +1890,8 @@ class ModuleContract(unittest.TestCase):
             "guard-from-status": base.replace("def _release_status(root, info):", "def _release_status(root, info):\n    _g = _git_guard(root)", 1),
             "line-elsewhere": base.replace("def _release_notes(root):", "def _release_notes(root):\n    _l = GUARD_LINE", 1),
             "names-from-elsewhere": base.replace("def _release_notes(root):", "def _release_notes(root):\n    _x = _guard_names(root)", 1),
-            "dots-outside-hookspath": base.replace("def _guard_names(folder):", "def _guard_names(folder):\n    _d = '..'", 1),
-            "tilde-outside-git-guard": base.replace("def _guard_names(folder):", "def _guard_names(folder):\n    _d = '~'", 1),
+            "dots-outside-hookspath": base.replace("def _guard_names(folder, volatile=True):", "def _guard_names(folder, volatile=True):\n    _d = '..'", 1),
+            "tilde-outside-git-guard": base.replace("def _guard_names(folder, volatile=True):", "def _guard_names(folder, volatile=True):\n    _d = '~'", 1),
             "reads-another-global-file": base.replace("os.path.join(home, \".config\", \"git\", \"ignore\")", "os.path.join(home, \".config\", \"git\", \"hosts\")", 1),
             "release-guard-from-notes": base.replace("def _release_notes(root):", "def _release_notes(root):\n    _r = _release_guard(root)", 1),
         }
