@@ -1,0 +1,9 @@
+{
+ "cards": {},
+ "config": {"budget_tokens": null, "cap_days": null, "integration_branch": null},
+ "prd": {"approved": "2026-12-19T04:55:27Z", "sha256": "61ab6fb8e2c4f6ba854a7671858a1d5c22ca4fe94837bf056c8e11929a137749"},
+ "releases": [],
+ "schema": 1,
+ "sprints": [],
+ "version": "1.0.0"
+}
