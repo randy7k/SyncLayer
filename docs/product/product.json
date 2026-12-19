@@ -1,6 +1,6 @@
 {
  "cards": {
-  "c01": {"id": "s1-c01-spike-medio-escritura-trello", "intervals": [["2026-12-19T05:29:09Z", "2026-12-19T05:40:50Z"]], "measure": null, "points": 3, "release": null, "slug": "spike-medio-escritura-trello", "sprint": 1, "state": "done"},
+  "c01": {"id": "s1-c01-spike-medio-escritura-trello", "intervals": [["2026-12-19T05:29:09Z", "2026-12-19T05:40:50Z"]], "measure": {"agent_seconds": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0, "calls": 0, "doubtful": 0, "input_tokens": 0, "output_tokens": 0, "requests": 0, "wall_seconds": 701}, "points": 3, "release": null, "slug": "spike-medio-escritura-trello", "sprint": 1, "state": "done"},
   "c02": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "vista-previa-tablero", "sprint": 1, "state": "todo"},
   "c03": {"id": null, "intervals": [], "measure": null, "points": 3, "release": null, "slug": "correspondencia-tarjetas-tablero", "sprint": 1, "state": "todo"},
   "c04": {"id": null, "intervals": [], "measure": null, "points": 8, "release": null, "slug": "escritura-trello", "sprint": 1, "state": "todo"},
