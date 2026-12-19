@@ -15,7 +15,7 @@
  "releases": [],
  "schema": 1,
  "sprints": [
-  {"added": [], "budget_tokens": 6000000, "cap_days": 14, "closed": null, "committed": ["c01", "c02", "c03", "c04", "c05"], "dropped": [], "measured_tokens": null, "n": 1, "points_committed": 24, "points_done": null, "started": "2026-12-19T05:26:44Z", "state": "open"}
+  {"added": [], "budget_tokens": 6000000, "cap_days": 14, "closed": null, "committed": ["c01", "c02", "c03", "c04", "c05"], "dropped": [], "measured_tokens": 0, "n": 1, "points_committed": 24, "points_done": null, "started": "2026-12-19T05:26:44Z", "state": "open"}
  ],
  "version": "1.0.0"
 }
