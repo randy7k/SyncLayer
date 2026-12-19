@@ -1549,10 +1549,13 @@ class Case41InstalledEndToEnd(unittest.TestCase):
         def state():
             return sp.parse_state(read(state_path).decode("ascii"))
 
+        utc_day = lambda: datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
         def history_text(*versions):
+            # la fecha del titulo de la version nueva debe ser la fecha UTC de la release (release cut)
             lines = ["# Historial", "", "## [Sin publicar]", "", "### Pendiente", "", "- nada", ""]
             for version in versions:
-                lines += ["## [%s] - 2026-12-16" % version, "", "- cambio %s" % version, ""]
+                lines += ["## [%s] - %s" % (version, utc_day()), "", "- cambio %s" % version, ""]
             return "\n".join(lines).encode("utf-8")
 
         write(history, history_text("1.0.0"))
@@ -1580,7 +1583,6 @@ class Case41InstalledEndToEnd(unittest.TestCase):
         self.assertEqual(token_re.findall(out), [])
         write(history, history_text("1.1.0", "1.0.0"))
         go("release", "cut", "1.1.0", expect=2)
-        utc_day = lambda: datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         day_before = utc_day()
         out = two_steps("release", "cut", "minor")
         day_after = utc_day()

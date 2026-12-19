@@ -464,7 +464,7 @@ Restaura los cuatro archivos de ajustes desde la copia propia `~/.claude-hostil-
     'p-settings-local.json' = "$proy\.claude\settings.local.json"
   }
   foreach ($k in $existian) {
-    if (-not (Test-Path -LiteralPath "$copias\$k")) { throw "falta la copia de $k: no se restaura ni se borra nada" }
+    if (-not (Test-Path -LiteralPath "$copias\$k")) { throw "falta la copia de ${k}: no se restaura ni se borra nada" }
   }
   foreach ($k in $ajustes.Keys) {
     if ($existian -contains $k) { Copy-Item -Force "$copias\$k" $ajustes[$k] }
@@ -673,6 +673,7 @@ Cada comprobación que escribe empieza con una copia del proyecto de prueba y de
      $copia = "$tmp\synclayer-verif-copia-V8-$n"
      foreach ($c in "$copia\producto", "$copia\remoto-a.git", "$copia\remoto-b.git") { if (-not (Test-Path -LiteralPath $c -PathType Container)) { throw "falta en la copia: $c" } }
      if (-not (Test-Path -LiteralPath "$copia\producto\.git" -PathType Container)) { throw 'la copia no tiene .git' }
+     foreach ($d in $proy, $remA, $remB) { if ($d -match '[&^%!()<>|"]') { throw "ruta con caracteres que cmd interpreta: $d" } }
      foreach ($d in $proy, $remA, $remB) {
        if (Test-Path -LiteralPath $d) { cmd /c rmdir /s /q "$d" }
        if (Test-Path -LiteralPath $d) { throw "no se borro: $d" }
@@ -789,6 +790,7 @@ Cada comprobación que escribe empieza con una copia del proyecto de prueba y de
   if ([string]::IsNullOrWhiteSpace($tmp) -or $tmp -match '\.\.') { throw 'tmp vacia o con ..' }
   if ($proy -ne "$tmp\synclayer-verif-producto" -or $remA -ne "$tmp\synclayer-verif-remoto-a.git" -or $remB -ne "$tmp\synclayer-verif-remoto-b.git") { throw 'las variables no son las de la prueba' }
   if ((Get-Location).Path -like "$tmp\synclayer-verif-*") { throw 'sal de las carpetas de prueba: Set-Location $tmp' }
+  foreach ($d in $proy, $remA, $remB) { if ($d -match '[&^%!()<>|"]') { throw "ruta con caracteres que cmd interpreta: $d" } }
   foreach ($d in $proy, $remA, $remB) {
     if (Test-Path -LiteralPath $d) { cmd /c rmdir /s /q "$d" }
     if (Test-Path -LiteralPath $d) { throw "no se borro: $d" }
@@ -1423,7 +1425,7 @@ Test-Path "$HOME\.claude\skills\zz-prueba"
 **Pasos:**
 
 1. Haz la copia de seguridad de «Antes de empezar» y completa la reinstalación de la sección V7.
-2. En una sesión nueva comprueba que los ocho comandos aparecen con sus dos prefijos (`/sl-` y `/synclayer-`) y que ninguno choca con un comando existente; si hace falta, `/reload-skills`.
+2. En una sesión nueva comprueba que los doce comandos aparecen con sus dos prefijos (`/sl-` y `/synclayer-`) y que ninguno choca con un comando existente; si hace falta, `/reload-skills`.
 3. En el proyecto de prueba crea `.claude/skills/sl-status/SKILL.md` con otro texto y mira cuál carga.
 
 **Resultado esperado (a observar):** que los comandos aparezcan sin choques y que la prioridad entre una skill de proyecto y una de usuario con el mismo nombre sea la que se observe aquí; el formato real de las skills en Claude Code sigue sin verificar.
@@ -1593,6 +1595,7 @@ Cuando termines, anota cada fila del [Registro](#registro) con la fecha, la vers
   foreach ($h in Get-ChildItem -LiteralPath $HOME -Directory -Filter '.claude-hashes-*') {
     if ($h.Name -match '^\.claude-hashes-\d{8}-\d{4}$') { $objetivos += $h.FullName }
   }
+  foreach ($d in $objetivos) { if ($d -match '[&^%!()<>|"]') { throw "ruta con caracteres que cmd interpreta: $d" } }
   foreach ($d in $objetivos) {
     if (Test-Path -LiteralPath $d) { cmd /c rmdir /s /q "$d" }
     if (Test-Path -LiteralPath $d) { throw "no se borro: $d" }

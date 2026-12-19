@@ -1398,7 +1398,7 @@ GUARD_CALLERS = {"_release_guard": {"cmd_release"}, "_git_guard": {"_release_gua
 # las UNICAS cadenas (nombres de archivo y palabras) que las funciones de la guarda pueden contener: leer otra ruta es un cambio de la lista
 GUARD_CONSTANTS = {"absent", "ok", "nonregular", "", ".", "..", "/", "=", "hookspath", "latin-1", ".config", ".gitconfig", "HEAD", "attributes",
                    "config", "config.worktree", "exclude", "git", "hooks", "info", "modules", "release-guard", "~", b"hookspath", b"include",
-                   b"worktreeconfig", "commondir", "ignore", "dir", "file", "link", "other"}
+                   b"worktreeconfig", "commondir", "ignore", "dir", "file", "link", "other", "branches", "remotes"}
 GUARD_FUNCTIONS = ("_git_guard", "_guard_bytes", "_guard_file", "_guard_folder", "_guard_names", "_hooks_path_folder")
 # `..` y `~` solo donde hacen falta: el rechazo de segmentos de hooksPath y el expanduser del HOME
 GUARD_DOTS = {"..": {"_hooks_path_folder"}, "~": {"_git_guard"}}

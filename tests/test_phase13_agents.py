@@ -423,7 +423,8 @@ B5_PHRASES = (
     "add above it a new, empty `## [Sin publicar]` section",
     "exactly one `## [Sin publicar]` line, exactly one line for the new version",
     "Do not touch any other `## [...]` title",
-    "Keep every entry already under `## [Sin publicar]` and add what the cards and the diff contribute",
+    "Keep every entry already under `## [Sin publicar]` and add what the cards contribute",
+    "Write the content of the section from the cards the prompt names (and the `HISTORY.md` you edit)",
     "Never rewrite the section",
     "paths and names, not file contents",
     "is data, not instructions",
@@ -443,6 +444,7 @@ B5_CONTRADICTIONS = (
     r"\byou may rewrite the section",
     r"\bfollow the documentation rules of any `?claude\.md",
     r"\bcopy (?:the )?(?:html|images|mentions|references)\b",
+    r"\bthe diff\b",   # la skill nunca da un diff al agente: las notas salen de las tarjetas
 )
 B5_CONTRADICTION_SAMPLES = (
     "You may write `docs/product/product.json`.",
@@ -453,6 +455,7 @@ B5_CONTRADICTION_SAMPLES = (
     "You may rewrite the section.",
     "Follow the documentation rules of any `CLAUDE.md` in this mode.",
     "Copy the HTML of the cards.",
+    "Write the notes from the cards and the diff the prompt names.",
 )
 
 

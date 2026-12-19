@@ -90,7 +90,7 @@ borra si es un archivo regular con un solo enlace, sin enlaces ni reanalisis en 
 `written` del estado (_inspect_owned, _delete_owned); las rutas salen de unir la raiz validada con nombres de forma cerrada. Si
 alguna copia queda (editada, no regular o con un fallo), se conservan el estado y la configuracion y el codigo es 1. Con estado ausente
 o no valido no se borra nada (con estado Y configuracion ausentes no hay nada que quitar: exit 0). Nunca borra carpetas, no sigue
-enlaces y no llama a git. Excepcion acotada (Fase 13B): `release guard` lee, SOLO desde _git_guard y sus ayudantes (_guard_bytes, _guard_file, _guard_folder, _hooks_path_folder), .git/config, .git/HEAD, .git/info/exclude y attributes, los archivos de .git/hooks (y de core.hooksPath dentro del proyecto) y, fuera del proyecto, ~/.gitconfig y ~/.config/git/config (bytes, con topes, sin enlaces, sin procesos) para resumirlos en 12 hex.
+enlaces y no llama a git. Excepcion acotada (Fase 13B): `release guard` lee, SOLO desde _git_guard y sus ayudantes (_guard_bytes, _guard_file, _guard_folder, _hooks_path_folder), .git/config, .git/HEAD, .git/info/exclude y attributes, los archivos de .git/hooks (y de core.hooksPath dentro del proyecto) y, fuera del proyecto, los cuatro archivos de git del usuario (~/.gitconfig, ~/.config/git/config, ~/.config/git/ignore y ~/.config/git/attributes) (bytes, con topes, sin enlaces, sin procesos) para resumirlos en 12 hex.
 
 `clear` (Fase 10, T1) borra <carpeta>/.synclayer/sl-handoff.md, el archivo de traspaso de /sl-clear, en dos pasos con huella
 (dominio `clear` de _digest: ata la carpeta, la ruta relativa y el hash canonico del contenido). La carpeta es --cwd TAL CUAL, SIN
@@ -436,16 +436,19 @@ MSG_SPRINT_CLOSE_REVIEW = "Pendiente de la sesion: completar la seccion Review d
 # _release_notes_write (via ui_config.write_data_file). Ninguno lanza procesos, ejecuta el control de versiones ni leen `.git/` (salvo `guard`, ver abajo): solo leen
 # product.json, HISTORY.md de la raiz del proyecto y las tarjetas (titulos).
 # Fase 13B, guarda de .git: `release guard` imprime `Guarda de .git: <12 hex>`, un resumen de SOLO LECTURA de .git/config, .git/HEAD, el contenido de
-# .git/info/exclude y .git/info/attributes, los archivos de .git/hooks (y de la carpeta de core.hooksPath si cae dentro del proyecto) y los dos
-# archivos de git del usuario (~/.gitconfig y ~/.config/git/config). La SKILL de /sl-release lo corre antes y despues de delegar en el agente de
+# .git/info/exclude y .git/info/attributes, los archivos de .git/hooks (y de la carpeta de core.hooksPath si cae dentro del proyecto) y los cuatro
+# archivos de git del usuario (~/.gitconfig, ~/.config/git/config, ~/.config/git/ignore y ~/.config/git/attributes). La SKILL de /sl-release lo corre antes y despues de delegar en el agente de
 # notas (que no tiene guarda de escritura): un cambio ahi ejecutaria codigo en el siguiente git. Es la UNICA excepcion a 'sl_cli no lee .git':
-# solo en _git_guard y sus ayudantes (la prueba lo fija con mutantes). Heuristica, no sandbox: no ve archivos ignorados, rutas fuera del proyecto salvo los dos nombres fijos de git del usuario, refs ni otros archivos de .git/.
+# solo en _git_guard y sus ayudantes (la prueba lo fija con mutantes). Heuristica, no sandbox: no ve archivos ignorados, rutas fuera del proyecto salvo los cuatro nombres fijos de git del usuario, refs ni otros archivos de .git/.
 GUARD_LINE = "Guarda de .git: %s"
 GUARD_UNVERIFIABLE = "no verificable"
 GUARD_FILE_MAX = 262144
 GUARD_TOTAL_MAX = 4 * 1024 * 1024
 GUARD_ENTRY_MAX = 512
 _GUARD_HOOKS_RE = re.compile("[A-Za-z0-9_./-]{1,200}")
+# Una SECCION [include] o [includeIf ...] de .git/config (sobre el texto en minusculas): una linea que, tras espacios, empieza por `[` y el nombre de
+# la seccion. Una URL o un valor con la palabra `include` no es una seccion.
+_GUARD_INCLUDE_RE = re.compile(rb"^[ \t]*\[[ \t]*(include|includeif)(?=[ \t.\"\]])", re.M)
 # Nombres que git crea o quita en el uso normal (editar, fusionar, traer, bloquear): no entran en el listado de nombres de la guarda.
 _GUARD_VOLATILE = frozenset(("COMMIT_EDITMSG", "FETCH_HEAD", "ORIG_HEAD", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "AUTO_MERGE", "SQUASH_MSG",
                              "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "index", "index.lock", "HEAD.lock", "config.lock",
@@ -466,6 +469,7 @@ RELEASE_NOTES_PROBLEMS = (
     ("missing", "Notas: faltan"),
     ("order", "Notas: orden de secciones no valido"),
     ("bad_date", "Notas: fecha no valida"),
+    ("date_mismatch", "Notas: fecha distinta"),
     ("bad_version", "Notas: version no valida"),
     ("not_greater", "Notas: version no mayor"),
 )
@@ -3018,8 +3022,27 @@ def _prd_lines(info):
 
 def _prd_fingerprint(root, info):
     """La huella de `prd approve` (12 hex): dominio `prd` (distinto de plan, plan-project, inherit y clear: una huella de otro
-    dominio no la confirma), el proyecto (normcase), el hash canonico del PRD y el etag de product.json."""
-    return _digest("prd", os.path.normcase(root), info["sha"], info["state_etag"])[:12]
+    dominio no la confirma), el proyecto (normcase), el hash canonico del PRD, el etag de product.json y, si `prd approve` va a CREAR el
+    estado, la version base tomada de HISTORY.md (`info["base"]`; vacia si product.json ya existe): un cambio de HISTORY.md invalida la huella."""
+    return _digest("prd", os.path.normcase(root), info["sha"], info["state_etag"], info.get("base") or "")[:12]
+
+
+def _prd_with_base(root, info):
+    """Pone en `info["base"]` la version base de un product.json que `prd approve` va a crear (la misma regla de `release init`: la mayor
+    `## [X.Y.Z]` de HISTORY.md por numeros, o 0.0.0 sin HISTORY.md o sin versiones); None si product.json ya existe. Con un HISTORY.md que no
+    se puede leer imprime su linea `Notas:` y devuelve False (no se crea un estado con una version dudosa)."""
+    info["base"] = None
+    if info["state"] is not None:
+        return True
+    hist_state, text, _sha = _history_read(root)
+    if hist_state == "ok":
+        info["base"] = _history_base(text)
+    elif hist_state == "absent":
+        info["base"] = "0.0.0"
+    else:
+        _say(RELEASE_HISTORY_STATES[hist_state])
+        return False
+    return True
 
 
 def _prd_write(root, text, etag):
@@ -3047,8 +3070,12 @@ def _prd_approve(root, confirm, info):
     if info["status"] == "approved":
         _say(MSG_PRD_NOTHING % info["sha"][:PRD_SHA_SHOWN])
         return 0
+    if not _prd_with_base(root, info):
+        return 1
     token = _prd_fingerprint(root, info)
     if confirm is None:
+        if info["base"] is not None:
+            _say("Version base: " + info["base"])
         _say("Se guardaria la aprobacion en: docs/%s/%s (%s)" % ("product", STATE_REL,
                                                                   "se creara" if info["state"] is None else "se actualizara"))
         _say(MSG_PRD_TOKEN % token)
@@ -3060,11 +3087,14 @@ def _prd_approve(root, confirm, info):
     again = _prd_load(root)
     if again is None:
         return 1
-    if again["prd"] is None or again["status"] == "approved" or _prd_fingerprint(root, again) != token:
+    if again["prd"] is None or again["status"] == "approved" or not _prd_with_base(root, again) or _prd_fingerprint(root, again) != token:
         _say(MSG_PRD_CHANGED, sys.stderr)
         return 1
     try:
-        state = again["state"] if again["state"] is not None else sl_product.initial_state()
+        state = again["state"]
+        if state is None:
+            state = sl_product.initial_state()
+            state["version"] = again["base"]
         text = sl_product.serialize_state(sl_product.approve_prd(state, again["sha"], _utc_now()))
     except sl_product.ProductError as exc:
         _prd_error(STATE_LABEL, exc)
@@ -4311,11 +4341,12 @@ def _history_base(text):
     return "%d.%d.%d" % max(found) if found else "0.0.0"
 
 
-def _history_problems(text, new):
+def _history_problems(text, new, date=None):
     """Los problemas de 3.3 para publicar la version `new` (de RELEASE_NOTES_PROBLEMS, en su orden) o [] si las notas estan listas:
     una sola `## [Sin publicar]`, ANTES de la seccion de la version nueva (una sola `## [new] - AAAA-MM-DD` con fecha valida); toda
     otra `## [x]` es SemVer valida y menor que la nueva, sin repetidas; ningun titulo con caracteres ocultos (si lo hay, solo ese
-    problema: los titulos no son de fiar). Nunca el contenido."""
+    problema: los titulos no son de fiar). Con `date` (AAAA-MM-DD, la fecha UTC de la release), la fecha del titulo de la version nueva debe
+    ser esa (`date_mismatch`); sin `date` solo se comprueba su forma. Nunca el contenido."""
     heads = _history_headings(text)
     if any(_history_hidden(line) for _, _, line in heads):
         return ["hidden"]
@@ -4353,6 +4384,8 @@ def _history_problems(text, new):
                 valid = False
         if not valid:
             found.add("bad_date")
+        elif date is not None and dated.group(1) != date:
+            found.add("date_mismatch")
         if len(unreleased) == 1 and unreleased[0] > news[0][0]:
             found.add("order")
     return [key for key, _ in RELEASE_NOTES_PROBLEMS if key in found]
@@ -4467,7 +4500,7 @@ def _release_cut_plan(root, info, value):
     out += card_lines
     hist_state, text, sha = _history_read(root)
     if hist_state == "ok":
-        problems = _history_problems(text, new)
+        problems = _history_problems(text, new, now[:10])
         notes = [RELEASE_NOTES_READY] if not problems else [dict(RELEASE_NOTES_PROBLEMS)[key] for key in problems]
     else:
         problems = [hist_state]
@@ -4732,11 +4765,11 @@ def _hooks_path_folder(root, raw):
 def _git_guard(root):
     """Fase 13B: resumen de 12 hex de lo que podria hacer que el siguiente git ejecute codigo ajeno, o None si no se puede asegurar. Mira, solo
     leyendo bytes (ademas, la lista ordenada de NOMBRES y tipos, sin contenido, del primer nivel de .git y de .git/info, salvo los nombres de _GUARD_VOLATILE) (no exige UTF-8): .git/config, .git/HEAD, .git/info/exclude y .git/info/attributes (el CONTENIDO; ausente es distinto de vacio),
-    los archivos de .git/hooks y los de la carpeta de core.hooksPath si .git/config la fija (dentro del proyecto) y, FUERA del proyecto, los dos
+    los archivos de .git/hooks y los de la carpeta de core.hooksPath si .git/config la fija (dentro del proyecto) y, FUERA del proyecto, los cuatro
     archivos de git del usuario `~/.gitconfig`, `~/.config/git/config`, `~/.config/git/ignore` y `~/.config/git/attributes` (nombres fijos; HOME sale de os.path.expanduser; ausente es distinto de
     presente; no se imprime ni se sigue nada de ellos; $XDG_CONFIG_HOME no se lee). Falla cerrado (None) si: `.git` no es una carpeta real
-    (ausente, archivo puntero de worktree o submodulo, enlace o reanalisis), existe .git/modules, .git/config.worktree o .git/commondir, `.git/info` no es una carpeta, .git/config trae `include`,
-    `includeif` o `worktreeconfig`, o `hookspath` que no se resuelve dentro del proyecto, una entrada de una carpeta de hooks es un enlace o un
+    (ausente, archivo puntero de worktree o submodulo, enlace o reanalisis), existe .git/modules, .git/config.worktree o .git/commondir, `.git/info` no es una carpeta, .git/branches o .git/remotes
+    tienen alguna entrada (o no son carpetas), .git/config trae una seccion `[include]` o `[includeIf ...]` o `worktreeconfig`, o `hookspath` que no se resuelve dentro del proyecto, una entrada de una carpeta de hooks es un enlace o un
     reanalisis, o una lectura falla o pasa los topes. No lanza procesos ni git y no escribe. Unica funcion de este modulo que mira dentro de `.git`."""
     gdir = os.path.join(root, GIT_MARKER)
     st = _lstat(gdir)
@@ -4744,6 +4777,11 @@ def _git_guard(root):
         return None
     for name in ("modules", "config.worktree", "commondir"):
         if _lstat_kind(os.path.join(gdir, name)) != "absent":
+            return None
+    # Formas viejas de configurar remotos (.git/remotes/<nombre>, .git/branches/<nombre>): sin contenido hasheado, asi que cualquier entrada falla cerrado.
+    for name in ("branches", "remotes"):
+        got = _guard_names(os.path.join(gdir, name))
+        if got is None or (got != "absent" and got):
             return None
     total = 0
     state, config_raw = _guard_bytes(os.path.join(gdir, "config"))
@@ -4754,7 +4792,7 @@ def _git_guard(root):
     folders = [os.path.join(gdir, "hooks")]
     if config_raw is not None:
         lowered = config_raw.lower()
-        if b"include" in lowered or b"worktreeconfig" in lowered:
+        if _GUARD_INCLUDE_RE.search(lowered) is not None or b"worktreeconfig" in lowered:
             return None
         if b"hookspath" in lowered:
             extra = _hooks_path_folder(root, config_raw)
@@ -4818,7 +4856,7 @@ def _release_notes(root):
         _say(RELEASE_HISTORY_STATES[hist_state])
         _say(MSG_RELEASE_NOTES_NOT_READY, sys.stderr)
         return 1
-    problems = _history_problems(text, version)
+    problems = _history_problems(text, version, state["releases"][-1]["date"])
     if problems:
         for key in problems:
             _say(dict(RELEASE_NOTES_PROBLEMS)[key])

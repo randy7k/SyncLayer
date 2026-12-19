@@ -29,7 +29,7 @@
     },
     {
       "path": "agents/shakespeare.md",
-      "sha256": "2a4cfd03e665549bf7525483fd7356ab0d81fd411fb834cd0f6b1204b7fef3f6"
+      "sha256": "c3b9ac312e1a41f0f9bb0af5f159305f75024381c9d9923f3ba48d5d6498d8ac"
     },
     {
       "path": "agents/sherlock.md",
@@ -89,7 +89,7 @@
     },
     {
       "path": "skills/sl-release/SKILL.md",
-      "sha256": "d9f456a090e2cb66825b36822961044796a26fd4999ebb496fb9e51c66f41efb"
+      "sha256": "0953f1e7ab30e80b60df4eeba9700efa2cd401fc31605ab9b879876f1c87bd5f"
     },
     {
       "path": "skills/sl-sprint/SKILL.md",
@@ -137,7 +137,7 @@
     },
     {
       "path": "skills/synclayer-release/SKILL.md",
-      "sha256": "bdbc51b90db30dba2ed704fe8c5dece035f565339ded3905ca1495d9be8ba719"
+      "sha256": "c5318642b0db64f60012ec2dcb045f587cc4e03e268815d04260db1268680500"
     },
     {
       "path": "skills/synclayer-sprint/SKILL.md",

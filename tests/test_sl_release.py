@@ -12,6 +12,7 @@ El archivo es ASCII y no lleva ningun nombre de agente como literal (esta en PAR
 
 import ast
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -38,8 +39,10 @@ import test_sl_prd as tp  # noqa: E402
 SCRIPT = tc.SCRIPT
 TOKEN_RE = tb.TOKEN_RE
 ZERO = tb.ZERO
-NOW = "2026-12-16T10:00:00Z"
-TODAY = "2026-12-16"
+# La fecha de hoy (UTC): el titulo de la seccion de HISTORY.md debe coincidir con la fecha de la release, que sale del reloj.
+TODAY = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+TOMORROW = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+NOW = TODAY + "T10:00:00Z"
 SECRET = "SECRETVALUE"
 
 
@@ -684,9 +687,11 @@ class B1Fixes(RBase):
     def test_the_token_depends_on_the_date(self):
         self.product()
         self.put_history(history_text())
-        code, out, err = self.rin(["cut", "minor"], now="2026-12-16T23:59:59Z")
+        code, out, err = self.rin(["cut", "minor"], now=TODAY + "T23:59:59Z")
         token = TOKEN_RE.findall(out)[0]
-        code, out, err = self.rin(["cut", "minor", "--confirm", token], now="2026-12-17T00:00:01Z")
+        # el titulo de HISTORY.md lleva la fecha del dia siguiente, como lo exige la comprobacion de fecha
+        self.put_history(history_text(date=TOMORROW))
+        code, out, err = self.rin(["cut", "minor", "--confirm", token], now=TOMORROW + "T00:00:01Z")
         self.assertEqual(code, 1, out)
         self.assertIn("el plan cambio desde que se mostro", err)
         self.assertEqual(self.read_state()["version"], "1.0.0")
@@ -766,12 +771,12 @@ class B2History(RBase):
             ("no section for the new version", history_text(None), ["Notas: faltan"]),
             ("no unreleased", history_text(unreleased=False), ["Notas: falta [Sin publicar]"]),
             ("two unreleased", history_text() + "\n## [Sin publicar]\n", ["Notas: seccion repetida"]),
-            ("the new version twice", history_text() + "\n## [1.1.0] - 2026-12-16\n", ["Notas: seccion repetida"]),
+            ("the new version twice", history_text() + "\n## [1.1.0] - %s\n" % TODAY, ["Notas: seccion repetida"]),
             ("an old version twice", history_text() + "\n## [1.0.0] - 2026-11-02\n", ["Notas: seccion repetida"]),
-            ("unreleased after the new version", "# H\n\n## [1.1.0] - 2026-12-16\n\n## [Sin publicar]\n\n" + "\n".join(ok_old) + "\n",
+            ("unreleased after the new version", "# H\n\n## [1.1.0] - %s\n\n## [Sin publicar]\n\n" % TODAY + "\n".join(ok_old) + "\n",
              ["Notas: orden de secciones no valido"]),
             ("a bad date", history_text(date="2026-13-45"), ["Notas: fecha no valida"]),
-            ("a title without a date", history_text().replace("## [1.1.0] - 2026-12-16", "## [1.1.0]"), ["Notas: fecha no valida"]),
+            ("a title without a date", history_text().replace("## [1.1.0] - " + TODAY, "## [1.1.0]"), ["Notas: fecha no valida"]),
             ("an equal older version", history_text(older=("1.1.0",)), ["Notas: seccion repetida"]),
             ("a greater older version", history_text(older=("1.0.0", "1.2.0")), ["Notas: version no mayor"]),
             ("a heading that is not semver", history_text(older=("1.0.0", "1.2")), ["Notas: version no valida"]),
@@ -790,6 +795,32 @@ class B2History(RBase):
                 self.assertEqual(TOKEN_RE.findall(out), [])
                 self.assertNotIn("\u202e", out)
                 self.assertNotIn("\u200b", out)
+
+    def test_a_title_with_another_valid_date_is_not_ready_and_gives_no_token(self):
+        # con el reloj fijado: la fecha del titulo debe ser la fecha UTC de la release (la `Fecha:` de la vista previa)
+        self.product()
+        for label, date, expected in (("same day", TODAY, ["Notas: listas"]), ("the day before", "2025-12-31", ["Notas: fecha distinta"]),
+                                      ("the day after", TOMORROW, ["Notas: fecha distinta"])):
+            with self.subTest(case=label):
+                self.put_history(history_text(date=date))
+                code, out, err = self.rin(["cut", "minor"])
+                self.assertEqual(code, 0, out + err)
+                self.assertEqual([l for l in out.splitlines() if l.startswith("Notas:")], expected)
+                self.assertEqual(len(TOKEN_RE.findall(out)), 1 if expected == ["Notas: listas"] else 0, out)
+                self.assertIn("Fecha: " + TODAY, out.splitlines())
+
+    def test_a_bad_date_keeps_its_own_line_and_the_mismatch_needs_a_valid_one(self):
+        self.product()
+        self.put_history(history_text(date="2026-13-45"))
+        code, out, err = self.rin(["cut", "minor"])
+        self.assertEqual([l for l in out.splitlines() if l.startswith("Notas:")], ["Notas: fecha no valida"])
+
+    def test_the_pure_check_compares_the_date_only_when_one_is_given(self):
+        text = history_text(date="2025-05-05")
+        self.assertEqual(sl_cli._history_problems(text, "1.1.0"), [])
+        self.assertEqual(sl_cli._history_problems(text, "1.1.0", "2025-05-05"), [])
+        self.assertEqual(sl_cli._history_problems(text, "1.1.0", "2025-05-06"), ["date_mismatch"])
+        self.assertIn(("date_mismatch", "Notas: fecha distinta"), sl_cli.RELEASE_NOTES_PROBLEMS)
 
     def test_the_lines_never_echo_the_content(self):
         text = history_text(older=("1.0.0",)).replace("- antes", "- " + SECRET).replace("## [Sin publicar]", "## [Sin publicar]")
@@ -1324,6 +1355,17 @@ class B3Notes(RBase):
         self.refused("Notas: seccion repetida")
         self.assertNotIn("release-notes.md", self.listing())
 
+    def test_the_date_of_the_title_must_be_the_date_of_the_recorded_release(self):
+        # la release se registro con RELEASED["date"]; el titulo trae otra fecha valida: no se escribe nada
+        self.ready(history=history_text("1.1.0", date="2025-01-01"))
+        self.refused("Notas: fecha distinta")
+        self.assertNotIn("release-notes.md", self.listing())
+        self.ready(releases=({"version": "1.1.0", "date": "2025-01-01", "cards": ["c01"]},))
+        self.refused("Notas: fecha distinta")
+        self.ready(releases=({"version": "1.1.0", "date": "2025-01-01", "cards": ["c01"]},), history=history_text("1.1.0", date="2025-01-01"))
+        code, out, err = self.rcli("notes")
+        self.assertEqual((code, err), (0, ""), out)
+
     def test_an_empty_section_stops_it(self):
         self.ready(history="\n".join(["## [Sin publicar]", "", "## [1.1.0] - %s" % TODAY, "", "", "## [1.0.0] - 2026-11-01", "", "- a", ""]))
         self.refused("no tiene cuerpo")
@@ -1561,7 +1603,7 @@ class B3Notes(RBase):
 
 class GuardBase(RBase):
     """Fase 13B, guarda de .git: `release guard` imprime `Guarda de .git: <12 hex>` (solo lectura de .git/config, HEAD, info/exclude y attributes,
-    los hooks y la carpeta de core.hooksPath y los dos archivos de git del usuario) o `no verificable` con exit 1. Nunca imprime contenido ni
+    los hooks y la carpeta de core.hooksPath y los cuatro archivos de git del usuario) o `no verificable` con exit 1. Nunca imprime contenido ni
     rutas, nunca escribe."""
 
     LINE = re.compile(r"^Guarda de \.git: ([0-9a-f]{12})$", re.M)
@@ -1809,6 +1851,12 @@ class B15GuardHardening(GuardBase):
         setup()
         return self.run_guard(mod) is None
 
+    def passes(self, mod, setup):
+        self.clear_git()
+        self.mkgit()
+        setup()
+        return self.run_guard(mod) is not None
+
     def drop_link(self, path):
         try:
             st = os.lstat(path)
@@ -1851,8 +1899,16 @@ class B15GuardHardening(GuardBase):
             "hookspath-absolute": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[core]\n\thooksPath = /tmp/h\n")),
             "hookspath-twice": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[core]\n\thooksPath = a\n\thooksPath = b\n")),
             "commondir": lambda mod: self.refuses(mod, lambda: put(self.p("commondir"), b"../x\n")),
-            "git-new-entry": lambda mod: self.changes(mod, lambda: None, lambda: put(self.p("remotes", "origin"), b"URL: x\n")),
-            "git-new-file": lambda mod: self.changes(mod, lambda: None, lambda: put(self.p("branches"), b"")),
+            "include-upper": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"  [INCLUDE]\n\tpath = ../x\n")),
+            "includeif-spaced": lambda mod: self.refuses(mod, lambda: put(self.p("config"), b"[ includeIf \"gitdir:x\" ]\n\tpath = ../x\n")),
+            "url-with-include-word": lambda mod: self.passes(mod, lambda: put(
+                self.p("config"), b"[remote \"origin\"]\n\turl = https://example.com/acme/include-tools.git\n")),
+            "remotes-entry": lambda mod: self.refuses(mod, lambda: put(self.p("remotes", "origin"), b"URL: x\n")),
+            "branches-entry": lambda mod: self.refuses(mod, lambda: put(self.p("branches", "b"), b"URL: x\n")),
+            "branches-file": lambda mod: self.refuses(mod, lambda: put(self.p("branches"), b"")),
+            "remotes-empty-folders": lambda mod: self.passes(mod, lambda: (os.makedirs(self.p("remotes")), os.makedirs(self.p("branches")))),
+            "git-new-entry": lambda mod: self.changes(mod, lambda: None, lambda: put(self.p("rr-cache", "x"), b"x\n")),
+            "git-new-file": lambda mod: self.changes(mod, lambda: None, lambda: put(self.p("newfile"), b"")),
             "info-new-entry": lambda mod: self.changes(mod, lambda: put(self.p("info", "exclude"), b"a\n"), lambda: put(self.p("info", "sparse-checkout"), b"")),
             "info-not-a-folder": lambda mod: self.refuses(mod, lambda: put(self.p("info"), b"x")),
             "global-ignore": lambda mod: self.changes(mod, lambda: None, lambda: put(os.path.join(self.home, ".config", "git", "ignore"), b"x\n")),
@@ -1988,9 +2044,15 @@ class B15GuardHardening(GuardBase):
         ("hookspath-folder", "        if b\"hookspath\" in lowered:\n", "        if False:\n", 1),
         ("modules", 'for name in ("modules", "config.worktree", "commondir"):', 'for name in ("config.worktree", "commondir"):', 1),
         ("config-worktree", 'for name in ("modules", "config.worktree", "commondir"):', 'for name in ("modules", "commondir"):', 1),
-        ("include", 'if b"include" in lowered or b"worktreeconfig" in lowered:', 'if b"worktreeconfig" in lowered:', 1),
-        ("includeif", 'if b"include" in lowered or b"worktreeconfig" in lowered:', "if False:", 1),
-        ("worktreeconfig", 'if b"include" in lowered or b"worktreeconfig" in lowered:', 'if b"include" in lowered:', 1),
+        ("include", 'if _GUARD_INCLUDE_RE.search(lowered) is not None or b"worktreeconfig" in lowered:', 'if b"worktreeconfig" in lowered:', 1),
+        ("includeif", 'if _GUARD_INCLUDE_RE.search(lowered) is not None or b"worktreeconfig" in lowered:', "if False:", 1),
+        ("include-upper", 'if _GUARD_INCLUDE_RE.search(lowered) is not None or b"worktreeconfig" in lowered:', 'if _GUARD_INCLUDE_RE.search(config_raw) is not None or b"worktreeconfig" in lowered:', 1),
+        ("includeif-spaced", 'if _GUARD_INCLUDE_RE.search(lowered) is not None or b"worktreeconfig" in lowered:', 'if b"[include" in lowered or b"[includeif " in lowered:', 1),
+        ("url-with-include-word", 'if _GUARD_INCLUDE_RE.search(lowered) is not None or b"worktreeconfig" in lowered:', 'if b"include" in lowered or b"worktreeconfig" in lowered:', 1),
+        ("worktreeconfig", 'if _GUARD_INCLUDE_RE.search(lowered) is not None or b"worktreeconfig" in lowered:', 'if _GUARD_INCLUDE_RE.search(lowered) is not None:', 1),
+        ("remotes-entry", 'for name in ("branches", "remotes"):', 'for name in ("branches",):', 1),
+        ("branches-entry", 'for name in ("branches", "remotes"):', 'for name in ("remotes",):', 1),
+        ("branches-file", "        if got is None or (got != \"absent\" and got):\n            return None\n", "        if got is not None and got != \"absent\" and got:\n            return None\n", 1),
         ("hookspath-outside", 'if any(p in ("", ".", "..") for p in parts) or value.startswith("/"):', 'if any(p in ("", ".") for p in parts) or value.startswith("/"):', 1),
         ("hookspath-absolute", 'if any(p in ("", ".", "..") for p in parts) or value.startswith("/"):', 'if any(p in (".", "..") for p in parts):', 1),
         ("hookspath-twice", "if len(lines) != 1 or raw.lower().count(b\"hookspath\") != 1:", "if len(lines) < 1:", 1),

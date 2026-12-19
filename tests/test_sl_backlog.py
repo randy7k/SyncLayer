@@ -1168,7 +1168,7 @@ class T4Review(Base):
         self.assertEqual((len(capped), capped[199], capped[200]), (201, "l199", "... y 5 mas"))
         self.assertEqual(sl_cli.BACKLOG_GROUP_MAX, 200)
         text = tc.source_text()
-        self.assertEqual(len(re.findall(r"_capped[(]", text)), 9)   # la definicion y los ocho grupos (Problema, Rama, Admitir, Comprometida (T5), Medida (T7), y Hecha, Arrastre y rama conservada de `sprint close` (T8))
+        self.assertEqual(len(re.findall(r"_capped[(]", text)), 10)   # la definicion y los nueve grupos (Problema, Rama, Admitir, Comprometida (T5), Medida (T7), Hecha, Arrastre y rama conservada de `sprint close` (T8) y las tarjetas de `release` (13B, _release_cards))
 
     def test_the_card_path_regex_is_the_one_of_sl_product(self):
         self.assertEqual(sl_cli._CARD_REL_RE.pattern, "cards/" + sp.KEY_PATTERN + "-(?=[a-z0-9-]{1,40}\\.md\\Z)" + sp.SLUG_PATTERN

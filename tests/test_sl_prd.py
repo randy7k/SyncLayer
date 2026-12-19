@@ -546,13 +546,13 @@ class A8ApproveConfirm(Base):
         text = self.put_prd()
         info_sha = canon_sha(text)
         for domain in ("plan", "plan-project", "inherit", "clear", "admit", "cancel", "sprint-start", "sprint-close"):
-            fake = sl_cli._digest(domain, os.path.normcase(self.proj), info_sha, "absent")[:12]
+            fake = sl_cli._digest(domain, os.path.normcase(self.proj), info_sha, "absent", "0.0.0")[:12]
             with self.subTest(domain=domain):
                 before = self.snapshot()
                 code, out, err = self.cli("approve", "--confirm", fake)
                 self.assertEqual(code, 1, err)
                 self.assertEqual(self.snapshot(), before)
-        self.assertEqual(sl_cli._digest("prd", os.path.normcase(self.proj), info_sha, "absent")[:12], self.token())
+        self.assertEqual(sl_cli._digest("prd", os.path.normcase(self.proj), info_sha, "absent", "0.0.0")[:12], self.token())
 
     def test_the_token_of_a_real_clear_is_not_accepted(self):
         self.put_prd()
@@ -680,6 +680,106 @@ class A8ApproveConfirm(Base):
         for form in ([], ["approve"]):
             code, out, events = self.audit(form)
             self.assertFalse([e for e in events if e[0] in ("subprocess.Popen", "os.system", "os.exec", "os.spawn")], events)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Fase 13B (cierre): `prd approve` toma la version base de HISTORY.md al CREAR product.json (como `release init`)
+# ---------------------------------------------------------------------------------------------------------------
+
+class B13BaseVersion(Base):
+    HISTORY = "# Historial\n\n## [Sin publicar]\n\n## [1.2.0] - 2026-01-01\n\n- algo\n\n## [1.1.0] - 2025-12-01\n"
+
+    def put_history(self, text, raw=None):
+        with open(os.path.join(self.proj, "HISTORY.md"), "wb") as f:
+            f.write(text.encode("utf-8") if raw is None else raw)
+
+    def test_the_preview_prints_the_base_version_and_the_confirmation_creates_the_state_with_it(self):
+        self.put_prd()
+        self.put_history(self.HISTORY)
+        code, out, err = self.cli("approve")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("Version base: 1.2.0", out.splitlines())
+        code, out, err = self.cli("approve", "--confirm", TOKEN_RE.findall(out)[0])
+        self.assertEqual((code, err), (0, ""), out)
+        state = self.read_state()
+        self.assertEqual(state["version"], "1.2.0")
+        self.assertEqual({k: v for k, v in state.items() if k not in ("prd", "version")},
+                         {k: v for k, v in sp.initial_state().items() if k not in ("prd", "version")})
+
+    def test_the_base_is_the_highest_version_by_numbers_not_by_text(self):
+        self.put_prd()
+        self.put_history("## [Sin publicar]\n\n## [1.9.0] - 2026-01-01\n\n## [1.10.0] - 2026-02-01\n\n## [0.99.9] - 2025-01-01\n")
+        code, out, err = self.cli("approve")
+        self.assertIn("Version base: 1.10.0", out.splitlines())
+
+    def test_a_release_cut_after_it_does_not_say_the_version_is_not_greater(self):
+        self.put_prd()
+        self.put_history(self.HISTORY)
+        self.cli("approve", "--confirm", TOKEN_RE.findall(self.cli("approve")[1])[0])
+        proj_args = ["--target", self.target, "--cwd", self.proj, "release", "cut", "patch"]
+        # sin rama de integracion el corte se niega por otro motivo: se fija una
+        state = self.read_state()
+        state["config"]["integration_branch"] = "main"
+        self.put_state(state)
+        code, out, err = tc.run(proj_args, cwd=self.work, home=self.home)
+        self.assertIn("Version: 1.2.0 -> 1.2.1", out.splitlines(), out + err)
+        self.assertNotIn("Notas: version no mayor", out.splitlines())
+
+    def test_without_history_or_without_versions_the_base_is_zero_and_the_state_is_the_one_of_the_13a(self):
+        for label, history in (("absent", None), ("no-versions", "# Historial\n\n## [Sin publicar]\n\n- algo\n")):
+            with self.subTest(case=label):
+                shutil.rmtree(self.area, ignore_errors=True)
+                hist = os.path.join(self.proj, "HISTORY.md")
+                if os.path.exists(hist):
+                    os.remove(hist)
+                text = self.put_prd()
+                if history is not None:
+                    self.put_history(history)
+                code, out, err = self.cli("approve")
+                self.assertIn("Version base: 0.0.0", out.splitlines())
+                token = TOKEN_RE.findall(out)[0]
+                out_, err_ = io.StringIO(), io.StringIO()
+                with mock.patch.object(sl_cli, "_utc_now", return_value=NOW), contextlib.redirect_stdout(out_), contextlib.redirect_stderr(err_):
+                    code = sl_cli.main(["--target", self.target, "--cwd", self.proj, "prd", "approve", "--confirm", token])
+                self.assertEqual(code, 0, out_.getvalue() + err_.getvalue())
+                self.assertEqual(self.file_bytes(self.state_path).decode("ascii"),
+                                 sp.serialize_state(sp.approve_prd(sp.initial_state(), canon_sha(text), NOW)))
+
+    def test_an_existing_state_keeps_its_version_and_prints_no_base_line(self):
+        self.put_prd()
+        self.put_history(self.HISTORY)
+        state = pr.state_dict()
+        state["version"] = "3.0.0"
+        self.put_state(state)
+        code, out, err = self.cli("approve")
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith("Version base")], [])
+        self.cli("approve", "--confirm", TOKEN_RE.findall(out)[0])
+        self.assertEqual(self.read_state()["version"], "3.0.0")
+
+    def test_editing_history_after_the_preview_invalidates_the_token(self):
+        self.put_prd()
+        token = self.token()
+        self.put_history(self.HISTORY)
+        before = self.snapshot()
+        code, out, err = self.cli("approve", "--confirm", token)
+        self.assertEqual(code, 1)
+        self.assertIn("la aprobacion cambio desde que se mostro", err)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(os.path.exists(self.state_path))
+
+    def test_an_unreadable_history_stops_without_writing(self):
+        self.put_prd()
+        self.put_history("", raw=b"\xff\xfe## [1.0.0]\n")
+        before = self.snapshot()
+        code, out, err = self.cli("approve")
+        self.assertEqual(code, 1, out)
+        self.assertIn("Notas: HISTORY.md no es UTF-8", out)
+        self.assertEqual(TOKEN_RE.findall(out), [])
+        self.assertEqual(self.snapshot(), before)
+        code, out, err = self.cli("approve", "--confirm", ZERO)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.snapshot(), before)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1038,7 +1138,7 @@ class BehaviourMutants(Base):
         code, out, _err = run(["approve"])
         token = TOKEN_RE.findall(out)[0]
         for name, bad in (("zero-token", ZERO),) + tuple(
-                ("domain-" + d, module._digest(d, os.path.normcase(proj), canon_sha(pr.prd_text()), "absent")[:12])
+                ("domain-" + d, module._digest(d, os.path.normcase(proj), canon_sha(pr.prd_text()), "absent", "0.0.0")[:12])
                 for d in ("plan", "clear", "inherit", "admit")):
             if run(["approve", "--confirm", bad])[0] == 0 or os.path.exists(state):
                 problems.append(name)
@@ -1068,17 +1168,75 @@ class BehaviourMutants(Base):
 
     def test_the_real_module_has_no_problem_and_each_mutant_has_one(self):
         self.assertEqual(self.scenario(sl_cli), [])
+        self.assertEqual(self.history_race(sl_cli), [])
+        self.assertEqual(self.state_race(sl_cli), [])
         mutants = {
             "domain-clear": ('_digest("prd", os.path.normcase(root)', '_digest("clear", os.path.normcase(root)'),
-            "token-without-the-prd": ('os.path.normcase(root), info["sha"], info["state_etag"])', 'os.path.normcase(root), "", info["state_etag"])'),
-            "token-without-the-state": ('info["sha"], info["state_etag"])', 'info["sha"], "")'),
+            "token-without-the-prd": ('_digest("prd", os.path.normcase(root), info["sha"], ', '_digest("prd", os.path.normcase(root), "", '),
+            "token-without-the-state": ('info["sha"], info["state_etag"], info.get("base")', 'info["sha"], "", info.get("base")'),
+            "token-without-the-base-version": ('info["state_etag"], info.get("base") or "")', 'info["state_etag"], "")'),
             "second-compare-removed": ("_prd_fingerprint(root, again) != token", "False"),
             "status-ignores-the-hash": ('sl_product.prd_status(info["state"], info["sha"])', '"approved" if info["state"] is not None and info["state"]["prd"] is not None else "draft"'),
         }
         for name, (old, new) in mutants.items():
             with self.subTest(mutant=name):
                 variant = tc.load_variant(old, new)
-                self.assertNotEqual(self.scenario(variant) + self.race(variant), [], name)
+                self.assertNotEqual(self.scenario(variant) + self.race(variant) + self.history_race(variant) + self.state_race(variant), [], name)
+
+    def state_race(self, module):
+        """Si product.json (que ya existe) cambia despues de mostrar la huella, la huella no vale y no se escribe nada (lista de fallos)."""
+        proj = os.path.join(self.tmp, "stt-%d" % len(os.listdir(self.tmp)))
+        area = os.path.join(proj, "docs", "product")
+        os.makedirs(os.path.join(proj, ".git"))
+        os.makedirs(area)
+        with open(os.path.join(area, "PRD.md"), "wb") as f:
+            f.write(pr.prd_text().encode("utf-8"))
+        state_path = os.path.join(area, "product.json")
+
+        def put_state(budget):
+            state = pr.state_dict()
+            state["config"]["budget_tokens"] = budget
+            with open(state_path, "wb") as f:
+                f.write(sp.serialize_state(state).encode("ascii"))
+
+        def run(args):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = module.main(["--target", self.target, "--cwd", proj, "prd"] + list(args))
+            return code, out.getvalue(), err.getvalue()
+        put_state(1000)
+        found = TOKEN_RE.findall(run(["approve"])[1])
+        if not found:
+            return ["no-token"]
+        token = found[0]
+        put_state(2000)
+        written = self.file_bytes(state_path)
+        problems = []
+        if run(["approve", "--confirm", token])[0] == 0 or self.file_bytes(state_path) != written:
+            problems.append("state-changed-after-the-token")
+        return problems
+
+    def history_race(self, module):
+        """Si HISTORY.md cambia despues de mostrar la huella (la version base cambia), la huella no vale y no se escribe nada (lista de fallos)."""
+        proj = os.path.join(self.tmp, "hist-%d" % len(os.listdir(self.tmp)))
+        area = os.path.join(proj, "docs", "product")
+        os.makedirs(os.path.join(proj, ".git"))
+        os.makedirs(area)
+        with open(os.path.join(area, "PRD.md"), "wb") as f:
+            f.write(pr.prd_text().encode("utf-8"))
+
+        def run(args):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = module.main(["--target", self.target, "--cwd", proj, "prd"] + list(args))
+            return code, out.getvalue(), err.getvalue()
+        token = TOKEN_RE.findall(run(["approve"])[1])[0]
+        with open(os.path.join(proj, "HISTORY.md"), "wb") as f:
+            f.write(b"# Historial\n\n## [Sin publicar]\n\n## [1.2.0] - 2026-01-01\n")
+        problems = []
+        if run(["approve", "--confirm", token])[0] == 0 or os.path.exists(os.path.join(area, "product.json")):
+            problems.append("history-changed-after-the-token")
+        return problems
 
     def race(self, module):
         """Si el PRD cambia entre la primera lectura y la de justo antes de escribir, no se escribe nada (lista de fallos)."""
