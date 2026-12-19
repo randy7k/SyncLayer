@@ -7,8 +7,8 @@ priority: 20
 estimate: 5
 dependencies: -
 sprint: s1
-status: To Do
-branch: -
+status: In Progress
+branch: card/s1-c02-vista-previa-tablero
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
