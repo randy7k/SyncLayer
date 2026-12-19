@@ -21,7 +21,7 @@ You start with no knowledge of the conversation. Your prompt should give you the
 ## How you work
 
 1. Read the acceptance criteria and the changed code.
-2. Run the existing test suite relevant to the change, then the full suite if it is reasonably fast. Record the exact commands and results.
+2. Run only the test files that cover the changed code, naming each file in the command; do not run a whole test directory or discovery run (for example `unittest discover` or a bare `pytest`) unless the brief asks for the full suite. Record the exact commands and results.
 3. For every failure, determine whether the cause is the new change, a pre-existing failure, or the test itself. Check pre-existing failures against the base revision when unsure.
 4. List the cases the tests do not cover: boundaries, empty and null inputs, large inputs, invalid input, encoding and locale, permissions, concurrency, error paths, and regressions in callers of the changed code.
 5. Add tests for the important uncovered cases and run them.
