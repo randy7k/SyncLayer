@@ -2,7 +2,7 @@
  "cards": {
   "c01": {"id": "s1-c01-spike-medio-escritura-trello", "intervals": [["2026-12-19T05:29:09Z", "2026-12-19T05:40:50Z"]], "measure": {"agent_seconds": 91137, "cache_creation_tokens": 2054855, "cache_read_tokens": 35593197, "calls": 10, "doubtful": 0, "input_tokens": 404, "output_tokens": 203218, "requests": 202, "wall_seconds": 701}, "points": 3, "release": null, "slug": "spike-medio-escritura-trello", "sprint": 1, "state": "done"},
   "c02": {"id": "s1-c02-vista-previa-tablero", "intervals": [["2026-12-19T05:42:27Z", "2026-12-20T04:23:20Z"]], "measure": {"agent_seconds": 7372, "cache_creation_tokens": 1550838, "cache_read_tokens": 32561113, "calls": 7, "doubtful": 0, "input_tokens": 328, "output_tokens": 104629, "requests": 162, "wall_seconds": 81653}, "points": 5, "release": null, "slug": "vista-previa-tablero", "sprint": 1, "state": "done"},
-  "c03": {"id": null, "intervals": [], "measure": null, "points": 3, "release": null, "slug": "correspondencia-tarjetas-tablero", "sprint": 1, "state": "todo"},
+  "c03": {"id": "s1-c03-correspondencia-tarjetas-tablero", "intervals": [["2026-12-21T12:47:36Z", null]], "measure": null, "points": 3, "release": null, "slug": "correspondencia-tarjetas-tablero", "sprint": 1, "state": "doing"},
   "c04": {"id": null, "intervals": [], "measure": null, "points": 8, "release": null, "slug": "escritura-trello", "sprint": 1, "state": "todo"},
   "c05": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "comando-integracion-tablero", "sprint": 1, "state": "todo"},
   "c06": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "guarda-escritura-agentes", "sprint": null, "state": "backlog"},

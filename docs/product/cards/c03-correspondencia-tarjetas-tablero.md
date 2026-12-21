@@ -7,8 +7,8 @@ priority: 30
 estimate: 3
 dependencies: c02
 sprint: s1
-status: To Do
-branch: -
+status: In Progress
+branch: card/s1-c03-correspondencia-tarjetas-tablero
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
