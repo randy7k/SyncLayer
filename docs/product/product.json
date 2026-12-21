@@ -2,8 +2,8 @@
  "cards": {
   "c01": {"id": "s1-c01-spike-medio-escritura-trello", "intervals": [["2026-12-19T05:29:09Z", "2026-12-19T05:40:50Z"]], "measure": {"agent_seconds": 91137, "cache_creation_tokens": 2054855, "cache_read_tokens": 35593197, "calls": 10, "doubtful": 0, "input_tokens": 404, "output_tokens": 203218, "requests": 202, "wall_seconds": 701}, "points": 3, "release": null, "slug": "spike-medio-escritura-trello", "sprint": 1, "state": "done"},
   "c02": {"id": "s1-c02-vista-previa-tablero", "intervals": [["2026-12-19T05:42:27Z", "2026-12-20T04:23:20Z"]], "measure": {"agent_seconds": 7372, "cache_creation_tokens": 1550838, "cache_read_tokens": 32561113, "calls": 7, "doubtful": 0, "input_tokens": 328, "output_tokens": 104629, "requests": 162, "wall_seconds": 81653}, "points": 5, "release": null, "slug": "vista-previa-tablero", "sprint": 1, "state": "done"},
-  "c03": {"id": "s1-c03-correspondencia-tarjetas-tablero", "intervals": [["2026-12-21T12:47:36Z", "2026-12-21T13:38:35Z"]], "measure": {"agent_seconds": 7375, "cache_creation_tokens": 1154463, "cache_read_tokens": 12764954, "calls": 6, "doubtful": 0, "input_tokens": 176, "output_tokens": 112620, "requests": 88, "wall_seconds": 3059}, "points": 3, "release": null, "slug": "correspondencia-tarjetas-tablero", "sprint": 1, "state": "done"},
-  "c04": {"id": "s1-c04-escritura-trello", "intervals": [["2026-12-21T13:43:14Z", "2026-12-21T16:19:19Z"]], "measure": null, "points": 8, "release": null, "slug": "escritura-trello", "sprint": 1, "state": "done"},
+  "c03": {"id": "s1-c03-correspondencia-tarjetas-tablero", "intervals": [["2026-12-21T12:47:36Z", "2026-12-21T13:38:35Z"]], "measure": {"agent_seconds": 9894, "cache_creation_tokens": 1557206, "cache_read_tokens": 16971838, "calls": 9, "doubtful": 0, "input_tokens": 266, "output_tokens": 213602, "requests": 132, "wall_seconds": 3059}, "points": 3, "release": null, "slug": "correspondencia-tarjetas-tablero", "sprint": 1, "state": "done"},
+  "c04": {"id": "s1-c04-escritura-trello", "intervals": [["2026-12-21T13:43:14Z", "2026-12-21T16:19:19Z"]], "measure": {"agent_seconds": 88776, "cache_creation_tokens": 5279052, "cache_read_tokens": 69577396, "calls": 23, "doubtful": 0, "input_tokens": 690, "output_tokens": 529991, "requests": 345, "wall_seconds": 9365}, "points": 8, "release": null, "slug": "escritura-trello", "sprint": 1, "state": "done"},
   "c05": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "comando-integracion-tablero", "sprint": 1, "state": "todo"},
   "c06": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "guarda-escritura-agentes", "sprint": null, "state": "backlog"},
   "c07": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "mods-opcionales-fase14", "sprint": null, "state": "backlog"},
@@ -15,7 +15,7 @@
  "releases": [],
  "schema": 1,
  "sprints": [
-  {"added": [], "budget_tokens": 250000000, "cap_days": 14, "closed": null, "committed": ["c01", "c02", "c03", "c04", "c05"], "dropped": [], "measured_tokens": 86100795, "n": 1, "points_committed": 24, "points_done": null, "started": "2026-12-19T05:26:44Z", "state": "open"}
+  {"added": [], "budget_tokens": 250000000, "cap_days": 14, "closed": null, "committed": ["c01", "c02", "c03", "c04", "c05"], "dropped": [], "measured_tokens": 166198623, "n": 1, "points_committed": 24, "points_done": null, "started": "2026-12-19T05:26:44Z", "state": "open"}
  ],
  "version": "1.0.0"
 }
