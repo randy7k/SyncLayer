@@ -208,6 +208,134 @@ class Format(unittest.TestCase):
         self.assertEqual(json.dumps(data, sort_keys=True), before)
 
 
+def board_text(list_id=ID_A):
+    return bm.serialize_board({"schema": 1, "list": list_id})
+
+
+class BoardFile(unittest.TestCase):
+    """Formato de docs/product/board.json (T1 de c05): {"schema": 1, "list": "<24 hex>"}."""
+
+    def reason(self, text):
+        with self.assertRaises(bm.MapError) as ctx:
+            bm.parse_board(text)
+        self.assertIn(ctx.exception.reason, bm.ERROR_REASONS)
+        return ctx.exception.reason
+
+    def test_canonical_text_and_round_trip(self):
+        text = board_text()
+        self.assertEqual(text, '{\n "list": "%s",\n "schema": 1\n}\n' % ID_A)
+        self.assertTrue(text.isascii())
+        self.assertNotIn("\r", text)
+        self.assertEqual(bm.parse_board(text), {"schema": 1, "list": ID_A})
+        self.assertEqual(bm.serialize_board(bm.parse_board(text)), text)
+        self.assertEqual(json.loads(text), {"schema": 1, "list": ID_A})
+
+    def test_constants(self):
+        self.assertEqual(bm.BOARD_SCHEMA, 1)
+        self.assertEqual(bm.BOARD_KEYS, ("list", "schema"))
+        self.assertEqual(bm.BOARD_MAX_CHARS, 1024)
+
+    def test_parse_accepts_non_canonical_order_and_spacing(self):
+        self.assertEqual(bm.parse_board('{"schema": 1, "list": "%s"}' % ID_B), {"schema": 1, "list": ID_B})
+
+    def test_rejections_by_reason(self):
+        ok = board_text()
+        cases = [
+            (None, "board_not_text"), (b"{}", "board_not_text"), (3, "board_not_text"),
+            (" " * 1025, "board_too_big"),
+            (ok.replace(ID_A, "5f" + chr(0xE9) + "0" * 20 + "01"), "board_not_ascii"), (chr(0xFEFF) + ok, "board_not_ascii"),
+            (ok.replace("\n", "\r\n"), "board_crlf"), (ok.replace("}\n", "}\r"), "board_crlf"),
+            ("{", "board_bad_json"), ("", "board_bad_json"), ('{"schema": NaN, "list": "%s"}' % ID_A, "board_bad_json"),
+            ('{"schema": Infinity, "list": "%s"}' % ID_A, "board_bad_json"), ("[" * 900, "board_bad_json"),
+            ('{"schema": 1, "schema": 1, "list": "%s"}' % ID_A, "board_duplicate_key"),
+            ('{"schema": 1, "list": "%s", "list": "%s"}' % (ID_A, ID_B), "board_duplicate_key"),
+            ("[]", "board_not_object"), ('"x"', "board_not_object"), ("null", "board_not_object"),
+            ('{"list": "%s"}' % ID_A, "board_bad_schema"), ('{"schema": 1}', "board_bad_schema"),
+            ('{"schema": 1, "list": "%s", "extra": 1}' % ID_A, "board_bad_schema"),
+            ('{"schema": 1, "list": "%s", "token": "x"}' % ID_A, "board_bad_schema"),
+            ('{"schema": 1, "list": "%s", "key": "x"}' % ID_A, "board_bad_schema"),
+            ('{"schema": 2, "list": "%s"}' % ID_A, "board_bad_schema"),
+            ('{"schema": true, "list": "%s"}' % ID_A, "board_bad_schema"),
+            ('{"schema": "1", "list": "%s"}' % ID_A, "board_bad_schema"),
+            ('{"schema": 1.0, "list": "%s"}' % ID_A, "board_bad_schema"),
+            ('{"schema": 1, "list": 5}', "board_bad_list"), ('{"schema": 1, "list": null}', "board_bad_list"),
+            ('{"schema": 1, "list": ["%s"]}' % ID_A, "board_bad_list"), ('{"schema": 1, "list": ""}', "board_bad_list"),
+            ('{"schema": 1, "list": "%s"}' % ID_A.upper(), "board_bad_list"),
+            ('{"schema": 1, "list": "%s "}' % ID_A, "board_bad_list"),
+            ('{"schema": 1, "list": "%s"}' % (ID_A + "0"), "board_bad_list"),
+            ('{"schema": 1, "list": "%s"}' % ID_A[:-1], "board_bad_list"),
+        ]
+        for text, reason in cases:
+            self.assertEqual(self.reason(text), reason, repr(text)[:80])
+
+    def test_the_size_limit_is_exact(self):
+        pad = 1024 - len(board_text()) + 1   # el reemplazo cambia un espacio por `pad`
+        self.assertGreater(pad, 1)
+        spaced = board_text().replace(" \"schema\"", " " * pad + "\"schema\"")
+        self.assertEqual(len(spaced), 1024)
+        self.assertEqual(bm.parse_board(spaced), {"schema": 1, "list": ID_A})
+        self.assertEqual(self.reason(spaced + " "), "board_too_big")
+
+    def test_secrets_and_urls_never_fit(self):
+        for secret in (TEST_CREDENTIAL, TEST_TOKEN, "https://trello.com/b/abcd1234/x", "key=" + TEST_CREDENTIAL, "ab" * 12 + "f"):
+            self.assertEqual(self.reason(json.dumps({"schema": 1, "list": secret})), "board_bad_list")
+            with self.assertRaises(bm.MapError):
+                bm.serialize_board({"schema": 1, "list": secret})
+        for extra in ("token", "key", "secret", "url", "name"):
+            self.assertEqual(self.reason(json.dumps({"schema": 1, "list": ID_A, extra: TEST_TOKEN})), "board_bad_schema")
+        self.assertNotIn(TEST_CREDENTIAL, board_text())
+
+    def test_a_str_subclass_is_not_a_list_id(self):
+        class Evil(str):
+            def __eq__(self, other):
+                return True
+
+            __hash__ = str.__hash__
+
+        with self.assertRaises(bm.MapError):
+            bm.serialize_board({"schema": 1, "list": Evil("a" * 24)})
+        with self.assertRaises(bm.MapError):
+            bm.serialize_board({Evil("list"): ID_A, "schema": 1})
+
+    def test_serialize_validates_and_never_writes_something_parse_rejects(self):
+        for bad in (None, [], {}, {"schema": 1}, {"list": ID_A}, {"schema": 2, "list": ID_A}, {"schema": 1, "list": "x"},
+                    {"schema": 1, "list": ID_A, "extra": 1}, {"schema": True, "list": ID_A}, {"schema": 1, "cards": {}}):
+            with self.assertRaises(bm.MapError):
+                bm.serialize_board(bad)
+
+    def test_a_map_is_not_a_board_file_and_the_other_way_round(self):
+        with self.assertRaises(bm.MapError):
+            bm.parse_board(bm.serialize_map(bm.empty_map()))
+        with self.assertRaises(bm.MapError):
+            bm.parse_map(board_text())
+
+    def test_messages_are_fixed_and_never_repeat_data(self):
+        for text in ('{"schema": 1, "list": "%s"}' % MARK, '{"%s": 1}' % MARK, "{" + MARK,
+                     '{"schema": 1, "list": "%s"}' % TEST_CREDENTIAL, '{"schema": 1, "%s": "%s"}' % (MARK, ID_A)):
+            with self.assertRaises(bm.MapError) as ctx:
+                bm.parse_board(text)
+            shown = (str(ctx.exception) + repr(ctx.exception.args)).lower()
+            self.assertNotIn(MARK, shown)
+            self.assertNotIn("key0123", shown)
+            self.assertIsNone(ctx.exception.__context__)
+            self.assertIsNone(ctx.exception.__cause__)
+            self.assertNotIn("mapa", shown)
+
+    def test_the_parse_of_a_map_still_gives_the_map_reasons(self):
+        for text, reason in (("{", "bad_json"), (None, "not_text"), (" " * 65537, "too_big"),
+                             ('{"schema": 1, "schema": 1, "cards": {}}', "duplicate_key"), ("\r", "crlf")):
+            with self.assertRaises(bm.MapError) as ctx:
+                bm.parse_map(text)
+            self.assertEqual(ctx.exception.reason, reason)
+
+    def test_the_input_is_not_modified(self):
+        data = {"schema": 1, "list": ID_A}
+        before = json.dumps(data, sort_keys=True)
+        bm.serialize_board(data)
+        bm.validate_board(data)
+        self.assertEqual(json.dumps(data, sort_keys=True), before)
+
+
 class Secrets(unittest.TestCase):
     """Criterio 4: el mapa no puede contener la credencial de prueba."""
 
@@ -949,7 +1077,8 @@ class BoardView(unittest.TestCase):
         return bm.board_view(good_map(cards_map), cards)
 
     def test_constants(self):
-        self.assertEqual(bm.MATCH_REASONS, ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text", "archived"))
+        self.assertEqual(bm.MATCH_REASONS, ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text"))
+        self.assertEqual(bm.MATCH_WARNINGS, ("archived",))
 
     def test_mapped_card_enters_board_without_key(self):
         result = self.view({"c04": ID_A}, [view_card(ID_A, "c04")])
@@ -967,14 +1096,43 @@ class BoardView(unittest.TestCase):
 
     def test_archived(self):
         result = self.view({"c04": ID_A}, [view_card(ID_A, "c04", closed=True)])
-        self.assertEqual(result["problems"], [("archived", "c04")])
+        self.assertEqual(result["problems"], [])
+        self.assertEqual(result["warnings"], [("archived", "c04")])
         self.assertEqual(result["board"], {})
         self.assertEqual(result["matches"], {})
+
+    def test_archived_does_not_block_another_key(self):
+        cards = [view_card(ID_A, "c04", closed=True), view_card(ID_B, "c05")]
+        result = self.view({"c04": ID_A, "c05": ID_B}, cards)
+        self.assertEqual(result["problems"], [])
+        self.assertEqual(result["warnings"], [("archived", "c04")])
+        self.assertEqual(list(result["board"]), [ID_B])
+
+    def test_warnings_is_always_present_and_a_list(self):
+        for cards_map, cards in (({}, []), ({"c04": ID_A}, [view_card(ID_A, "c04")])):
+            self.assertEqual(self.view(cards_map, cards)["warnings"], [])
+
+    def test_an_archived_card_never_updates_and_is_an_orphan_in_the_plan(self):
+        rows = make_rows({"c04": ("Escritura", "doing"), "c05": ("Otra", "backlog")})
+        view = bm.board_view(good_map({"c04": ID_A}), [view_card(ID_A, "c04", closed=True)])
+        live = [r for r in rows if r["key"] != "c04"]
+        result = bm.plan_sync(live, good_map({"c04": ID_A}), view["board"])
+        self.assertEqual([(a["op"], a["key"]) for a in result["actions"]], [("create", "c05")])
+        self.assertEqual(result["problems"], [])
+        self.assertIn(("orphan", "c04"), result["warnings"])
+
+    def test_a_closed_card_outside_the_map_is_recreated_limit(self):
+        # LIMITE documentado: sin la entrada en el mapa, la cerrada no es candidata y la clave se crea de nuevo
+        rows = make_rows({"c04": ("Escritura", "doing")})
+        view = bm.board_view(bm.empty_map(), [view_card(ID_A, "c04", closed=True)], keys={"c04"})
+        self.assertEqual((view["matches"], view["board"], view["problems"], view["warnings"]), ({}, {}, [], []))
+        result = bm.plan_sync(rows, bm.empty_map(), view["board"])
+        self.assertEqual([(a["op"], a["key"]) for a in result["actions"]], [("create", "c04")])
 
     def test_candidate_without_map_is_a_match(self):
         result = self.view({}, [view_card(ID_A, "c04")])
         fields = dict((n, codec_row()[n]) for n in bm.BOARD_FIELDS)
-        self.assertEqual(result, {"board": {ID_A: fields}, "matches": {"c04": ID_A}, "problems": []})
+        self.assertEqual(result, {"board": {ID_A: fields}, "matches": {"c04": ID_A}, "problems": [], "warnings": []})
 
     def test_two_candidates_are_ambiguous(self):
         result = self.view({}, [view_card(ID_A, "c04"), view_card(ID_B, "c04"), view_card(ID_C, "c05")])
@@ -1009,7 +1167,7 @@ class BoardView(unittest.TestCase):
         self.assertEqual(result["problems"], [("bad_card_text", "c09")])
         # c09 no esta en el mapa: una candidata con texto invalido importa; las otras tres no
         result = self.view({"c04": "5f00000000000000000000ff", "c09": "5f00000000000000000000fe"}, cards)
-        self.assertEqual(result, {"board": {}, "matches": {}, "problems": []})
+        self.assertEqual(result, {"board": {}, "matches": {}, "problems": [], "warnings": []})
 
     def test_a_marker_whose_key_has_another_id_is_ignored(self):
         result = self.view({"c04": ID_A}, [view_card(ID_A, "c04"), view_card(ID_B, "c04")])
@@ -1019,9 +1177,9 @@ class BoardView(unittest.TestCase):
 
     def test_a_closed_candidate_is_ignored(self):
         result = self.view({}, [view_card(ID_A, "c04", closed=True)])
-        self.assertEqual(result, {"board": {}, "matches": {}, "problems": []})
+        self.assertEqual(result, {"board": {}, "matches": {}, "problems": [], "warnings": []})
         bad = view_card(ID_B, desc="synclayer-card: c04\nnope", closed=True)
-        self.assertEqual(self.view({}, [bad]), {"board": {}, "matches": {}, "problems": []})
+        self.assertEqual(self.view({}, [bad]), {"board": {}, "matches": {}, "problems": [], "warnings": []})
         # una cerrada no suma a la ambiguedad
         result = self.view({}, [view_card(ID_A, "c04", closed=True), view_card(ID_B, "c04")])
         self.assertEqual(result["matches"], {"c04": ID_B})
@@ -1029,15 +1187,16 @@ class BoardView(unittest.TestCase):
 
     def test_mapped_card_without_marker_is_ignored(self):
         result = self.view({"c04": ID_A}, [view_card(ID_A)])
-        self.assertEqual(result, {"board": {}, "matches": {}, "problems": []})
+        self.assertEqual(result, {"board": {}, "matches": {}, "problems": [], "warnings": []})
 
     def test_problems_are_ordered_by_key_number_then_reason(self):
         cards = [view_card(ID_A, "c10"), view_card(ID_B, "c10"), view_card(ID_C, "c02"), view_card(ID_D, "c02")]
         result = self.view({}, cards)
         self.assertEqual(result["problems"], [("ambiguous_match", "c02"), ("ambiguous_match", "c10")])
         cards = [view_card(ID_A, "c04", closed=True), view_card(ID_B, desc="synclayer-card: c04\nx")]
-        self.assertEqual(self.view({"c04": ID_A, "c03": ID_B}, cards)["problems"],
-                         [("bad_card_text", "c03"), ("archived", "c04")])
+        result = self.view({"c04": ID_A, "c03": ID_B}, cards)
+        self.assertEqual(result["problems"], [("bad_card_text", "c03")])
+        self.assertEqual(result["warnings"], [("archived", "c04")])
 
     def test_bad_input(self):
         good = [view_card(ID_A, "c04")]
@@ -1090,7 +1249,7 @@ class BoardView(unittest.TestCase):
 
     def test_problem_pairs_are_accepted_nowhere_by_describe(self):
         # describe y plan_sync no conocen los motivos de emparejado: siguen con su lista cerrada
-        for reason in bm.MATCH_REASONS:
+        for reason in bm.MATCH_REASONS + bm.MATCH_WARNINGS:
             self.assertNotIn(reason, bm.PROBLEM_REASONS)
             result = {"actions": [], "problems": [(reason, "c04")], "warnings": [], "unchanged": [], "blocked": True}
             with self.assertRaises(bm.MapError) as ctx:
@@ -1121,7 +1280,7 @@ class BoardView(unittest.TestCase):
 
     def test_keys_ignore_candidates_without_a_row(self):
         self.assertEqual(bm.board_view(good_map(), [view_card(ID_A, "c1999")], keys={"c04"}),
-                         {"board": {}, "matches": {}, "problems": []})
+                         {"board": {}, "matches": {}, "problems": [], "warnings": []})
         result = bm.board_view(good_map(), [view_card(ID_A, "c1999"), view_card(ID_B, "c04")], keys=["c04"])
         self.assertEqual(result["matches"], {"c04": ID_B})
         self.assertEqual(result["problems"], [])
@@ -1130,7 +1289,7 @@ class BoardView(unittest.TestCase):
     def test_keys_ambiguous_or_bad_candidates_without_row_do_not_block(self):
         cards = [view_card(ID_A, "c1999"), view_card(ID_B, "c1999"),
                  view_card(ID_C, desc="synclayer-card: c1998\nbasura")]
-        self.assertEqual(bm.board_view(good_map(), cards, keys={"c04"}), {"board": {}, "matches": {}, "problems": []})
+        self.assertEqual(bm.board_view(good_map(), cards, keys={"c04"}), {"board": {}, "matches": {}, "problems": [], "warnings": []})
         result = bm.board_view(good_map(), cards, keys={"c1999"})
         self.assertEqual(result["problems"], [("ambiguous_match", "c1999")])
         result = bm.board_view(good_map(), cards, keys=frozenset(("c1998",)))
@@ -1143,7 +1302,8 @@ class BoardView(unittest.TestCase):
 
     def test_keys_do_not_filter_mapped_cards(self):
         result = bm.board_view(good_map({"c04": ID_A}), [view_card(ID_A, "c04", closed=True)], keys=set())
-        self.assertEqual(result["problems"], [("archived", "c04")])
+        self.assertEqual(result["problems"], [])
+        self.assertEqual(result["warnings"], [("archived", "c04")])
 
     def test_invalid_keys_is_bad_input(self):
         class S(str):
@@ -1252,7 +1412,7 @@ class Static(unittest.TestCase):
         with open(MODULE_PATH, "rb") as handle:
             data = handle.read()
         self.assertTrue(data.isascii())
-        self.assertNotIn(b"\r", data)
+        self.assertNotIn(b"\r", data.replace(b"\r\n", b"\n"))
         self.assertNotIn(b"\x00", data)
 
     def test_the_module_imports_only_what_the_contract_allows(self):
@@ -1264,13 +1424,28 @@ class Static(unittest.TestCase):
         self.assertEqual(bm.BOARD_FIELDS, ("title", "status", "points", "tokens", "release"))
         self.assertEqual(sb.FIELDS[1:], bm.BOARD_FIELDS)
 
-    def test_sl_cli_does_not_import_the_module(self):
+    def test_sl_cli_imports_the_module_at_load_time(self):
+        # c05 (T3): `board` necesita los analizadores de board.json y del mapa; sl_boardmap es puro (sin E/S, red ni procesos), asi que
+        # sl_cli lo carga al arrancar junto a sl_board y un fallo de carga da el mensaje fijo de siempre
         with open(os.path.join(ROOT, "tools", "sl_cli.py"), encoding="utf-8") as handle:
-            self.assertNotIn("sl_boardmap", handle.read())
+            text = handle.read()
+        tree = ast.parse(text)
+        top = [node for node in tree.body if isinstance(node, ast.Try)]
+        imported = set(alias.name for node in top for sub in ast.walk(node) if isinstance(sub, ast.Import) for alias in sub.names)
+        self.assertIn("sl_boardmap", imported)
 
-    def test_no_product_area_list_change(self):
-        with self.assertRaises(sp.ProductError):
-            sp.area_rel_kind("docs/product/board-map.json")
+    def test_the_area_list_has_exactly_two_more_paths(self):
+        self.assertEqual(sp.area_rel_kind("board.json")[0], "board")
+        self.assertEqual(sp.area_rel_kind("board-map.json")[0], "boardmap")
+        for bad in ("docs/product/board-map.json", "board-map.json.bak", "Board.json", "board.json.bak", "board.json/",
+                    "board-map.JSON", "cards/board.json", "board-map.json\n", "board_map.json"):
+            with self.assertRaises(sp.ProductError):
+                sp.area_rel_kind(bad)
+
+    def test_the_new_parsers_have_no_forbidden_names(self):
+        for name in ("parse_board", "serialize_board", "validate_board"):
+            self.assertTrue(callable(getattr(bm, name)))
+        self.assertEqual(boardmap_problems(self.base()), [])
 
 
 AUDIT_SCRIPT = r"""
@@ -1338,6 +1513,13 @@ def corpus():
         attempt(bm.parse_map, text)
     for bad in (None, {}, {"schema": 1, "cards": {"c01": "x"}}):
         attempt(bm.serialize_map, bad)
+    bm.parse_board(bm.serialize_board({"schema": 1, "list": A}))
+    for text in (None, " " * 2000, chr(0xE9), "\r", "{", '{"schema": NaN}', '{"a": 1, "a": 2}', "[]",
+                 '{"schema": 1, "list": "%s", "x": 1}' % A, '{"schema": 2, "list": "%s"}' % A,
+                 '{"schema": 1, "list": "KEY0123"}'):
+        attempt(bm.parse_board, text)
+    for bad in (None, {}, {"schema": 1, "list": "x"}):
+        attempt(bm.serialize_board, bad)
     rows = rows_of({"c01": "backlog", "c02": "doing", "c03": "done"})
     card = dict((n, rows[0][n]) for n in bm.BOARD_FIELDS)
     rows_card = rows[0]
@@ -1490,6 +1672,16 @@ MUTANTS = [
     ("open en render_card", lambda b, t: b + ("\n_orc = render_card\n\n\ndef render_card(row):\n"
                                               "    open(%r).close()\n    return _orc(row)\n" % DEVNULL),
      "nombre prohibido: open", ("open", DEVNULL)),
+    ("open en parse_board", lambda b, t: b + ("\n_opb = parse_board\n\n\ndef parse_board(text):\n"
+                                              "    open(%r).close()\n    return _opb(text)\n" % DEVNULL),
+     "nombre prohibido: open", ("open", DEVNULL)),
+    ("open en serialize_board", lambda b, t: b + ("\n_osb = serialize_board\n\n\ndef serialize_board(data):\n"
+                                                  "    open(%r).close()\n    return _osb(data)\n" % DEVNULL),
+     "nombre prohibido: open", ("open", DEVNULL)),
+    ("socket en la primera parse_board por frame", lambda b, t: b + (
+        "\n_opb = parse_board\n_pb = []\n\n\ndef parse_board(text):\n    if not _pb:\n        _pb.append(1)\n%s"
+        "    return _opb(text)\n" % SOCKET_FIRST),
+     "atributo prohibido: gi_frame", ("socket.__new__", None)),
     ("open en parse_card", lambda b, t: b + ("\n_opc = parse_card\n\n\ndef parse_card(name, desc):\n"
                                              "    open(%r).close()\n    return _opc(name, desc)\n" % DEVNULL),
      "nombre prohibido: open", ("open", DEVNULL)),

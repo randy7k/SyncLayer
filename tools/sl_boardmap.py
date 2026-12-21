@@ -34,7 +34,15 @@ ERROR_REASONS = ("not_text", "too_big", "not_ascii", "crlf", "bad_json", "duplic
                  "bad_card_key", "bad_trello_id", "too_many", "bad_input", "desc_too_big", "bad_card_text")
 PROBLEM_REASONS = ("missing_board_card", "duplicate_id", "bad_board_card", "map_full")
 WARNING_REASONS = ("orphan",)
-MATCH_REASONS = ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text", "archived")
+MATCH_REASONS = ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text")
+MATCH_WARNINGS = ("archived",)
+# docs/product/board.json (T1 de c05): {"schema": 1, "list": "<id de la lista de Trello>"}
+BOARD_SCHEMA = 1
+BOARD_MAX_CHARS = 1024
+BOARD_KEYS = ("list", "schema")
+BOARD_REASONS = ("board_not_text", "board_too_big", "board_not_ascii", "board_crlf", "board_bad_json",
+                 "board_duplicate_key", "board_not_object", "board_bad_schema", "board_bad_list")
+ERROR_REASONS = ERROR_REASONS + BOARD_REASONS
 
 _MESSAGES = {
     "not_text": "el mapa no es texto",
@@ -51,6 +59,15 @@ _MESSAGES = {
     "bad_input": "los datos de la sincronizacion no tienen la forma esperada",
     "desc_too_big": "la descripcion de la tarjeta supera el maximo",
     "bad_card_text": "el texto de la tarjeta del tablero no tiene la forma esperada",
+    "board_not_text": "board.json no es texto",
+    "board_too_big": "board.json es demasiado grande",
+    "board_not_ascii": "board.json tiene caracteres que no son ASCII",
+    "board_crlf": "board.json tiene retornos de carro",
+    "board_bad_json": "board.json no es JSON valido",
+    "board_duplicate_key": "board.json repite una clave",
+    "board_not_object": "board.json no es un objeto",
+    "board_bad_schema": "board.json no tiene la forma esperada",
+    "board_bad_list": "board.json tiene un identificador de lista no valido",
 }
 
 _PROBLEM_LINES = {
@@ -81,6 +98,19 @@ def _no_duplicates(pairs):
     for name, value in pairs:
         if name in out:
             raise MapError("duplicate_key")
+        out[name] = value
+    return out
+
+
+def _no_board_constant(_name):
+    raise MapError("board_bad_json")
+
+
+def _no_board_duplicates(pairs):
+    out = {}
+    for name, value in pairs:
+        if name in out:
+            raise MapError("board_duplicate_key")
         out[name] = value
     return out
 
@@ -170,6 +200,56 @@ def serialize_map(data):
     lines.append(' "schema": %d' % SCHEMA)
     lines.append("}")
     return "\n".join(lines) + "\n"
+
+
+# --- board.json: la lista de Trello donde se refleja el repositorio (T1 de c05) ---
+
+def validate_board(data):
+    """Dict -> lanza MapError si no es {"schema": 1, "list": id valido} exacto. Devuelve data. El id de la lista son
+    24 hexadecimales en minuscula: ninguna credencial, token o URL cabe."""
+    if type(data) is not dict:
+        raise MapError("board_not_object")
+    for name in data:
+        if type(name) is not str or name not in BOARD_KEYS:
+            raise MapError("board_bad_schema")
+    if len(data) != len(BOARD_KEYS):
+        raise MapError("board_bad_schema")
+    schema = data["schema"]
+    if type(schema) is not int or schema != BOARD_SCHEMA:
+        raise MapError("board_bad_schema")
+    if not valid_trello_id(data["list"]):
+        raise MapError("board_bad_list")
+    return data
+
+
+def parse_board(text):
+    """Texto de board.json -> dict validado. Tope de 1 KiB, ASCII (rechaza tambien el BOM), sin CR, sin claves repetidas,
+    sin NaN ni Infinity, sin claves desconocidas."""
+    if type(text) is not str:
+        raise MapError("board_not_text")
+    if len(text) > BOARD_MAX_CHARS:
+        raise MapError("board_too_big")
+    if not text.isascii():
+        raise MapError("board_not_ascii")
+    if "\r" in text:
+        raise MapError("board_crlf")
+    failure = None
+    data = None
+    try:
+        data = json.loads(text, object_pairs_hook=_no_board_duplicates, parse_constant=_no_board_constant)
+    except MapError as exc:
+        failure = exc.reason
+    except (ValueError, RecursionError):
+        failure = "board_bad_json"
+    if failure is not None:
+        raise MapError(failure)
+    return validate_board(data)
+
+
+def serialize_board(data):
+    """Dict valido -> texto canonico: ASCII, LF, claves ordenadas, una por linea y un salto final. Valida antes."""
+    validate_board(data)
+    return '{\n "list": "%s",\n "schema": %d\n}\n' % (data["list"], BOARD_SCHEMA)
 
 
 # --- plan de sincronizacion ---
@@ -460,13 +540,18 @@ def board_view(mapping, cards, keys=None):
     Una clave mapeada cuya tarjeta existe sin marcador no aparece aqui: solo sale como missing_board_card en plan_sync
     (su texto dice 'falta' aunque la tarjeta exista sin marcador).
     Devuelve {"board": {id: dict con BOARD_FIELDS}, "matches": {clave: id},
-    "problems": [(motivo de MATCH_REASONS, clave)]}, problemas por numero de clave y luego motivo. Pura: no modifica
+    "problems": [(motivo de MATCH_REASONS, clave)], "warnings": [(motivo de MATCH_WARNINGS, clave)]}, ambas listas por
+    numero de clave y luego motivo (warnings siempre presente). Pura: no modifica
     sus argumentos; MapError("bad_input") ante forma inesperada (tambien un id invalido o repetido en una tarjeta ajena).
     Reglas (el marcador es la primera linea de desc, ver parse_card):
     - Sin marcador: se ignora (solo se exige que su forma e id sean validos).
     - Id en el mapa con la clave J: el marcador debe ser J. Con otra clave K que tiene entrada en el mapa:
       key_mismatch (clave K); con una K sin entrada: id_taken (clave K). Texto invalido: bad_card_text (clave J).
-      Si todo cuadra y closed es verdadero: archived (clave J; no entra a board); si no, entra a board (sin clave).
+      Si todo cuadra y closed es verdadero: AVISO archived (clave J; E4 = a de c05: no bloquea, no entra a board; el
+      llamador quita la fila de esa clave antes de plan_sync, que la ve como huerfana y no la crea ni la actualiza);
+      si no, entra a board (sin clave).
+    - LIMITE: la proteccion dura mientras la entrada siga en el mapa. Si el usuario la quita a mano, la tarjeta
+      cerrada ya no es candidata (ver abajo) y la clave se RECREA con un POST.
     - Id fuera del mapa, tarjeta ABIERTA con marcador de una clave K sin entrada en el mapa: candidata de K. Una
       candidata valida da matches[K] = id; dos o mas, ambiguous_match (clave K) y ningun match; una con texto invalido
       pero clave legible, bad_card_text (clave K) y no cuenta como candidata. Un marcador cuya clave SI tiene entrada
@@ -494,6 +579,7 @@ def board_view(mapping, cards, keys=None):
     owner = dict((tid, key) for key, tid in mapped.items())
     board = {}
     problems = set()
+    warnings = set()
     candidates = {}
     for card in cards:
         tid = card["id"]
@@ -507,7 +593,7 @@ def board_view(mapping, cards, keys=None):
             elif key != mine:
                 problems.add(("key_mismatch" if key in mapped else "id_taken", key))
             elif card["closed"]:
-                problems.add(("archived", mine))
+                warnings.add(("archived", mine))
             else:
                 board[tid] = fields
             continue
@@ -527,7 +613,8 @@ def board_view(mapping, cards, keys=None):
         else:
             problems.add(("ambiguous_match", key))
     return {"board": board, "matches": matches,
-            "problems": sorted(problems, key=lambda item: (_number(item[1]), item[0]))}
+            "problems": sorted(problems, key=lambda item: (_number(item[1]), item[0])),
+            "warnings": sorted(warnings, key=lambda item: (_number(item[1]), item[0]))}
 
 
 def _pairs_ok(items, reasons):

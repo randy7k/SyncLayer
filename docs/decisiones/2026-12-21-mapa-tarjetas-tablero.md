@@ -32,7 +32,7 @@ Lo que el mapa nunca guarda: credenciales, tokens, URLs ni títulos.
 
 - El repositorio público muestra los ids de tarjeta del tablero. Es una consecuencia aceptada.
 - Sólo la rama de integración escribe el archivo. Una rama de tarjeta `card/<ID>` no debe tocar `docs/product`, como cualquier otro archivo de esa carpeta.
-- La tarjeta c03 NO hace E/S del archivo ni cambia la lista cerrada de rutas de `sl_product.area_rel_kind`: eso lo añade la tarjeta c05. Hoy el módulo es puro y sólo define, valida y serializa el formato.
+- La tarjeta c03 NO hace E/S del archivo ni cambia la lista cerrada de rutas de `sl_product.area_rel_kind`: eso lo añade la tarjeta c05. Hoy el módulo es puro y sólo define, valida y serializa el formato. RESUELTO por c05: la E/S de `docs/product/board-map.json` y su alta en `sl_product.area_rel_kind` ya están hechas (el módulo `sl_boardmap` sigue puro).
 
 ## Idempotencia: reglas de `plan_sync`
 
@@ -50,7 +50,7 @@ Lo que el mapa nunca guarda: credenciales, tokens, URLs ni títulos.
 Los dos primeros los resolvió c04 (plan `docs/plans/2026-12-21-c04-escritura-trello.md`, simulado: sin probar contra un Trello real); el resto queda para las tarjetas siguientes.
 
 - RESUELTO por c04: emparejar una tarjeta ya creada tras un timeout o un 5xx del POST, cuando todavía no hay entrada en el mapa. La clave viaja en Trello como marcador (`synclayer-card: cNN`, primera línea de `desc`) y `board_view` (en `tools/sl_boardmap.py`, `plan_sync` no cambia) empareja las claves sin entrada leyendo siempre la lista antes de crear; el POST perdido no se repite.
-- RESUELTO por c04: guardar el mapa tras cada creación y no al final del lote. `sync_step` hace como mucho una escritura por invocación y llama a la función `persist` tras confirmar y antes de la escritura (los emparejados) y tras crear (la tarjeta nueva), antes de devolver. La E/S del archivo `board-map.json` sigue siendo de c05.
+- RESUELTO por c04: guardar el mapa tras cada creación y no al final del lote. `sync_step` hace como mucho una escritura por invocación y llama a la función `persist` tras confirmar y antes de la escritura (los emparejados) y tras crear (la tarjeta nueva), antes de devolver. La E/S del archivo `board-map.json` (RESUELTA por c05: lectura, escritura y alta en `area_rel_kind`) vive en `sl_cli`.
 - `map_full` y `missing_board_card` no tienen salida de producto: se resuelven a mano editando el archivo.
 - Trello podría normalizar los títulos; entonces la comparación siempre vería una diferencia y «sin cambios» no aparecería nunca. Es posible, no verificado.
 

@@ -10,7 +10,7 @@ fragmento comun). Cada plantilla se genera dos veces, para los prefijos sl y syn
 el nombre. Marcadores: {{NAME}} (nombre completo, p. ej. sl-status) y {{COMMON}} (el fragmento comun); no hay mas, y
 cualquier {{ sobrante en la salida es un error. Salida ASCII, LF y un salto final. Los comandos de STANDALONE_COMMANDS
 (handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador. Los de HYBRID_COMMANDS (clear, Fase 10; prd, Fase 13A T11; backlog, T12; sprint, T13; release, Fase 13B T5) tampoco usan
-{{COMMON}}, pero SI nombran el lanzador (sus lineas de invocacion); no pueden nombrar sl_cli ni install.ps1. SOLO la plantilla `release` admite ademas las lineas de RELEASE_ALLOWED (RELEASE_LINES mas tres de git de solo lectura o de escritura local), que incluyen `git push` y `gh` en lista cerrada; cualquier otro `gh` es un error en todas las clases. Desde la Fase 13A (T10) la
+{{COMMON}}, pero SI nombran el lanzador (sus lineas de invocacion); no pueden nombrar sl_cli ni install.ps1. SOLO la plantilla `board` (c05, T6) admite la lista cerrada BOARD_ALLOWED (git add y commit de board.json y board-map.json); SOLO la plantilla `release` admite ademas las lineas de RELEASE_ALLOWED (RELEASE_LINES mas tres de git de solo lectura o de escritura local), que incluyen `git push` y `gh` en lista cerrada; cualquier otro `gh` es un error en todas las clases. Desde la Fase 13A (T10) la
 clase hibrida admite ademas bloques cercados (las demas clases, ninguno) con ordenes de git, SOLO las de GIT_LINES (lista cerrada, plan 3.7: texto exacto, con los
 marcadores <ID>, <clave>, <N> y <rama-de-integracion> sin sustituir); cualquier otra linea cercada que nombre git es un error.
 `--check` compara con CRLF normalizado a LF (con core.autocrlf un checkout deja los archivos en CRLF; mismo criterio
@@ -31,12 +31,12 @@ import stat
 import sys
 
 PREFIXES = ("sl", "synclayer")
-# Comandos con lanzador (T10), comandos sin el (T10b: handoff) y comandos hibridos (Fase 10: clear). La plantilla de un comando
+# Comandos con lanzador (T10), comandos sin el (T10b: handoff) y comandos hibridos (Fase 10: clear; despues prd, backlog, sprint, release y board). La plantilla de un comando
 # sin lanzador no lleva el fragmento comun (que habla de lo que imprime el comando) ni la linea de invocacion, ni nombra el
-# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus lineas de invocacion: tres en clear, cinco en prd, seis en backlog, trece en sprint; en release, la lista de RELEASE_ALLOWED).
+# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus lineas de invocacion: tres en clear, cinco en prd, seis en backlog, trece en sprint; en release, la lista de RELEASE_ALLOWED; en board, cinco del lanzador y la lista BOARD_ALLOWED).
 LAUNCHER_COMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
 STANDALONE_COMMANDS = ("handoff",)
-HYBRID_COMMANDS = ("clear", "prd", "backlog", "sprint", "release")
+HYBRID_COMMANDS = ("clear", "prd", "backlog", "sprint", "release", "board")
 # Ordenes de git de la lista cerrada de la Fase 13A (plan 3.7), tal como aparecen en un bloque cercado de la plantilla. Sin push,
 # fetch, pull, rebase, reset, stash, clean, checkout, restore, tag, branch -d/-D/-m, --force, -f, --no-verify, -c, -C ni config.
 # El mensaje del commit es de lista cerrada: una linea por mensaje, nunca texto libre. `merge` nombra la rama completa
@@ -89,6 +89,17 @@ RELEASE_LINES = (
 # Las 13 ordenes que admite la skill `release`: las 10 propias mas tres de GIT_LINES (rama actual, arbol limpio y `git add -- docs/product`);
 # sin `switch` ni `merge`.
 RELEASE_ALLOWED = RELEASE_LINES + ("git branch --show-current", "git status --porcelain=v1 --untracked-files=all", "git add -- docs/product")
+# c05 (T6, plan 3.8): lista cerrada PROPIA de la skill `board`, la unica que admite `git add` y commit de docs/product/board.json y
+# docs/product/board-map.json. GIT_LINES (22) y RELEASE_LINES no cambian. <clave> sale de una linea `Escritura:` de sl_cli y se revalida
+# (c mas 2 a 4 cifras). Sin push, tag, switch, merge ni `git add` amplio.
+BOARD_ALLOWED = (
+    "git branch --show-current",
+    "git status --porcelain=v1 --untracked-files=all",
+    "git add -- docs/product/board.json",
+    'git commit -m "product: board init" -- docs/product/board.json',
+    "git add -- docs/product/board-map.json",
+    'git commit -m "product: board map <clave>" -- docs/product/board-map.json',
+)
 _GIT_WORD = re.compile(r"(?<![\w-])git(?![\w-])", re.IGNORECASE)
 _GH_WORD = re.compile(r"(?<![\w-])gh(?![\w-])", re.IGNORECASE)
 COMMANDS = LAUNCHER_COMMANDS + STANDALONE_COMMANDS + HYBRID_COMMANDS
@@ -157,13 +168,22 @@ def git_problems(template, closed=True, allowed=None):
     return out
 
 
+def _allowed_for(command):
+    """Lista cerrada de ordenes de git de la plantilla de `command` (None = GIT_LINES)."""
+    if command == "release":
+        return RELEASE_ALLOWED
+    if command == "board":
+        return BOARD_ALLOWED
+    return None
+
+
 def render(template, name, command, common):
     """Texto de la skill `name` a partir de la plantilla de `command` y del fragmento comun."""
     if command not in COMMANDS:
         raise BuildError("comando desconocido: " + command[:40])
     if git_problems(common, closed=False):
         raise BuildError(COMMON_NAME + " lleva una orden de git o una cerca no reconocida")
-    if git_problems(template, closed=command in HYBRID_COMMANDS, allowed=RELEASE_ALLOWED if command == "release" else None):
+    if git_problems(template, closed=command in HYBRID_COMMANDS, allowed=_allowed_for(command)):
         raise BuildError("la plantilla de " + command + " lleva una orden de git no admitida (solo la clase hibrida admite la lista cerrada)")
     if command in STANDALONE_COMMANDS:
         if "{{COMMON}}" in template or "{{NAME}}" not in template:
@@ -198,7 +218,7 @@ def render(template, name, command, common):
 
 
 def expected(root):
-    """{ruta relativa con /: texto} de las veinticuatro skills."""
+    """{ruta relativa con /: texto} de las veintiseis skills."""
     src = os.path.join(root, *SRC_DIR)
     common = _read_source(os.path.join(src, COMMON_NAME))
     out = {}

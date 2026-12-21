@@ -862,6 +862,7 @@ class Q9Launcher(unittest.TestCase):
 
     def test_the_subcommands_are_the_ones_of_the_command(self):
         self.assertIn("clear", tl.L.SUBCOMMANDS)
+        # c05, T5: el lanzador acepta `board`: SUBCOMMANDS es igual a sl_cli.COMMANDS.
         self.assertEqual(sorted(tl.L.SUBCOMMANDS), sorted(sl_cli.COMMANDS))
         self.assertNotIn("handoff", tl.L.SUBCOMMANDS)
 
@@ -1278,7 +1279,8 @@ class Q10Grammar(ShowBase):
 
     def test_the_commands_and_the_codes_do_not_change(self):
         # los codigos de salida los fija CodeTruth (tests/test_phase8_readme.py), no esta prueba
-        self.assertEqual(sorted(sl_cli.COMMANDS), ["alias", "apply", "backlog", "clear", "dryrun", "level", "plans", "prd", "release", "sprint", "status"])
+        # c05: `board` ya es un subcomando de sl_cli
+        self.assertEqual(sorted(sl_cli.COMMANDS), ["alias", "apply", "backlog", "board", "clear", "dryrun", "level", "plans", "prd", "release", "sprint", "status"])
 
     def test_the_launcher_accepts_show_with_its_own_alphabet(self):
         L = tl.L

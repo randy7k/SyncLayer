@@ -64,6 +64,7 @@ PLAN_PATH = r"2026-12-10-fase13-prd-y-flujo-del-producto"
 BRANCH = r"feat/producto-prd-sprints"
 # Los doce comandos y los once subcomandos (13B, T10: el andamio RELEASE_PENDING se retiro): la verdad sale del codigo.
 # Los conteos de la 13A (once y diez) quedan como historia; los fija ahora tests/test_phase13b_docs.py.
+# c05, T10a: el andamio BOARD_PENDING se retiro; los conteos vigentes (trece y doce) los fija tests/test_c05_docs.py.
 COMMANDS = tuple(bc.COMMANDS)
 SUBCOMMANDS = tuple(sl_cli.COMMANDS)
 PRODUCT = ("prd", "backlog", "sprint")
@@ -197,10 +198,10 @@ README_LIMITS_STALE = (
 
 # "Comandos": once comandos, diez subcomandos, las filas salen del codigo.
 README_CMD_REQUIRED = (
-    ("son doce comandos", r"\bson doce\b.{0,100}comandos|doce comandos"),
-    ("veinticuatro skills", r"veinticuatro skills"),
-    ("once subcomandos de sl_cli", r"once subcomandos"),
-    ("el lanzador acepta los mismos once", r"lanzador acepta los mismos once"),
+    ("son trece comandos", r"\bson trece\b.{0,100}comandos|trece comandos"),
+    ("veintiseis skills", r"veinti.{0,2}is skills"),
+    ("doce subcomandos de sl_cli", r"doce subcomandos"),
+    ("el lanzador acepta los mismos doce", r"lanzador acepta los mismos doce"),
     ("prd, backlog y sprint los invoca solo el usuario", r"`sprint`.{0,160}invoca\w* s.lo el usuario"),
     ("la fila de prd dice que escribe product.json", r"\| `prd` \|.{0,900}product\.json"),
     ("la fila de backlog nombra admit y cancel", r"\| `backlog` \|.{0,1200}admit.{0,600}cancel"),
@@ -236,10 +237,10 @@ README_STRUCTURE_REQUIRED = (
     ("tests/test_phase13a_docs.py", r"test_phase13a_docs\.py"),
 )
 README_INSTALL_REQUIRED = (
-    ("37 archivos gestionados", r"\b37 archivos"),
-    ("39 archivos en el arbol instalado", r"\b39 archivos"),
-    ("veinticuatro skills", r"veinticuatro skills"),
-    ("las ocho skills de producto y release salen NUEVO al reinstalar desde la Fase 12", r"ocho .{0,80}`?NUEVO`?|`?NUEVO`?.{0,200}\bocho\b"),
+    ("39 archivos gestionados", r"\b39 archivos"),
+    ("41 archivos en el arbol instalado", r"\b41 archivos"),
+    ("veintiseis skills", r"veinti.{0,2}is skills"),
+    ("las diez skills de producto, release y tablero salen NUEVO al reinstalar desde la Fase 12", r"diez .{0,80}`?NUEVO`?|`?NUEVO`?.{0,200}\bdiez\b"),
     ("quien reinstala ve ACTUALIZAR en el lanzador, las reglas y la guia", r"`?ACTUALIZAR`?.{0,400}lanzador.{0,300}reglas.{0,100}gu.a"),
     ("el lanzador instalado rechaza prd, backlog y sprint hasta reinstalar", r"rechaza.{0,80}`?prd`?.{0,40}`?backlog`?.{0,40}`?sprint`?"),
 )
@@ -392,16 +393,16 @@ def _sub_table():
     return "| Subcomando | Que hace | Escribe |\n|---|---|---|\n" + "".join(rows[c] for c in SUBCOMMANDS)
 
 
-FIX_CMD = ("Los comandos `/sl-*` ... Son doce comandos y cada uno existe con dos prefijos: veinticuatro skills en total (ver [Flujo de producto](#flujo-de-producto)).\n\n"
+FIX_CMD = ("Los comandos `/sl-*` ... Son trece comandos y cada uno existe con dos prefijos: veintiseis skills en total (ver [Flujo de producto](#flujo-de-producto)).\n\n"
            + _cmd_table() + "\nLos comandos `level`, `handoff`, `prd`, `backlog` y `sprint` los invoca solo el usuario.\n\n"
-           "Los once subcomandos de `tools/sl_cli.py` ...; el lanzador acepta los mismos once. `prd`, `backlog` y `sprint` escriben en dos "
+           "Los doce subcomandos de `tools/sl_cli.py` ...; el lanzador acepta los mismos doce. `prd`, `backlog` y `sprint` escriben en dos "
            "pasos con huella.\n\n" + _sub_table())
 FIX_STRUCTURE = "".join("- `%s`: x.\n" % n for n in (
     "tools/sl_product.py", "tests/product_ref.py", "tests/test_sl_product.py", "tests/test_sl_prd.py", "tests/test_sl_backlog.py",
     "tests/test_sl_sprint.py", "tests/test_sl_sprint_move.py", "tests/test_sl_measure.py", "tests/test_phase13_agents.py",
     "tests/test_sprint_git.py", "tests/test_phase13a_docs.py"))
-FIX_INSTALL = ("`install.ps1` copia 37 archivos; el arbol instalado es de 39 archivos, con veinticuatro skills. Quien reinstala ve ocho `NUEVO` "
-               "(las skills de producto y de release) y `ACTUALIZAR` en el lanzador, `" + nm.PLANNER + "`, las reglas y la guia. El lanzador instalado "
+FIX_INSTALL = ("`install.ps1` copia 39 archivos; el arbol instalado es de 41 archivos, con veintiseis skills. Quien reinstala ve diez `NUEVO` "
+               "(las skills de producto, de release y de tablero) y `ACTUALIZAR` en el lanzador, `" + nm.PLANNER + "`, las reglas y la guia. El lanzador instalado "
                "rechaza `prd`, `backlog` y `sprint` hasta reinstalar.")
 FIX_TESTS = ("La Fase 13A suma `tests/test_phase13a_docs.py`; se verifico por modulos y la Fase 13A no tiene suite completa verde todavia.")
 FIX_CLAUDE = """  - Fase 13A, T17 (documentacion, A27; plan `docs/plans/2026-12-10-fase13-prd-y-flujo-del-producto.md`, rama `feat/producto-prd-sprints`; 17 de 18):
@@ -524,10 +525,10 @@ def readme_global_problems(md):
 def command_truth_problems():
     """La verdad del codigo: doce comandos, once subcomandos, lanzador y sl_cli iguales."""
     out = []
-    if len(COMMANDS) != 12:
-        out.append("build_commands.COMMANDS tiene %d comandos, no doce" % len(COMMANDS))
-    if len(SUBCOMMANDS) != 11:
-        out.append("sl_cli.COMMANDS tiene %d subcomandos, no once" % len(SUBCOMMANDS))
+    if len(COMMANDS) != 13:
+        out.append("build_commands.COMMANDS tiene %d comandos, no trece" % len(COMMANDS))
+    if len(SUBCOMMANDS) != 12:
+        out.append("sl_cli.COMMANDS tiene %d subcomandos, no doce" % len(SUBCOMMANDS))
     if sorted(SUBCOMMANDS) != sorted(p8r.launcher.SUBCOMMANDS):
         out.append("sl_cli.COMMANDS y launcher.SUBCOMMANDS difieren")
     if set(COMMANDS) != set(SUBCOMMANDS) | {"handoff"}:

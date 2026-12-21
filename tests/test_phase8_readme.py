@@ -138,8 +138,9 @@ def launcher_codes_in_code(path=LAUNCHER_PATH):
 
 # Fase 13A (cierre): la lista de exclusion de los comandos de producto ya no existe (T17 la dejo vacia; el cierre la quito).
 # Fase 13B, T10: el andamio RELEASE_PENDING se retiro (el README documenta `release`); los conteos son los del codigo.
-SUBCOMMANDS = tuple(sl_cli.COMMANDS)  # los once (con `clear`, los tres de producto y `release`)
-ALL_COMMANDS = tuple(bc.COMMANDS)  # los doce (suma handoff)
+# c05, T10a: el andamio de `board` se retiro (el README documenta `board`); los conteos son los del codigo.
+SUBCOMMANDS = tuple(sl_cli.COMMANDS)  # los doce (con `clear`, los tres de producto, `release` y `board`)
+ALL_COMMANDS = tuple(bc.COMMANDS)  # los trece (suma handoff)
 PREFIXES = tuple("/%s-" % p for p in bc.PREFIXES)  # /sl- y /synclayer-
 TERM_LEVEL, TERM_EFFORT, TERM_SESSION = p8.TERM_LEVEL, p8.TERM_EFFORT, p8.TERM_SESSION
 CLI_PARAMS_IN_CLAUDE = ("--target", "--cwd", "--show-paths", "--global", "--confirm")
@@ -867,8 +868,9 @@ class CodeTruth(unittest.TestCase):
 
     def test_the_subcommands_are_the_same_in_the_cli_and_the_launcher_and_are_eleven(self):
         self.assertEqual(sorted(sl_cli.COMMANDS), sorted(launcher.SUBCOMMANDS))
-        self.assertEqual(sorted(SUBCOMMANDS), sorted(sl_cli.COMMANDS))
-        self.assertEqual(len(SUBCOMMANDS), 11)
+        self.assertEqual(set(sl_cli.COMMANDS), set(SUBCOMMANDS))
+        self.assertEqual(len(SUBCOMMANDS), 12)
+        self.assertIn("board", SUBCOMMANDS)
         self.assertIn("release", SUBCOMMANDS)
         self.assertIn("clear", SUBCOMMANDS)
         # los comandos con skill son los subcomandos mas `handoff` (Fase 10: `clear` ya tiene skill)

@@ -73,6 +73,7 @@ claude_bullets = p12.claude_bullets
 PLAN_PATH = r"2026-12-10-fase13b-release-y-agentes"
 BRANCH = r"feat/producto-release"
 # Los doce comandos y los once subcomandos: la verdad sale del codigo (el andamio RELEASE_PENDING ya no existe).
+# c05, T10a: el andamio BOARD_PENDING se retiro; los conteos vigentes (trece y doce) los fija tests/test_c05_docs.py.
 COMMANDS = tuple(bc.COMMANDS)
 SUBCOMMANDS = tuple(sl_cli.COMMANDS)
 
@@ -253,10 +254,10 @@ README_CMD_STALE = (
 
 # "Comandos": doce comandos, once subcomandos; las filas salen del codigo.
 README_CMD_REQUIRED = (
-    ("son doce comandos", r"\bson doce\b.{0,100}comandos|doce comandos"),
-    ("veinticuatro skills", r"veinticuatro skills"),
-    ("once subcomandos de sl_cli", r"once subcomandos"),
-    ("el lanzador acepta los mismos once", r"lanzador acepta los mismos once"),
+    ("son trece comandos", r"\bson trece\b.{0,100}comandos|trece comandos"),
+    ("veintiseis skills", r"veinti.{0,2}is skills"),
+    ("doce subcomandos de sl_cli", r"doce subcomandos"),
+    ("el lanzador acepta los mismos doce", r"lanzador acepta los mismos doce"),
     ("release lo invoca solo el usuario", r"`release`.{0,120}invoca\w* s.lo el usuario"),
     ("la fila de /sl-release nombra las formas con major y publish",
      r"\| `/sl-release` y `/synclayer-release` \|[^|]*`major`[^|]*`publish`|\| `/sl-release` y `/synclayer-release` \|[^|]*`publish`[^|]*`major`"),
@@ -388,9 +389,9 @@ def _sub_table():
     return "| Subcomando | Que hace | Escribe |\n|---|---|---|\n" + "".join(rows[c] for c in SUBCOMMANDS)
 
 
-FIX_CMD = ("Los comandos `/sl-*` ... Son doce comandos y cada uno existe con dos prefijos: veinticuatro skills en total (ver [Release](#release)).\n\n"
+FIX_CMD = ("Los comandos `/sl-*` ... Son trece comandos y cada uno existe con dos prefijos: veintiseis skills en total (ver [Release](#release)).\n\n"
            + _cmd_table() + "\nLos comandos `sprint` y `release` los invoca solo el usuario.\n\n"
-           "Los once subcomandos de `tools/sl_cli.py` ...; el lanzador acepta los mismos once.\n\n" + _sub_table())
+           "Los doce subcomandos de `tools/sl_cli.py` ...; el lanzador acepta los mismos doce.\n\n" + _sub_table())
 FIX_STRUCTURE = "".join("- `%s`: x.\n" % n for n in ("tests/test_release_git.py", "tests/test_phase13b_docs.py"))
 FIX_TESTS = "La Fase 13B suma `tests/test_release_git.py` y `tests/test_phase13b_docs.py`; se verifico por modulos."
 FIX_CLAUDE = """  - Fase 13B, T10 (documentacion, B11; plan `docs/plans/2026-12-10-fase13b-release-y-agentes.md`, rama `feat/producto-release`):
@@ -466,10 +467,10 @@ def _test_files():
 def command_truth_problems():
     """La verdad del codigo: doce comandos, once subcomandos, lanzador y sl_cli iguales; el andamio retirado."""
     out = []
-    if len(COMMANDS) != 12:
-        out.append("build_commands.COMMANDS tiene %d comandos, no doce" % len(COMMANDS))
-    if len(SUBCOMMANDS) != 11:
-        out.append("sl_cli.COMMANDS tiene %d subcomandos, no once" % len(SUBCOMMANDS))
+    if len(COMMANDS) != 13:
+        out.append("build_commands.COMMANDS tiene %d comandos, no trece" % len(COMMANDS))
+    if len(SUBCOMMANDS) != 12:
+        out.append("sl_cli.COMMANDS tiene %d subcomandos, no doce" % len(SUBCOMMANDS))
     if sorted(SUBCOMMANDS) != sorted(p8r.launcher.SUBCOMMANDS):
         out.append("sl_cli.COMMANDS y launcher.SUBCOMMANDS difieren")
     if set(COMMANDS) != set(SUBCOMMANDS) | {"handoff"}:

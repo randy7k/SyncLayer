@@ -1513,14 +1513,18 @@ def ui_config_problems(text):
 
 
 def _is_env_loop_name(arg, parents):
-    """El argumento de os.environ.get es el nombre de un bucle `for name in ENV_EXTRA_NAMES` que lo contiene."""
+    """El argumento de os.environ.get es el nombre de un bucle `for name in ENV_EXTRA_NAMES` que lo contiene, o (tarjeta c05, T3) de un
+    bucle `for name in BOARD_ENV_NAMES` DENTRO de `_board_credentials` (la unica funcion que lee las dos variables de Trello)."""
     if not isinstance(arg, ast.Name):
         return False
     node = parents.get(id(arg))
     while node is not None:
         if isinstance(node, ast.For) and isinstance(node.target, ast.Name) and node.target.id == arg.id and \
-                isinstance(node.iter, ast.Name) and node.iter.id == "ENV_EXTRA_NAMES":
-            return True
+                isinstance(node.iter, ast.Name):
+            if node.iter.id == "ENV_EXTRA_NAMES":
+                return True
+            if node.iter.id == "BOARD_ENV_NAMES" and _enclosing_function(node, parents) == "_board_credentials":
+                return True
         node = parents.get(id(node))
     return False
 
@@ -1574,6 +1578,63 @@ def os_problems(text):
             for a in node.names:
                 if a.name.split(".")[0] == "os" and (a.asname or a.name != "os"):
                     problems.append(("os-import", a.name, node.lineno))
+    return problems
+
+
+# Tarjeta c05, T3: la red solo llega a sl_cli por sl_trello, importado DENTRO de estas dos funciones (nunca al cargar el modulo) y solo con
+# los nombres de la interfaz que fijo c04 (Client, read_credentials, TrelloError, preview_step, sync_step, describe_write, WriteInfo).
+BOARD_NET_FUNCTIONS = ("_board_credentials", "_board_engine")
+SL_TRELLO_ALLOWED = ("Client", "read_credentials", "TrelloError", "preview_step", "sync_step", "describe_write", "WriteInfo")
+
+
+def board_net_problems(text):
+    """`import sl_trello` solo dentro de `_board_credentials` y `_board_engine` (nada a nivel de modulo ni en otra funcion, ni `as`, ni
+    `from sl_trello import`); cada uso `sl_trello.<atributo>` esta dentro de esas dos funciones y el atributo es de SL_TRELLO_ALLOWED;
+    `sl_trello` nunca va suelto (alias); y hace falta al menos una importacion dentro de `_board_credentials`. Defensa en profundidad
+    (se esquiva con importacion dinamica, que import_problems prohibe); la garantia es la prueba de comportamiento (sys.modules y hook de
+    eventos). Cada problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    imported_in = set()
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", None)
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.split(".")[0] == "sl_trello":
+                    where = _enclosing_function(node, parents)
+                    if a.asname or a.name != "sl_trello":
+                        problems.append(("import-alias", a.name, line))
+                    elif where not in BOARD_NET_FUNCTIONS:
+                        problems.append(("import-where", where, line))
+                    else:
+                        imported_in.add(where)
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "sl_trello":
+            problems.append(("import-from", node.module, line))
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "sl_trello":
+            if node.attr not in SL_TRELLO_ALLOWED:
+                problems.append(("attr", node.attr, line))
+            if _enclosing_function(node, parents) not in BOARD_NET_FUNCTIONS:
+                problems.append(("use-where", node.attr, line))
+        elif isinstance(node, ast.Name) and node.id == "sl_trello":
+            parent = parents.get(id(node))
+            if not (isinstance(parent, ast.Attribute) and parent.value is node):
+                problems.append(("bare", None, line))
+        elif isinstance(node, ast.Name) and node.id == "_BOARD_TRANSPORT":
+            # T4: el punto de inyeccion de las pruebas lo LEE solo `_board_engine`; fuera, solo la asignacion de modulo (a None)
+            where = _enclosing_function(node, parents)
+            if isinstance(node.ctx, ast.Load) and where != "_board_engine":
+                problems.append(("transport-read", where, line))
+            if isinstance(node.ctx, ast.Store) and (where is not None or not isinstance(parents.get(id(node)), ast.Assign)
+                                                    or not isinstance(parents[id(node)].value, ast.Constant)
+                                                    or parents[id(node)].value.value is not None):
+                problems.append(("transport-store", where, line))
+    for name in BOARD_NET_FUNCTIONS:
+        if name not in imported_in:
+            problems.append(("no-import", name, None))
     return problems
 
 
@@ -1710,7 +1771,11 @@ class ModuleContract(unittest.TestCase):
                       "os.environ.get(ENV_EXTRA_NAMES[0])",
                       "for n in ('A',):\n    os.environ.get(n)",
                       "for name in OTHER_NAMES:\n    os.environ.get(name)",
-                      "for name in ENV_EXTRA_NAMES:\n    pass\nos.environ.get(name)")
+                      "for name in ENV_EXTRA_NAMES:\n    pass\nos.environ.get(name)",
+                      # c05: el bucle de BOARD_ENV_NAMES solo vale dentro de _board_credentials
+                      "for name in BOARD_ENV_NAMES:\n    os.environ.get(name)",
+                      "def _other():\n    for name in BOARD_ENV_NAMES:\n        os.environ.get(name)",
+                      "def _board_credentials_x():\n    for name in BOARD_ENV_NAMES:\n        os.environ.get(name)")
         for extra in os_mutants:
             with self.subTest(os_mutant=extra):
                 self.assertNotEqual(os_problems(base + "\n" + extra + "\n"), [])
@@ -1719,7 +1784,8 @@ class ModuleContract(unittest.TestCase):
                 self.assertNotEqual(os_problems(base + "\n" + extra + "\n"), [])
         for extra in ("os.lstat('x')", "os.name", "os.path.join('a', 'b')", "os.path.isabs('x')",
                       "os.path.normcase('x')", "os.path.basename('x')",
-                      "for name in ENV_EXTRA_NAMES:\n    os.environ.get(name)"):
+                      "for name in ENV_EXTRA_NAMES:\n    os.environ.get(name)",
+                      "def _board_credentials():\n    for name in BOARD_ENV_NAMES:\n        os.environ.get(name)"):
             with self.subTest(os_ok=extra):
                 self.assertEqual(os_problems(base + "\n" + extra + "\n"), [])
         ui_mutants = ("ui_config._open_temporary('x')", "ui_config._replace('a', 'b')", "ui_config.os.remove('x')",
@@ -2495,6 +2561,63 @@ class RunsFromAForeignCwd(Base):
         self.assertIn("Nivel de SyncLayer global configurado: 5", out)
 
 
+class BoardNetVerifier(unittest.TestCase):
+    """Tarjeta c05, T3: la importacion diferida de sl_trello y su alcance (verificador estatico con mutantes EJECUTADOS)."""
+
+    def test_the_real_module_is_clean(self):
+        self.assertEqual(board_net_problems(source_text()), [])
+
+    def test_sl_cli_never_names_sl_trello_outside_the_two_functions(self):
+        text = source_text()
+        tree = ast.parse(text)
+        parents = {}
+        for node in ast.walk(tree):
+            for child in ast.iter_child_nodes(node):
+                parents[id(child)] = node
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id == "sl_trello":
+                self.assertIn(_enclosing_function(node, parents), BOARD_NET_FUNCTIONS)
+        # y ningun import de modulo: ni el cargador de arriba nombra sl_trello
+        head = text.split("MSG_PROJECT_HINT", 1)[0]
+        self.assertNotIn("import sl_trello", head)
+
+    def test_the_verifier_catches_mutants(self):
+        base = source_text()
+        engine = "\ndef _board_engine():\n    import sl_trello\n    return sl_trello.Client\n"
+        self.assertEqual(board_net_problems(base + engine), [])
+        mutants = {
+            "module-level": "import sl_trello\n" + base,
+            "module-level-try": base + "\ntry:\n    import sl_trello\nexcept ImportError:\n    pass\n",
+            "other-function": base + "\ndef _other():\n    import sl_trello\n    return sl_trello.Client\n",
+            "alias": base.replace("        import sl_trello\n", "        import sl_trello as _t\n", 1),
+            "from-import": base + "\nfrom sl_trello import Client\n",
+            "submodule": base + "\ndef _board_engine():\n    import sl_trello.x\n",
+            "private-attribute": base + "\ndef _board_engine():\n    import sl_trello\n    return sl_trello._MESSAGES\n",
+            "transport": base + "\ndef _board_engine():\n    import sl_trello\n    return sl_trello.HttpsTransport\n",
+            "use-outside": base + engine + "\ndef _other():\n    return sl_trello.Client\n",
+            "bare-name": base + "\ndef _board_engine():\n    import sl_trello\n    return sl_trello\n",
+            "alias-assignment": base + "\ndef _board_engine():\n    import sl_trello\n    _t = sl_trello\n    return _t.Client\n",
+            "no-import-in-credentials": base.replace("        import sl_trello\n", "        pass\n", 1),
+            "no-import-in-engine": base.replace("    import sl_trello\n    files = ctx[\"files\"]\n", "    files = ctx[\"files\"]\n", 1),
+            "transport-read-elsewhere": base + "\ndef _other():\n    return _BOARD_TRANSPORT\n",
+            "transport-read-in-credentials": base.replace("    env = {}\n    for name in BOARD_ENV_NAMES:",
+                                                          "    env = {}\n    _t = _BOARD_TRANSPORT\n    for name in BOARD_ENV_NAMES:", 1),
+            "transport-store-in-function": base + "\ndef _board_engine2():\n    global _BOARD_TRANSPORT\n    _BOARD_TRANSPORT = 1\n",
+            "transport-not-none": base.replace("_BOARD_TRANSPORT = None ", "_BOARD_TRANSPORT = object() ", 1),
+        }
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(body, base)
+                problems = board_net_problems(body)
+                self.assertNotEqual(problems, [])
+                self.assertTrue(all(len(p) == 3 for p in problems))
+
+    def test_the_two_environment_names_are_the_ones_of_the_engine(self):
+        import sl_cli
+        import sl_trello
+        self.assertEqual(sl_cli.BOARD_ENV_NAMES, (sl_trello.ENV_KEY, sl_trello.ENV_TOKEN))
+
+
 class MainRobustness(Base):
     """Punto C: parse_args y la carga de ui_config tambien fallan con mensaje fijo."""
 
@@ -2522,7 +2645,7 @@ class MainRobustness(Base):
         os.makedirs(os.path.join(repo, "tools"))
         shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
         shutil.copy(SCRIPT, os.path.join(repo, "tools"))
-        for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py"):
+        for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py", "sl_boardmap.py"):
             shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
         write(os.path.join(repo, "tools", "ui_config.py"), ui_config_text)
         return os.path.join(repo, "tools", "sl_cli.py")
@@ -2540,7 +2663,7 @@ class MainRobustness(Base):
             os.makedirs(os.path.join(repo, "tools"))
             shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
             write(os.path.join(repo, "tools", "ui_config.py"), real_ui_config)
-            for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py"):
+            for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py", "sl_boardmap.py"):
                 shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
             write(os.path.join(repo, "tools", "sl_cli.py"), body)
             results[label] = run(["--target", self.target, "status"], cwd=self.other, home=self.home,

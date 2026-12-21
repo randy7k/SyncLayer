@@ -64,7 +64,7 @@ _MESSAGES = {
     "bad_response": "la respuesta de Trello no tiene la forma esperada",
     "budget": "se agoto el maximo de peticiones de esta invocacion",
     "create_unknown": "no se sabe si Trello creo la tarjeta; se empareja en la invocacion siguiente",
-    "persist_failed": "no se pudo guardar el mapa tras crear una tarjeta",
+    "persist_failed": "no se pudo guardar el mapa",
     "confirm_failed": "la funcion de confirmacion de la escritura fallo; no se escribe nada",
     "blocked": "el plan esta bloqueado por un problema; no se escribe nada",
     "list_suspect": "la lista de Trello tiene 50 tarjetas o mas y podria estar incompleta; no se crea nada",
@@ -622,10 +622,13 @@ def _gather(client, list_id, rows, mapping):
 
 def _view(list_id, rendered, cards, listed, mapping, moved):
     """Vista del tablero, emparejado y plan. Devuelve un dict con reason (None si todo bien hasta antes de persistir)."""
-    out = {"reason": None, "plan": None, "matches": {}, "view_problems": [], "merged": mapping, "rendered": rendered,
-           "descs": dict((card["id"], card["desc"]) for card in cards)}
+    out = {"reason": None, "plan": None, "matches": {}, "view_problems": [], "warnings": [], "merged": mapping,
+           "rendered": rendered, "descs": dict((card["id"], card["desc"]) for card in cards)}
     view = sl_boardmap.board_view(mapping, cards, keys=sorted(rendered, key=_number))
     out["matches"] = view["matches"]
+    out["warnings"] = list(view["warnings"])
+    # E4 = a: una tarjeta mapeada y archivada no bloquea: se salta su clave (sin PUT ni POST mientras siga en el mapa)
+    archived = set(key for reason, key in view["warnings"] if reason == "archived")
     problems = list(view["problems"])
     for key in mapping["cards"]:
         if key in rendered and mapping["cards"][key] in moved:
@@ -641,7 +644,7 @@ def _view(list_id, rendered, cards, listed, mapping, moved):
     if listed >= LIST_SUSPECT and any(key not in merged["cards"] for key in rendered):
         out["reason"] = "list_suspect"
         return out
-    rows = [rendered[key][0] for key in sorted(rendered, key=_number)]
+    rows = [rendered[key][0] for key in sorted(rendered, key=_number) if key not in archived]
     out["plan"] = sl_boardmap.plan_sync(rows, merged, view["board"])
     return out
 
@@ -652,13 +655,14 @@ def _evaluate(client, list_id, rows, mapping):
     try:
         rendered, cards, listed, moved = _gather(client, list_id, rows, mapping)
         out = _view(list_id, rendered, cards, listed, mapping, moved)
+        out["listed"] = listed
     except TrelloError as err:
         reason = err.reason
     except sl_boardmap.MapError as err:
         reason = "desc_too_big" if err.reason == "desc_too_big" else "bad_input"
     if reason is not None:
-        out = {"reason": reason, "plan": None, "matches": {}, "view_problems": [], "merged": mapping,
-               "rendered": {}, "descs": {}}
+        out = {"reason": reason, "plan": None, "matches": {}, "view_problems": [], "warnings": [], "merged": mapping,
+               "rendered": {}, "descs": {}, "listed": None}
     return out
 
 
@@ -674,7 +678,10 @@ def _infos(list_id, data):
 
 
 def preview_step(client, list_id, rows, mapping):
-    """Solo GET. Devuelve {"code", "reason", "plan", "matches", "view_problems", "writes", "blocked"}: code 1 con reason si no
+    """Solo GET. Devuelve {"code", "reason", "plan", "matches", "view_problems", "warnings", "writes", "blocked", "listed"}:
+    listed = cuantas tarjetas devolvio la lista (entero; None si no se leyo; c05 lo imprime, E10); warnings
+    (siempre presente) = [(motivo, clave)] sin texto del tablero; hoy ("archived", clave): tarjeta mapeada archivada, se
+    salta solo esa clave (E4 = a); code 1 con reason si no
     se pudo leer o evaluar (lista sospechosa, descripcion demasiado grande, entrada o respuesta invalida); code 0 en lo
     demas, con blocked verdadero si hay problemas (view_problems o plan["problems"]) y writes vacia. writes: un WriteInfo por
     accion del plan, en orden de clave; cada WriteInfo lleva en `matches` los emparejados por marcador (tambien en
@@ -683,7 +690,8 @@ def preview_step(client, list_id, rows, mapping):
     data = _evaluate(client, list_id, rows, mapping)
     reason = data["reason"]
     out = {"code": 0, "reason": None, "plan": data["plan"], "matches": dict(data["matches"]),
-           "view_problems": list(data["view_problems"]), "writes": [], "blocked": False}
+           "view_problems": list(data["view_problems"]), "warnings": list(data["warnings"]), "writes": [],
+           "blocked": False, "listed": data["listed"]}
     if reason == "blocked":
         out["blocked"] = True
     elif reason is not None:
@@ -753,21 +761,25 @@ def sync_step(client, list_id, rows, mapping, key, confirm, persist):
     memoria en cada invocacion y no se persiste hasta que una escritura confirmada la acompane: un tercero con escritura en
     la lista puede plantar una tarjeta con marcador y eso nunca llega al mapa versionado sin que el usuario lo vea y lo
     confirme (huella). Un POST con resultado desconocido da create_unknown y no se repite.
-    Devuelve {"code", "status" o "reason", "key", "op", "id", "matched", "pending_matches"}; matched y pending_matches son
-    SIEMPRE listas (posiblemente vacias): las claves emparejadas y persistidas en esta invocacion, y las emparejadas que
-    quedaron sin persistir; nunca credenciales ni texto del tablero; no imprime."""
+    Devuelve {"code", "status" o "reason", "key", "op", "id", "matched", "pending_matches", "warnings"}; matched,
+    pending_matches y warnings son SIEMPRE listas (posiblemente vacias): las claves emparejadas y persistidas en esta
+    invocacion, las emparejadas que quedaron sin persistir y los avisos [(motivo, clave)] (hoy "archived": esa clave se
+    salta, status "nothing" si es `key`); nunca credenciales ni texto del tablero; no imprime."""
     matched = []
     pending = []
-    result = _sync(client, list_id, rows, mapping, key, confirm, persist, matched, pending)
+    warnings = []
+    result = _sync(client, list_id, rows, mapping, key, confirm, persist, matched, pending, warnings)
     result["matched"] = matched
     result["pending_matches"] = pending
+    result["warnings"] = warnings
     return result
 
 
-def _sync(client, list_id, rows, mapping, key, confirm, persist, matched, pending):
+def _sync(client, list_id, rows, mapping, key, confirm, persist, matched, pending, warnings):
     if type(key) is not str:
         return _fail("bad_input")
     data = _evaluate(client, list_id, rows, mapping)
+    warnings.extend(data["warnings"])
     if data["reason"] is not None:
         return _fail(data["reason"])
     if data["plan"]["blocked"]:

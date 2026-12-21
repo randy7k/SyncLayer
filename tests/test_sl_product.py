@@ -1493,8 +1493,8 @@ class C1SecondRound(unittest.TestCase):
 
 # Desde la T2 el modulo tiene una seccion de E/S (lista cerrada IO_FUNCTIONS). El nucleo puro (todo lo demas) sigue
 # sin E/S y se comprueba con io_problems; la seccion de E/S se comprueba con io_section_problems.
-EXPECTED_IMPORTS = ["collections", "copy", "datetime", "hashlib", "json", "ntpath", "os", "re", "stat", "ui_config",
-                    "unicodedata"]
+EXPECTED_IMPORTS = ["collections", "copy", "datetime", "hashlib", "json", "ntpath", "os", "re", "sl_boardmap", "stat",
+                    "ui_config", "unicodedata"]
 IO_FUNCTIONS = ("_root_text_ok", "_lstat_folder", "_open_for_read", "_read_regular", "_current_bytes", "_walk_folders",
                 "_chain_unchanged", "read_area_file", "list_area", "_temporary_name", "_open_temporary",
                 "_fill_temporary", "_close_fd", "_replace_file", "_publish_new", "_make_folder", "_unlink_temporary",
@@ -1728,7 +1728,7 @@ def corpus():
     attempt(sp.parse_prd, pr.prd_text())
     attempt(sp.parse_prd, pr.prd_text(fr=()))
     for rel in ("product.json", "PRD.md", "cards/c07-login-form.md", "sprints/s1.md", "sprints/s0.md", "../x", "", None,
-                "cards/x", "product.json\n"):
+                "cards/x", "product.json\n", "board.json", "board-map.json", "board-map.json.bak", "Board.json"):
         attempt(sp.area_rel_kind, rel)
     card_file = pr.card_text()
     attempt(sp.mirror_card_text, card_file, "c07-login-form.md", 2, "In Progress", "card/s2-c07-login-form")
@@ -2170,6 +2170,178 @@ class A7List(Proj):
         with mock.patch.object(sp, "LIST_MAX_ENTRIES", 5):
             self.fail_with("io_too_many", sp.list_area, self.root, "cards")
         self.assertEqual(len(sp.list_area(self.root, "cards")[0]), 7)
+
+
+BOARD_ID = "5f0000000000000000000001"
+BOARD_FILES = (("board.json", "board", 1024), ("board-map.json", "boardmap", 65536))
+
+
+def board_text_for(rel):
+    import sl_boardmap
+    if rel == "board.json":
+        return sl_boardmap.serialize_board({"schema": 1, "list": BOARD_ID})
+    return sl_boardmap.serialize_map({"schema": 1, "cards": {"c01": BOARD_ID}})
+
+
+class BoardFilesInTheArea(Proj):
+    """T1 de c05: board.json y board-map.json entran a la lista cerrada del area (exactamente dos rutas mas)."""
+
+    def test_the_closed_list_gains_exactly_these_two_paths(self):
+        self.assertEqual(sp.area_rel_kind("board.json"), ("board", ("board.json",)))
+        self.assertEqual(sp.area_rel_kind("board-map.json"), ("boardmap", ("board-map.json",)))
+        self.assertEqual(sp.AREA_LIMITS["board"], 1024)
+        self.assertEqual(sp.AREA_LIMITS["boardmap"], 65536)
+        self.assertEqual(sorted(sp.AREA_LIMITS), ["board", "boardmap", "card", "prd", "sprint", "state"])
+
+    def test_near_names_do_not_enter(self):
+        for bad in ("board-map.json.bak", "Board.json", "BOARD.json", "board.json.bak", "board.json/", "board.json\n",
+                    "board-map.JSON", "board_map.json", "boards.json", "board.jso", "cards/board.json", "sprints/board.json",
+                    "docs/product/board.json", "../board.json", "board.json/..", "board.json\0", "board\\board.json",
+                    "board-map.json ", " board.json", b"board.json", None):
+            self.fail_with("io_bad_path", sp.read_area_file, self.root, bad)
+            self.fail_with("io_bad_path", sp.write_area_file, self.root, bad, "x", sp.ETAG_ABSENT)
+
+    def test_absent_is_none_and_round_trip(self):
+        for rel, _kind, _cap in BOARD_FILES:
+            self.assertIsNone(sp.read_area_file(self.root, rel))
+            text = board_text_for(rel)
+            etag = sp.write_area_file(self.root, rel, text, sp.ETAG_ABSENT)
+            self.assertEqual(sp.read_area_file(self.root, rel), (text, etag))
+            with open(self.area(rel), "rb") as handle:
+                self.assertEqual(handle.read(), text.encode("utf-8"))
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(sorted(os.listdir(self.area())), ["board-map.json", "board.json"])
+
+    def test_replacing_needs_the_etag_and_a_valid_new_text(self):
+        import sl_boardmap
+        text = board_text_for("board.json")
+        etag = sp.write_area_file(self.root, "board.json", text, sp.ETAG_ABSENT)
+        new = sl_boardmap.serialize_board({"schema": 1, "list": "5f0000000000000000000002"})
+        before = self.snapshot()
+        self.fail_with("io_conflict", sp.write_area_file, self.root, "board.json", new, sp.ETAG_ABSENT)
+        self.assertEqual(self.snapshot(), before)
+        etag2 = sp.write_area_file(self.root, "board.json", new, etag)
+        self.assertEqual(sp.read_area_file(self.root, "board.json"), (new, etag2))
+
+    def test_invalid_text_is_refused_before_touching_the_disk(self):
+        import sl_boardmap
+        before = self.snapshot()
+        good_map = board_text_for("board-map.json")
+        good_board = board_text_for("board.json")
+        cases = [
+            ("board.json", good_map), ("board-map.json", good_board), ("board.json", "{}"), ("board-map.json", "{}"),
+            ("board.json", ""), ("board-map.json", ""), ("board.json", None), ("board-map.json", b"x"),
+            ("board.json", good_board.replace("\n", "\r\n")), ("board-map.json", good_map.replace("\n", "\r\n")),
+            ("board.json", chr(0xFEFF) + good_board), ("board-map.json", chr(0xFEFF) + good_map),
+            ("board.json", good_board.replace(BOARD_ID, "KEY0123456789abcdef0123456789abcdef")),
+            ("board-map.json", good_map.replace(BOARD_ID, "https://trello.com/b/abcd1234/x")),
+            ("board.json", good_board.replace('"schema"', '"token": "x", "schema"')),
+            ("board-map.json", good_map.replace('"schema"', '"key": "x", "schema"')),
+            ("board.json", '{"schema": 1, "list": "%s", "list": "%s"}' % (BOARD_ID, BOARD_ID)),
+            ("board.json", good_board + " " * 1100), ("board-map.json", " " * 65537),
+            ("board.json", good_board.replace(BOARD_ID, BOARD_ID.upper())),
+        ]
+        for rel, text in cases:
+            with self.assertRaises(sp.ProductError) as cm:
+                sp.write_area_file(self.root, rel, text, sp.ETAG_ABSENT)
+            expected = {"board.json": "bad_board_file", "board-map.json": "bad_board_map"}[rel]
+            self.assertEqual(cm.exception.reason, expected, (rel, text))
+            self.assertEqual(self.snapshot(), before, (rel, text))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_error_is_a_closed_reason_without_context_or_data(self):
+        for rel, reason in (("board.json", "bad_board_file"), ("board-map.json", "bad_board_map")):
+            with self.assertRaises(sp.ProductError) as cm:
+                sp.write_area_file(self.root, rel, '{"schema": 1, "zqxmark": 1}', sp.ETAG_ABSENT)
+            self.assertEqual(cm.exception.reason, reason)
+            self.assertIn(reason, sp.REASONS)
+            self.assertNotIn("zqxmark", str(cm.exception) + repr(cm.exception.args))
+            self.assertIsNone(cm.exception.__context__)
+            self.assertIsNone(cm.exception.__cause__)
+
+    def test_the_cap_is_per_kind_and_applies_to_what_was_read(self):
+        for rel, _kind, cap in BOARD_FILES:
+            self.put(rel, b"x" * cap, binary=True)
+            self.assertEqual(len(sp.read_area_file(self.root, rel).text), cap)
+            self.put(rel, b"x" * (cap + 1), binary=True)
+            self.fail_with("too_big", sp.read_area_file, self.root, rel)
+
+    def test_reading_returns_text_even_if_invalid_and_does_not_validate(self):
+        for rel, _kind, _cap in BOARD_FILES:
+            self.put(rel, "not json", )
+            self.assertEqual(sp.read_area_file(self.root, rel).text, "not json")
+
+    def test_crlf_checkout_is_read_as_lf_with_the_raw_etag(self):
+        for rel, _kind, _cap in BOARD_FILES:
+            text = board_text_for(rel)
+            raw = text.replace("\n", "\r\n").encode("utf-8")
+            self.put(rel, raw, binary=True)
+            got = sp.read_area_file(self.root, rel)
+            self.assertEqual(got.text, text)
+            self.assertEqual(got.etag, hashlib.sha256(raw).hexdigest())
+            etag = sp.write_area_file(self.root, rel, got.text, got.etag)
+            with open(self.area(rel), "rb") as handle:
+                self.assertEqual(handle.read(), text.encode("utf-8"))
+            self.assertEqual(etag, sha(text))
+
+    def test_an_invalid_current_file_is_not_replaced_without_asking(self):
+        for rel, _kind, _cap in BOARD_FILES:
+            self.put(rel, "garbage")
+            etag = sha("garbage")
+            self.fail_with("io_invalid_file", sp.write_area_file, self.root, rel, board_text_for(rel), etag)
+            self.assertEqual(sp.read_area_file(self.root, rel).text, "garbage")
+            sp.write_area_file(self.root, rel, board_text_for(rel), etag, replace_invalid=True)
+            self.assertEqual(sp.read_area_file(self.root, rel).text, board_text_for(rel))
+
+    def test_links_folders_and_hard_links_are_refused(self):
+        for rel, _kind, _cap in BOARD_FILES:
+            os.makedirs(self.area(rel))
+            self.fail_with("io_not_file", sp.read_area_file, self.root, rel)
+            self.fail_with("io_not_file", sp.write_area_file, self.root, rel, board_text_for(rel), sha("x"))
+            os.rmdir(self.area(rel))
+            path = self.put(rel, board_text_for(rel))
+            try:
+                os.link(path, os.path.join(self.base, "other-" + rel))
+            except (OSError, NotImplementedError):
+                continue
+            self.fail_with("io_hardlink", sp.read_area_file, self.root, rel)
+            self.fail_with("io_hardlink", sp.write_area_file, self.root, rel, board_text_for(rel),
+                           sha(board_text_for(rel)))
+
+    def test_a_file_symlink_is_refused(self):
+        self.make_area()
+        real = os.path.join(self.base, "real.json")
+        with open(real, "w") as handle:
+            handle.write("x")
+        try:
+            os.symlink(real, self.area("board.json"))
+        except (OSError, NotImplementedError):
+            self.skipTest("no se pueden crear enlaces simbolicos sin privilegio")
+        self.fail_with("io_link", sp.read_area_file, self.root, "board.json")
+        self.fail_with("io_link", sp.write_area_file, self.root, "board.json", board_text_for("board.json"), sha("x"))
+
+    def test_a_junction_in_the_chain_is_refused(self):
+        outside = os.path.join(self.base, "outside")
+        os.makedirs(outside)
+        os.makedirs(os.path.join(self.root, "docs"))
+        if not make_junction(self.area(), outside):
+            self.skipTest("no hay junctions")
+        self.fail_with("io_link", sp.write_area_file, self.root, "board.json", board_text_for("board.json"), sp.ETAG_ABSENT)
+        self.assertEqual(os.listdir(outside), [])
+
+    def test_the_other_files_of_the_area_are_not_touched(self):
+        self.put("PRD.md", pr.prd_text())
+        before = self.snapshot()
+        sp.write_area_file(self.root, "board.json", board_text_for("board.json"), sp.ETAG_ABSENT)
+        after = self.snapshot()
+        changed = [k for k in after if before.get(k) != after[k]]
+        self.assertEqual(sorted(os.path.basename(k) for k in changed), ["board.json"])
+
+    def test_list_area_does_not_count_them(self):
+        self.put("board.json", board_text_for("board.json"))
+        self.put("board-map.json", board_text_for("board-map.json"))
+        self.make_area()
+        self.assertEqual(sp.list_area(self.root, "cards"), ((), 0))
 
 
 class A7Write(Proj):

@@ -211,6 +211,31 @@ class A9Board(Base):
         self.assertEqual(lines.index(closing[0]), lines.index(cards[-1]) + 1)
         self.assertEqual(self.snap(), before)
 
+    def test_board_json_and_board_map_json_give_no_problem_lines(self):
+        # Guarda de regresion (T1 de c05): `backlog` nunca lee la raiz de docs/product, asi que board.json y board-map.json
+        # no producen lineas de problema ni con contenido valido ni con basura; no es que sean "rutas desconocidas".
+        self.basic()
+        reference = self.bcli()
+        self.assertEqual(reference[:1] + reference[2:], (0, ""))
+        os.makedirs(self.area, exist_ok=True)
+        import sl_boardmap
+        list_id = "5f0000000000000000000001"
+        with open(os.path.join(self.area, "board.json"), "wb") as f:
+            f.write(sl_boardmap.serialize_board({"schema": 1, "list": list_id}).encode("ascii"))
+        with open(os.path.join(self.area, "board-map.json"), "wb") as f:
+            f.write(sl_boardmap.serialize_map({"schema": 1, "cards": {"c01": list_id}}).encode("ascii"))
+        before = self.snap()
+        lines = self.board()
+        self.assertEqual(self.problems(lines), [])
+        self.assertEqual(lines, reference[1].splitlines())
+        self.assertEqual(self.snap(), before)
+        # tambien con basura: el tablero no los lee ni los valida (los lee el subcomando board)
+        with open(os.path.join(self.area, "board.json"), "wb") as f:
+            f.write(b"garbage")
+        with open(os.path.join(self.area, "board-map.json"), "wb") as f:
+            f.write(b"garbage")
+        self.assertEqual(self.problems(self.board()), [])
+
     def test_each_card_line_has_the_fixed_fields(self):
         self.basic()
         cards = [l for l in self.board() if l.startswith(PREFIX)]
@@ -1316,6 +1341,7 @@ class A15Launcher(unittest.TestCase):
 
     def test_the_subcommands_are_the_ones_of_the_command(self):
         self.assertIn("backlog", tl.L.SUBCOMMANDS)
+        # c05, T5: el lanzador acepta `board`: SUBCOMMANDS es igual a sl_cli.COMMANDS.
         self.assertEqual(sorted(tl.L.SUBCOMMANDS), sorted(sl_cli.COMMANDS))
         self.assertNotIn("handoff", tl.L.SUBCOMMANDS)
 
@@ -1480,7 +1506,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(backlog_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 4)   # + `_sprint_write` (T5) y `_release_write` (13B, T2)
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 5)   # + `_sprint_write` (T5), `_release_write` (13B, T2) y `_board_write` (c05)
         self.assertEqual(tp.product_problems(text), [])
         for verifier in (tc.write_problems, tc.os_problems, tc.ui_config_problems, tc.process_problems, tc.mkdir_problems,
                          tc.scandir_problems, tc.unlink_problems, tc.ctypes_problems, tc.cwd_problems, tc.write_config_problems):
