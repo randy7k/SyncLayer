@@ -1708,7 +1708,9 @@ class NoHiddenChars(unittest.TestCase):
                   os.path.join(HERE, "test_phase13b_verif.py"),
                   os.path.join(ROOT, "tools", "sl_board.py"), os.path.join(HERE, "test_sl_board.py"),
                   os.path.join(HERE, "test_sl_board_cli.py"),
-                  os.path.join(ROOT, "tools", "sl_boardmap.py"), os.path.join(HERE, "test_sl_boardmap.py")]
+                  os.path.join(ROOT, "tools", "sl_boardmap.py"), os.path.join(HERE, "test_sl_boardmap.py"),
+                  os.path.join(ROOT, "tools", "sl_trello.py"), os.path.join(HERE, "test_sl_trello.py"),
+                  os.path.join(HERE, "test_sl_trello_accept.py")]
         self.assertGreaterEqual(len(found), 10)
         for part in ("skills", "synclayer", "commands_src", "sl_cli.py", "build_commands.py"):
             self.assertTrue(any(part in os.path.relpath(f, ROOT).split(os.sep) for f in found), part)

@@ -47,10 +47,10 @@ Lo que el mapa nunca guarda: credenciales, tokens, URLs ni títulos.
 
 ## Puntos abiertos para c04 y c05
 
-No están resueltos; quedan para las tarjetas siguientes.
+Los dos primeros los resolvió c04 (plan `docs/plans/2026-12-21-c04-escritura-trello.md`, simulado: sin probar contra un Trello real); el resto queda para las tarjetas siguientes.
 
-- Emparejar una tarjeta ya creada tras un timeout o un 5xx del POST, cuando todavía no hay entrada en el mapa. El contrato de tablero de `plan_sync` rechaza un campo `key`, así que c04 debe guardar la clave en Trello o emparejar fuera de `plan_sync`.
-- Guardar el mapa tras cada creación y no al final del lote, para no perder una correspondencia si el proceso se corta.
+- RESUELTO por c04: emparejar una tarjeta ya creada tras un timeout o un 5xx del POST, cuando todavía no hay entrada en el mapa. La clave viaja en Trello como marcador (`synclayer-card: cNN`, primera línea de `desc`) y `board_view` (en `tools/sl_boardmap.py`, `plan_sync` no cambia) empareja las claves sin entrada leyendo siempre la lista antes de crear; el POST perdido no se repite.
+- RESUELTO por c04: guardar el mapa tras cada creación y no al final del lote. `sync_step` hace como mucho una escritura por invocación y llama a la función `persist` tras confirmar y antes de la escritura (los emparejados) y tras crear (la tarjeta nueva), antes de devolver. La E/S del archivo `board-map.json` sigue siendo de c05.
 - `map_full` y `missing_board_card` no tienen salida de producto: se resuelven a mano editando el archivo.
 - Trello podría normalizar los títulos; entonces la comparación siempre vería una diferencia y «sin cambios» no aparecería nunca. Es posible, no verificado.
 

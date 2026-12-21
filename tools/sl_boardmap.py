@@ -24,13 +24,17 @@ SCHEMA = 1
 MAP_MAX_CHARS = 65536
 MAX_ENTRIES = 1000
 TRELLO_ID_LEN = 24
+DESC_MAX = 16384
+CARD_MARKER = "synclayer-card: "
+_DIGITS = "0123456789"
 _HEX = "0123456789abcdef"
 MAP_KEYS = ("cards", "schema")
 BOARD_FIELDS = tuple(name for name in sl_board.FIELDS if name != "key")
 ERROR_REASONS = ("not_text", "too_big", "not_ascii", "crlf", "bad_json", "duplicate_key", "not_object", "bad_schema",
-                 "bad_card_key", "bad_trello_id", "too_many", "bad_input")
+                 "bad_card_key", "bad_trello_id", "too_many", "bad_input", "desc_too_big", "bad_card_text")
 PROBLEM_REASONS = ("missing_board_card", "duplicate_id", "bad_board_card", "map_full")
 WARNING_REASONS = ("orphan",)
+MATCH_REASONS = ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text", "archived")
 
 _MESSAGES = {
     "not_text": "el mapa no es texto",
@@ -45,6 +49,8 @@ _MESSAGES = {
     "bad_trello_id": "el mapa tiene un identificador de tablero no valido",
     "too_many": "el mapa tiene demasiadas tarjetas",
     "bad_input": "los datos de la sincronizacion no tienen la forma esperada",
+    "desc_too_big": "la descripcion de la tarjeta supera el maximo",
+    "bad_card_text": "el texto de la tarjeta del tablero no tiene la forma esperada",
 }
 
 _PROBLEM_LINES = {
@@ -287,6 +293,241 @@ def plan_sync(rows, mapping, board):
         actions = []
     return {"actions": actions, "problems": problems, "warnings": warnings,
             "unchanged": not actions and not blocked, "blocked": blocked}
+
+
+# --- codec de la tarjeta del tablero (name y desc; ver el plan de c04, 3.2) ---
+
+def u16len(text):
+    """Largo en unidades UTF-16 (como cuenta Trello) o None si hay un sustituto suelto. Unica medida del modulo y de
+    `sl_trello` (DESC_MAX y desc_chars)."""
+    try:
+        text.encode("utf-8")
+        return len(text) + sum(1 for char in text if ord(char) > 0xFFFF)
+    except UnicodeEncodeError:
+        return None
+
+
+_u16len = u16len  # alias de compatibilidad
+
+
+def render_card(row):
+    """Fila de sl_board.preview_rows -> {"name": titulo, "desc": bloque fijo}. Valida la fila (bad_input) y el tope
+    DESC_MAX (desc_too_big). Nunca escribe ruta, ID, rama, cuerpo, criterios ni requisito: solo los campos de la fila."""
+    if not _row_ok(row):
+        raise MapError("bad_input")
+    release = row["release"]
+    notes = release["notes"] if release is not None and release["notes_state"] == "ok" else None
+    if notes is not None and "\r" in notes:
+        raise MapError("bad_input")
+    lines = [CARD_MARKER + row["key"], "estado: " + row["status"],
+             "puntos: " + ("sin puntos" if row["points"] is None else str(row["points"])),
+             "tokens: " + ("sin medir" if row["tokens"] is None else str(row["tokens"])),
+             "release: " + ("sin release" if release is None else release["version"])]
+    if release is not None:
+        lines.append("notas: " + release["notes_state"])
+        if notes is not None:
+            lines.append("---")
+            lines.append(notes)
+    desc = "\n".join(lines)
+    size = u16len(desc)
+    if size is None or u16len(row["title"]) is None:
+        raise MapError("bad_input")
+    if size > DESC_MAX:
+        raise MapError("desc_too_big")
+    return {"name": row["title"], "desc": desc}
+
+
+def _value(line, label):
+    """Texto tras 'label: ' o None. El valor no puede ser vacio."""
+    prefix = label + ": "
+    if type(line) is not str or not line.startswith(prefix) or len(line) == len(prefix):
+        return None
+    return line[len(prefix):]
+
+
+def _number_value(text, placeholder, factor):
+    """'sin ...' -> (True, None); entero decimal canonico (sin signo ni ceros a la izquierda) -> (True, n)."""
+    if text == placeholder:
+        return True, None
+    if text is None or text == "" or (len(text) > 1 and text[0] == "0"):
+        return False, None
+    for char in text:
+        if char not in _DIGITS:
+            return False, None
+    if len(text) > len(str(factor * sl_product.MEASURE_MAX)):
+        return False, None
+    number = int(text)
+    if number > factor * sl_product.MEASURE_MAX:
+        return False, None
+    return True, number
+
+
+def _parse_lines(lines):
+    """Devuelve (clave, campos) o None si algo no encaja (el llamador lanza bad_card_text)."""
+    if len(lines) < 5:
+        return None
+    key = _value(lines[0], "synclayer-card")
+    status = _value(lines[1], "estado")
+    points_ok, points = _number_value(_value(lines[2], "puntos"), "sin puntos", 1)
+    tokens_ok, tokens = _number_value(_value(lines[3], "tokens"), "sin medir", 4)
+    version = _value(lines[4], "release")
+    if (key is None or not sl_product.valid_key(key) or status is None or status not in sl_product.STATUS_OF_STATE.values()
+            or not points_ok or not tokens_ok or version is None):
+        return None
+    release = None
+    if version == "sin release":
+        if len(lines) != 5:
+            return None
+    else:
+        if sl_product.VERSION_RE.fullmatch(version) is None or len(lines) < 6:
+            return None
+        state = _value(lines[5], "notas")
+        if state is None or state not in sl_board.NOTES_STATES:
+            return None
+        notes = None
+        if state == "ok":
+            if len(lines) < 8 or lines[6] != "---":
+                return None
+            notes = "\n".join(lines[7:])
+        elif len(lines) != 6:
+            return None
+        release = {"version": version, "notes": notes, "notes_state": state}
+    return key, {"title": None, "status": status, "points": points, "tokens": tokens, "release": release}
+
+
+def parse_card(name, desc):
+    """Inversa estricta de render_card. Sin el marcador al principio de desc: None (tarjeta ajena). Con marcador y cualquier
+    desviacion: MapError("bad_card_text"). Devuelve (clave, campos) con exactamente BOARD_FIELDS; el titulo sale de name."""
+    if type(name) is not str or type(desc) is not str:
+        raise MapError("bad_input")
+    if not desc.startswith(CARD_MARKER):
+        return None
+    parsed = None
+    size = u16len(desc)
+    if size is not None and size <= DESC_MAX and "\r" not in desc:
+        parsed = _parse_lines(desc.split("\n"))
+    if parsed is None:
+        raise MapError("bad_card_text")
+    key, fields = parsed
+    fields["title"] = name
+    return key, dict((field, fields[field]) for field in BOARD_FIELDS)
+
+
+# --- vista del tablero y emparejado por marcador (ver el plan de c04, 3.3) ---
+
+def _marker_key(desc):
+    """Clave de la primera linea de un desc con marcador, aunque el resto sea invalido; None si no es legible."""
+    key = _value(desc.split("\n", 1)[0], "synclayer-card")
+    return key if key is not None and sl_product.valid_key(key) else None
+
+
+def _cards_ok(cards):
+    """Lista de {"id","name","desc","closed"} con tipos exactos e ids validos y no repetidos (de TODAS, tambien ajenas)."""
+    if type(cards) is not list:
+        return False
+    seen = set()
+    for card in cards:
+        if type(card) is not dict or set(card) != set(("id", "name", "desc", "closed")):
+            return False
+        if (not valid_trello_id(card["id"]) or type(card["name"]) is not str or type(card["desc"]) is not str
+                or type(card["closed"]) is not bool or card["id"] in seen):
+            return False
+        seen.add(card["id"])
+    return True
+
+
+def _parse_for_view(card):
+    """(estado, clave, campos): 'foreign' sin marcador, 'bad' con marcador invalido (clave legible o None), 'ok'."""
+    parsed = None
+    failure = False
+    try:
+        parsed = parse_card(card["name"], card["desc"])
+    except MapError:
+        failure = True
+    if failure:
+        return "bad", _marker_key(card["desc"]), None
+    if parsed is None:
+        return "foreign", None, None
+    return "ok", parsed[0], parsed[1]
+
+
+def board_view(mapping, cards, keys=None):
+    """mapping: dict validado (parse_map). cards: lista de {"id", "name", "desc", "closed"} con tipos exactos (los da
+    sl_trello tras validar la respuesta). keys: None o conjunto/lista de claves cNN que tienen fila (sl_board.preview_rows);
+    con keys, una candidata (sin entrada en el mapa) cuya clave no esta en keys se ignora por completo (ni match, ni
+    ambiguous_match, ni bad_card_text, ni id_taken); otra forma de keys: MapError("bad_input"). Una candidata valida
+    unica entra tambien a board (para que plan_sync no de missing_board_card con el id emparejado).
+    Una clave mapeada cuya tarjeta existe sin marcador no aparece aqui: solo sale como missing_board_card en plan_sync
+    (su texto dice 'falta' aunque la tarjeta exista sin marcador).
+    Devuelve {"board": {id: dict con BOARD_FIELDS}, "matches": {clave: id},
+    "problems": [(motivo de MATCH_REASONS, clave)]}, problemas por numero de clave y luego motivo. Pura: no modifica
+    sus argumentos; MapError("bad_input") ante forma inesperada (tambien un id invalido o repetido en una tarjeta ajena).
+    Reglas (el marcador es la primera linea de desc, ver parse_card):
+    - Sin marcador: se ignora (solo se exige que su forma e id sean validos).
+    - Id en el mapa con la clave J: el marcador debe ser J. Con otra clave K que tiene entrada en el mapa:
+      key_mismatch (clave K); con una K sin entrada: id_taken (clave K). Texto invalido: bad_card_text (clave J).
+      Si todo cuadra y closed es verdadero: archived (clave J; no entra a board); si no, entra a board (sin clave).
+    - Id fuera del mapa, tarjeta ABIERTA con marcador de una clave K sin entrada en el mapa: candidata de K. Una
+      candidata valida da matches[K] = id; dos o mas, ambiguous_match (clave K) y ningun match; una con texto invalido
+      pero clave legible, bad_card_text (clave K) y no cuenta como candidata. Un marcador cuya clave SI tiene entrada
+      (con otro id) o cuya clave no se lee, se ignora (tarjeta ajena o vieja).
+    - Una tarjeta CERRADA con id fuera del mapa se ignora siempre: no es candidata ni match (no se reutiliza una
+      archivada; si el POST perdido acabo archivado, c04 creara otra y la vieja queda ajena)."""
+    if type(mapping) is not dict:
+        raise MapError("bad_input")
+    failure = False
+    try:
+        validate_map(mapping)
+    except MapError:
+        failure = True
+    if failure or not _cards_ok(cards):
+        raise MapError("bad_input")
+    wanted = None
+    if keys is not None:
+        if type(keys) not in (set, frozenset, list):
+            raise MapError("bad_input")
+        for item in keys:
+            if type(item) is not str or not sl_product.valid_key(item):
+                raise MapError("bad_input")
+        wanted = frozenset(keys)
+    mapped = mapping["cards"]
+    owner = dict((tid, key) for key, tid in mapped.items())
+    board = {}
+    problems = set()
+    candidates = {}
+    for card in cards:
+        tid = card["id"]
+        state, key, fields = _parse_for_view(card)
+        if tid in owner:
+            mine = owner[tid]
+            if state == "foreign":
+                continue
+            if state == "bad":
+                problems.add(("bad_card_text", mine))
+            elif key != mine:
+                problems.add(("key_mismatch" if key in mapped else "id_taken", key))
+            elif card["closed"]:
+                problems.add(("archived", mine))
+            else:
+                board[tid] = fields
+            continue
+        if state == "foreign" or card["closed"] or key is None or key in mapped:
+            continue
+        if wanted is not None and key not in wanted:
+            continue
+        if state == "bad":
+            problems.add(("bad_card_text", key))
+        else:
+            candidates.setdefault(key, []).append((tid, fields))
+    matches = {}
+    for key, found in candidates.items():
+        if len(found) == 1:
+            matches[key] = found[0][0]
+            board[found[0][0]] = found[0][1]
+        else:
+            problems.add(("ambiguous_match", key))
+    return {"board": board, "matches": matches,
+            "problems": sorted(problems, key=lambda item: (_number(item[1]), item[0]))}
 
 
 def _pairs_ok(items, reasons):

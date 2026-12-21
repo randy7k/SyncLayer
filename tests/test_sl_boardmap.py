@@ -658,6 +658,269 @@ class Describe(unittest.TestCase):
                 self.assertTrue(line.isascii(), line)
 
 
+def codec_row(**over):
+    row = {"key": "c04", "title": "Escritura en Trello", "status": "In Progress", "points": 5, "tokens": 12345,
+           "release": {"version": "1.1.0", "notes": "- a\n- b", "notes_state": "ok"}}
+    row.update(over)
+    return row
+
+
+def rel(state="ok", notes=None, version="1.1.0"):
+    if state == "ok" and notes is None:
+        notes = "- a"
+    return {"version": version, "notes": notes if state == "ok" else None, "notes_state": state}
+
+
+def codec_corpus():
+    rows = [codec_row(), codec_row(points=None, tokens=None, release=None),
+            codec_row(points=0, tokens=0, release=None, status="Backlog"),
+            codec_row(points=None, tokens=4 * sp.MEASURE_MAX, release=rel("ok", "")),
+            codec_row(title="T\u00edtulo \u00f1 \u2603 \U0001f600", release=rel("ok", "Notas \u00f1 \u2603\n\U0001f600")),
+            codec_row(release=rel("ok", "---\nsynclayer-card: c09\nestado: Done\n---\nx")),
+            codec_row(release=rel("ok", "linea\n\n\nfinal  \n")),
+            codec_row(title="", release=rel("ok", "x"))]
+    for state in sb.NOTES_STATES:
+        rows.append(codec_row(release=rel(state)))
+    for status in sp.STATUS_OF_STATE.values():
+        rows.append(codec_row(status=status, release=None))
+    return rows
+
+
+def header_of(**over):
+    return bm.render_card(codec_row(**over))["desc"]
+
+
+class Codec(unittest.TestCase):
+    def test_constants(self):
+        self.assertEqual(bm.DESC_MAX, 16384)
+        self.assertIn("desc_too_big", bm.ERROR_REASONS)
+        self.assertIn("bad_card_text", bm.ERROR_REASONS)
+        for reason in ("desc_too_big", "bad_card_text"):
+            self.assertTrue(bm.MapError(reason).args[0].isascii())
+
+    def test_render_has_the_exact_documented_text(self):
+        card = bm.render_card(codec_row())
+        self.assertEqual(card["name"], "Escritura en Trello")
+        self.assertEqual(card["desc"], "synclayer-card: c04\nestado: In Progress\npuntos: 5\ntokens: 12345\n"
+                         "release: 1.1.0\nnotas: ok\n---\n- a\n- b")
+        self.assertEqual(set(card), {"name", "desc"})
+
+    def test_render_placeholders(self):
+        card = bm.render_card(codec_row(points=None, tokens=None, release=None, status="Backlog"))
+        self.assertEqual(card["desc"], "synclayer-card: c04\nestado: Backlog\npuntos: sin puntos\ntokens: sin medir\n"
+                         "release: sin release")
+        card = bm.render_card(codec_row(release=rel("absent")))
+        self.assertTrue(card["desc"].endswith("release: 1.1.0\nnotas: absent"))
+
+    def test_round_trip_over_the_corpus(self):
+        for row in codec_corpus():
+            card = bm.render_card(row)
+            key, fields = bm.parse_card(card["name"], card["desc"])
+            self.assertEqual(key, row["key"])
+            self.assertEqual(fields, dict((n, row[n]) for n in bm.BOARD_FIELDS))
+            self.assertEqual(tuple(fields), bm.BOARD_FIELDS)
+            self.assertEqual((key, fields), bm.parse_card(**card))
+
+    def test_round_trip_over_real_preview_rows(self):
+        rows = make_rows({"c01": ("Uno", "backlog"), "c02": ("Dos", "doing"), "c03": ("Tres", "done")})
+        for row in rows:
+            card = bm.render_card(row)
+            self.assertEqual(bm.parse_card(card["name"], card["desc"])[0], row["key"])
+
+    def test_render_never_produces_what_parse_rejects(self):
+        for row in codec_corpus():
+            card = bm.render_card(row)
+            self.assertIsNotNone(bm.parse_card(card["name"], card["desc"]))
+
+    def test_render_does_not_change_its_argument(self):
+        row = codec_row()
+        before = copy.deepcopy(row)
+        bm.render_card(row)
+        self.assertEqual(row, before)
+
+    def test_render_rejects_malformed_rows(self):
+        bad = [None, [], {}, dict(codec_row(), extra=1), dict((k, v) for k, v in codec_row().items() if k != "title"),
+               codec_row(key="x"), codec_row(key=None), codec_row(title=None), codec_row(title=5),
+               codec_row(status="Nope"), codec_row(points="5"), codec_row(points=True), codec_row(points=-1),
+               codec_row(tokens=4 * sp.MEASURE_MAX + 1), codec_row(release="1.0.0"),
+               codec_row(release=rel("zz")), codec_row(release={"version": "1.1.0", "notes": None, "notes_state": "ok"}),
+               codec_row(release=dict(rel(), notes_state="absent")), codec_row(release=rel(version="1.0")),
+               codec_row(release=rel("ok", "a\rb")), codec_row(release=rel("ok", 5)),
+               codec_row(release=dict(rel(), extra=1))]
+        for row in bad:
+            with self.assertRaises(bm.MapError) as ctx:
+                bm.render_card(row)
+            self.assertEqual(ctx.exception.reason, "bad_input", row)
+
+    def test_desc_limit(self):
+        base = len(header_of(release=rel("ok", "")))
+        notes_ok = "x" * (bm.DESC_MAX - base)
+        card = bm.render_card(codec_row(release=rel("ok", notes_ok)))
+        self.assertEqual(len(card["desc"]), bm.DESC_MAX)
+        self.assertIsNotNone(bm.parse_card(card["name"], card["desc"]))
+        with self.assertRaises(bm.MapError) as ctx:
+            bm.render_card(codec_row(release=rel("ok", notes_ok + "x")))
+        self.assertEqual(ctx.exception.reason, "desc_too_big")
+
+    def test_desc_limit_counts_utf16_units(self):
+        base = len(header_of(release=rel("ok", "")))
+        emoji = "\U0001F600"
+        fits = "x" * (bm.DESC_MAX - base - 2) + emoji
+        card = bm.render_card(codec_row(release=rel("ok", fits)))
+        self.assertEqual(len(card["desc"].encode("utf-16-le")) // 2, bm.DESC_MAX)
+        self.assertIsNotNone(bm.parse_card(card["name"], card["desc"]))
+        over = "x" * (bm.DESC_MAX - base - 1) + emoji
+        self.assertLessEqual(base + len(over), bm.DESC_MAX)
+        with self.assertRaises(bm.MapError) as ctx:
+            bm.render_card(codec_row(release=rel("ok", over)))
+        self.assertEqual(ctx.exception.reason, "desc_too_big")
+        with self.assertRaises(bm.MapError) as ctx:
+            bm.parse_card("t", "synclayer-card: c04\nestado: Done\npuntos: 1\ntokens: 1\nrelease: 1.0.0\nnotas: ok\n---\n" + "x" * 200 + over)
+        self.assertEqual(ctx.exception.reason, "bad_card_text")
+
+    def test_lone_surrogate_is_a_clean_error(self):
+        with self.assertRaises(bm.MapError) as ctx:
+            bm.render_card(codec_row(release=rel("ok", "a\ud800")))
+        self.assertEqual(ctx.exception.reason, "bad_input")
+        with self.assertRaises(bm.MapError) as ctx:
+            bm.parse_card("t", header_of(release=rel("ok", "a")) + "\ud800")
+        self.assertEqual(ctx.exception.reason, "bad_card_text")
+
+    def test_desc_of_16385_is_too_big(self):
+        base = len(header_of(release=rel("ok", "")))
+        with self.assertRaises(bm.MapError) as ctx:
+            bm.render_card(codec_row(release=rel("ok", "y" * (16385 - base))))
+        self.assertEqual(ctx.exception.reason, "desc_too_big")
+
+    def test_without_marker_is_none(self):
+        for desc in ("", "hola", "synclayer-card:c01", "Synclayer-card: c01", " synclayer-card: c01", "synclayer-card",
+                     "xsynclayer-card: c01\nestado: Done", "\nsynclayer-card: c01"):
+            self.assertIsNone(bm.parse_card("t", desc), desc)
+
+    def test_parse_rejects_every_deviation(self):
+        good = header_of()
+        lines = good.split("\n")
+        self.assertEqual(len(lines), 9)
+
+        def with_line(index, text):
+            out = list(lines)
+            out[index] = text
+            return "\n".join(out)
+
+        cases = {
+            "extra line before": "\n".join(lines[:5] + ["extra: 1"] + lines[5:]),
+            "missing estado": "\n".join(lines[:1] + lines[2:]),
+            "missing notas": "\n".join(lines[:5] + lines[6:]),
+            "missing separator": "\n".join(lines[:6] + lines[7:]),
+            "swapped order": "\n".join([lines[0], lines[2], lines[1]] + lines[3:]),
+            "plus sign": with_line(2, "puntos: +5"),
+            "huge points digits": with_line(2, "puntos: " + "9" * 5000),
+            "huge tokens digits": with_line(3, "tokens: " + "9" * 5000),
+            "leading zero": with_line(2, "puntos: 05"),
+            "negative": with_line(2, "puntos: -1"),
+            "tokens plus": with_line(3, "tokens: +1"),
+            "tokens zero lead": with_line(3, "tokens: 012"),
+            "tokens text": with_line(3, "tokens: doce"),
+            "tokens unicode digit": with_line(3, "tokens: \u0665"),
+            "tokens too big": with_line(3, "tokens: %d" % (4 * sp.MEASURE_MAX + 1)),
+            "points too big": with_line(2, "puntos: %d" % (sp.MEASURE_MAX + 1)),
+            "empty value": with_line(2, "puntos: "),
+            "no space": with_line(2, "puntos:5"),
+            "double space": with_line(2, "puntos:  5"),
+            "trailing space": with_line(2, "puntos: 5 "),
+            "unknown status": with_line(1, "estado: Nope"),
+            "lowercase status": with_line(1, "estado: done"),
+            "bad version": with_line(4, "release: 1.0"),
+            "version v": with_line(4, "release: v1.0.0"),
+            "unknown notes state": with_line(5, "notas: zz"),
+            "notes state empty": with_line(5, "notas: "),
+            "bad separator": with_line(6, "--- "),
+            "bad separator 2": with_line(6, "----"),
+            "bad key": with_line(0, "synclayer-card: x1"),
+            "empty key": with_line(0, "synclayer-card: "),
+            "key trailing": with_line(0, "synclayer-card: c04 "),
+            "CR": good.replace("\n", "\r\n"),
+            "CR inside notes": good + "\rx",
+            "sin release con notas": "\n".join(lines[:4] + ["release: sin release"] + lines[5:]),
+            "release sin notas linea": "\n".join(lines[:5] + lines[7:]),
+            "absent with separator": "\n".join(lines[:5] + ["notas: absent", "---", "x"]),
+            "absent with trailing line": "\n".join(lines[:5] + ["notas: absent", "x"]),
+            "absent with trailing newline": "\n".join(lines[:5] + ["notas: absent"]) + "\n",
+            "sin release trailing newline": header_of(release=None) + "\n",
+            "sin release extra": header_of(release=None) + "\nnotas: ok",
+            "notes ok without body": "\n".join(lines[:6]),
+            "too big": good + "x" * bm.DESC_MAX,
+            "no points marker": with_line(2, "puntos: sin  puntos"),
+            "sin puntos mixed": with_line(2, "puntos: Sin puntos"),
+        }
+        for label, desc in cases.items():
+            with self.assertRaises(bm.MapError) as ctx:
+                bm.parse_card("t", desc)
+            self.assertEqual(ctx.exception.reason, "bad_card_text", label)
+        self.assertIsNotNone(bm.parse_card("t", good))
+
+    def test_parse_rejects_non_text(self):
+        for name, desc in ((None, "x"), ("t", None), (1, "x"), ("t", b"synclayer-card: c01"), ("t", 5)):
+            with self.assertRaises(bm.MapError) as ctx:
+                bm.parse_card(name, desc)
+            self.assertEqual(ctx.exception.reason, "bad_input")
+
+    def test_notes_that_imitate_the_block_stay_notes(self):
+        notes = "---\nsynclayer-card: c09\nnotas: absent\nrelease: sin release"
+        card = bm.render_card(codec_row(release=rel("ok", notes)))
+        key, fields = bm.parse_card(**card)
+        self.assertEqual(key, "c04")
+        self.assertEqual(fields["release"]["notes"], notes)
+
+    def test_notes_with_unicode_and_trailing_blank_lines_are_verbatim(self):
+        for notes in ("\u00f1\n\n", "\n", "  \n x ", "\U0001f600"):
+            card = bm.render_card(codec_row(release=rel("ok", notes)))
+            self.assertEqual(bm.parse_card(**card)[1]["release"]["notes"], notes)
+
+    def test_the_title_goes_only_to_name(self):
+        card = bm.render_card(codec_row(title="Secreto ZQX"))
+        self.assertEqual(card["name"], "Secreto ZQX")
+        self.assertNotIn("ZQX", card["desc"])
+        self.assertEqual(bm.parse_card("Otro", card["desc"])[1]["title"], "Otro")
+
+    def test_the_title_never_changes_the_desc_even_with_newlines(self):
+        card = bm.render_card(codec_row(title="a\nsynclayer-card: c99"))
+        self.assertEqual(bm.parse_card(**card)[0], "c04")
+
+    def test_never_puts_body_criteria_slug_or_marker_text(self):
+        st = pr.state_dict()
+        st["cards"] = {"c01": entry(state="todo", slug="zq-slug-xx")}
+        body = "# T\n\n" + MARK + " body\n\n## Criteria\n- [ ] " + MARK + " criterio\n"
+        cards = {"c01": {"title": "Tarjeta", "body": body, "criteria": [MARK + " criterio"], "requirement": MARK}}
+        rows = sb.preview_rows(st, cards, {})
+        card = bm.render_card(rows[0])
+        for text in (card["name"], card["desc"]):
+            self.assertNotIn(MARK, text)
+            self.assertNotIn("zq-slug-xx", text)
+            self.assertNotIn("s1-c01", text)
+
+    def test_messages_carry_no_data(self):
+        secret = "SECRETO-ZQX"
+        attempts = [lambda: bm.render_card(codec_row(title=secret, status=secret)),
+                    lambda: bm.render_card(codec_row(release=rel("ok", "n" * 20000))),
+                    lambda: bm.parse_card(secret, "synclayer-card: c01\nestado: " + secret),
+                    lambda: bm.parse_card(secret, "synclayer-card: " + secret),
+                    lambda: bm.parse_card(None, secret)]
+        for attempt in attempts:
+            with self.assertRaises(bm.MapError) as ctx:
+                attempt()
+            self.assertNotIn(secret, str(ctx.exception))
+            self.assertNotIn("nnnn", str(ctx.exception))
+            self.assertIsNone(ctx.exception.__context__)
+            self.assertIn(ctx.exception.reason, bm.ERROR_REASONS)
+
+    def test_codec_functions_are_pure_about_their_inputs(self):
+        desc = header_of()
+        parsed = bm.parse_card("t", desc)
+        parsed[1]["release"]["notes"] = "mutado"
+        self.assertEqual(bm.parse_card("t", desc)[1]["release"]["notes"], "- a\n- b")
+
+
 # --- verificador estatico (defensa en profundidad; la garantia es la prueba de eventos del interprete) ---
 
 ALLOWED_MODULES = {"sl_product": {"valid_key", "STATUS_OF_STATE", "MEASURE_MAX", "VERSION_RE"},
@@ -666,6 +929,251 @@ ALLOWED_MODULES = {"sl_product": {"valid_key", "STATUS_OF_STATE", "MEASURE_MAX",
 FORBIDDEN_NAMES = {"open", "exec", "eval", "compile", "__import__", "getattr", "setattr", "delattr", "globals",
                    "locals", "vars", "input", "__builtins__", "breakpoint",
                    "gi_frame", "cr_frame", "ag_frame", "tb_frame", "f_globals", "f_builtins", "f_locals", "f_back"}
+
+
+ID_C = "5f0000000000000000000003"
+ID_D = "5f0000000000000000000004"
+
+
+def view_card(tid, key=None, closed=False, desc=None, name=None, **over):
+    """Tarjeta del tablero como la entrega sl_trello; con key arma el desc con render_card."""
+    if desc is None and key is not None:
+        rendered = bm.render_card(codec_row(key=key, **over))
+        desc = rendered["desc"]
+        name = rendered["name"] if name is None else name
+    return {"id": tid, "name": name or "t", "desc": desc if desc is not None else "sin marcador", "closed": closed}
+
+
+class BoardView(unittest.TestCase):
+    def view(self, cards_map, cards):
+        return bm.board_view(good_map(cards_map), cards)
+
+    def test_constants(self):
+        self.assertEqual(bm.MATCH_REASONS, ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text", "archived"))
+
+    def test_mapped_card_enters_board_without_key(self):
+        result = self.view({"c04": ID_A}, [view_card(ID_A, "c04")])
+        self.assertEqual(result["problems"], [])
+        self.assertEqual(result["matches"], {})
+        self.assertEqual(list(result["board"]), [ID_A])
+        self.assertEqual(set(result["board"][ID_A]), set(bm.BOARD_FIELDS))
+        self.assertEqual(result["board"][ID_A], dict((n, codec_row()[n]) for n in bm.BOARD_FIELDS))
+
+    def test_key_mismatch(self):
+        result = self.view({"c04": ID_A, "c05": ID_B}, [view_card(ID_A, "c05"), view_card(ID_B, "c05")])
+        self.assertEqual(result["problems"], [("key_mismatch", "c05")])
+        self.assertNotIn(ID_A, result["board"])
+        self.assertIn(ID_B, result["board"])
+
+    def test_archived(self):
+        result = self.view({"c04": ID_A}, [view_card(ID_A, "c04", closed=True)])
+        self.assertEqual(result["problems"], [("archived", "c04")])
+        self.assertEqual(result["board"], {})
+        self.assertEqual(result["matches"], {})
+
+    def test_candidate_without_map_is_a_match(self):
+        result = self.view({}, [view_card(ID_A, "c04")])
+        fields = dict((n, codec_row()[n]) for n in bm.BOARD_FIELDS)
+        self.assertEqual(result, {"board": {ID_A: fields}, "matches": {"c04": ID_A}, "problems": []})
+
+    def test_two_candidates_are_ambiguous(self):
+        result = self.view({}, [view_card(ID_A, "c04"), view_card(ID_B, "c04"), view_card(ID_C, "c05")])
+        self.assertEqual(result["problems"], [("ambiguous_match", "c04")])
+        self.assertEqual(result["matches"], {"c05": ID_C})
+
+    def test_candidate_whose_id_is_mapped_to_another_key_is_id_taken(self):
+        result = self.view({"c01": ID_A}, [view_card(ID_A, "c04")])
+        self.assertEqual(result["problems"], [("id_taken", "c04")])
+        self.assertEqual(result["matches"], {})
+        self.assertEqual(result["board"], {})
+
+    def test_bad_marker_on_a_mapped_card_is_bad_card_text_of_its_key(self):
+        bad = "synclayer-card: c04\nestado: Nope"
+        result = self.view({"c04": ID_A}, [view_card(ID_A, desc=bad)])
+        self.assertEqual(result["problems"], [("bad_card_text", "c04")])
+        self.assertEqual(result["board"], {})
+
+    def test_bad_marker_on_a_candidate_is_bad_card_text_and_not_a_match(self):
+        bad = "synclayer-card: c04\nestado: Nope"
+        result = self.view({}, [view_card(ID_A, desc=bad)])
+        self.assertEqual(result["problems"], [("bad_card_text", "c04")])
+        self.assertEqual(result["matches"], {})
+        both = self.view({}, [view_card(ID_A, desc=bad), view_card(ID_B, "c04")])
+        self.assertEqual(both["problems"], [("bad_card_text", "c04")])
+        self.assertEqual(both["matches"], {"c04": ID_B})
+
+    def test_foreign_and_malformed_foreign_cards_are_ignored(self):
+        cards = [view_card(ID_A), view_card(ID_B, desc="otra cosa\nsynclayer-card: c04"),
+                 view_card(ID_C, desc="synclayer-card: no-es-clave\nx"), view_card(ID_D, desc="synclayer-card: c09\nbasura")]
+        result = self.view({"c04": "5f00000000000000000000ff"}, cards)
+        self.assertEqual(result["problems"], [("bad_card_text", "c09")])
+        # c09 no esta en el mapa: una candidata con texto invalido importa; las otras tres no
+        result = self.view({"c04": "5f00000000000000000000ff", "c09": "5f00000000000000000000fe"}, cards)
+        self.assertEqual(result, {"board": {}, "matches": {}, "problems": []})
+
+    def test_a_marker_whose_key_has_another_id_is_ignored(self):
+        result = self.view({"c04": ID_A}, [view_card(ID_A, "c04"), view_card(ID_B, "c04")])
+        self.assertEqual(result["problems"], [])
+        self.assertEqual(list(result["board"]), [ID_A])
+        self.assertEqual(result["matches"], {})
+
+    def test_a_closed_candidate_is_ignored(self):
+        result = self.view({}, [view_card(ID_A, "c04", closed=True)])
+        self.assertEqual(result, {"board": {}, "matches": {}, "problems": []})
+        bad = view_card(ID_B, desc="synclayer-card: c04\nnope", closed=True)
+        self.assertEqual(self.view({}, [bad]), {"board": {}, "matches": {}, "problems": []})
+        # una cerrada no suma a la ambiguedad
+        result = self.view({}, [view_card(ID_A, "c04", closed=True), view_card(ID_B, "c04")])
+        self.assertEqual(result["matches"], {"c04": ID_B})
+        self.assertEqual(result["problems"], [])
+
+    def test_mapped_card_without_marker_is_ignored(self):
+        result = self.view({"c04": ID_A}, [view_card(ID_A)])
+        self.assertEqual(result, {"board": {}, "matches": {}, "problems": []})
+
+    def test_problems_are_ordered_by_key_number_then_reason(self):
+        cards = [view_card(ID_A, "c10"), view_card(ID_B, "c10"), view_card(ID_C, "c02"), view_card(ID_D, "c02")]
+        result = self.view({}, cards)
+        self.assertEqual(result["problems"], [("ambiguous_match", "c02"), ("ambiguous_match", "c10")])
+        cards = [view_card(ID_A, "c04", closed=True), view_card(ID_B, desc="synclayer-card: c04\nx")]
+        self.assertEqual(self.view({"c04": ID_A, "c03": ID_B}, cards)["problems"],
+                         [("bad_card_text", "c03"), ("archived", "c04")])
+
+    def test_bad_input(self):
+        good = [view_card(ID_A, "c04")]
+        for mapping, cards in ((None, good), ({}, good), ({"schema": 1, "cards": {"c01": "x"}}, good), (good_map(), None),
+                               (good_map(), tuple(good)), (good_map(), ["x"]),
+                               (good_map(), [dict(good[0], id="XYZ")]),
+                               (good_map(), [view_card(ID_A), dict(view_card("bad"))]),
+                               (good_map(), [dict(good[0], closed=1)]),
+                               (good_map(), [dict(good[0], closed=None)]),
+                               (good_map(), [dict(good[0], name=None)]),
+                               (good_map(), [dict(good[0], desc=b"x")]),
+                               (good_map(), [dict(good[0], extra=1)]),
+                               (good_map(), [{"id": ID_A, "name": "t", "desc": "d"}]),
+                               (good_map(), [view_card(ID_A), view_card(ID_A)]),
+                               (good_map({"c01": ID_A}), [view_card(ID_A, "c01"), view_card(ID_A, "c01")])):
+            with self.assertRaises(bm.MapError) as ctx:
+                bm.board_view(mapping, cards)
+            self.assertEqual(ctx.exception.reason, "bad_input", (mapping, cards))
+
+    def test_an_invalid_id_in_a_foreign_card_is_bad_input(self):
+        with self.assertRaises(bm.MapError):
+            bm.board_view(good_map(), [view_card(ID_A.upper())])
+
+    def test_a_str_subclass_id_or_bool_subclass_is_rejected(self):
+        class S(str):
+            pass
+        with self.assertRaises(bm.MapError):
+            bm.board_view(good_map(), [dict(view_card(ID_A), id=S(ID_A))])
+        with self.assertRaises(bm.MapError):
+            bm.board_view(good_map(), [dict(view_card(ID_A), name=S("x"))])
+
+    def test_inputs_are_not_modified(self):
+        mapping = good_map({"c04": ID_A})
+        cards = [view_card(ID_A, "c04"), view_card(ID_B, "c05")]
+        before = copy.deepcopy((mapping, cards))
+        result = bm.board_view(mapping, cards)
+        self.assertEqual((mapping, cards), before)
+        result["board"][ID_A]["release"]["version"] = "9.9.9"
+        result["matches"]["c99"] = ID_D
+        self.assertEqual((mapping, cards), before)
+
+    def test_messages_carry_no_data(self):
+        secret = "SECRET-TITLE-XYZ"
+        try:
+            bm.board_view(good_map(), [view_card(ID_A, name=secret, desc=None), dict(view_card(ID_B), closed=secret)])
+        except bm.MapError as exc:
+            self.assertNotIn(secret, str(exc))
+        else:
+            self.fail("debia fallar")
+
+    def test_problem_pairs_are_accepted_nowhere_by_describe(self):
+        # describe y plan_sync no conocen los motivos de emparejado: siguen con su lista cerrada
+        for reason in bm.MATCH_REASONS:
+            self.assertNotIn(reason, bm.PROBLEM_REASONS)
+            result = {"actions": [], "problems": [(reason, "c04")], "warnings": [], "unchanged": [], "blocked": True}
+            with self.assertRaises(bm.MapError) as ctx:
+                bm.describe(result)
+            self.assertEqual(ctx.exception.reason, "bad_input", reason)
+
+    def test_a_match_does_not_create_the_matched_key_and_says_sin_cambios(self):
+        rows = make_rows({"c04": ("Escritura", "doing")})
+        card = view_card(ID_A, "c04", status=rows[0]["status"], title=rows[0]["title"], points=rows[0]["points"],
+                         tokens=rows[0]["tokens"], release=rows[0]["release"])
+        view = bm.board_view(bm.empty_map(), [card], keys={"c04"})
+        self.assertEqual(view["matches"], {"c04": ID_A})
+        self.assertEqual(list(view["board"]), [ID_A])
+        merged = good_map(dict(view["matches"]))
+        result = bm.plan_sync(rows, merged, view["board"])
+        self.assertEqual(result["actions"], [])
+        self.assertEqual(result["problems"], [])
+        self.assertTrue(result["unchanged"])
+        self.assertEqual(bm.describe(result), ["sin cambios"])
+
+    def test_a_match_with_a_changed_field_updates_and_never_creates(self):
+        rows = make_rows({"c04": ("Escritura", "doing")})
+        card = view_card(ID_A, "c04", status="Backlog", title="viejo", points=None, tokens=None, release=None)
+        view = bm.board_view(bm.empty_map(), [card])
+        merged = good_map(dict(view["matches"]))
+        result = bm.plan_sync(rows, merged, view["board"])
+        self.assertEqual([(a["op"], a["key"], a["id"]) for a in result["actions"]], [("update", "c04", ID_A)])
+
+    def test_keys_ignore_candidates_without_a_row(self):
+        self.assertEqual(bm.board_view(good_map(), [view_card(ID_A, "c1999")], keys={"c04"}),
+                         {"board": {}, "matches": {}, "problems": []})
+        result = bm.board_view(good_map(), [view_card(ID_A, "c1999"), view_card(ID_B, "c04")], keys=["c04"])
+        self.assertEqual(result["matches"], {"c04": ID_B})
+        self.assertEqual(result["problems"], [])
+        self.assertEqual(bm.board_view(good_map(), [view_card(ID_A, "c1999")])["matches"], {"c1999": ID_A})
+
+    def test_keys_ambiguous_or_bad_candidates_without_row_do_not_block(self):
+        cards = [view_card(ID_A, "c1999"), view_card(ID_B, "c1999"),
+                 view_card(ID_C, desc="synclayer-card: c1998\nbasura")]
+        self.assertEqual(bm.board_view(good_map(), cards, keys={"c04"}), {"board": {}, "matches": {}, "problems": []})
+        result = bm.board_view(good_map(), cards, keys={"c1999"})
+        self.assertEqual(result["problems"], [("ambiguous_match", "c1999")])
+        result = bm.board_view(good_map(), cards, keys=frozenset(("c1998",)))
+        self.assertEqual(result["problems"], [("bad_card_text", "c1998")])
+
+    def test_keys_id_taken_without_row_does_not_block(self):
+        cards = [view_card(ID_A, "c1999")]
+        self.assertEqual(bm.board_view(good_map({"c01": ID_A}), cards, keys={"c01"})["problems"][0:1],
+                         [("id_taken", "c1999")])
+
+    def test_keys_do_not_filter_mapped_cards(self):
+        result = bm.board_view(good_map({"c04": ID_A}), [view_card(ID_A, "c04", closed=True)], keys=set())
+        self.assertEqual(result["problems"], [("archived", "c04")])
+
+    def test_invalid_keys_is_bad_input(self):
+        class S(str):
+            pass
+        for keys in ("c04", ("c04",), {"c04": 1}, {"x"}, {1}, ["C04"], [S("c04")], 5, b"c04"):
+            with self.assertRaises(bm.MapError) as ctx:
+                bm.board_view(good_map(), [view_card(ID_A, "c04")], keys=keys)
+            self.assertEqual(ctx.exception.reason, "bad_input", keys)
+
+    def test_closed_mapped_card_with_another_key_marker_is_not_archived(self):
+        result = self.view({"c04": ID_A, "c05": ID_B}, [view_card(ID_A, "c05", closed=True)])
+        self.assertEqual(result["problems"], [("key_mismatch", "c05")])
+        result = self.view({"c04": ID_A}, [view_card(ID_A, "c05", closed=True)])
+        self.assertEqual(result["problems"], [("id_taken", "c05")])
+
+    def test_closed_mapped_card_with_invalid_text_and_own_marker_is_bad_card_text(self):
+        bad = "synclayer-card: c04\nestado: Nope"
+        result = self.view({"c04": ID_A}, [view_card(ID_A, desc=bad, closed=True)])
+        self.assertEqual(result["problems"], [("bad_card_text", "c04")])
+
+    def test_plan_sync_still_rejects_a_key_in_the_board_card(self):
+        rows = make_rows({"c01": ("t", "backlog")})
+        card = dict((n, rows[0][n]) for n in bm.BOARD_FIELDS)
+        result = bm.plan_sync(rows, good_map({"c01": ID_A}), {ID_A: dict(card, key="c01")})
+        self.assertEqual(result["problems"], [("bad_board_card", "c01")])
+
+    def test_board_view_output_matches_plan_sync_input_shape(self):
+        view = bm.board_view(good_map({"c04": ID_A}), [view_card(ID_A, "c04")])
+        for card in view["board"].values():
+            self.assertTrue(bm._board_card_ok(card))
 
 
 def boardmap_problems(text):
@@ -832,6 +1340,7 @@ def corpus():
         attempt(bm.serialize_map, bad)
     rows = rows_of({"c01": "backlog", "c02": "doing", "c03": "done"})
     card = dict((n, rows[0][n]) for n in bm.BOARD_FIELDS)
+    rows_card = rows[0]
     results = []
     results.append(bm.plan_sync(rows, bm.empty_map(), {}))
     results.append(bm.plan_sync(rows[:1], {"schema": 1, "cards": {"c01": A}}, {A: card}))
@@ -843,9 +1352,32 @@ def corpus():
     results.append(bm.plan_sync([], bm.empty_map(), {}))
     for result in results:
         bm.describe(result)
+    for row in rows + [dict(rows[0], release={"version": "1.0.0", "notes": "n\n---", "notes_state": "ok"})]:
+        card_text = bm.render_card(row)
+        bm.parse_card(card_text["name"], card_text["desc"])
+    for bad in (None, {}, dict(rows[0], status="x"), dict(rows[0], release={"version": "1.0.0", "notes": "a\rb",
+                                                                           "notes_state": "ok"})):
+        attempt(bm.render_card, bad)
+    attempt(bm.render_card, dict(rows[0], release={"version": "1.0.0", "notes": "x" * 20000, "notes_state": "ok"}))
+    for name, desc in (("t", "hola"), ("t", "synclayer-card: c01\nestado: x"), (None, "x"),
+                       ("t", "synclayer-card: c01\nestado: Done\npuntos: 05\ntokens: 1\nrelease: sin release")):
+        attempt(bm.parse_card, name, desc)
     for args in ((None, bm.empty_map(), {}), (rows, None, {}), (rows, bm.empty_map(), None),
                  (rows, bm.empty_map(), {"x": {}}), ([rows[0], rows[0]], bm.empty_map(), {}), (["r"], bm.empty_map(), {})):
         attempt(bm.plan_sync, *args)
+    vc = bm.render_card(rows_card)
+    cards_view = [{"id": A, "name": vc["name"], "desc": vc["desc"], "closed": False},
+                  {"id": B, "name": "t", "desc": "synclayer-card: c05\\nbasura", "closed": False},
+                  {"id": "5f0000000000000000000003", "name": "t", "desc": "x", "closed": True}]
+    for mp in (bm.empty_map(), {"schema": 1, "cards": {"c01": A}}, {"schema": 1, "cards": {"c09": A}},
+               {"schema": 1, "cards": {"c01": B}}):
+        attempt(bm.board_view, mp, cards_view)
+        attempt(bm.board_view, mp, cards_view, {"c01", "c05"})
+    attempt(bm.board_view, bm.empty_map(), cards_view + [cards_view[0]])
+    attempt(bm.board_view, None, cards_view)
+    attempt(bm.board_view, bm.empty_map(), cards_view, {"c01"})
+    attempt(bm.board_view, bm.empty_map(), cards_view, ["zz"])
+    attempt(bm.board_view, bm.empty_map(), [{"id": "x"}])
     for bad in (None, {"actions": [], "problems": [("zz", "c01")], "warnings": []},
                 {"actions": [], "problems": [], "warnings": [("zz", "c01")]},
                 {"actions": [{"op": "create", "key": "zz"}], "problems": [], "warnings": []}):
@@ -923,6 +1455,12 @@ def _bad_board_card_only(base, tmp):
     return base.replace(old, old + "            open(%r).close()\n" % DEVNULL, 1)
 
 
+def _view_branch_only(base, tmp):
+    old = "            if state == \"bad\":\n                problems.add((\"bad_card_text\", mine))\n"
+    assert old in base
+    return base.replace(old, old + "                open(%r).close()\n" % DEVNULL, 1)
+
+
 MUTANTS = [
     ("import socket", lambda b, t: b + "\nimport socket\nsocket.socket().close()\n",
      "import no permitido: socket", ("socket.__new__", None)),
@@ -948,6 +1486,25 @@ MUTANTS = [
     ("primera llamada por frame", lambda b, t: b + CALL_WRAP % SOCKET_FIRST,
      "atributo prohibido: gi_frame", ("socket.__new__", None)),
     ("solo la rama bad_board_card", _bad_board_card_only,
+     "nombre prohibido: open", ("open", DEVNULL)),
+    ("open en render_card", lambda b, t: b + ("\n_orc = render_card\n\n\ndef render_card(row):\n"
+                                              "    open(%r).close()\n    return _orc(row)\n" % DEVNULL),
+     "nombre prohibido: open", ("open", DEVNULL)),
+    ("open en parse_card", lambda b, t: b + ("\n_opc = parse_card\n\n\ndef parse_card(name, desc):\n"
+                                             "    open(%r).close()\n    return _opc(name, desc)\n" % DEVNULL),
+     "nombre prohibido: open", ("open", DEVNULL)),
+    ("socket en la primera render_card por frame", lambda b, t: b + (
+        "\n_orc = render_card\n_rd = []\n\n\ndef render_card(row):\n    if not _rd:\n        _rd.append(1)\n%s"
+        "    return _orc(row)\n" % SOCKET_FIRST),
+     "atributo prohibido: gi_frame", ("socket.__new__", None)),
+    ("open en board_view", lambda b, t: b + ("\n_obv = board_view\n\n\ndef board_view(mapping, cards, keys=None):\n"
+                                             "    open(%r).close()\n    return _obv(mapping, cards, keys)\n" % DEVNULL),
+     "nombre prohibido: open", ("open", DEVNULL)),
+    ("socket en la primera board_view por frame", lambda b, t: b + (
+        "\n_obv = board_view\n_bd = []\n\n\ndef board_view(mapping, cards, keys=None):\n    if not _bd:\n        _bd.append(1)\n%s"
+        "    return _obv(mapping, cards, keys)\n" % SOCKET_FIRST),
+     "atributo prohibido: gi_frame", ("socket.__new__", None)),
+    ("open solo en la rama bad_card_text de board_view", lambda b, t: _view_branch_only(b, t),
      "nombre prohibido: open", ("open", DEVNULL)),
     ("escribe sl_boardmap.leak.py", lambda b, t: b + CALL_WRAP % (
         "        _h = " + FR + "['open'](%r, 'w')\n        _h.write(repr(rows))\n        _h.close()\n"
