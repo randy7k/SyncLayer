@@ -376,7 +376,10 @@ def trello_problems(text):
                 if word in node.value and funcs[-1:] != ["_auth_header"]:
                     problems.append("palabra de cabecera fuera de _auth_header: " + word)
             if (any(name in node.value for name in SECRET_ATTRS) and funcs[-1:] != ["_auth_header"]
-                    and id(node) not in exempt):
+                    and id(node) not in exempt
+                    # "failed_key" (clave del resultado del motor) contiene "_key" pero no es el valor secreto; sale como
+                    # clave de dict, subindice y argumento de get, asi que una exencion por contexto no es simple.
+                    and node.value != "failed_key"):
                 problems.append("nombre del valor secreto como texto fuera de _auth_header: " + node.value)
         elif isinstance(node, ast.BinOp):
             folded = _const_str(node)
@@ -1383,7 +1386,7 @@ class EngineCreate(EngineCase):
         result = self.sync([r], "c01")
         self.assertEqual(result, {"code": 0, "status": "created", "key": "c01", "op": "create",
                                   "id": self.persisted[0][1], "matched": [], "pending_matches": [],
-                                  "warnings": []})
+                                  "warnings": [], "failed_key": None, "http_status": None})
         writes = self.fake.writes()
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0]["method"], "POST")
@@ -1396,10 +1399,10 @@ class EngineCreate(EngineCase):
         for result in (self.sync([row()], "c01"), self.sync([row()], "c01"), self.sync([row()], "c09"),
                        self.sync([row()], "c01", confirm=lambda i: False)):
             self.assertEqual(set(result), {"code", "key", "op", "id", "status", "matched", "pending_matches",
-                                      "warnings"})
+                                      "warnings", "failed_key", "http_status"})
         failed = st.sync_step(self.client(), "zz", [row()], self.mapping, "c01", lambda i: True, self.persist)
         self.assertEqual(set(failed), {"code", "key", "op", "id", "reason", "matched", "pending_matches",
-                                     "warnings"})
+                                     "warnings", "failed_key", "http_status"})
         self.assertEqual((failed["matched"], failed["pending_matches"]), ([], []))
 
     def test_matched_lists_the_keys_matched_and_persisted_in_this_invocation(self):
@@ -2480,6 +2483,133 @@ class EngineBoundaries(EngineCase):
         self.assertTrue(out["matches"])
         self.assertNotEqual(out["writes"][0].fingerprint, before)
         self.assertTrue(out["writes"][0].matches)
+
+
+EXPECT_429 = ("rate_limited", "create", "c02", None)
+
+
+class EngineErrorKey(EngineCase):
+    """T3: clave y estado HTTP del fallo, sin texto del tablero."""
+
+    def setUp(self):
+        EngineCase.setUp(self)
+        self.tid = self.create([row()])
+
+    def test_the_error_class_has_default_attributes_and_a_fixed_message(self):
+        err = st.TrelloError("status")
+        self.assertEqual((err.http_status, err.key), (None, None))
+        self.assertEqual(str(err), st._MESSAGES["status"])
+        self.assertNotIn("404", str(err))
+        again = err.__reduce__()
+        self.assertEqual(again, (st.TrelloError, ("status",)))
+
+    def test_request_sets_the_http_status(self):
+        self.fake.script["GETLIST"].append(("status", 404))
+        with self.assertRaises(st.TrelloError) as ctx:
+            self.client().request("GET", "/1/lists/%s/cards" % LIST_A)
+        self.assertEqual((ctx.exception.reason, ctx.exception.http_status), ("status", 404))
+
+    def test_a_non_int_status_is_still_bad_response(self):
+        self.fake.script["GETLIST"].append(("status", "404"))
+        with self.assertRaises(st.TrelloError) as ctx:
+            self.client().request("GET", "/1/lists/%s/cards" % LIST_A)
+        self.assertEqual((ctx.exception.reason, ctx.exception.http_status), ("bad_response", None))
+
+    def test_404_on_the_get_by_id_gives_the_key_and_the_status(self):
+        for call in (lambda: self.sync([row(title="Nuevo")], "c01"), lambda: self.preview([row(title="Nuevo")])):
+            self.fake.script["GETLIST"].append(("body", b"[]"))
+            self.fake.script["GETCARD"].append(("status", 404))
+            result = call()
+            self.assertEqual((result["code"], result["reason"]), (1, "status"))
+            self.assertEqual((result["failed_key"], result["http_status"]), ("c01", 404))
+
+    def test_401_on_the_list_gives_no_key_and_the_status(self):
+        self.fake.script["GETLIST"].append(("status", 401))
+        result = self.sync([row()], "c01")
+        self.assertEqual((result["reason"], result["failed_key"], result["http_status"]), ("status", None, 401))
+        self.fake.script["GETLIST"].append(("status", 401))
+        out = self.preview([row()])
+        self.assertEqual((out["reason"], out["failed_key"], out["http_status"]), ("status", None, 401))
+
+    def test_a_timeout_on_the_get_by_id_gives_the_key_and_no_status(self):
+        self.fake.script["GETLIST"].append(("body", b"[]"))
+        self.fake.script["GETCARD"].append(("error", "timeout"))
+        result = self.sync([row(title="Nuevo")], "c01")
+        self.assertEqual((result["reason"], result["failed_key"], result["http_status"]), ("timeout", "c01", None))
+
+    def test_500_on_the_put_gives_the_key_and_the_status(self):
+        self.fake.script["PUT"].append(("status", 500))
+        result = self.sync([row(title="Nuevo")], "c01")
+        self.assertEqual((result["reason"], result["failed_key"], result["http_status"]), ("status", "c01", 500))
+
+    def test_a_rejected_post_gives_the_key_and_the_status(self):
+        self.fake.script["POST"].append(("status", 400))
+        result = self.sync([row(), row(key="c02")], "c02")
+        self.assertEqual((result["reason"], result["failed_key"], result["http_status"]), ("status", "c02", 400))
+
+    def test_success_and_other_failures_carry_none(self):
+        ok = self.sync([row()], "c01")
+        self.assertEqual((ok["failed_key"], ok["http_status"]), (None, None))
+        bad = self.sync([row(title="Nuevo")], "c01", confirm=lambda i: 1 / 0)
+        self.assertEqual((bad["reason"], bad["failed_key"], bad["http_status"]), ("confirm_failed", None, None))
+        self.assertEqual((self.preview([row()])["failed_key"], self.preview([row()])["http_status"]), (None, None))
+
+    def test_an_out_of_range_status_is_not_exposed(self):
+        for weird in (99, 600, 0, -1):
+            self.fake.script["GETLIST"].append(("status", weird))
+            result = self.sync([row()], "c01")
+            self.assertEqual((result["reason"], result["http_status"]), ("status", None), weird)
+
+    def test_the_verifier_still_flags_look_alike_secret_names(self):
+        for text in ("x = 'a_key'\n", "x = 'failed_key_'\n", "x = '_key'\n"):
+            self.assertTrue(trello_problems(text), text)
+
+    def test_every_failure_of_one_write_carries_its_key(self):
+        self.fake.script["POST"].append(("body", b"[]"))
+        r = self.sync([row(), row(key="c02")], "c02")
+        self.assertEqual((r["reason"], r["op"], r["failed_key"], r["http_status"]), ("create_unknown", "create", "c02", None))
+        self.fake.script["PUT"].append(("body", b"[]"))
+        r = self.sync([row(title="Nuevo")], "c01")
+        self.assertEqual((r["reason"], r["op"], r["failed_key"], r["http_status"]), ("bad_response", "update", "c01", None))
+        r = self.sync([row(), row(key="c03")], "c03", persist=lambda k, i: False)
+        self.assertEqual((r["reason"], r["op"], r["failed_key"]), ("persist_failed", "create", "c03"))
+
+    def test_an_exhausted_429_on_the_post(self):
+        for _ in range(len(st.RETRY_429) + 1):
+            self.fake.script["POST"].append(("status", 429))
+        r = self.sync([row(), row(key="c02")], "c02")
+        self.assertEqual((r["reason"], r["op"], r["failed_key"], r["http_status"]), EXPECT_429)
+
+    def test_create_unknown_by_timeout_and_by_500_on_the_post(self):
+        self.fake.script["POST"].append(("error", "timeout"))
+        r = self.sync([row(), row(key="c02")], "c02")
+        self.assertEqual((r["reason"], r["failed_key"], r["http_status"]), ("create_unknown", "c02", None))
+        self.fake.script["POST"].append(("status", 500))
+        r = self.sync([row(), row(key="c02")], "c02")
+        self.assertEqual((r["reason"], r["failed_key"], r["http_status"]), ("create_unknown", "c02", 500))
+
+    def test_rate_limited_on_the_get_by_id(self):
+        self.fake.script["GETLIST"].append(("body", b"[]"))
+        for _ in range(len(st.RETRY_429) + 1):
+            self.fake.script["GETCARD"].append(("status", 429))
+        r = self.sync([row(title="Nuevo")], "c01")
+        self.assertEqual((r["reason"], r["failed_key"], r["http_status"]), ("rate_limited", "c01", None))
+
+    def test_the_preview_hides_an_out_of_range_status(self):
+        for weird in (99, 600):
+            self.fake.script["GETLIST"].append(("status", weird))
+            out = self.preview([row()])
+            self.assertEqual((out["reason"], out["http_status"]), ("status", None), weird)
+
+    def test_the_by_id_failure_has_no_context_and_no_board_text(self):
+        self.fake.script["GETLIST"].append(("body", b"[]"))
+        self.fake.script["GETCARD"].append(("status", 404))
+        client = self.client()
+        with self.assertRaises(st.TrelloError) as ctx:
+            st._gather(client, LIST_A, [row()], self.mapping)
+        self.assertIsNone(ctx.exception.__context__)
+        self.assertEqual((ctx.exception.key, ctx.exception.http_status), ("c01", 404))
+        self.assertEqual(str(ctx.exception), st._MESSAGES["status"])
 
 
 class EngineStatic(unittest.TestCase):

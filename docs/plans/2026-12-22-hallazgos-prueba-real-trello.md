@@ -135,6 +135,11 @@ MSG_BOARD_HTTP = "estado HTTP %d"
 - Sin `failed_key`: `MSG_BOARD_FAILED` como hoy. Si la razón es `status` y `http_status` es válido, añade ` (estado HTTP N)`.
 - Un `http_status` que no es `int` exacto en 100..599 se omite.
 
+`failed_key` es la clave de la escritura en un fallo de `create` o `update` y la de la lectura por id en un fallo de lectura; el
+motor devuelve `op` (None en lectura). `sl_cli` usa `MSG_BOARD_CARD_FAILED` SOLO cuando `op` es None; con un `op` de escritura usa
+el mensaje genérico con clave y estado. `sl_cli` imprime solo `result["http_status"]` y `result["failed_key"]`, nunca atributos
+del error.
+
 H4 = a: el código de salida no cambia (exit 1, nada se escribe). El texto nombra `unmap`, pero nada lo ejecuta (ver 3.4).
 
 ### 3.3 Hallazgo 3: `board unmap CLAVE [--confirm HUELLA]` (con lectura previa, H1 = b)
@@ -375,6 +380,7 @@ Reglas para todas las tareas:
   - título hostil en la plantada (control, bidi, marcador de otra fila): no aparece en ninguna salida;
   - 404 por id: imprime la clave, `estado HTTP 404` y `/sl-board unmap cNN`, y sale 1;
   - `http_status` de tipo `bool` o fuera de rango: no se imprime número;
+  - `MSG_BOARD_CARD_FAILED` solo con `op` None; con `op` de escritura, el mensaje genérico con clave y estado;
   - la key y el token no aparecen en stdout ni en stderr.
 - Criterios: `tests.test_sl_board_cmd`, `tests.test_sl_cli.ModuleContract` y `tests.test_sl_cli.MainRobustness` OK. Depende de T2
   y T3.

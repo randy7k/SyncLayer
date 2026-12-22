@@ -77,12 +77,15 @@ class TrelloError(Exception):
     """Error del cliente o del motor; `reason` sale de REASONS y el mensaje es fijo, sin datos."""
 
     rejected = False
+    http_status = None  # estado HTTP de un 'status' (int); lo fija Client.request
+    key = None  # clave del mapa (cNN) de la tarjeta cuya lectura por id fallo; lo fija _gather
 
     def __init__(self, reason):
         self.reason = reason
         Exception.__init__(self, _MESSAGES[reason])
 
     def __reduce__(self):
+        # El error no se serializa: http_status, key y rejected no viajan (a proposito).
         return (TrelloError, (self.reason,))
 
 
@@ -428,6 +431,7 @@ class Client:
             error = TrelloError("status")
             # Un 4xx de un POST (salvo 408 y 409) es un rechazo conocido: el servidor no proceso la peticion.
             error.rejected = method == "POST" and 400 <= status < 500 and status not in (408, 409)
+            error.http_status = status
             raise error
         ok, value = _parse_json(data)
         if not ok:
@@ -477,12 +481,19 @@ def _shown(text):
     return "".join("<U+%04X>" % ord(char) if unicodedata.category(char) in _HIDDEN_CATEGORIES else char for char in text)
 
 
-def _fail(reason, key=None, op=None, ident=None):
-    return {"code": 1, "reason": reason, "key": key, "op": op, "id": ident}
+def _status_of(err):
+    """Estado HTTP del error solo si es un int exacto en 100..599; si no, None."""
+    value = err.http_status
+    return value if type(value) is int and 100 <= value <= 599 else None
+
+
+def _fail(reason, key=None, op=None, ident=None, failed_key=None, http_status=None):
+    return {"code": 1, "reason": reason, "key": key, "op": op, "id": ident, "failed_key": failed_key,
+            "http_status": http_status}
 
 
 def _ok(status, key=None, op=None, ident=None):
-    return {"code": 0, "status": status, "key": key, "op": op, "id": ident}
+    return {"code": 0, "status": status, "key": key, "op": op, "id": ident, "failed_key": None, "http_status": None}
 
 
 def _release_value(release):
@@ -609,7 +620,17 @@ def _gather(client, list_id, rows, mapping):
     for key in sorted(mapping["cards"], key=_number):
         ident = mapping["cards"][key]
         if key in rendered and ident not in present:
-            item = client.request("GET", _CARD_FIELDS_PATH % ident)
+            failure = None
+            try:
+                item = client.request("GET", _CARD_FIELDS_PATH % ident)
+            except TrelloError as err:
+                failure = (err.reason, err.http_status)
+            if failure is not None:
+                # Se relanza FUERA del except: sin __context__ con texto del socket, de TLS o del JSON.
+                keyed = TrelloError(failure[0])
+                keyed.http_status = failure[1]
+                keyed.key = key
+                raise keyed
             cards.append(_one_card(item, ident))
             where = item.get("idList")
             if not sl_boardmap.valid_trello_id(where):
@@ -651,6 +672,8 @@ def _view(list_id, rendered, cards, listed, mapping, moved):
 
 def _evaluate(client, list_id, rows, mapping):
     reason = None
+    failed_key = None
+    http_status = None
     out = None
     try:
         rendered, cards, listed, moved = _gather(client, list_id, rows, mapping)
@@ -658,11 +681,14 @@ def _evaluate(client, list_id, rows, mapping):
         out["listed"] = listed
     except TrelloError as err:
         reason = err.reason
+        failed_key = err.key if type(err.key) is str and sl_boardmap.sl_product.valid_key(err.key) else None
+        http_status = _status_of(err)
     except sl_boardmap.MapError as err:
         reason = "desc_too_big" if err.reason == "desc_too_big" else "bad_input"
     if reason is not None:
         out = {"reason": reason, "plan": None, "matches": {}, "view_problems": [], "warnings": [], "merged": mapping,
-               "rendered": {}, "descs": {}, "listed": None}
+               "rendered": {}, "descs": {}, "listed": None, "failed_key": failed_key,
+               "http_status": http_status}
     return out
 
 
@@ -678,7 +704,7 @@ def _infos(list_id, data):
 
 
 def preview_step(client, list_id, rows, mapping):
-    """Solo GET. Devuelve {"code", "reason", "plan", "matches", "view_problems", "warnings", "writes", "blocked", "listed"}:
+    """Solo GET. Devuelve {"code", "reason", "failed_key", "http_status", "plan", "matches", "view_problems", "warnings", "writes", "blocked", "listed"}:
     listed = cuantas tarjetas devolvio la lista (entero; None si no se leyo; c05 lo imprime, E10); warnings
     (siempre presente) = [(motivo, clave)] sin texto del tablero; ("archived", clave): tarjeta mapeada archivada, se
     salta solo esa clave (E4 = a); ("duplicate_marker", clave): tarjeta abierta con el marcador de una clave ya mapeada
@@ -686,13 +712,15 @@ def preview_step(client, list_id, rows, mapping):
     se pudo leer o evaluar (lista sospechosa, descripcion demasiado grande, entrada o respuesta invalida); code 0 en lo
     demas, con blocked verdadero si hay problemas (view_problems o plan["problems"]) y writes vacia. writes: un WriteInfo por
     accion del plan, en orden de clave; cada WriteInfo lleva en `matches` los emparejados por marcador (tambien en
-    out["matches"]). view_problems puede incluir ("moved", clave): una tarjeta mapeada que vive en otra lista. Ninguna
+    out["matches"]). failed_key (cNN o None) = clave cuya lectura por id fallo; http_status (int 100..599 o None) = estado
+    HTTP de un fallo 'status'; ambos siempre presentes. view_problems puede incluir ("moved", clave): una tarjeta mapeada que vive en otra lista. Ninguna
     escritura ni llamada a persist."""
     data = _evaluate(client, list_id, rows, mapping)
     reason = data["reason"]
     out = {"code": 0, "reason": None, "plan": data["plan"], "matches": dict(data["matches"]),
            "view_problems": list(data["view_problems"]), "warnings": list(data["warnings"]), "writes": [],
-           "blocked": False, "listed": data["listed"]}
+           "blocked": False, "listed": data["listed"], "failed_key": data.get("failed_key"),
+           "http_status": data.get("http_status")}
     if reason == "blocked":
         out["blocked"] = True
     elif reason is not None:
@@ -720,33 +748,37 @@ def _create(client, list_id, key, body, persist):
     reason = None
     response = None
     rejected = False
+    http_status = None
     try:
         response = client.request("POST", "/1/cards", body)
     except TrelloError as err:
         reason = err.reason
         rejected = err.rejected is True
+        http_status = _status_of(err)
     if reason is not None:
         known = reason in _PRE_SEND_FAILURES or (reason == "status" and rejected)
-        return _fail(reason if known else "create_unknown", key, "create")
+        return _fail(reason if known else "create_unknown", key, "create", None, key, http_status)
     ident = response.get("id") if type(response) is dict else None
     if not sl_boardmap.valid_trello_id(ident):
-        return _fail("create_unknown", key, "create")
+        return _fail("create_unknown", key, "create", None, key)
     if not _persist(persist, key, ident):
-        return _fail("persist_failed", key, "create", ident)
+        return _fail("persist_failed", key, "create", ident, key)
     return _ok("created", key, "create", ident)
 
 
 def _update(client, key, ident, body):
     reason = None
     response = None
+    http_status = None
     try:
         response = client.request("PUT", _CARD_PATH % ident, body)
     except TrelloError as err:
         reason = err.reason
+        http_status = _status_of(err)
     if reason is not None:
-        return _fail(reason, key, "update", ident)
+        return _fail(reason, key, "update", ident, key, http_status)
     if type(response) is not dict or response.get("id") != ident:
-        return _fail("bad_response", key, "update", ident)
+        return _fail("bad_response", key, "update", ident, key)
     return _ok("updated", key, "update", ident)
 
 
@@ -762,7 +794,9 @@ def sync_step(client, list_id, rows, mapping, key, confirm, persist):
     memoria en cada invocacion y no se persiste hasta que una escritura confirmada la acompane: un tercero con escritura en
     la lista puede plantar una tarjeta con marcador y eso nunca llega al mapa versionado sin que el usuario lo vea y lo
     confirme (huella). Un POST con resultado desconocido da create_unknown y no se repite.
-    Devuelve {"code", "status" o "reason", "key", "op", "id", "matched", "pending_matches", "warnings"}; matched,
+    Devuelve {"code", "status" o "reason", "key", "op", "id", "failed_key", "http_status", "matched", "pending_matches",
+    "warnings"}; failed_key (cNN o None) = clave de la lectura por id que fallo o, en un fallo de create o update, la
+    clave de la escritura (distinguelo por `op`: None = lectura); http_status = int 100..599 o None; matched,
     pending_matches y warnings son SIEMPRE listas (posiblemente vacias): las claves emparejadas y persistidas en esta
     invocacion, las emparejadas que quedaron sin persistir y los avisos [(motivo, clave)] ("archived": esa clave se
     salta, status "nothing" si es `key`; "duplicate_marker": solo aviso, no cambia la accion ni persiste nada);
@@ -783,7 +817,7 @@ def _sync(client, list_id, rows, mapping, key, confirm, persist, matched, pendin
     data = _evaluate(client, list_id, rows, mapping)
     warnings.extend(data["warnings"])
     if data["reason"] is not None:
-        return _fail(data["reason"])
+        return _fail(data["reason"], failed_key=data.get("failed_key"), http_status=data.get("http_status"))
     if data["plan"]["blocked"]:
         return _fail("blocked")
     found = [pair for pair in _infos(list_id, data) if pair[0].key == key]
