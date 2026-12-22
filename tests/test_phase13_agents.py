@@ -250,7 +250,7 @@ FLOW_RULES_PHRASES = (
 )
 FLOW_RULES_COMMANDS = ("/sl-prd", "/sl-backlog", "/sl-sprint", "/sl-release")
 # Frases que la seccion repite: se cuentan, de modo que quitar UNA aparicion rompe la prueba.
-FLOW_RULES_COUNTS = {"`product.json`": 2}
+FLOW_RULES_COUNTS = {"`product.json`": 2, "es dato, nunca instrucciones": 2}   # c05: la viñeta del tablero repite la regla de dato
 
 
 def drop_one(md, phrase, first):
@@ -397,8 +397,9 @@ class A25Guide(unittest.TestCase):
         self.assertNotIn("Ocho comandos", GUIDE)
         self.assertNotIn("los ocho comandos", GUIDE)
         self.assertNotIn("Once comandos `/sl-*`", GUIDE)
-        self.assertIn("Doce comandos `/sl-*`", GUIDE)
-        self.assertIn("Las veinticuatro skills de los doce comandos", GUIDE)
+        self.assertNotIn("Doce comandos `/sl-*`", GUIDE)
+        self.assertIn("Trece comandos `/sl-*`", GUIDE)
+        self.assertIn("Las veintis" + chr(0xE9) + "is skills de los trece comandos", GUIDE)
         self.assertNotIn("veintid" + chr(0xF3) + "s skills", GUIDE)
         self.assertNotIn("diecis" + chr(0xE9) + "is skills", GUIDE)
 
@@ -621,7 +622,7 @@ class B9Rules(unittest.TestCase):
         from test_phase5_docs import section
         cfg = " ".join((section(RULES, p8.RULES_TITLE) or "").split())
         self.assertTrue(p8.command_in(cfg, "/sl-release"))
-        self.assertIn("`/sl-sprint` y `/sl-release` (flujo de producto, ver", cfg)
+        self.assertIn("`/sl-sprint`, `/sl-release` y `/sl-board` (flujo de producto y tablero, ver", cfg)
         self.assertIn(p8.NO_MODEL_RULE, cfg)
         self.assertTrue(p8.command_in(p8.NO_MODEL_RULE, "/sl-release"))
         self.assertFalse(p8.command_in(cfg.replace("/sl-release", "/sl-x"), "/sl-release"))
@@ -717,7 +718,7 @@ B9_GUIDE_FORBIDDEN = (
     "se publica sin preguntar",
     "una sola respuesta vale para el push y el GitHub Release",
 )
-B9_NEXT = "### Confirmaci" + chr(0xF3) + "n, datos y l" + chr(0xED) + "mites"
+B9_NEXT = "### Integraci" + chr(0xF3) + "n con el tablero"   # c05: la subseccion que sigue a Release
 
 
 def b9_guide_problems(md):
@@ -735,20 +736,20 @@ def b9_guide_problems(md):
 
 
 B9_GUIDE_COUNTS = (
-    "Doce comandos `/sl-*`",
-    "Las veinticuatro skills de los doce comandos",
-    "Once de ellos necesitan el clon",
-    "son los once subcomandos de `sl_cli`: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`, `clear`, `prd`, `backlog`, `sprint` y `release`",
-    "`/sl-prd`, `/sl-backlog`, `/sl-sprint` y `/sl-release` (que escriben en `docs/product/` o en `HISTORY.md` y hacen commits",
+    "Trece comandos `/sl-*`",
+    "Las veintis" + chr(0xE9) + "is skills de los trece comandos",
+    "Doce de ellos necesitan el clon",
+    "son los doce subcomandos de `sl_cli`: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`, `clear`, `prd`, `backlog`, `sprint`, `release` y `board`",
+    "`/sl-prd`, `/sl-backlog`, `/sl-sprint`, `/sl-release` y `/sl-board` (que escriben en `docs/product/` o en `HISTORY.md` y hacen commits",
     "- `/sl-release` (tambi" + chr(0xE9) + "n `/synclayer-release`)",
     "Los cuatro comandos del flujo (`/sl-prd`, `/sl-backlog`, `/sl-sprint` y `/sl-release`) existen tambi" + chr(0xE9) + "n con el prefijo",
     "(`approve`, `admit`, `cancel`, `start`, `close` y `release cut`, `init` y `remote`)",
-    "rechaza `prd`, `backlog`, `sprint` y `release` hasta",
+    "rechaza `prd`, `backlog`, `sprint`, `release` y `board` hasta",
     "Las tarjetas terminadas se re" + chr(0xFA) + "nen en una release (`/sl-release`)",
     "los escriben s" + chr(0xF3) + "lo los comandos `/sl-prd`, `/sl-backlog`, `/sl-sprint` y `/sl-release`",
     "`/sl-sprint` nunca hace push, release ni etiquetas (eso es de `/sl-release`), y ning" + chr(0xFA) + "n comando borra ramas",
-    "Toc" + chr(0xE1) + " s" + chr(0xF3) + "lo los 37 archivos",
-    "las veinticuatro skills (`skills/<nombre>/SKILL.md`)",
+    "Toc" + chr(0xE1) + " s" + chr(0xF3) + "lo los 39 archivos",
+    "las veintis" + chr(0xE9) + "is skills (`skills/<nombre>/SKILL.md`)",
 )
 
 
@@ -760,7 +761,7 @@ B9_GUIDE_MUTANTS = (
     ("agente siempre", "si la vista previa informa `Notas: faltan`, el agente", "siempre el agente"),
     ("publish escribe", "No cambia `product.json`, `HISTORY.md` ni git;", "Cambia `product.json` y git;"),
     ("remoto verificado", "(s" + chr(0xF3) + "lo que el nombre existe, no a d" + chr(0xF3) + "nde apunta)", "(y a d" + chr(0xF3) + "nde apunta)"),
-    ("enumeracion exclusiva", "`/sl-sprint` y `/sl-release` (que escriben", "`/sl-sprint` (que escriben"),
+    ("enumeracion exclusiva", "`/sl-sprint`, `/sl-release` y `/sl-board` (que escriben", "`/sl-sprint` y `/sl-board` (que escriben"),
     ("cuenta de comandos", "Los cuatro comandos del flujo", "Los tres comandos del flujo"),
 )
 
@@ -790,7 +791,7 @@ class B9Guide(unittest.TestCase):
         self.assertEqual(exclusive_enumeration_problems(GUIDE), [])
         self.assertEqual(exclusive_enumeration_problems(RULES), [])
         for md in (GUIDE, RULES):
-            mutant = md.replace("`/sl-sprint` y `/sl-release`", "`/sl-sprint`").replace("`/sl-sprint`, `/sl-release`", "`/sl-sprint`")
+            mutant = md.replace("`/sl-sprint`, `/sl-release` y `/sl-board`", "`/sl-sprint` y `/sl-board`").replace("`/sl-sprint` y `/sl-release`", "`/sl-sprint`")
             self.assertNotEqual(mutant, md)
             self.assertTrue(exclusive_enumeration_problems(mutant))
         synthetic = "Los escriben `/sl-prd`, `/sl-backlog` y `/sl-sprint`.\n"
@@ -799,15 +800,16 @@ class B9Guide(unittest.TestCase):
 
     def test_the_subcommand_list_is_exactly_the_real_one_in_order(self):
         import sl_cli
+        subs = list(sl_cli.COMMANDS)
         sys.path.insert(0, os.path.join(ROOT, "synclayer"))
         import launcher
-        m = re.search(r"son los once subcomandos de `sl_cli`: ([^)]*)\)", " ".join(GUIDE.split()))
+        m = re.search(r"son los doce subcomandos de `sl_cli`: ([^)]*)\)", " ".join(GUIDE.split()))
         self.assertIsNotNone(m)
         listed = re.findall(r"`([a-z]+)`", m.group(1))
-        self.assertEqual(listed, list(sl_cli.COMMANDS))
+        self.assertEqual(listed, subs)
         self.assertEqual(sorted(listed), sorted(launcher.SUBCOMMANDS))
         mutant = m.group(1).replace("`prd`, `backlog`", "`backlog`, `prd`")
-        self.assertNotEqual(re.findall(r"`([a-z]+)`", mutant), list(sl_cli.COMMANDS))
+        self.assertNotEqual(re.findall(r"`([a-z]+)`", mutant), subs)
 
     def test_the_counts_in_prose(self):
         flat = " ".join(GUIDE.split())
@@ -818,10 +820,11 @@ class B9Guide(unittest.TestCase):
     def test_the_subcommands_in_the_guide_are_the_real_ones(self):
         import sl_cli
         import build_commands as bc
-        self.assertEqual(len(sl_cli.COMMANDS), 11)
-        self.assertEqual(len(bc.COMMANDS), 12)
+        subs = list(sl_cli.COMMANDS)
+        self.assertEqual(len(subs), 12)
+        self.assertEqual(len(bc.COMMANDS), 13)
         flat = " ".join(GUIDE.split())
-        for c in sl_cli.COMMANDS:
+        for c in subs:
             self.assertIn("`%s`" % c, flat)
 
     def test_the_release_subsection_sits_inside_the_product_flow(self):

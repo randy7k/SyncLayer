@@ -1,7 +1,7 @@
 """Pruebas de synclayer/launcher.py, Fase 8 T9 (solo biblioteca estandar).
 
 Casos del plan docs/plans/2026-12-01-fase8-comandos-sl.md, seccion 3.11: caso-39 (puntero y clon invalidos: exit 1 con
-mensaje fijo, sin rutas y sin lanzar nada), 40 (argumentos fuera del alfabeto: exit 2 sin eco y sin lanzar nada), 41
+mensaje fijo, sin rutas y sin lanzar nada), 40 (argumentos fuera del alfabeto: exit 2 sin eco y sin lanzar nada), caso-41
 (version de T9: el lanzador se COPIA a mano a un destino temporal, con un puntero sintetico que apunta al clon real;
 la version completa de T11, Case41InstalledEndToEnd, lo instala con install.ps1) y 49 (--cwd con espacios, comilla simple y caracteres no ASCII llega
 intacto). Cada prueba usa destinos, HOME y USERPROFILE temporales y nunca toca ~/.claude. El archivo es ASCII y no lleva
@@ -49,6 +49,7 @@ POWERSHELL = shutil.which("powershell")
 NO_POWERSHELL = "no hay powershell.exe en el PATH: la prueba real con install.ps1 se omite"
 ROLE = nm.ROLES[0]
 TOKEN = "0123456789ab"
+LIST_ID = "0123456789abcdef01234567"   # un id de lista de Trello: 24 hex en minuscula
 RECORD = "record.json"
 
 FAKE_SL_CLI = '''\
@@ -625,6 +626,9 @@ VALID_FORMS = (
     ["backlog", "cancel", "c07", "--confirm", TOKEN], ["backlog", "--show-paths"],
     ["sprint"], ["sprint", "add", "c07"], ["sprint", "drop", "c07"], ["sprint", "set", "budget", "2000000"], ["sprint", "set", "days", "-"],
     ["sprint", "set", "branch", "feat/x"], ["sprint", "start"], ["sprint", "start", "--confirm", TOKEN], ["sprint", "--show-paths"],
+    ["board"], ["board", "--show-paths"], ["board", "init", LIST_ID], ["board", "init", LIST_ID, "--confirm", TOKEN],
+    ["board", "read", "--confirm", TOKEN], ["board", "read", "--confirm", TOKEN, "--show-paths"],
+    ["board", "write", "c07", "--confirm", TOKEN],
 )
 
 
@@ -650,6 +654,14 @@ class Case40Arguments(Base):
         ["apply", "--confirm", TOKEN, "--confirm", TOKEN], ["apply", "--global", "--global"],
         ["level", "3", "--global", "--global"], ["apply", "--show-paths", "--show-paths"],
         ["apply", "--confirm", "g" * 12], ["apply", "--confirm", TOKEN + "\n"], ["apply", "--confirm", " " + TOKEN],
+        # board (c05, T5): fuera del alfabeto, opciones o confirmaciones mal formadas, de mas
+        ["board", "init", LIST_ID.upper()], ["board", "init", LIST_ID + "!"], ["board", "init", LIST_ID, "--confirm"],
+        ["board", "read", "--confirm", "abc"], ["board", "write", "C07", "--confirm", TOKEN],
+        ["board", "write", "c07", "--confirm", TOKEN.upper()], ["board", "--target", "x"], ["board", "--cwd", "x"],
+        ["board", "--global", "--global"], ["board", "read", "--confirm", TOKEN, "--confirm", TOKEN],
+        ["board", "write", "c07", "--confirm", TOKEN, "--show-paths"],   # 6 elementos: supera MAX_ARGS (limite conocido)
+        ["board", "init", LIST_ID, "--confirm", TOKEN, "--show-paths"],  # 6 elementos
+        ["board", "x" * 65], ["board", "a b"], ["board", "$KEY"],
     )
 
     def test_invalid_lists_are_refused_without_launching_and_without_echo(self):
@@ -708,6 +720,7 @@ class Case40Arguments(Base):
                 self.assertEqual(parsed.command, args[0])
 
     def test_the_subcommands_and_flags_are_the_ones_of_the_command(self):
+        # c05, T5: el lanzador acepta `board`: SUBCOMMANDS es igual a sl_cli.COMMANDS.
         self.assertEqual(sorted(L.SUBCOMMANDS), sorted(sl_cli.COMMANDS))
         parser = sl_cli.build_parser()
         flags = set()
@@ -805,6 +818,10 @@ class Launching(Base):
         self.assertEqual(L.ENV_NAMES, ui_server.JOB_ENV_NAMES)
         import sl_cli as cli
         self.assertEqual(L.ENV_EXTRA_NAMES, cli.ENV_EXTRA_NAMES)
+        import sl_trello
+        self.assertEqual(L.BOARD_ENV_NAMES, (sl_trello.ENV_KEY, sl_trello.ENV_TOKEN))
+        self.assertEqual(L.BOARD_ENV_NAMES, cli.BOARD_ENV_NAMES)
+        self.assertFalse(set(L.BOARD_ENV_NAMES) & set(L.ENV_NAMES + L.ENV_EXTRA_NAMES))
 
     def test_unexpected_failures_print_only_the_class(self):
         self.point_to(self.clone)
@@ -1061,7 +1078,7 @@ def without_project_line(text):
 
 
 class Case41EndToEnd(Base):
-    """Caso 41 (version de T9): el lanzador copiado a mano a <destino>/synclayer/launcher.py, con un puntero sintetico al
+    """Caso-41 (version de T9): el lanzador copiado a mano a <destino>/synclayer/launcher.py, con un puntero sintetico al
     clon REAL (el caso completo, con el instalador, es Case41InstalledEndToEnd). El destino es el suyo aunque HOME apunte a otra carpeta."""
 
     def setUp(self):
@@ -1139,7 +1156,7 @@ class Case41EndToEnd(Base):
 
 @unittest.skipUnless(POWERSHELL, NO_POWERSHELL)
 class Case41InstalledEndToEnd(unittest.TestCase):
-    """Caso 41 COMPLETO (T11) y casos 6 y 8: instalar el repositorio REAL con install.ps1 -Target <temporal> (HOME y
+    """Caso-41 COMPLETO (T11) y casos 6 y 8: instalar el repositorio REAL con install.ps1 -Target <temporal> (HOME y
     USERPROFILE temporales), ejecutar el lanzador INSTALADO con status, level 3 --global, dryrun, apply y apply
     --confirm. El destino es el suyo aunque HOME apunte a otra carpeta. Nunca toca ~/.claude."""
 
@@ -1305,7 +1322,7 @@ class Case41InstalledEndToEnd(unittest.TestCase):
         # Fase 13A, T16 (A26): origen previo SINTETICO = el repositorio sin las seis skills de prd, backlog y sprint (desde la 13B, T5, el origen previo conserva las dos de release).
         # Se cuenta len(origen). Como en Q17, el resto de archivos del origen previo son los actuales: no cubre ACTUALIZAR.
         product_paths = [p for p in mr.NEW_PATHS if re.match(r"skills/(sl|synclayer)-(prd|backlog|sprint)/SKILL\.md\Z", p)]
-        self.assertEqual(sorted(product_paths), sorted(p for p in mr.PRODUCT_ALLOWED_PATHS if "-release/" not in p))
+        self.assertEqual(sorted(product_paths), sorted(p for p in mr.PRODUCT_ALLOWED_PATHS if "-release/" not in p and "-board/" not in p))
         self.assertEqual(len(product_paths), 6, product_paths)
         old = os.path.join(self.tmp, "old-source")
         os.makedirs(old)
@@ -1617,6 +1634,169 @@ class Case41InstalledEndToEnd(unittest.TestCase):
         # el HOME senuelo no se toco en todo el recorrido
         self.assertEqual(tree_hash(self.decoy), self.decoy_before)
 
+    def test_c05_update_from_a_previous_install_adds_the_two_board_skills(self):
+        # c05, T7: origen previo SINTETICO = el repositorio sin las dos skills de board (los conteos salen de tests/managed_ref.py).
+        # Como en Q17, A26 y B10, el resto de archivos del origen previo son los actuales: no cubre ACTUALIZAR.
+        board_paths = [p for p in mr.NEW_PATHS if re.match(r"skills/(sl|synclayer)-board/SKILL\.md\Z", p)]
+        self.assertEqual(sorted(board_paths), sorted(p for p in mr.PRODUCT_ALLOWED_PATHS if "-board/" in p))
+        self.assertEqual(len(board_paths), 2, board_paths)
+        old = os.path.join(self.tmp, "old-source")
+        os.makedirs(old)
+        shutil.copyfile(INSTALL, os.path.join(old, "install.ps1"))
+        manifest = json.loads(read(os.path.join(ROOT, "install-manifest.json")))
+        manifest["files"] = [e for e in manifest["files"] if e["path"] not in board_paths]
+        origin = len(manifest["files"])
+        self.assertEqual(origin, mr.MANAGED_FILES - 2)
+        write(os.path.join(old, "install-manifest.json"), (json.dumps(manifest, indent=2) + "\n").encode("ascii"))
+        for e in manifest["files"]:
+            write(os.path.join(old, *e["path"].split("/")), read(os.path.join(ROOT, *e["path"].split("/"))))
+        proc = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                               os.path.join(old, "install.ps1"), "-Target", self.claude], cwd=self.work, env=self.env(),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+        out = proc.stdout.decode("utf-8", "replace")
+        self.assertEqual(proc.returncode, 0, out + proc.stderr.decode("utf-8", "replace"))
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % origin, out.splitlines())
+        for rel in board_paths:
+            self.assertFalse(os.path.exists(os.path.join(self.claude, *rel.split("/"))), rel)
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Resumen: NUEVO=2 IGUAL=%d ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % origin, out.splitlines())
+        for rel in board_paths:
+            self.assertEqual(read(os.path.join(self.claude, *rel.split("/"))),
+                             read(os.path.join(ROOT, *rel.split("/"))).replace(b"\r\n", b"\n"), rel)
+        files = [p for p, h in tree_hash(self.claude).items() if h != "<dir>"]
+        self.assertEqual(len(files), mr.INSTALLED_TREE)
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
+
+    def test_c05_the_installed_launcher_runs_the_board_forms_that_do_not_reach_the_network(self):
+        # c05, T7: instalacion real a una carpeta temporal y, con el lanzador INSTALADO, `board` (vista previa local), `board init` (dos
+        # pasos con huella), las formas invalidas y `board read --confirm` con huella falsa o sin credenciales. NINGUNA llega a la red:
+        # `board read` con la huella buena y `board write` abririan una conexion real con el transporte de produccion, y el lanzador
+        # corre sl_cli en OTRO proceso (no hay forma limpia de inyectarle el transporte simulado: no se inventa una puerta de
+        # produccion). Esas dos formas se prueban en proceso con FakeTrello en tests/test_sl_board_engine.py y con git real en
+        # tests/test_board_git.py. Las credenciales se generan por corrida; nunca hay red ni credenciales reales.
+        import secrets as sec
+        import sl_boardmap as bm
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % mr.MANAGED_FILES, out.splitlines())
+        self.assertEqual(len([p for p, h in tree_hash(self.claude).items() if h != "<dir>"]), mr.INSTALLED_TREE)
+        names = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
+        creds = {names[0]: "k" + sec.token_hex(12), names[1]: "t" + sec.token_hex(16)}
+        proj = os.path.join(self.tmp, "proj")
+        area = os.path.join(proj, "docs", "product")
+        os.makedirs(os.path.join(proj, ".git"))
+        prd = pr.prd_text()
+        write(os.path.join(area, "PRD.md"), prd)
+        data = pr.state_dict()
+        data["prd"] = {"sha256": hashlib.sha256(prd.encode("utf-8")).hexdigest(), "approved": "2026-12-10T15:00:00Z"}
+        data["config"]["integration_branch"] = "main"
+        data["cards"] = {"c01": {"slug": "login", "state": "backlog", "sprint": None, "points": None, "id": None, "intervals": [],
+                                 "measure": None, "release": None}}
+        self.assertEqual(sp.validate_state(data), [])
+        write(os.path.join(area, "product.json"), sp.serialize_state(data))
+        write(os.path.join(area, "cards", "c01-login.md"), pr.card_text(id="c01", slug="login", dependencies="-"))
+        board_path = os.path.join(area, "board.json")
+        seen = []
+
+        def go(*args, expect=0, with_creds=False):
+            env = dict((k, v) for k, v in self.env().items() if k.upper() not in names)
+            if with_creds:
+                env.update(creds)
+            proc = subprocess.run([sys.executable, "-I", "-B", self.installed] + list(args), cwd=proj, env=env,
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600)
+            out, err = proc.stdout.decode("utf-8"), proc.stderr.decode("utf-8")
+            seen.append(out + err)
+            self.assertEqual(proc.returncode, expect, "%s: %s%s" % (args, out, err))
+            return out, err
+
+        # sin tablero y sin credenciales: estado local, sin huella de lectura, sin escribir
+        snapshot = tree_hash(proj)
+        out, err = go("board")
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "Alcance: proyecto " + proj)
+        self.assertIn("Tablero: sin configurar", lines)
+        self.assertIn("Mapa: sin mapa", lines)
+        self.assertIn("Credenciales de Trello: no definidas", lines)
+        self.assertIn(sl_cli.MSG_BOARD_NO_TOKEN_NOBOARD, lines)
+        self.assertFalse([l for l in lines if l.startswith("Huella de la lectura")], out)
+        self.assertTrue([l for l in lines if l.startswith("| c01 | Backlog |")], out)   # la vista previa local de la tarjeta
+        self.assertEqual(tree_hash(proj), snapshot)
+        # las variables llegan al hijo de `board` (con credenciales dice `definidas`) y no se imprimen
+        out, err = go("board", with_creds=True)
+        self.assertIn("Credenciales de Trello: definidas", out.splitlines())
+        self.assertEqual(tree_hash(proj), snapshot)
+        # formas invalidas: exit 2 sin escribir (del lanzador o de sl_cli)
+        list_id = "5e" + "0" * 22
+        for args in (["board", "init"], ["board", "init", list_id.upper()], ["board", "init", "abc"], ["board", "init", list_id[:-1]],
+                     ["board", "read"], ["board", "read", "extra", "--confirm", "0" * 12], ["board", "write"],
+                     ["board", "write", "c01"], ["board", "write", "x1", "--confirm", "0" * 12], ["board", "extra"],
+                     ["board", "--confirm", "0" * 12], ["board", "write", "c01", "--confirm", "abc"]):
+            with self.subTest(args=args):
+                go(*args, expect=2, with_creds=True)
+                self.assertEqual(tree_hash(proj), snapshot)
+        # board read con huella falsa o sin tablero ni credenciales: exit 1, sin escribir, sin eco (nunca se llega a la red)
+        go("board", "read", "--confirm", "0" * 12, expect=1)
+        go("board", "write", "c01", "--confirm", "0" * 12, expect=1)
+        self.assertEqual(tree_hash(proj), snapshot)
+        # init: dos pasos con huella; la vista previa no escribe, la huella falsa tampoco, la buena crea board.json
+        out, err = go("board", "init", list_id)
+        found = re.findall(r"Huella del alta del tablero: ([0-9a-f]{12})\.", out)
+        self.assertEqual(len(found), 1, out)
+        self.assertIn("Lista de Trello: " + list_id, out.splitlines())
+        self.assertEqual(tree_hash(proj), snapshot)
+        go("board", "init", list_id, "--confirm", "0" * 12, expect=1)
+        self.assertFalse(os.path.exists(board_path))
+        self.assertEqual(tree_hash(proj), snapshot)
+        go("board", "init", "5f" + "0" * 22, "--confirm", found[0], expect=1)   # la huella es de OTRA lista
+        self.assertFalse(os.path.exists(board_path))
+        out, err = go("board", "init", list_id, "--confirm", found[0])
+        self.assertIn("Guardado: docs/product/board.json", out.splitlines())
+        self.assertEqual(read(board_path), bm.serialize_board({"schema": 1, "list": list_id}).encode("ascii"))
+        self.assertEqual(sorted(os.listdir(area)), ["PRD.md", "board.json", "cards", "product.json"])   # solo board.json es nuevo
+        after_init = tree_hash(proj)
+        # board.json existente: init se niega (con la huella vieja, con una vista previa nueva y con otra lista), sin tocarlo
+        for args in (["board", "init", list_id, "--confirm", found[0]], ["board", "init", list_id],
+                     ["board", "init", "5f" + "0" * 22]):
+            with self.subTest(args=args):
+                out, err = go(*args, expect=1)
+                self.assertIn(sl_cli.MSG_BOARD_INIT_EXISTS, err)
+                self.assertEqual(tree_hash(proj), after_init)
+        # con tablero y credenciales: huella de lectura; con huella falsa o de otra forma, exit 1 sin abrir conexion
+        out, err = go("board", with_creds=True)
+        lines = out.splitlines()
+        self.assertIn("Tablero: lista " + list_id, lines)
+        token = [l[len("Huella de la lectura: "):] for l in lines if l.startswith("Huella de la lectura: ")]
+        self.assertEqual(len(token), 1, out)
+        self.assertRegex(token[0], r"\A[0-9a-f]{12}\Z")
+        self.assertNotEqual(token[0], found[0])   # la huella del alta no es la de la lectura
+        out, err = go("board", "read", "--confirm", "0" * 12, expect=1, with_creds=True)
+        self.assertIn(sl_cli.MSG_BOARD_READ_CHANGED, err)
+        out, err = go("board", "read", "--confirm", found[0], expect=1, with_creds=True)   # la huella del alta no confirma una lectura
+        self.assertIn(sl_cli.MSG_BOARD_READ_CHANGED, err)
+        go("board", "write", "c01", "--confirm", "0" * 12, expect=1)   # SIN credenciales: con ellas, write abriria la red real (L1)
+        self.assertEqual(tree_hash(proj), after_init)
+        # sin credenciales no hay huella de lectura: la lectura, con cualquier huella, sale 1 sin escribir
+        out, err = go("board")
+        self.assertIn("Credenciales de Trello: no definidas", out.splitlines())
+        self.assertFalse([l for l in out.splitlines() if l.startswith("Huella de la lectura")], out)
+        go("board", "read", "--confirm", token[0], expect=1)
+        self.assertEqual(tree_hash(proj), after_init)
+        # ninguna credencial en ninguna salida ni en ningun archivo (proyecto, instalacion, trabajo y HOME)
+        blob = "\n".join(seen)
+        needles = [v.encode("ascii") for v in creds.values()]
+        for value in creds.values():
+            self.assertNotIn(value, blob)
+            for i in range(len(value) - 7):
+                self.assertNotIn(value[i:i + 8], blob)
+        for top in (proj, self.claude, self.work, self.home):
+            for base, _dirs, files in os.walk(top):
+                for name in files:
+                    content = read(os.path.join(base, name))
+                    self.assertFalse(any(n in content for n in needles), os.path.join(base, name))
+        # el HOME senuelo no se toco en todo el recorrido
+        self.assertEqual(tree_hash(self.decoy), self.decoy_before)
+
     def test_q17_the_installed_launcher_runs_clear_preview_and_confirm(self):
         code, out, err = self.install()
         self.assertEqual(code, 0, out + err)
@@ -1916,7 +2096,8 @@ def static_problems(text):
         kws = {k.arg: k.value for k in call.keywords}
         env = kws.get("env")
         if not (isinstance(env, ast.Call) and isinstance(env.func, ast.Name) and env.func.id == "child_env"
-                and not env.args and not env.keywords):
+                and not env.args and len(env.keywords) == 1 and env.keywords[0].arg == "subcommand"
+                and isinstance(env.keywords[0].value, ast.Name) and env.keywords[0].value.id == "subcommand"):
             problems.append("run-env")
         timeout_kw = kws.get("timeout")
         if not (isinstance(timeout_kw, ast.Name) and timeout_kw.id == "RUN_TIMEOUT"):
@@ -2033,6 +2214,152 @@ def launcher_text():
     return read_lf(LAUNCHER).decode("utf-8")
 
 
+class BoardEnvironment(Base):
+    """c05, T5: las dos variables de Trello solo llegan al hijo de `board`; ningun valor se imprime."""
+
+    KEY = "SYNCLAYER_TRELLO_KEY"
+    TOKEN_NAME = "SYNCLAYER_TRELLO_TOKEN"
+    OTHERS = (["status"], ["level"], ["backlog"], ["sprint"], ["release"], ["prd"], ["clear"], ["alias"], ["plans"],
+              ["dryrun"], ["apply"],
+              ["sprint", "set", "branch", "board"], ["release", "init", "board"], ["status", "--show-paths"],
+              ["backlog", "--show-paths"])
+
+    def secrets(self):
+        import secrets as sec
+        return {self.KEY: "k" + sec.token_hex(12), self.TOKEN_NAME: "t" + sec.token_hex(16)}
+
+    def test_board_child_gets_the_two_variables_and_others_never(self):
+        self.point_to(self.clone)
+        env = self.env(self.secrets())
+        code, out, err = self.launch(["board", "read", "--confirm", TOKEN], env=env)
+        self.assertEqual((code, out, err), (7, "hola\n", "err\n"))
+        names = set(self.record_data()["env"])
+        self.assertIn(self.KEY, names)
+        self.assertIn(self.TOKEN_NAME, names)
+        for args in self.OTHERS:
+            with self.subTest(args=args):
+                os.remove(self.record)
+                self.launch(args, env=env)
+                names = {n.upper() for n in self.record_data()["env"]}
+                self.assertNotIn(self.KEY, names)
+                self.assertNotIn(self.TOKEN_NAME, names)
+
+    def test_child_env_in_process(self):
+        env = self.secrets()
+        env.update({"HOME": "h"})
+        got = L.child_env(env, "posix", "board")
+        self.assertEqual(got[self.KEY], env[self.KEY])
+        self.assertEqual(got[self.TOKEN_NAME], env[self.TOKEN_NAME])
+        for sub in (None, "status", "backlog", "sprint", "release", "prd", "clear", "Board", "board "):
+            with self.subTest(sub=sub):
+                got = L.child_env(env, "posix", sub)
+                self.assertNotIn(self.KEY, got)
+                self.assertNotIn(self.TOKEN_NAME, got)
+        self.assertEqual(L.child_env(env, "posix"), L.child_env(env, "posix", "status"))
+
+    def test_empty_or_nul_values_are_dropped_and_missing_ones_are_not_invented(self):
+        got = L.child_env({self.KEY: "", self.TOKEN_NAME: "a" + chr(0) + "b", "HOME": "h"}, "posix", "board")
+        self.assertEqual(got, {"HOME": "h", "PATH": "/usr/bin:/bin"})
+        got = L.child_env({self.KEY: "abcdefgh01"}, "posix", "board")
+        self.assertEqual(sorted(got), ["PATH", self.KEY])
+
+    def test_run_passes_the_subcommand_in_process(self):
+        self.point_to(self.clone)
+        sec = self.secrets()
+        with mock.patch.dict(os.environ, sec):
+            _code, _err, fake = self.call_main(["board"])
+            self.assertIn(self.KEY, fake.call_args[1]["env"])
+            for args in self.OTHERS:
+                with self.subTest(args=args):
+                    self.assertEqual(self.leaked_names_in_process(L, args), [])
+
+    def leaked_names_in_process(self, mod, args):
+        """Nombres de Trello que `mod.main(args)` pasa al hijo (el entorno ya trae los dos)."""
+        self.point_to(self.clone)
+        with mock.patch.dict(os.environ, self.secrets()):
+            _code, _err, fake = self.run_main(mod, list(args))
+        env = fake.call_args[1]["env"]
+        return [n for n in (self.KEY, self.TOKEN_NAME) if n in env]
+
+    def leaked(self, text, sec):
+        for value in sec.values():
+            if value in text:
+                return True
+            if any(value[i:i + 8] in text for i in range(len(value) - 7)):
+                return True
+        return False
+
+    def test_values_never_reach_stdout_or_stderr(self):
+        sec = self.secrets()
+        env = self.env(sec)
+        # sin puntero: fallo del lanzador
+        code, out, err = self.launch(["board"], env=env)
+        self.assertEqual(code, 1)
+        self.assertFalse(self.leaked(out + err, sec))
+        self.assertNotIn("SYNCLAYER", out + err)
+        self.point_to(self.clone)
+        for args in (["board"], ["board", "init", LIST_ID], ["board", "init", LIST_ID.upper()],
+                     ["board", "write", "c07", "--confirm", TOKEN, "--show-paths"], ["board", "--target", "x"]):
+            with self.subTest(args=args):
+                code, out, err = self.launch(args, env=env)
+                self.assertFalse(self.leaked(out + err, sec))
+                self.assertNotIn("SYNCLAYER", out + err)
+        # en proceso: fallo inesperado y plazo
+        for effect in (RuntimeError(sec[self.KEY]), subprocess.TimeoutExpired("x", 1), OSError(sec[self.TOKEN_NAME])):
+            with mock.patch.dict(os.environ, sec):
+                _code, err2, _fake = self.call_main(["board"], run_effect=effect)
+            self.assertFalse(self.leaked(err2.replace("RuntimeError", "").replace("OSError", ""), sec), err2)
+
+    def test_invalid_board_forms_do_not_launch(self):
+        self.point_to(self.clone)
+        env = self.env(self.secrets())
+        for args in (["board", "init", LIST_ID.upper()], ["board", "read", "--confirm", "abc"],
+                     ["board", "write", "c07", "--confirm", TOKEN, "--show-paths"], ["board", "--cwd", "x"]):
+            with self.subTest(args=args):
+                code, out, err = self.launch(args, env=env)
+                self.assertEqual((code, out, err), (2, "", L.MSG_USAGE + "\n"))
+                self.assertFalse(os.path.exists(self.record))
+
+    def test_the_leak_detector_and_predicates(self):
+        sec = self.secrets()
+        env = dict(sec, HOME="h")
+        # el valor correcto de referencia
+        self.assertNotIn(self.KEY, L.child_env(env, "posix", "status"))
+        cases = {
+            "all-subcommands": ('(BOARD_ENV_NAMES if subcommand == "board" else ())', "BOARD_ENV_NAMES"),
+            "never": ('(BOARD_ENV_NAMES if subcommand == "board" else ())', "()"),
+            "other-subcommand": ('(BOARD_ENV_NAMES if subcommand == "board" else ())', '(BOARD_ENV_NAMES if subcommand != "board" else ())'),
+            "general-list": ("ENV_EXTRA_NAMES = (", 'ENV_EXTRA_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN", '),
+        }
+        for name, (old, new) in cases.items():
+            with self.subTest(mutant=name):
+                mod = mutant_module(old, new)
+                leak_status = self.KEY in mod.child_env(env, "posix", "status")
+                board_ok = self.KEY in mod.child_env(env, "posix", "board")
+                self.assertTrue(leak_status or not board_ok, name)
+        # imprimir el nombre con valor
+        mod = mutant_module('    names = ENV_NAMES', '    print(environ.get("SYNCLAYER_TRELLO_KEY"))\n    names = ENV_NAMES')
+        buf = io.StringIO()
+        with mock.patch.object(sys, "stdout", buf):
+            mod.child_env(env, "posix", "board")
+        self.assertTrue(self.leaked(buf.getvalue(), sec))
+        # el subcomando se decide por el primer argumento: mutantes que lo buscan en cualquier posicion
+        for old, new in (('    subcommand = args[0]\n', '    subcommand = "board" if "board" in args else args[0]\n'),
+                         ('    subcommand = args[0]\n', '    subcommand = args[0] if "--show-paths" not in args else "board"\n')):
+            mod = mutant_module(old, new)
+            killed = []
+            for args in self.OTHERS:
+                if self.leaked_names_in_process(mod, args):
+                    killed.append(args)
+            self.assertTrue(killed, new)
+        # pasar las variables a todos los subcomandos desde run
+        mod = mutant_module("env=child_env(subcommand=subcommand), stdin", 'env=child_env(subcommand="board"), stdin')
+        self.point_to(self.clone)
+        with mock.patch.dict(os.environ, sec):
+            _code, _err, fake = self.run_main(mod, ["status"])
+        self.assertIn(self.KEY, fake.call_args[1]["env"])
+
+
 class StaticGuarantees(unittest.TestCase):
     def test_the_launcher_is_clean(self):
         self.assertEqual(static_problems(launcher_text()), [])
@@ -2087,7 +2414,9 @@ class StaticGuarantees(unittest.TestCase):
                                         "return os.path.expanduser('~')"),
             "environ-in-run": swap("claude_dir = claude_dir_of(here)",
                                    "claude_dir = os.environ.get('HOME') or claude_dir_of(here)"),
-            "env-none": swap("env=child_env(), stdin", "env=None, stdin"),
+            "env-none": swap("env=child_env(subcommand=subcommand), stdin", "env=None, stdin"),
+            "env-literal-board": swap("env=child_env(subcommand=subcommand), stdin", 'env=child_env(subcommand="board"), stdin'),
+            "env-no-subcommand": swap("env=child_env(subcommand=subcommand), stdin", "env=child_env(), stdin"),
             "extra-keyword": swap("timeout=RUN_TIMEOUT)", "timeout=RUN_TIMEOUT, check=True)"),
             "timeout-literal": swap("timeout=RUN_TIMEOUT)", "timeout=1)"),
             "timeout-removed": swap("stdin=subprocess.DEVNULL,\n                              timeout=RUN_TIMEOUT)",

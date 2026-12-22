@@ -433,6 +433,7 @@ class Errors(PBase):
     def test_the_launcher_accepts_the_form_without_changes(self):
         self.assertTrue(tl.L.args_valid(["backlog", "preview"]))
         self.assertFalse(tl.L.args_valid(["backlog", "preview", "--target", "x"]))
+        # c05, T5: `board` ya esta en el lanzador
         self.assertEqual(tl.L.SUBCOMMANDS, tuple(sl_cli.COMMANDS))
 
 

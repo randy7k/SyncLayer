@@ -195,6 +195,7 @@ try:
     import ui_server  # noqa: E402
     import sl_product  # noqa: E402
     import sl_board  # noqa: E402
+    import sl_boardmap  # noqa: E402
 
     _ALIAS_RE = re.compile(ui_config.ALIAS_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
     _PLANS_RE = re.compile(ui_config.PLANS_DIR_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
@@ -343,6 +344,56 @@ MSG_PREVIEW_WARNING = ("Aviso: las notas de release y los titulos son texto libr
                        "posibles secretos; revisarlos antes de publicarlos es tarea del usuario")
 PREVIEW_NOTES_STATES = {"absent": "ausentes", "too_big": "demasiado grandes", "hidden_chars": "con caracteres ocultos",
                         "history_unreadable": "HISTORY.md no se pudo leer"}
+# Tarjeta c05, T3: `board` (integracion con el tablero de Trello). `board` sin argumento y `board init LISTA` no abren red; `board read` y
+# `board write` (T4) la abren por el motor sl_trello, que se importa SOLO dentro de _board_credentials y _board_engine (nunca al cargar
+# el modulo). Las dos variables de entorno las lee SOLO _board_credentials; son copia de sl_trello.ENV_KEY y ENV_TOKEN (atada por prueba).
+BOARD_ENV_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
+BOARD_FILE_REL = "board.json"
+BOARD_MAP_REL = "board-map.json"
+BOARD_MODES = ("init", "read", "write")
+_BOARD_WORD_RE = re.compile("[a-z0-9]{1,24}")
+BOARD_CREDENTIAL_STATES = {"defined": "definidas", "absent": "no definidas", "bad_form": "con forma no valida",
+                           "unavailable": "no disponibles (no se pudo cargar el modulo de Trello)"}
+MSG_BOARD_BAD_LIST = "valor invalido: lista: son 24 hexadecimales en minuscula (el identificador de la lista de Trello)"
+# Tarjeta c05, T4: `board read` y `board write`. BOARD_LIST_SUSPECT es copia de sl_trello.LIST_SUSPECT (atada por prueba).
+BOARD_LIST_SUSPECT = 50
+BOARD_VIEW_PROBLEMS = ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text", "moved")
+BOARD_RESULTS = {"created": "creada", "updated": "actualizada"}
+_BOARD_TRANSPORT = None   # SOLO pruebas: un objeto con send(...) que sustituye a HttpsTransport; solo lo lee _board_engine
+MSG_BOARD_LISTED = "Tarjetas en la lista: %d (no se crean tarjetas desde %d)"
+MSG_BOARD_UNPAIRED = "Emparejada sin guardar: %s (se guarda con la siguiente escritura confirmada)"
+MSG_BOARD_PAIRED_SAVED = "Emparejadas y guardadas: %s"
+MSG_BOARD_PAIRED_BEFORE = "Emparejadas y guardadas antes del fallo: %s"
+MSG_BOARD_PERSIST_MATCH = ("no se pudo guardar el mapa al guardar una tarjeta emparejada: no se creo ni se cambio nada en Trello en esta "
+                           "invocacion")
+MSG_BOARD_BAD_KEY = "la lectura devolvio una escritura con una clave no valida: no se muestra nada mas"
+MSG_BOARD_READ_END = "Fin de la lectura: %d escrituras"
+MSG_BOARD_FAILED = "no se completo: %s"
+MSG_BOARD_UNKNOWN_REASON = "motivo desconocido"
+MSG_BOARD_NOTHING = ("la clave %s ya no tiene una escritura pendiente: no se escribio nada. El usuario vuelve a leer con /sl-board")
+MSG_BOARD_INIT_TOKEN = ("Huella del alta del tablero: %s. Guardarlo es decision del usuario: hace falta su respuesta afirmativa a la "
+                        "pregunta de confirmacion de /sl-board init.")
+MSG_BOARD_INIT_CHANGED = ("el alta del tablero cambio desde que se mostro: no se escribio nada. Para ver el plan nuevo, el usuario "
+                          "vuelve a ejecutar /sl-board init LISTA")
+MSG_BOARD_INIT_EXISTS = ("ya existe docs/product/board.json: board init solo da de alta un tablero nuevo; para cambiar de lista el "
+                         "usuario borra ese archivo y vacia el mapa a mano; no se escribio nada")
+MSG_BOARD_SAVED_NOTE = ("Pendiente del usuario: docs/product/board.json cambio; versionarlo es decision suya (SyncLayer no toca el "
+                        "control de versiones)")
+MSG_BOARD_READ_CHANGED = ("la lectura cambio desde que se mostro la huella: no se abrio ninguna conexion. Para ver la lectura nueva, "
+                          "el usuario vuelve a ejecutar /sl-board")
+MSG_BOARD_WRITE_CHANGED = ("la escritura cambio desde la lectura: no se escribio nada. El usuario vuelve a leer con /sl-board")
+MSG_BOARD_MAP_CHANGED = ("docs/product/board-map.json cambio: queda modificado y el usuario debe versionarlo (SyncLayer no toca el "
+                         "control de versiones)")
+MSG_BOARD_ARCHIVED = "Aviso: %s esta archivada en Trello: se salta (no se escribe sobre ella ni se recrea)"
+MSG_BOARD_NO_TOKEN_NOBOARD = ("Sin huella de lectura: no hay tablero configurado; el usuario lo da de alta con /sl-board init LISTA")
+MSG_BOARD_NO_TOKEN_CREDS = ("Sin huella de lectura: las credenciales de Trello %s; se definen como variables de entorno "
+                            "SYNCLAYER_TRELLO_KEY y SYNCLAYER_TRELLO_TOKEN antes de abrir Claude Code y nunca se guardan en el "
+                            "repositorio")
+MSG_BOARD_NO_TOKEN_UNAVAILABLE = ("Sin huella de lectura: no se pudo cargar el modulo de Trello (sl_trello); sin el no se pueden leer las "
+                                  "credenciales ni hablar con el tablero")
+MSG_BOARD_NO_TOKEN_CUT = ("Sin huella de lectura: la vista previa se recorto y lo recortado no se pudo revisar; nada se enviaria sin "
+                          "revisarlo entero")
+MSG_BOARD_NO_TOKEN_NOTES = "Sin huella de lectura: las notas de la release %s no estan listas (%s)"
 MSG_BACKLOG_NO_PRD = "no hay docs/product/PRD.md: no hay nada que admitir"
 MSG_ADMIT_REFUSED = ("no se admitio nada: hay tarjetas con problemas (ver las lineas Problema); el usuario las corrige y vuelve a "
                      "ejecutar /sl-backlog admit")
@@ -780,6 +831,18 @@ def _backlog_mode_arg(value):
     raise argparse.ArgumentTypeError(MSG_USAGE)
 
 
+def _board_mode_arg(value):
+    if value in BOARD_MODES:
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
+def _board_word_arg(value):
+    if isinstance(value, str) and _BOARD_WORD_RE.fullmatch(value) is not None:
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
 def _backlog_key_arg(value):
     if sl_product.valid_key(value):
         return value
@@ -899,6 +962,13 @@ def build_parser():
     p.add_argument("mode", nargs="?", default=None, type=_release_mode_arg, metavar="init|cut|notes|remote|guard",
                    help="init NOMBRE-DE-RAMA | cut major|minor|patch | remote NOMBRE (los tres en dos pasos, con huella) | notes (un paso) | guard (solo lectura)")
     p.add_argument("first", nargs="?", default=None, type=_release_word_arg, metavar="NOMBRE|SALTO")
+    p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
+    # `board` (tarjeta c05): sin argumento la vista previa local y la huella de lectura; `init LISTA` (dos pasos, huella); `read` y `write
+    # CLAVE` (T4; --confirm obligatorio). La forma exacta la valida main antes de leer nada.
+    p = sub.add_parser("board", allow_abbrev=False, parents=[common], help="integracion con el tablero de Trello")
+    p.add_argument("mode", nargs="?", default=None, type=_board_mode_arg, metavar="init|read|write",
+                   help="init LISTA (en dos pasos, con huella) | read | write CLAVE (read y write llevan la huella que imprimio la lectura)")
+    p.add_argument("first", nargs="?", default=None, type=_board_word_arg, metavar="LISTA|CLAVE")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
 
@@ -3341,10 +3411,8 @@ def _board_rows(info, an, keys=None):
     return [line for _, line in rows]
 
 
-def _say_rows(rows, end=MSG_BOARD_END, cut_message=MSG_BOARD_CUT):
-    """Las lineas de tarjeta ya con BOARD_PREFIX, hasta BOARD_MAX_CHARS (unidades UTF-16 con su salto), el cierre `Fin del tablero: N
-    lineas` (N = las que salieron) y, si se recorto, MSG_BOARD_CUT. Solo imprime lo que recibe (que ya trae titulos escapados).
-    `end` y `cut_message` solo los cambia la vista previa de `backlog preview` (mismo tope, otro cierre)."""
+def _fit_rows(rows):
+    """(lineas que caben en BOARD_MAX_CHARS, total, recortado): el calculo de recorte de _say_rows, sin imprimir."""
     shown = []
     used = 0
     total = 0
@@ -3357,6 +3425,14 @@ def _say_rows(rows, end=MSG_BOARD_END, cut_message=MSG_BOARD_CUT):
             used += units
         else:
             cut = True
+    return shown, total, cut
+
+
+def _say_rows(rows, end=MSG_BOARD_END, cut_message=MSG_BOARD_CUT):
+    """Las lineas de tarjeta ya con BOARD_PREFIX, hasta BOARD_MAX_CHARS (unidades UTF-16 con su salto), el cierre `Fin del tablero: N
+    lineas` (N = las que salieron) y, si se recorto, MSG_BOARD_CUT. Solo imprime lo que recibe (que ya trae titulos escapados).
+    `end` y `cut_message` solo los cambia la vista previa de `backlog preview` (mismo tope, otro cierre)."""
+    shown, total, cut = _fit_rows(rows)
     for line in shown:
         _say(line)
     _say(end % len(shown))
@@ -3562,31 +3638,54 @@ def _preview_notes(root, versions):
     return notes
 
 
-def _backlog_preview(root, info):
-    """`backlog preview` (tarjeta c02): la vista previa de solo lectura de lo que un tablero externo veria de cada tarjeta admitida:
-    clave, titulo, estado, puntos, tokens (suma de los cuatro campos, acumulada) y release con sus notas. Las lineas de datos llevan
-    BOARD_PREFIX y pasan por visible_escapes; ninguna lleva una ruta. Nunca imprime descripcion, criterios, slug, ID, rama, requisito,
-    prioridad, dependencias, sprint ni el PRD. No escribe, no lanza procesos y no abre red. Un estado ausente, una tarjeta admitida
-    ilegible o un estado con forma inesperada dan exit 1 sin vista previa parcial."""
+def _preview_rows(root, info):
+    """Las filas de la vista previa (sl_board.preview_rows) de las tarjetas admitidas, con las notas de sus releases: (filas, None) o
+    (None, mensaje fijo) si no hay estado, una tarjeta admitida no se pudo leer o el estado no tiene la forma esperada. Solo lectura.
+    La comparten `backlog preview` y `board` (tarjeta c05): una sola construccion de lo que un tablero externo veria."""
     state = info["state"]
     if state is None:
-        _say(MSG_PREVIEW_NO_STATE, sys.stderr)
-        return 1
+        return None, MSG_PREVIEW_NO_STATE
     an = _backlog_analyze(info)
     admitted = set(state["cards"])
     if an["cancel_blocked"] & admitted:
         # como `cancel`: un archivo repetido, ilegible o ausente, o un slug o espejo distinto de product.json (scope file o divergence)
         # de una tarjeta admitida (tambien cancelada, P3: se lista con estado Cancelled); nunca un titulo de un archivo que no es la
         # tarjeta de esa entrada
-        _say(MSG_PREVIEW_CARD, sys.stderr)
-        return 1
+        return None, MSG_PREVIEW_CARD
     cards = dict((k, v) for k, v in an["valid"].items() if k in admitted)
     versions = sorted(set(e["release"] for e in state["cards"].values() if e["release"] is not None))
     try:
-        rows = sl_board.preview_rows(state, cards, _preview_notes(root, versions))
+        return sl_board.preview_rows(state, cards, _preview_notes(root, versions)), None
     except sl_board.BoardError as exc:
-        _say(MSG_PREVIEW_CARD if exc.reason == "missing_card" else MSG_PREVIEW_BAD, sys.stderr)
-        return 1
+        return None, (MSG_PREVIEW_CARD if exc.reason == "missing_card" else MSG_PREVIEW_BAD)
+
+
+def _preview_cut(rows):
+    """True si la vista previa de `rows` se recortaria por el tope de salida (el mismo calculo de _say_preview, sin imprimir)."""
+    lines, blocks = _preview_layout(rows)
+    return _fit_rows(lines + [line for _, block in blocks for line in block])[2]
+
+
+def _say_preview(rows):
+    """Imprime la vista previa de `rows` (aviso, una fila por tarjeta, las notas de cada release referida y el cierre) y devuelve True si
+    se recorto por el tope de salida (lo recortado no se pudo revisar). Es la salida de `backlog preview`, byte a byte."""
+    lines, blocks = _preview_layout(rows)
+    _say(MSG_PREVIEW_WARNING)
+    shown = _say_rows(lines + [line for _, block in blocks for line in block], MSG_PREVIEW_END, MSG_PREVIEW_CUT)
+    # un recorte nunca termina en silencio dentro de las notas: se dice de que releases quedo algo sin mostrar (ni revisar)
+    position = len(lines)
+    cut_versions = []
+    for version, block in blocks:
+        position += len(block)
+        if position > shown:
+            cut_versions.append(version)
+    if cut_versions:
+        _say(MSG_PREVIEW_NOTES_CUT % ", ".join(cut_versions))
+    return position > shown
+
+
+def _preview_layout(rows):
+    """(lineas de fila, [(version, lineas del bloque de notas)]) de la vista previa, ya con BOARD_PREFIX y titulos escapados."""
     lines = []
     blocks = []
     seen = []
@@ -3608,17 +3707,20 @@ def _backlog_preview(root, info):
             else:
                 blocks.append((rel["version"], [head] + [BOARD_PREFIX + "> " + visible_escapes(line)
                                                           for line in rel["notes"].rstrip(chr(10)).split(chr(10))]))
-    _say(MSG_PREVIEW_WARNING)
-    shown = _say_rows(lines + [line for _, block in blocks for line in block], MSG_PREVIEW_END, MSG_PREVIEW_CUT)
-    # un recorte nunca termina en silencio dentro de las notas: se dice de que releases quedo algo sin mostrar (ni revisar)
-    position = len(lines)
-    cut_versions = []
-    for version, block in blocks:
-        position += len(block)
-        if position > shown:
-            cut_versions.append(version)
-    if cut_versions:
-        _say(MSG_PREVIEW_NOTES_CUT % ", ".join(cut_versions))
+    return lines, blocks
+
+
+def _backlog_preview(root, info):
+    """`backlog preview` (tarjeta c02): la vista previa de solo lectura de lo que un tablero externo veria de cada tarjeta admitida:
+    clave, titulo, estado, puntos, tokens (suma de los cuatro campos, acumulada) y release con sus notas. Las lineas de datos llevan
+    BOARD_PREFIX y pasan por visible_escapes; ninguna lleva una ruta. Nunca imprime descripcion, criterios, slug, ID, rama, requisito,
+    prioridad, dependencias, sprint ni el PRD. No escribe, no lanza procesos y no abre red. Un estado ausente, una tarjeta admitida
+    ilegible o un estado con forma inesperada dan exit 1 sin vista previa parcial."""
+    rows, message = _preview_rows(root, info)
+    if rows is None:
+        _say(message, sys.stderr)
+        return 1
+    _say_preview(rows)
     return 0
 
 
@@ -3645,6 +3747,448 @@ def cmd_backlog(args, target):
     if args.mode == "admit":
         return _backlog_two_step(root, _admit_plan, args.confirm, "admit", info, an)
     return _backlog_two_step(root, lambda r, i, a: _cancel_plan(r, args.key, i, a), args.confirm, "cancel " + args.key, info, an)
+
+
+def _board_credentials():
+    """(estado, credenciales o None): lee SYNCLAYER_TRELLO_KEY y SYNCLAYER_TRELLO_TOKEN (BOARD_ENV_NAMES, en UN solo bucle: la UNICA
+    lectura de esas variables de todo el modulo) y se las da a sl_trello.read_credentials. Estados: `defined` (con el objeto opaco de
+    sl_trello), `absent` (falta alguna o esta vacia), `bad_form` (no tiene la forma esperada) y `unavailable` (no se pudo cargar
+    sl_trello). La importacion es DIFERIDA y solo esta funcion y _board_engine la hacen: ningun otro subcomando carga sl_trello. Nunca
+    imprime ni devuelve el texto de una credencial."""
+    try:
+        import sl_trello
+    except Exception:
+        return "unavailable", None
+    env = {}
+    for name in BOARD_ENV_NAMES:
+        value = os.environ.get(name)
+        if type(value) is str:
+            env[name] = value
+    credentials = None
+    failure = None
+    try:
+        credentials = sl_trello.read_credentials(env)
+    except sl_trello.TrelloError as exc:
+        failure = exc.reason
+    env = None
+    if failure is not None:
+        return ("absent" if failure == "no_credentials" else "bad_form"), None
+    return "defined", credentials
+
+
+def _board_load(root):
+    """board.json y board-map.json de <root>/docs/product/, leidos con sl_product.read_area_file y analizados con sl_boardmap: dict con
+    `board` (el dict validado o None si no existe), `board_etag`, `map` (el dict validado o None si no existe) y `map_etag`, o None
+    tras un mensaje fijo por stderr (un archivo ilegible, con enlace, demasiado grande o con basura: falla cerrado, sin eco del contenido)."""
+    out = {"board": None, "board_etag": sl_product.ETAG_ABSENT, "map": None, "map_etag": sl_product.ETAG_ABSENT}
+    for rel, parse, field in ((BOARD_FILE_REL, sl_boardmap.parse_board, "board"), (BOARD_MAP_REL, sl_boardmap.parse_map, "map")):
+        failure = None
+        try:
+            got = sl_product.read_area_file(root, rel)
+            if got is not None:
+                out[field] = parse(got.text)
+                out[field + "_etag"] = got.etag
+        except sl_product.ProductError as exc:
+            _prd_error(rel, exc)
+            return None
+        except sl_boardmap.MapError as exc:
+            failure = "%s: %s" % (rel, visible_escapes(str(exc)))
+        if failure is not None:
+            _say(failure, sys.stderr)
+            return None
+    return out
+
+
+def _board_write(root, rel, content, etag):
+    """La UNICA escritura de `board`: sl_product.write_area_file sobre board.json o board-map.json (`init` y, en T4, el guardado del mapa),
+    con el etag leido (ETAG_ABSENT si no debe existir) y sin reemplazar un archivo no valido. Devuelve el etag NUEVO (texto no vacio:
+    verdadero) si escribio; ante un ProductError imprime su mensaje fijo y devuelve None. Cualquier otra ruta se rechaza con un motivo
+    fijo. Un ImportError diferido de sl_boardmap (la validacion del texto) no puede darse: sl_cli ya lo cargo al arrancar."""
+    if rel not in (BOARD_FILE_REL, BOARD_MAP_REL):
+        _say(MSG_BACKLOG_BAD_REL, sys.stderr)
+        return None
+    try:
+        return sl_product.write_area_file(root, rel, content, etag)
+    except sl_product.ProductError as exc:
+        for line in _error_lines(visible_escapes(rel), exc):
+            _say(line, sys.stderr)
+        return None
+
+
+def _rows_digest(rows):
+    """SHA-256 del JSON canonico de las filas de la vista previa (notas incluidas)."""
+    text = json.dumps(rows, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def _board_notes_problems(root, state, rows):
+    """Los motivos fijos (lista de `(version, motivo)`) por los que las notas de release que se enviarian no estan listas (E6, 3.5 del
+    plan de c05): una release referida con las notas ausentes, demasiado grandes, con caracteres ocultos o con HISTORY.md ilegible; para la
+    ultima release registrada (la que publica `release notes`), cualquier problema de _history_problems con su fecha; para las demas, solo
+    los que no dependen de ser la mayor (hidden, bad_version, repeated, missing, bad_date). Solo lectura. Vacia = revisables."""
+    found = []
+    versions = []
+    for row in rows:
+        rel = row["release"]
+        if rel is not None and rel["version"] not in versions:
+            versions.append(rel["version"])
+            if rel["notes_state"] != "ok":
+                found.append((rel["version"], PREVIEW_NOTES_STATES[rel["notes_state"]]))
+    if not versions or found:
+        return found
+    hist_state, text, _sha = _history_read(root)
+    if hist_state != "ok":
+        return [(versions[0], PREVIEW_NOTES_STATES["history_unreadable"])]
+    last = state["releases"][-1] if state["releases"] else None
+    local = ("hidden", "bad_version", "repeated", "missing", "bad_date")
+    labels = dict(RELEASE_NOTES_PROBLEMS)
+    for version in versions:
+        if last is not None and version == last["version"]:
+            problems = _history_problems(text, version, last["date"])
+        else:
+            problems = [p for p in _history_problems(text, version) if p in local]
+        for key in problems:
+            found.append((version, labels[key][len("Notas: "):]))
+    return found
+
+
+def _board_plan_lines(plan, archived):
+    """Las lineas de sl_boardmap.describe(plan) SIN el aviso `orphan` de una clave archivada en Trello (T2 de c05, hallazgo 2): el motor
+    quita su fila antes de plan_sync, que la ve como huerfana y dice `esta en el mapa pero ya no en el repositorio`, y eso es falso. En su
+    lugar, una linea propia por cada clave archivada (MSG_BOARD_ARCHIVED). describe no cambia."""
+    skip = set(key for key in archived if sl_product.valid_key(key))
+    shown = dict(plan)
+    shown["warnings"] = [pair for pair in plan["warnings"] if not (pair[0] == "orphan" and pair[1] in skip)]
+    lines = sl_boardmap.describe(shown)
+    for key in sorted(skip, key=lambda item: int(item[1:])):
+        lines.append(MSG_BOARD_ARCHIVED % key)
+    return lines
+
+
+def _board_status(root):
+    """`board` sin argumento (sin red, solo lectura): la rama de integracion, el tablero configurado, el mapa, si hay credenciales (sin
+    decir cuales), la vista previa de `backlog preview` y, solo si el tablero esta configurado, las credenciales estan definidas, la vista
+    previa no se recorto y las notas pasan la comprobacion de 3.5, la huella de la lectura (dominio `board-read`). Si falta algo, una linea
+    fija dice que y sale 0 (no es un error del estado). Un estado ausente o una tarjeta ilegible, o un board.json o board-map.json con
+    basura, dan exit 1 sin vista previa."""
+    info = _backlog_load(root)
+    if info is None:
+        return 1
+    files = _board_load(root)
+    if files is None:
+        return 1
+    rows, message = _preview_rows(root, info)
+    if rows is None:
+        _say(message, sys.stderr)
+        return 1
+    branch = info["state"]["config"]["integration_branch"]
+    list_id = None if files["board"] is None else files["board"]["list"]
+    _say("Rama de integracion: " + (MSG_SPRINT_UNSET if branch is None else visible_escapes(branch)))
+    _say("Tablero: lista " + list_id if list_id is not None else "Tablero: sin configurar")
+    _say("Mapa: %d tarjetas" % len(files["map"]["cards"]) if files["map"] is not None else "Mapa: sin mapa")
+    status, credentials = _board_credentials()
+    credentials = None
+    _say("Credenciales de Trello: " + BOARD_CREDENTIAL_STATES[status])
+    cut = _say_preview(rows)
+    reasons, token = _board_reasons(root, info, files, rows, status, cut)
+    for line in reasons:
+        _say(line)
+    if token is not None:
+        _say("Huella de la lectura: " + token)
+    return 0
+
+
+def _board_reasons(root, info, files, rows, status, cut):
+    """(motivos, huella): los motivos fijos por los que NO hay huella de lectura (sin tablero, credenciales no definidas o no
+    disponibles, vista previa recortada, notas no revisables: E6 = a) y, si no hay ninguno, la huella (12 hex, dominio `board-read`:
+    proyecto, etag de board.json, lista y SHA-256 de las filas con las notas). Los comparten `board`, `read` y `write`."""
+    list_id = None if files["board"] is None else files["board"]["list"]
+    reasons = []
+    if list_id is None:
+        reasons.append(MSG_BOARD_NO_TOKEN_NOBOARD)
+    if status == "unavailable":
+        reasons.append(MSG_BOARD_NO_TOKEN_UNAVAILABLE)
+    elif status != "defined":
+        reasons.append(MSG_BOARD_NO_TOKEN_CREDS % BOARD_CREDENTIAL_STATES[status])
+    if cut:
+        reasons.append(MSG_BOARD_NO_TOKEN_CUT)
+    for version, why in _board_notes_problems(root, info["state"], rows):
+        reasons.append(MSG_BOARD_NO_TOKEN_NOTES % (visible_escapes(version), why))
+    if reasons:
+        return reasons, None
+    return reasons, _digest("board-read", os.path.normcase(root), files["board_etag"], list_id, _rows_digest(rows))[:12]
+
+
+def _board_prepare(root):
+    """Lo comun de `read` y `write`, sin red: el estado, board.json, el mapa, las filas, las credenciales y la huella de la lectura. Si
+    algo falta (cualquier motivo de _board_reasons, que impide enviar nada) lo dice por stderr y devuelve None. Si no, un dict con
+    `files`, `rows`, `credentials` (objeto opaco de sl_trello) y `token`."""
+    info = _backlog_load(root)
+    if info is None:
+        return None
+    files = _board_load(root)
+    if files is None:
+        return None
+    rows, message = _preview_rows(root, info)
+    if rows is None:
+        _say(message, sys.stderr)
+        return None
+    status, credentials = _board_credentials()
+    reasons, token = _board_reasons(root, info, files, rows, status, _preview_cut(rows))
+    if reasons:
+        for line in reasons:
+            _say(line, sys.stderr)
+        return None
+    return {"files": files, "rows": rows, "credentials": credentials, "token": token}
+
+
+def _board_do_read(root, confirm):
+    """`board read --confirm HUELLA` (red: solo GET): si la huella no es la de la lectura vigente sale 1 SIN abrir ninguna conexion; si
+    coincide, lee el tablero (preview_step) y muestra lo que se escribiria, una escritura por clave con su propia huella. Nunca escribe en
+    Trello ni guarda el mapa."""
+    ctx = _board_prepare(root)
+    if ctx is None:
+        return 1
+    if confirm != ctx["token"]:
+        _say(MSG_BOARD_READ_CHANGED, sys.stderr)
+        return 1
+    return _board_engine(root, ctx, None, None)
+
+
+def _board_do_write(root, key, confirm):
+    """`board write CLAVE --confirm HUELLA` (red: GET y como mucho UNA escritura): la huella es la de ESA escritura (la que imprimio
+    `read` en su linea `Escritura:`); si la escritura que hoy toca a la clave es otra, no se escribe nada (C1)."""
+    ctx = _board_prepare(root)
+    if ctx is None:
+        return 1
+    return _board_engine(root, ctx, key, confirm)
+
+
+def _board_confirm(fingerprint, info):
+    """La `confirm` de sync_step (C1): True EXACTO solo si la huella de la escritura que toca hoy es la que el usuario vio."""
+    return True if info.fingerprint == fingerprint else False
+
+
+def _board_persist(root, cur, key, ident):
+    """La `persist` de sync_step: agrega (clave, id) al mapa y lo guarda (UNA escritura de board-map.json por _board_write, con el etag
+    vigente). True EXACTO solo si se guardo; cualquier fallo es False (el motor da persist_failed y no hace mas peticiones). `cur` lleva
+    las tarjetas del mapa, su etag, si algo se guardo en esta invocacion y `writing` (hay una escritura del mapa en curso: si una
+    interrupcion llega justo tras el reemplazo y antes de `saved`, `_board_disk_changed` lo detecta por el etag)."""
+    cards = dict(cur["cards"])
+    cards[key] = ident
+    text = None
+    try:
+        text = sl_boardmap.serialize_map({"schema": sl_boardmap.SCHEMA, "cards": cards})
+    except sl_boardmap.MapError:
+        return False
+    cur["writing"] = True
+    etag = _board_write(root, BOARD_MAP_REL, text, cur["etag"])
+    if not etag:
+        cur["writing"] = False
+        return False
+    cur["cards"] = cards
+    cur["etag"] = etag
+    cur["saved"] = True
+    cur["writing"] = False
+    return True
+
+
+def _board_disk_changed(root, cur):
+    """True si, con una escritura del mapa en curso, el etag del archivo en disco difiere del anterior (o no se puede leer: falla
+    cerrado hacia "cambio"). Solo lectura."""
+    try:
+        got = sl_product.read_area_file(root, BOARD_MAP_REL)
+    except sl_product.ProductError:
+        return True
+    return (sl_product.ETAG_ABSENT if got is None else got.etag) != cur["etag"]
+
+
+def _board_reason_text(explain, reason):
+    """El mensaje fijo de sl_trello para un motivo (explain = sl_trello.TrelloError); un motivo desconocido, un texto fijo."""
+    try:
+        return str(explain(reason))
+    except Exception:
+        return MSG_BOARD_UNKNOWN_REASON
+
+
+def _board_saved_lines(cur, ok):
+    """C3: `Guardado: docs/product/board-map.json` siempre que el mapa cambio en esta invocacion (tambien si lo que sigue fallo) y, ante
+    un fallo, el aviso de que quedo modificado y hay que versionarlo."""
+    if cur["saved"]:
+        _say("Guardado: docs/product/%s" % BOARD_MAP_REL)
+        if not ok:
+            _say(MSG_BOARD_MAP_CHANGED, sys.stderr)
+
+
+def _board_show_read(out, explain, describe):
+    """La salida de `board read` a partir del resultado de preview_step. Solo lineas fijas, claves cNN validadas, la huella y las lineas
+    de describe_write con el prefijo `| `; nunca texto del tablero. Exit 1 si no se pudo leer o el plan esta bloqueado."""
+    if out["listed"] is not None:
+        _say(MSG_BOARD_LISTED % (out["listed"], BOARD_LIST_SUSPECT))
+    if out["code"] != 0:
+        _say(MSG_BOARD_FAILED % _board_reason_text(explain, out["reason"]), sys.stderr)
+        return 1
+    if not all(sl_product.valid_key(info.key) for info in out["writes"]):
+        _say(MSG_BOARD_BAD_KEY, sys.stderr)
+        return 1
+    for reason, key in out["view_problems"]:
+        if sl_product.valid_key(key):
+            _say("Problema: %s %s" % (key, reason if reason in BOARD_VIEW_PROBLEMS else "desconocido"))
+    archived = [key for reason, key in out["warnings"] if reason == "archived"]
+    if out["plan"] is not None:
+        lines = _board_plan_lines(out["plan"], archived)
+    else:
+        lines = [MSG_BOARD_ARCHIVED % key for key in sorted(set(archived), key=_board_number) if sl_product.valid_key(key)]
+    for line in lines:
+        _say(visible_escapes(line))
+    for key in sorted(out["matches"], key=_board_number):
+        if sl_product.valid_key(key):
+            _say(MSG_BOARD_UNPAIRED % key)
+    for info in out["writes"]:
+        _say("Escritura: %s (%s) %s" % (info.key, "crear" if info.op == "create" else "actualizar", info.fingerprint))
+        for line in describe(info):
+            _say(BOARD_PREFIX + visible_escapes(line))
+    _say(MSG_BOARD_READ_END % len(out["writes"]))
+    return 1 if out["blocked"] else 0
+
+
+def _board_show_write(result, key, cur, explain):
+    """La salida de `board write` a partir del resultado de sync_step y el codigo de salida: 0 solo con `created` o `updated`.
+    `declined` es que la huella no era la de la escritura de hoy (C1): no se escribio nada. `nothing`: la clave ya no tiene accion; sus
+    emparejados quedan SIN guardar (C2)."""
+    code = 1
+    archived = [k for reason, k in result["warnings"] if reason == "archived" and sl_product.valid_key(k)]
+    if result["code"] == 0 and result["status"] in BOARD_RESULTS:
+        code = 0
+        _say("Resultado: " + BOARD_RESULTS[result["status"]])
+        matched = [k for k in result["matched"] if sl_product.valid_key(k)]
+        if matched:
+            _say(MSG_BOARD_PAIRED_SAVED % ", ".join(matched))
+    elif result["code"] == 0 and result["status"] == "declined":
+        _say(MSG_BOARD_WRITE_CHANGED, sys.stderr)
+    elif result["code"] == 0:
+        _say(MSG_BOARD_NOTHING % key, sys.stderr)
+        for k in sorted(result["pending_matches"], key=_board_number):
+            if sl_product.valid_key(k):
+                _say(MSG_BOARD_UNPAIRED % k)
+    else:
+        if result["reason"] == "persist_failed" and result["op"] == "match":
+            _say(MSG_BOARD_PERSIST_MATCH, sys.stderr)
+        else:
+            _say(MSG_BOARD_FAILED % _board_reason_text(explain, result["reason"]), sys.stderr)
+        before = [k for k in result["matched"] if sl_product.valid_key(k)]
+        if before:
+            _say(MSG_BOARD_PAIRED_BEFORE % ", ".join(before))
+    for k in archived:
+        _say(MSG_BOARD_ARCHIVED % k)
+    _board_saved_lines(cur, code == 0)
+    return code
+
+
+def _board_engine(root, ctx, key, fingerprint):
+    """La UNICA puerta de sl_cli al motor de red (sl_trello, importado AQUI y en _board_credentials, nunca al cargar el modulo). Sin
+    `key` es la lectura (`board read`: solo GET, preview_step, nunca persiste ni escribe en Trello); con `key`, `board write`: UNA
+    escritura por sync_step, con `_board_confirm` (C1: la huella debe ser la de esa escritura) y `_board_persist` (C2: el mapa solo
+    cambia dentro de sync_step, tras la confirmacion; C3: `Guardado:` aun si lo que sigue falla). Cliente con transporte HTTPS propio
+    de sl_trello salvo que una prueba ponga _BOARD_TRANSPORT. Imprime solo lineas fijas, claves y huellas."""
+    import sl_trello
+    files = ctx["files"]
+    list_id = files["board"]["list"]
+    mapping = files["map"] if files["map"] is not None else sl_boardmap.empty_map()
+    explain = sl_trello.TrelloError
+    client = sl_trello.Client(ctx["credentials"], transport=_BOARD_TRANSPORT)
+    if key is None:
+        return _board_show_read(sl_trello.preview_step(client, list_id, ctx["rows"], mapping), explain, sl_trello.describe_write)
+    cur = {"cards": dict(mapping["cards"]), "etag": files["map_etag"], "saved": False, "writing": False}
+    result = None
+    try:
+        result = sl_trello.sync_step(client, list_id, ctx["rows"], mapping, key,
+                                     lambda info: _board_confirm(fingerprint, info),
+                                     lambda item, ident: _board_persist(root, cur, item, ident))
+    except BaseException:
+        if cur["writing"] and not cur["saved"] and _board_disk_changed(root, cur):
+            cur["saved"] = True
+        _board_saved_lines(cur, False)
+        raise
+    return _board_show_write(result, key, cur, explain)
+
+
+def _board_init_plan(root, list_id):
+    """La huella (dominio `board-init`: proyecto, id de la lista, ausencia de board.json y etag del mapa) o None tras un mensaje fijo por
+    stderr: board.json ya existe (E7 = a: el alta solo crea un tablero nuevo; no se mira ni se reemplaza uno existente) o un archivo no
+    se pudo leer. No analiza el contenido del mapa: solo ata su etag."""
+    try:
+        if sl_product.read_area_file(root, BOARD_FILE_REL) is not None:
+            _say(MSG_BOARD_INIT_EXISTS, sys.stderr)
+            return None
+        got = sl_product.read_area_file(root, BOARD_MAP_REL)
+    except sl_product.ProductError as exc:
+        _prd_error("board", exc)
+        return None
+    map_etag = sl_product.ETAG_ABSENT if got is None else got.etag
+    return _digest("board-init", os.path.normcase(root), list_id, sl_product.ETAG_ABSENT, map_etag)[:12]
+
+
+def _board_init(root, list_id, confirm):
+    """`board init LISTA [--confirm HUELLA]` (sin red): dos pasos con huella, como `backlog admit`. Sin --confirm muestra que se guardaria
+    y la huella; con --confirm, si la huella no es la vigente sale 1 sin escribir; si coincide, vuelve a leer, exige la misma huella y
+    escribe board.json con la UNICA escritura (_board_write, etag ETAG_ABSENT)."""
+    token = _board_init_plan(root, list_id)
+    if token is None:
+        return 1
+    if confirm is None:
+        _say("Se guardaria: docs/product/%s (se creara)" % BOARD_FILE_REL)
+        _say("Lista de Trello: " + list_id)
+        _say(MSG_BOARD_INIT_TOKEN % token)
+        return 0
+    if confirm != token:
+        _say(MSG_BOARD_INIT_CHANGED, sys.stderr)
+        return 1
+    if _board_init_plan(root, list_id) != token:
+        _say(MSG_BOARD_INIT_CHANGED, sys.stderr)
+        return 1
+    if not _board_write(root, BOARD_FILE_REL, sl_boardmap.serialize_board({"schema": sl_boardmap.BOARD_SCHEMA, "list": list_id}),
+                        sl_product.ETAG_ABSENT):
+        return 1
+    _say("Guardado: docs/product/%s" % BOARD_FILE_REL)
+    _say(MSG_BOARD_SAVED_NOTE)
+    return 0
+
+
+def cmd_board(args, target):
+    """`board [init LISTA | read | write CLAVE] [--confirm HUELLA]` (tarjeta c05, T3 y T4). El proyecto es el de _resolve_project(--cwd).
+    Sin argumento: la vista previa local, el estado del tablero y la huella de lectura (sin red). `init`: dos pasos con huella (dominio
+    `board-init`), escribe docs/product/board.json solo si no existe (sin red). `read`: solo GET, con la huella de la lectura. `write`:
+    una escritura en Trello por invocacion, con la huella de esa escritura, y el guardado de docs/product/board-map.json. Escribe SOLO
+    por _board_write y no lanza procesos; la red solo la abre sl_trello, importado dentro de _board_credentials y _board_engine."""
+    root, reason = _resolve_project(args.cwd, target)
+    if root is None:
+        _say(PROJECT_MESSAGES[reason], sys.stderr)
+        return 1
+    _say("Alcance: proyecto %s" % visible_escapes(root))
+    if args.mode is None:
+        return _board_status(root)
+    if args.mode == "init":
+        return _board_init(root, args.first, args.confirm)
+    if args.mode == "read":
+        return _board_do_read(root, args.confirm)
+    return _board_do_write(root, args.first, args.confirm)
+
+
+def _board_form_problem(mode, first, confirm):
+    """La forma de `board` ya parseada, sin leer nada: None si es una de las validas (board; init LISTA [--confirm HUELLA]; read --confirm
+    HUELLA; write CLAVE --confirm HUELLA), "usage" si no lo es y un mensaje fijo si la lista no son 24 hexadecimales (exit 2 en los dos)."""
+    if mode is None:
+        return "usage" if (first is not None or confirm is not None) else None
+    if mode == "init":
+        if first is None:
+            return "usage"
+        return None if sl_boardmap.valid_trello_id(first) else MSG_BOARD_BAD_LIST
+    if mode == "read":
+        return "usage" if (first is not None or confirm is None) else None
+    if first is None or confirm is None or not sl_product.valid_key(first):
+        return "usage"
+    return None
 
 
 def _sprint_live(state):
@@ -5058,7 +5602,7 @@ def cmd_release(args, target):
 
 COMMANDS = {"status": cmd_status, "level": cmd_level, "alias": cmd_alias, "plans": cmd_plans,
             "dryrun": cmd_dryrun, "apply": cmd_apply, "clear": cmd_clear, "prd": cmd_prd, "backlog": cmd_backlog,
-            "sprint": cmd_sprint, "release": cmd_release}
+            "sprint": cmd_sprint, "release": cmd_release, "board": cmd_board}
 
 
 def main(argv=None):
@@ -5094,6 +5638,14 @@ def main(argv=None):
         if args.command == "release":
             # forma exacta antes de leer nada: una forma que no es de la lista es uso incorrecto; un nombre de rama o de remoto que no vale, tambien (2)
             problem = _release_form_problem(args.mode, args.first, args.confirm)
+            if problem == "usage":
+                parser.error(MSG_USAGE)
+            if problem is not None:
+                _say(problem, sys.stderr)
+                return 2
+        if args.command == "board":
+            # forma exacta antes de leer nada: una forma que no es de la lista es uso incorrecto; una lista que no vale, tambien (2)
+            problem = _board_form_problem(args.mode, args.first, args.confirm)
             if problem == "usage":
                 parser.error(MSG_USAGE)
             if problem is not None:

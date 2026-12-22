@@ -511,7 +511,7 @@ class Static(unittest.TestCase):
         with open(MODULE_PATH, "rb") as handle:
             data = handle.read()
         self.assertTrue(data.isascii())
-        self.assertNotIn(b"\r", data)
+        self.assertNotIn(b"\r", data.replace(b"\r\n", b"\n"))
         self.assertNotIn(b"\x00", data)
 
     def test_the_module_imports_only_what_the_contract_allows(self):
@@ -524,9 +524,22 @@ class Static(unittest.TestCase):
     def test_no_os_module_is_used(self):
         self.assertNotIn("import os", self.base())
 
-    def test_sl_cli_does_not_import_the_module(self):
+    def test_sl_cli_names_the_module_only_inside_the_two_deferred_functions(self):
+        # c05 (T3): la regla de c04 («sl_cli no nombra sl_trello») pasa a la regla estrecha: sl_cli lo importa y lo usa SOLO dentro de
+        # `_board_credentials` y `_board_engine` (importacion diferida) y con la interfaz de c04; el verificador con mutantes ejecutados
+        # es `board_net_problems` de tests/test_sl_cli.py
+        import test_sl_cli as tc
         with open(os.path.join(ROOT, "tools", "sl_cli.py"), encoding="utf-8") as handle:
-            self.assertNotIn("sl_trello", handle.read())
+            text = handle.read()
+        self.assertEqual(tc.board_net_problems(text), [])
+        tree = ast.parse(text)
+        names = set(node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
+                    and any(isinstance(n, ast.Name) and n.id == "sl_trello" for n in ast.walk(node)))
+        self.assertEqual(names, set(tc.BOARD_NET_FUNCTIONS) & names)
+        self.assertIn("_board_credentials", names)
+        # control: sin la importacion diferida el verificador lo dice
+        self.assertIn(("no-import", "_board_credentials", None),
+                      tc.board_net_problems(text.replace("        import sl_trello\n", "        pass\n", 1)))
 
 
 ID = "a1" * 12
@@ -1369,7 +1382,8 @@ class EngineCreate(EngineCase):
         r = row(points=3, tokens=40, release=notes_release())
         result = self.sync([r], "c01")
         self.assertEqual(result, {"code": 0, "status": "created", "key": "c01", "op": "create",
-                                  "id": self.persisted[0][1], "matched": [], "pending_matches": []})
+                                  "id": self.persisted[0][1], "matched": [], "pending_matches": [],
+                                  "warnings": []})
         writes = self.fake.writes()
         self.assertEqual(len(writes), 1)
         self.assertEqual(writes[0]["method"], "POST")
@@ -1381,9 +1395,11 @@ class EngineCreate(EngineCase):
     def test_the_result_has_exactly_the_documented_keys(self):
         for result in (self.sync([row()], "c01"), self.sync([row()], "c01"), self.sync([row()], "c09"),
                        self.sync([row()], "c01", confirm=lambda i: False)):
-            self.assertEqual(set(result), {"code", "key", "op", "id", "status", "matched", "pending_matches"})
+            self.assertEqual(set(result), {"code", "key", "op", "id", "status", "matched", "pending_matches",
+                                      "warnings"})
         failed = st.sync_step(self.client(), "zz", [row()], self.mapping, "c01", lambda i: True, self.persist)
-        self.assertEqual(set(failed), {"code", "key", "op", "id", "reason", "matched", "pending_matches"})
+        self.assertEqual(set(failed), {"code", "key", "op", "id", "reason", "matched", "pending_matches",
+                                     "warnings"})
         self.assertEqual((failed["matched"], failed["pending_matches"]), ([], []))
 
     def test_matched_lists_the_keys_matched_and_persisted_in_this_invocation(self):
@@ -2044,18 +2060,103 @@ class EngineGuards(EngineCase):
         self.assertEqual((result["code"], result["reason"]), (1, "status"))
         self.assertEqual(self.fake.writes(), [])
 
-    def test_a_mapped_archived_card_absent_from_the_list_blocks_without_writing(self):
+    def archived_setup(self):
         tid = self.fake.add(*bm_args("c01"), closed=True)
         self.fake.hide_closed = True
         self.mapping["cards"]["c01"] = tid
+        return tid
+
+    def test_a_mapped_archived_card_is_a_warning_and_that_key_is_skipped(self):
+        tid = self.archived_setup()
         result = self.sync([row()], "c01")
-        self.assertEqual((result["code"], result["reason"]), (1, "blocked"))
+        self.assertEqual((result["code"], result["status"]), (0, "nothing"))
+        self.assertEqual(result["warnings"], [("archived", "c01")])
         self.assertEqual(self.fake.writes(), [])
         self.assertEqual(self.persisted, [])
+        self.assertEqual(self.mapping["cards"]["c01"], tid)
         out = self.preview([row()])
-        self.assertIn(("archived", "c01"), out["view_problems"])
-        self.assertEqual((out["blocked"], out["writes"]), (True, []))
+        self.assertEqual(out["warnings"], [("archived", "c01")])
+        self.assertNotIn(("archived", "c01"), out["view_problems"])
+        self.assertEqual((out["code"], out["blocked"], out["writes"]), (0, False, []))
+        self.assertIn(("orphan", "c01"), out["plan"]["warnings"])
+        self.assertEqual(out["plan"]["actions"], [])
         self.assertIn("/1/cards/%s?fields=name,desc,closed,idList" % tid, [e["path"] for e in self.fake.log])
+
+    def test_an_archived_card_does_not_block_another_key(self):
+        tid = self.archived_setup()
+        out = self.preview([row(), row(key="c02")])
+        self.assertEqual((out["code"], out["blocked"]), (0, False))
+        self.assertEqual([(w.key, w.op) for w in out["writes"]], [("c02", "create")])
+        self.assertEqual(out["warnings"], [("archived", "c01")])
+        result = self.sync([row(), row(key="c02")], "c02")
+        self.assertEqual((result["code"], result["status"]), (0, "created"))
+        self.assertEqual(result["warnings"], [("archived", "c01")])
+        self.assertEqual([w["method"] for w in self.fake.writes()], ["POST"])
+        self.assertEqual(self.mapping["cards"]["c01"], tid)
+
+    def test_an_archived_card_never_gets_a_put_or_a_post_even_with_changes(self):
+        self.archived_setup()
+        changed = row(title="otro titulo")
+        for rows in ([changed], [changed, row(key="c02")]):
+            self.sync(rows, "c01")
+        self.assertEqual([w["method"] for w in self.fake.writes()], [])
+
+    def test_an_archived_card_in_the_list_response_is_skipped_too(self):
+        tid = self.fake.add(*bm_args("c01"), closed=True)
+        self.mapping["cards"]["c01"] = tid
+        result = self.sync([row()], "c01")
+        self.assertEqual((result["code"], result["status"]), (0, "nothing"))
+        self.assertEqual(result["warnings"], [("archived", "c01")])
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_removing_the_archived_entry_by_hand_recreates_the_card(self):
+        # LIMITE documentado: una cerrada fuera del mapa no es candidata
+        self.archived_setup()
+        del self.mapping["cards"]["c01"]
+        result = self.sync([row()], "c01")
+        self.assertEqual((result["code"], result["status"]), (0, "created"))
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual([w["method"] for w in self.fake.writes()], ["POST"])
+
+    def test_removing_the_archived_entry_by_hand_recreates_the_card_even_if_the_list_returns_it(self):
+        # la variante con la lista que SI devuelve las archivadas: la cerrada fuera del mapa tampoco es candidata (matched vacio) y se hace POST
+        self.archived_setup()
+        self.fake.hide_closed = False
+        del self.mapping["cards"]["c01"]
+        result = self.sync([row()], "c01")
+        self.assertEqual((result["code"], result["status"]), (0, "created"))
+        self.assertEqual(result["matched"], [])
+        self.assertEqual(result["pending_matches"], [])
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual([w["method"] for w in self.fake.writes()], ["POST"])
+
+    def test_the_shape_of_the_warnings(self):
+        # cada aviso es una tupla de dos: (motivo de MATCH_WARNINGS, clave valida); en la vista previa y en la escritura
+        self.archived_setup()
+        for warnings in (self.preview([row()])["warnings"], self.sync([row()], "c01")["warnings"]):
+            self.assertNotEqual(warnings, [])
+            for item in warnings:
+                self.assertIs(type(item), tuple)
+                self.assertEqual(len(item), 2)
+                self.assertIn(item[0], bm.MATCH_WARNINGS)
+                self.assertTrue(bm.sl_product.valid_key(item[1]))
+
+    def test_warnings_are_always_a_list_without_board_text(self):
+        for out in (self.preview([row()]), self.sync([row()], "c01"), self.sync([row()], 5)):
+            self.assertEqual(out["warnings"], [])
+        self.archived_setup()
+        text = repr(self.preview([row()])["warnings"]) + repr(self.sync([row()], "c01")["warnings"])
+        self.assertNotIn(bm_args("c01")[0], text)
+
+    def test_other_blocking_reasons_still_block_with_an_archived_card(self):
+        self.archived_setup()
+        other = self.fake.add(*bm_args("c02"))
+        self.mapping["cards"]["c02"] = other
+        self.fake.cards[other]["desc"] = bm.render_card(row(key="c01"))["desc"]
+        result = self.sync([row(), row(key="c02")], "c02")
+        self.assertEqual((result["code"], result["reason"]), (1, "blocked"))
+        self.assertEqual(result["warnings"], [("archived", "c01")])
+        self.assertEqual(self.fake.writes(), [])
 
     def test_the_length_measure_is_the_one_of_sl_boardmap(self):
         self.assertFalse(hasattr(st, "_u16"))

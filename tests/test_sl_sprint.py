@@ -1443,6 +1443,7 @@ class A15Launcher(unittest.TestCase):
 
     def test_the_subcommands_are_the_ones_of_the_command(self):
         self.assertIn("sprint", tl.L.SUBCOMMANDS)
+        # c05, T5: el lanzador acepta `board`: SUBCOMMANDS es igual a sl_cli.COMMANDS.
         self.assertEqual(sorted(tl.L.SUBCOMMANDS), sorted(sl_cli.COMMANDS))
         self.assertNotIn("handoff", tl.L.SUBCOMMANDS)
 
@@ -1598,7 +1599,7 @@ def sprint_problems(text):
         names = [a.id if isinstance(a, ast.Name) else None for a in call.args]
         if names != ["root", "rel", "text", "etag"] or call.keywords:
             problems.append(("sprint-write-args", None, call.lineno))
-    if len(calls) != 4:
+    if len(calls) != 5:   # prd, backlog, sprint, release y board (c05)
         problems.append(("write-total", len(calls), None))
     for node in ast.walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)):
@@ -1642,7 +1643,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(sprint_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 4)   # `_prd_write`, `_backlog_write`, `_sprint_write` (T5) y `_release_write` (13B, T2)
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 5)   # `_prd_write`, `_backlog_write`, `_sprint_write` (T5), `_release_write` (13B, T2) y `_board_write` (c05)
         self.assertEqual(process_or_git_problems(text), [])
         self.assertEqual(tp.product_problems(text), [])
         self.assertEqual(tb.backlog_problems(text), [])

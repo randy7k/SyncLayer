@@ -416,9 +416,9 @@ class StaticChecks(unittest.TestCase):
         text = self.raw.decode("ascii").replace(chr(13) + chr(10), chr(10))
         m = re.search(r"^\$AllowedPattern = '(.*)'$", text, re.M)
         self.assertIsNotNone(m)
-        self.assertIn("handoff|clear|prd|backlog|sprint|release)", m.group(1))
+        self.assertIn("handoff|clear|prd|backlog|sprint|release|board)", m.group(1))
         ps = re.compile(m.group(1)[:-2] + chr(92) + "Z")
-        self.assertEqual(len(mr.PRODUCT_ALLOWED_PATHS), 8)
+        self.assertEqual(len(mr.PRODUCT_ALLOWED_PATHS), 10)
         for p in mr.PRODUCT_ALLOWED_PATHS:
             self.assertTrue(ps.match(p), p)
             self.assertTrue(bm.ALLOWED.match(p), p)
@@ -11273,6 +11273,8 @@ class StaleCountComments(unittest.TestCase):
         (r"\bdoce\b", "doce"),
         (r"(?<![\d.,x])29(?![\d.,])", "29"),
         (r"\bdieci[sc]eis\b", "dieciseis"),
+        (r"(?<![\d.,x])37 archivos", "37 archivos"),
+        (r"\bveinticuatro\b", "veinticuatro"),
     )
 
     @staticmethod
@@ -11288,7 +11290,7 @@ class StaleCountComments(unittest.TestCase):
 
     def test_the_scan_catches_mutants_and_skips_current_numbers(self):
         for src in ("# hoy se instalan 27 archivos", "# las catorce skills", "las 14 skills y el lanzador", "lista cerrada de doce",
-                    "# hoy 29 archivos", "las dieciseis skills"):
+                    "# hoy 29 archivos", "las dieciseis skills", "# hoy 37 archivos", "las veinticuatro skills"):
             with self.subTest(mutant=src):
                 self.assertNotEqual(self.problems(src), [])
         for src in ("# hoy se instalan %d archivos" % mr.MANAGED_FILES, "chr(127) y 270 y 1.27 y 290", "las veintidos skills"):

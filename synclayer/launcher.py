@@ -21,6 +21,10 @@ Reglas:
   Fase 13A, T7 y T8: `sprint measure` (un paso) y `sprint close [--confirm HUELLA]` (dos pasos con huella); mismo alfabeto y mismo MAX_ARGS.
   Fase 13B, T2: `release` (estado), `release init NOMBRE`, `release cut (major|minor|patch)` y `release remote NOMBRE`, los tres ultimos en dos pasos
   con huella; mismo alfabeto. `release remote NOMBRE --confirm HUELLA --show-paths` tiene 6 elementos y MAX_ARGS lo rechaza (limite conocido).
+  Sprint s1, c05, T5: `board` (integracion con el tablero: `board`, `board init LISTA [--confirm HUELLA]`, `board read --confirm HUELLA` y
+  `board write CLAVE --confirm HUELLA`); LISTA son 24 hex en minuscula y caben en el alfabeto; `board write cNN --confirm HUELLA --show-paths` y
+  `board init LISTA --confirm HUELLA --show-paths` tienen 6 elementos y MAX_ARGS los rechaza (limite conocido, como `release remote`). SOLO para `board`, child_env pasa al hijo las dos variables de BOARD_ENV_NAMES (credenciales de Trello, si existen, sin
+  NUL y no vacias); a ningun otro subcomando, y nunca se imprimen ni se validan aqui (las valida sl_trello en el clon; este archivo no importa nada).
   Con ellos `prd`, `backlog` y `sprint` quedan completos: el lanzador no decide nada de su gramatica, solo valida el alfabeto y delega.
 - Los argumentos del usuario tienen una lista cerrada y un alfabeto cerrado. `--target` y `--cwd` los fija este
   lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
@@ -75,7 +79,7 @@ import unicodedata
 if __name__ == "__main__":
     sys.tracebacklimit = 0
 
-SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", "prd", "backlog", "sprint", "release")
+SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", "prd", "backlog", "sprint", "release", "board")
 OPTION_FLAGS = ("--global", "--inherit", "--show-paths")
 CONFIRM_FLAG = "--confirm"
 MAX_ARGS = 5
@@ -107,6 +111,8 @@ ENV_NAMES = ("SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "TMPDIR", "HO
              "ProgramW6432", "COMPUTERNAME", "USERNAME", "USERDOMAIN", "PROCESSOR_ARCHITECTURE",
              "NUMBER_OF_PROCESSORS", "OS", "PATHEXT", "LANG", "LC_ALL")
 ENV_EXTRA_NAMES = ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_EFFORT_LEVEL")
+# Copia de sl_trello.ENV_KEY y ENV_TOKEN (atada por prueba): solo las recibe el hijo del subcomando `board`.
+BOARD_ENV_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
 
 _REPARSE_POINT = 0x400
 _STRICT_CATEGORIES = frozenset(("Cs", "Co", "Cn", "Zl", "Zp"))
@@ -354,13 +360,15 @@ def find_clone(claude_dir):
 
 # --- proceso hijo ---
 
-def child_env(environ=None, os_name=None):
+def child_env(environ=None, os_name=None, subcommand=None):
     """Entorno minimo: solo los nombres de ENV_NAMES (texto tal cual, sin NUL) y un PATH de carpetas del sistema, mas
-    las dos variables de ENV_EXTRA_NAMES si existen. Nunca PYTHONPATH, PYTHONHOME, PSModulePath ni BROWSER."""
+    las dos variables de ENV_EXTRA_NAMES si existen y, SOLO con subcommand == "board", las de BOARD_ENV_NAMES (texto no vacio y
+    sin NUL; el valor nunca se imprime ni se valida aqui). Nunca PYTHONPATH, PYTHONHOME, PSModulePath ni BROWSER."""
     environ = os.environ if environ is None else environ
     os_name = os.name if os_name is None else os_name
     env = {}
-    for name in ENV_NAMES + ENV_EXTRA_NAMES:
+    names = ENV_NAMES + ENV_EXTRA_NAMES + (BOARD_ENV_NAMES if subcommand == "board" else ())
+    for name in names:
         value = environ.get(name)
         if type(value) is str and value != "" and chr(0) not in value:
             env[name] = value
@@ -408,8 +416,9 @@ def run(args, here):
         raise LauncherError("cwd") from None
     python = python_executable()
     argv = build_argv(python, sl_cli, claude_dir, cwd, args)
+    subcommand = args[0]
     try:
-        done = subprocess.run(argv, cwd=clone, env=child_env(), stdin=subprocess.DEVNULL,
+        done = subprocess.run(argv, cwd=clone, env=child_env(subcommand=subcommand), stdin=subprocess.DEVNULL,
                               timeout=RUN_TIMEOUT)
     except subprocess.TimeoutExpired:
         raise LauncherError("timeout") from None

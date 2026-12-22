@@ -861,6 +861,7 @@ class A15Launcher(unittest.TestCase):
 
     def test_the_subcommands_are_the_ones_of_the_command(self):
         self.assertIn("prd", tl.L.SUBCOMMANDS)
+        # c05, T5: el lanzador acepta `board`: SUBCOMMANDS es igual a sl_cli.COMMANDS.
         self.assertEqual(sorted(tl.L.SUBCOMMANDS), sorted(sl_cli.COMMANDS))
         self.assertNotIn("handoff", tl.L.SUBCOMMANDS)
         self.assertEqual(tl.L.MAX_ARGS, 5)
@@ -952,7 +953,9 @@ SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MEASURE_MAX", "MESSAGES", "read_ar
 WRITERS = {"_prd_write": ["root", "STATE_REL", "text", "etag"], "_backlog_write": ["root", "rel", "text", "etag"],
            "_sprint_write": ["root", "rel", "text", "etag"],
            # Fase 13B, T2: `_release_write` (la fija ademas release_problems de tests/test_sl_release.py)
-           "_release_write": ["root", "STATE_REL", "new_text", "etag"]}
+           "_release_write": ["root", "STATE_REL", "new_text", "etag"],
+           # tarjeta c05, T3: `_board_write` (board.json por `board init` y, en T4, board-map.json; la fija ademas `board_write_problems` de este archivo)
+           "_board_write": ["root", "rel", "content", "etag"]}
 
 
 def product_problems(text):
@@ -1006,11 +1009,72 @@ def product_problems(text):
     return problems
 
 
+# Quien puede llamar a `_board_write` (tarjeta c05): `_board_init` (board.json) y, desde T4, `_board_persist` (el guardado del mapa; es una
+# funcion de modulo y no una anidada en `_board_engine` porque el verificador mira la funcion mas cercana). El mutante `new-caller`
+# de la prueba usa una funcion que no esta en la lista.
+BOARD_WRITE_CALLERS = ("_board_init", "_board_persist", "_board_write")
+
+
+def board_write_problems(text):
+    """La escritura de `board` es UNA llamada a sl_product.write_area_file dentro de `_board_write`, con los argumentos (root, rel, content,
+    etag) y sin palabras clave (sin `replace_invalid`); `_board_write` solo la llaman las funciones de BOARD_WRITE_CALLERS. Mismo patron
+    que los otros cuatro escritores (la cuenta total de llamadas la fija `product_problems`). Defensa en profundidad: se esquiva. Cada
+    problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and tc._dotted(n.func) == "sl_product.write_area_file"]
+    mine = [c for c in calls if tc._enclosing_function(c, parents) == "_board_write"]
+    problems.extend(("write-where", None, c.lineno) for c in calls if tc._enclosing_function(c, parents) not in WRITERS)
+    if len(mine) != 1:
+        problems.append(("board-write-count", len(mine), None))
+    for call in mine:
+        names = [a.id if isinstance(a, ast.Name) else None for a in call.args]
+        if names != ["root", "rel", "content", "etag"] or call.keywords:
+            problems.append(("board-write-args", None, call.lineno))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            name = node.id if isinstance(node, ast.Name) else node.attr
+            if name == "_board_write" and tc._enclosing_function(node, parents) not in BOARD_WRITE_CALLERS:
+                problems.append(("write-caller", name, node.lineno))
+            if name == "_board_persist" and tc._enclosing_function(node, parents) != "_board_engine":
+                problems.append(("persist-caller", name, node.lineno))
+    return problems
+
+
 class StaticGuarantees(unittest.TestCase):
+    def test_the_board_write_verifier_catches_mutants(self):
+        base = tc.source_text()
+        self.assertEqual(board_write_problems(base), [])
+        good = "sl_product.write_area_file(root, rel, content, etag)"
+        self.assertEqual(base.count(good), 1)
+        mutants = {
+            "keyword": base.replace(good, "sl_product.write_area_file(root, rel, content, etag=etag)"),
+            "replace-invalid": base.replace(good, "sl_product.write_area_file(root, rel, content, etag, True)"),
+            "other-arg": base.replace(good, "sl_product.write_area_file(root, rel, text, etag)"),
+            "no-call": base.replace(good, "None"),
+            "second-call": base + "\ndef _board_write2(root, rel, content, etag):\n    return sl_product.write_area_file(root, rel, content, etag)\n",
+            "new-caller": base + "\ndef _sneaky(root, rel, content, etag):\n    return _board_write(root, rel, content, etag)\n",
+            "engine-writes-directly": base.replace("    cur = {\"cards\": dict(mapping[\"cards\"]), \"etag\": files[\"map_etag\"], \"saved\": False, \"writing\": False}\n",
+                                                   "    cur = {\"cards\": dict(mapping[\"cards\"]), \"etag\": files[\"map_etag\"], \"saved\": False, \"writing\": False}\n    _board_write(root, 'board-map.json', 'x', None)\n"),
+            "persist-from-show-read": base.replace("    if out[\"listed\"] is not None:\n        _say(MSG_BOARD_LISTED",
+                                                   "    _board_persist(root, {}, 'c01', 'a' * 24)\n    if out[\"listed\"] is not None:\n        _say(MSG_BOARD_LISTED"),
+            "new-caller-from-status": base.replace("    info = _backlog_load(root)\n    if info is None:\n        return 1\n    files = _board_load(root)",
+                                                   "    _board_write(root, 'board.json', 'x', None)\n    info = _backlog_load(root)\n    if info is None:\n        return 1\n    files = _board_load(root)"),
+        }
+        for name, body in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(body, base)
+                self.assertNotEqual(board_write_problems(body), [])
+
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(product_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 4)   # `_prd_write`, `_backlog_write` (T4), `_sprint_write` (T5) y `_release_write` (13B, T2)
+        self.assertEqual(board_write_problems(text), [])
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 5)   # `_prd_write`, `_backlog_write` (T4), `_sprint_write` (T5), `_release_write` (13B, T2) y `_board_write` (c05)
         # el resto de los verificadores de sl_cli siguen limpios con el codigo nuevo
         for verifier in (tc.write_problems, tc.os_problems, tc.ui_config_problems, tc.process_problems, tc.mkdir_problems,
                          tc.scandir_problems, tc.unlink_problems, tc.ctypes_problems, tc.cwd_problems,
