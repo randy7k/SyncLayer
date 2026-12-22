@@ -35,7 +35,7 @@ ERROR_REASONS = ("not_text", "too_big", "not_ascii", "crlf", "bad_json", "duplic
 PROBLEM_REASONS = ("missing_board_card", "duplicate_id", "bad_board_card", "map_full")
 WARNING_REASONS = ("orphan",)
 MATCH_REASONS = ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text")
-MATCH_WARNINGS = ("archived",)
+MATCH_WARNINGS = ("archived", "duplicate_marker")
 # docs/product/board.json (T1 de c05): {"schema": 1, "list": "<id de la lista de Trello>"}
 BOARD_SCHEMA = 1
 BOARD_MAX_CHARS = 1024
@@ -552,10 +552,13 @@ def board_view(mapping, cards, keys=None):
       si no, entra a board (sin clave).
     - LIMITE: la proteccion dura mientras la entrada siga en el mapa. Si el usuario la quita a mano, la tarjeta
       cerrada ya no es candidata (ver abajo) y la clave se RECREA con un POST.
+    - Id fuera del mapa, tarjeta ABIERTA con marcador (legible, texto valido o no) de una clave K que SI tiene entrada
+      en el mapa con otro id: AVISO duplicate_marker (clave K): no bloquea, no entra a board, ni a matches, ni a
+      problems, y no depende de keys (una clave huerfana tambien avisa). Una archivada no avisa.
     - Id fuera del mapa, tarjeta ABIERTA con marcador de una clave K sin entrada en el mapa: candidata de K. Una
       candidata valida da matches[K] = id; dos o mas, ambiguous_match (clave K) y ningun match; una con texto invalido
-      pero clave legible, bad_card_text (clave K) y no cuenta como candidata. Un marcador cuya clave SI tiene entrada
-      (con otro id) o cuya clave no se lee, se ignora (tarjeta ajena o vieja).
+      pero clave legible, bad_card_text (clave K) y no cuenta como candidata. Un marcador cuya clave no se lee se
+      ignora (tarjeta ajena o vieja).
     - Una tarjeta CERRADA con id fuera del mapa se ignora siempre: no es candidata ni match (no se reutiliza una
       archivada; si el POST perdido acabo archivado, c04 creara otra y la vieja queda ajena)."""
     if type(mapping) is not dict:
@@ -596,6 +599,9 @@ def board_view(mapping, cards, keys=None):
                 warnings.add(("archived", mine))
             else:
                 board[tid] = fields
+            continue
+        if key is not None and key in mapped and state != "foreign" and not card["closed"]:
+            warnings.add(("duplicate_marker", key))
             continue
         if state == "foreign" or card["closed"] or key is None or key in mapped:
             continue

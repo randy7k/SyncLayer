@@ -1078,7 +1078,32 @@ class BoardView(unittest.TestCase):
 
     def test_constants(self):
         self.assertEqual(bm.MATCH_REASONS, ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text"))
-        self.assertEqual(bm.MATCH_WARNINGS, ("archived",))
+        self.assertEqual(bm.MATCH_WARNINGS, ("archived", "duplicate_marker"))
+
+    def test_duplicate_marker_open_card_warns_only(self):
+        cards = [view_card(ID_A, "c04"), view_card(ID_C, "c04")]
+        result = self.view({"c04": ID_A}, cards)
+        self.assertEqual(result["warnings"], [("duplicate_marker", "c04")])
+        self.assertEqual(result["problems"], [])
+        self.assertEqual(result["matches"], {})
+        self.assertEqual(list(result["board"]), [ID_A])
+
+    def test_duplicate_marker_archived_card_gives_no_warning(self):
+        result = self.view({"c04": ID_A}, [view_card(ID_A, "c04"), view_card(ID_C, "c04", closed=True)])
+        self.assertEqual(result["warnings"], [])
+        self.assertEqual(result["problems"], [])
+
+    def test_duplicate_marker_with_bad_text_but_readable_key_warns(self):
+        bad = view_card(ID_C, desc="synclayer-card: c04\nbasura")
+        result = self.view({"c04": ID_A}, [view_card(ID_A, "c04"), bad])
+        self.assertEqual(result["warnings"], [("duplicate_marker", "c04")])
+        self.assertEqual(result["problems"], [])
+        self.assertEqual(list(result["board"]), [ID_A])
+
+    def test_duplicate_marker_orphan_key_warns(self):
+        result = bm.board_view(good_map({"c04": ID_A}), [view_card(ID_C, "c04")], keys={"c05"})
+        self.assertEqual(result["warnings"], [("duplicate_marker", "c04")])
+        self.assertEqual((result["board"], result["matches"], result["problems"]), ({}, {}, []))
 
     def test_mapped_card_enters_board_without_key(self):
         result = self.view({"c04": ID_A}, [view_card(ID_A, "c04")])
@@ -1167,11 +1192,14 @@ class BoardView(unittest.TestCase):
         self.assertEqual(result["problems"], [("bad_card_text", "c09")])
         # c09 no esta en el mapa: una candidata con texto invalido importa; las otras tres no
         result = self.view({"c04": "5f00000000000000000000ff", "c09": "5f00000000000000000000fe"}, cards)
-        self.assertEqual(result, {"board": {}, "matches": {}, "problems": [], "warnings": []})
+        # T1: la ultima (clave c09 mapeada, abierta, texto invalido pero clave legible) ahora da aviso duplicate_marker
+        self.assertEqual(result, {"board": {}, "matches": {}, "problems": [],
+                                  "warnings": [("duplicate_marker", "c09")]})
 
-    def test_a_marker_whose_key_has_another_id_is_ignored(self):
+    def test_a_marker_whose_key_has_another_id_is_not_matched_and_warns(self):
         result = self.view({"c04": ID_A}, [view_card(ID_A, "c04"), view_card(ID_B, "c04")])
         self.assertEqual(result["problems"], [])
+        self.assertEqual(result["warnings"], [("duplicate_marker", "c04")])
         self.assertEqual(list(result["board"]), [ID_A])
         self.assertEqual(result["matches"], {})
 
