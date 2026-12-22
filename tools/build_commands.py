@@ -91,7 +91,8 @@ RELEASE_LINES = (
 RELEASE_ALLOWED = RELEASE_LINES + ("git branch --show-current", "git status --porcelain=v1 --untracked-files=all", "git add -- docs/product")
 # c05 (T6, plan 3.8): lista cerrada PROPIA de la skill `board`, la unica que admite `git add` y commit de docs/product/board.json y
 # docs/product/board-map.json. GIT_LINES (22) y RELEASE_LINES no cambian. <clave> sale de una linea `Escritura:` de sl_cli y se revalida
-# (c mas 2 a 4 cifras). Sin push, tag, switch, merge ni `git add` amplio.
+# (c mas 2 a 4 cifras). Son 7 lineas: la de `board unmap <clave>` (hallazgos de la prueba real, T8) reutiliza el `git add` del mapa y suma su
+# propio commit. Sin push, tag, switch, merge ni `git add` amplio.
 BOARD_ALLOWED = (
     "git branch --show-current",
     "git status --porcelain=v1 --untracked-files=all",
@@ -99,6 +100,7 @@ BOARD_ALLOWED = (
     'git commit -m "product: board init" -- docs/product/board.json',
     "git add -- docs/product/board-map.json",
     'git commit -m "product: board map <clave>" -- docs/product/board-map.json',
+    'git commit -m "product: board unmap <clave>" -- docs/product/board-map.json',
 )
 _GIT_WORD = re.compile(r"(?<![\w-])git(?![\w-])", re.IGNORECASE)
 _GH_WORD = re.compile(r"(?<![\w-])gh(?![\w-])", re.IGNORECASE)

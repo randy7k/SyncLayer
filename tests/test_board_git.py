@@ -3,7 +3,7 @@
 Cada orden de git de la lista cerrada `BOARD_ALLOWED` de `tools/build_commands.py` corre contra un repositorio temporal con git aislado
 (variables GIT_* quitadas, GIT_CONFIG_NOSYSTEM y GIT_CONFIG_GLOBAL a devnull, HOME temporal): `git branch --show-current`, `git status`,
 `git add -- docs/product/board.json`, el commit `product: board init`, `git add -- docs/product/board-map.json` y el commit
-`product: board map <clave>`. Los archivos que se commitean los escribe el propio comando (`board init`, `board write`) con el
+`product: board map <clave>` y `product: board unmap <clave>`. Los archivos que se commitean los escribe el propio comando (`board init`, `board write`) con el
 transporte simulado `FakeTrello` inyectado en proceso (`sl_cli._BOARD_TRANSPORT`); `<clave>` sale de una linea `Escritura:` real y se valida
 como la skill (`sp.valid_key`: c mas 2 a 4 cifras); la rama, de `Rama de integracion:` y de `git branch --show-current`. Se comprueba que
 cada commit toca SOLO la ruta de su pathspec dentro de docs/product, aunque haya otros cambios sin commitear. Ninguna prueba abre red,
@@ -26,6 +26,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import build_commands as bc  # noqa: E402
+import sl_boardmap as bm  # noqa: E402
 import product_ref as pr  # noqa: E402
 import sl_product as sp  # noqa: E402
 import test_sl_board_engine as eng  # noqa: E402
@@ -91,6 +92,15 @@ class BoardGit(eng.EBase):
         self.assertEqual(argv[0], "git", "solo se ejecuta git en estas pruebas: %r" % argv[:1])
         self.executed.add(template)
         return self.git(*argv[1:], check=False)
+
+    def unmap_c02(self):
+        """Lo que `board unmap c02` deja en disco: el mapa sin la entrada (el 404 real es de otra prueba; aqui solo importa el commit)."""
+        path = os.path.join(self.proj, *MAP_REL.split("/"))
+        with open(path, "rb") as f:
+            mapping = bm.parse_map(f.read().decode("ascii"))
+        del mapping["cards"]["c02"]
+        with open(path, "wb") as f:
+            f.write(bm.serialize_map(mapping).encode("ascii"))
 
     def status(self):
         code, out, err = self.L("git status --porcelain=v1 --untracked-files=all")
@@ -183,8 +193,26 @@ class BoardGit(eng.EBase):
         self.write_key("c01")
         self.L("git add -- docs/product/board-map.json")
         self.L('git commit -m "product: board map <clave>" -- docs/product/board-map.json', clave="c01")
+        # unmap: el mapa cambia (baja de una entrada) y se commitea con la linea cerrada propia
+        self.integration_ok()
+        self.write_key("c02")
+        self.L("git add -- docs/product/board-map.json")
+        self.L('git commit -m "product: board map <clave>" -- docs/product/board-map.json', clave="c02")
+        self.unmap_c02()
+        self.assertEqual(self.status(), [" M " + MAP_REL])
+        with open(os.path.join(self.proj, "other.txt"), "wb") as f:
+            f.write(b"cambiado\n")
+        self.assertEqual(self.L("git add -- docs/product/board-map.json")[0], 0)
+        code, out, err = self.L('git commit -m "product: board unmap <clave>" -- docs/product/board-map.json', clave="c02")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.subject(), "product: board unmap c02")
+        head_map = bm.parse_map(self.git("show", "HEAD:" + MAP_REL)[1])
+        self.assertNotIn("c02", head_map["cards"])
+        self.assertIn("c01", head_map["cards"])
+        self.assertEqual(self.changed(), [MAP_REL])
+        self.assertEqual(self.status(), [" M other.txt"])
         self.assertEqual(self.executed, set(bc.BOARD_ALLOWED))
-        self.assertEqual(len(bc.BOARD_ALLOWED), 6)
+        self.assertEqual(len(bc.BOARD_ALLOWED), 7)
         self.assertTrue(all(line.split()[0] == "git" for line in bc.BOARD_ALLOWED))   # ninguna orden de gh ni de push
 
     def test_helper_l_refuses_values_and_lines_outside_the_closed_list(self):

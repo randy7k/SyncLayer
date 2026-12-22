@@ -6393,8 +6393,9 @@ class C05Board(unittest.TestCase):
         self.assertEqual(bc.BOARD_ALLOWED, (
             "git branch --show-current", "git status --porcelain=v1 --untracked-files=all",
             "git add -- docs/product/board.json", 'git commit -m "product: board init" -- docs/product/board.json',
-            "git add -- docs/product/board-map.json", 'git commit -m "product: board map <clave>" -- docs/product/board-map.json'))
-        self.assertEqual(len(set(bc.BOARD_ALLOWED)), 6)
+            "git add -- docs/product/board-map.json", 'git commit -m "product: board map <clave>" -- docs/product/board-map.json',
+            'git commit -m "product: board unmap <clave>" -- docs/product/board-map.json'))
+        self.assertEqual(len(set(bc.BOARD_ALLOWED)), 7)
         for line in bc.BOARD_ALLOWED[:2]:
             self.assertIn(line, bc.GIT_LINES)
         for line in bc.BOARD_ALLOWED[2:]:
@@ -6418,8 +6419,11 @@ class C05Board(unittest.TestCase):
                     with self.assertRaises(bc.BuildError):
                         self.render(real_template(command) + "\n" + block, command)
 
-    def test_the_board_template_rejects_everything_outside_its_six(self):
+    def test_the_board_template_rejects_everything_outside_its_seven(self):
         extra = tuple(l for l in bc.GIT_LINES + bc.RELEASE_LINES if l not in bc.BOARD_ALLOWED) + (
+            'git commit -m "product: board unmap c01" -- docs/product/board-map.json',
+            'git commit -m "product: board unmap <clave>" -- docs/product/board.json',
+            'git commit -m "product: board unmap <clave>" -- docs/product',
             "git add -- docs/product", "git add .", "git add -A", 'git commit -m "product: board map c01" -- docs/product/board-map.json',
             'git commit -m "libre" -- docs/product/board-map.json', 'git commit -m "product: board map <clave>" -- docs/product',
             'git commit -m "product: board map <clave>" -- docs/product/board-map.json --no-verify',
