@@ -7,7 +7,7 @@ priority: 50
 estimate: 5
 dependencies: c04
 sprint: s1
-status: In Progress
+status: Done
 branch: card/s1-c05-comando-integracion-tablero
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
