@@ -456,10 +456,10 @@ class Write(EBase):
         self.fixture(titles={"c01": "Title one", "c02": "Another two", "c03": "Title three"})
         code, found, out, err = self.read()
         self.assertEqual((code, sorted(found)), (0, ["c02"]), out)
-        self.assertIn(sl_cli.MSG_BOARD_ARCHIVED % "c01", out.splitlines())
+        self.assertIn(sl_cli.MSG_BOARD_ARCHIVED % ("c01", "c01"), out.splitlines())
         code, out, err = self.write("c01", "0" * 12)
         self.assertEqual(code, 1, out)
-        self.assertIn(sl_cli.MSG_BOARD_ARCHIVED % "c01", out.splitlines())
+        self.assertIn(sl_cli.MSG_BOARD_ARCHIVED % ("c01", "c01"), out.splitlines())
         code, out, err = self.write("c02", found["c02"][1])
         self.assertEqual((code, err), (0, ""), out)
         self.assertEqual(self.fake.count("PUT"), 1)
@@ -473,7 +473,7 @@ class Write(EBase):
         self.fake.hide_closed = True
         code, found, out, err = self.read()
         self.assertEqual(code, 0, out)
-        self.assertIn(sl_cli.MSG_BOARD_ARCHIVED % "c01", out.splitlines())
+        self.assertIn(sl_cli.MSG_BOARD_ARCHIVED % ("c01", "c01"), out.splitlines())
         self.assertEqual(found, {})
         self.assertEqual(self.fake.count("POST"), 3)
 

@@ -376,7 +376,7 @@ class PlanLines(unittest.TestCase):
     def test_an_archived_orphan_is_replaced_by_its_own_text(self):
         lines = sl_cli._board_plan_lines(self.plan([("orphan", "c03"), ("orphan", "c07")]), ["c03"])
         joined = "\n".join(lines)
-        self.assertIn(sl_cli.MSG_BOARD_ARCHIVED % "c03", lines)
+        self.assertIn(sl_cli.MSG_BOARD_ARCHIVED % ("c03", "c03"), lines)
         self.assertNotIn("c03 esta en el mapa", joined)
         self.assertIn("c07", joined)
 
@@ -392,7 +392,42 @@ class PlanLines(unittest.TestCase):
 
     def test_only_valid_keys_are_listed(self):
         lines = sl_cli._board_plan_lines(self.plan([]), ["zz", "c03"])
-        self.assertEqual([l for l in lines if "archivada" in l], [sl_cli.MSG_BOARD_ARCHIVED % "c03"])
+        self.assertEqual([l for l in lines if "archivada" in l], [sl_cli.MSG_BOARD_ARCHIVED % ("c03", "c03")])
+
+
+class ArchivedWarningText(unittest.TestCase):
+    def line(self, key):
+        return sl_cli.MSG_BOARD_ARCHIVED % (key, key)
+
+    def test_it_says_how_to_resolve_it_with_the_same_key_twice(self):
+        line = self.line("c07")
+        self.assertTrue(line.startswith("Aviso: c07 esta archivada en Trello: se salta"), line)
+        for phrase in ("desarchiva", "la borra en Trello", "/sl-board unmap c07"):
+            self.assertIn(phrase, line)
+        self.assertEqual(line.count("c07"), 2, line)
+        self.assertEqual(sl_cli.MSG_BOARD_ARCHIVED.count("%s"), 2)
+        line.encode("ascii")
+
+    def test_the_key_of_each_line_is_its_own(self):
+        lines = sl_cli._board_plan_lines(
+            {"actions": [], "problems": [], "warnings": [], "unchanged": [], "blocked": False}, ["c03", "c12"])
+        got = [l for l in lines if "archivada" in l]
+        self.assertEqual(got, [self.line("c03"), self.line("c12")])
+        self.assertIn("/sl-board unmap c12", got[1])
+        self.assertNotIn("c03", got[1])
+
+    def test_mutant_one_key_only_is_caught(self):
+        def passes(msg):
+            # same checks as test_it_says_how_to_resolve_it_with_the_same_key_twice
+            if msg.count("%s") != 2:
+                return False
+            return "/sl-board unmap c07" in (msg % ("c07", "c07"))
+
+        self.assertTrue(passes(sl_cli.MSG_BOARD_ARCHIVED))
+        for mutant in (sl_cli.MSG_BOARD_ARCHIVED.replace("unmap %s", "unmap cNN"),
+                       sl_cli.MSG_BOARD_ARCHIVED.replace("unmap %s", "unmap")):
+            self.assertNotEqual(mutant, sl_cli.MSG_BOARD_ARCHIVED)
+            self.assertFalse(passes(mutant), mutant)
 
 
 class NoNetwork(CBase):

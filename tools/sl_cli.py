@@ -389,7 +389,9 @@ MSG_BOARD_READ_CHANGED = ("la lectura cambio desde que se mostro la huella: no s
 MSG_BOARD_WRITE_CHANGED = ("la escritura cambio desde la lectura: no se escribio nada. El usuario vuelve a leer con /sl-board")
 MSG_BOARD_MAP_CHANGED = ("docs/product/board-map.json cambio: queda modificado y el usuario debe versionarlo (SyncLayer no toca el "
                          "control de versiones)")
-MSG_BOARD_ARCHIVED = "Aviso: %s esta archivada en Trello: se salta (no se escribe sobre ella ni se recrea)"
+MSG_BOARD_ARCHIVED = ("Aviso: %s esta archivada en Trello: se salta (no se escribe sobre ella ni se recrea). Para resolverlo, el "
+                      "usuario la desarchiva en Trello; o, si quiere sustituirla por una tarjeta nueva, la borra en Trello (no la "
+                      "archiva) y quita su entrada del mapa con /sl-board unmap %s")
 MSG_BOARD_NO_TOKEN_NOBOARD = ("Sin huella de lectura: no hay tablero configurado; el usuario lo da de alta con /sl-board init LISTA")
 MSG_BOARD_NO_TOKEN_CREDS = ("Sin huella de lectura: las credenciales de Trello %s; se definen como variables de entorno "
                             "SYNCLAYER_TRELLO_KEY y SYNCLAYER_TRELLO_TOKEN antes de abrir Claude Code y nunca se guardan en el "
@@ -3885,7 +3887,7 @@ def _board_plan_lines(plan, archived):
     shown["warnings"] = [pair for pair in plan["warnings"] if not (pair[0] == "orphan" and pair[1] in skip)]
     lines = sl_boardmap.describe(shown)
     for key in sorted(skip, key=lambda item: int(item[1:])):
-        lines.append(MSG_BOARD_ARCHIVED % key)
+        lines.append(MSG_BOARD_ARCHIVED % (key, key))
     return lines
 
 
@@ -4092,7 +4094,7 @@ def _board_show_read(out, explain, describe):
     if out["plan"] is not None:
         lines = _board_plan_lines(out["plan"], archived)
     else:
-        lines = [MSG_BOARD_ARCHIVED % key for key in sorted(set(archived), key=_board_number) if sl_product.valid_key(key)]
+        lines = [MSG_BOARD_ARCHIVED % (key, key) for key in sorted(set(archived), key=_board_number) if sl_product.valid_key(key)]
     for line in lines:
         _say(visible_escapes(line))
     for line in _board_duplicate_lines(out["warnings"]):
@@ -4136,7 +4138,7 @@ def _board_show_write(result, key, cur, explain):
         if before:
             _say(MSG_BOARD_PAIRED_BEFORE % ", ".join(before))
     for k in archived:
-        _say(MSG_BOARD_ARCHIVED % k)
+        _say(MSG_BOARD_ARCHIVED % (k, k))
     for line in _board_duplicate_lines(result["warnings"]):
         _say(line)
     _board_saved_lines(cur, code == 0)
