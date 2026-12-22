@@ -1584,7 +1584,7 @@ def os_problems(text):
 # Tarjeta c05, T3: la red solo llega a sl_cli por sl_trello, importado DENTRO de estas dos funciones (nunca al cargar el modulo) y solo con
 # los nombres de la interfaz que fijo c04 (Client, read_credentials, TrelloError, preview_step, sync_step, describe_write, WriteInfo).
 BOARD_NET_FUNCTIONS = ("_board_credentials", "_board_engine")
-SL_TRELLO_ALLOWED = ("Client", "read_credentials", "TrelloError", "preview_step", "sync_step", "describe_write", "WriteInfo")
+SL_TRELLO_ALLOWED = ("Client", "read_credentials", "TrelloError", "preview_step", "sync_step", "describe_write", "WriteInfo", "probe_card")
 
 
 def board_net_problems(text):

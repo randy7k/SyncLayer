@@ -4152,7 +4152,8 @@ def _board_engine(root, ctx, key, fingerprint, probe=None):
     cambia dentro de sync_step, tras la confirmacion; C3: `Guardado:` aun si lo que sigue falla). Cliente con transporte HTTPS propio
     de sl_trello salvo que una prueba ponga _BOARD_TRANSPORT. Imprime solo lineas fijas, claves y huellas. Con `probe` (el id de Trello de
     una tarjeta del mapa; `board unmap`) solo hace los dos GET de sl_trello.probe_card y devuelve {"state", "line"}: el estado y, si fallo, la
-    linea fija con la clave y el estado HTTP; no imprime ni escribe nada."""
+    linea fija con el estado HTTP y SIN la clave (failed_key None a proposito: un 404 de la LISTA no es "tarjeta borrada"); no imprime ni
+    escribe nada. El modulo sl_trello no sale de esta funcion: a _board_probe solo pasan `probe_card` y `TrelloError` ya resueltos."""
     import sl_trello
     files = ctx["files"]
     list_id = files["board"]["list"]
@@ -4160,7 +4161,7 @@ def _board_engine(root, ctx, key, fingerprint, probe=None):
     explain = sl_trello.TrelloError
     client = sl_trello.Client(ctx["credentials"], transport=_BOARD_TRANSPORT)
     if probe is not None:
-        return _board_probe(sl_trello, client, list_id, key, probe, explain)
+        return _board_probe(sl_trello.probe_card, sl_trello.TrelloError, client, list_id, probe, explain)
     if key is None:
         return _board_show_read(sl_trello.preview_step(client, list_id, ctx["rows"], mapping), explain, sl_trello.describe_write)
     cur = {"cards": dict(mapping["cards"]), "etag": files["map_etag"], "saved": False, "writing": False}
@@ -4177,13 +4178,14 @@ def _board_engine(root, ctx, key, fingerprint, probe=None):
     return _board_show_write(result, key, cur, explain)
 
 
-def _board_probe(sl_trello, client, list_id, key, ident, explain):
-    """El resultado de sl_trello.probe_card como {"state", "line"}; un TrelloError (ids invalidos, imposible tras parse_map) es `failed`."""
+def _board_probe(probe_card, trello_error, client, list_id, ident, explain):
+    """El resultado de `probe_card` (sl_trello.probe_card, resuelto por _board_engine) como {"state", "line"}; un `trello_error`
+    (sl_trello.TrelloError; ids invalidos, imposible tras parse_map) es `failed`."""
     result = None
     failure = None
     try:
-        result = sl_trello.probe_card(client, list_id, ident)
-    except sl_trello.TrelloError as exc:
+        result = probe_card(client, list_id, ident)
+    except trello_error as exc:
         failure = exc.reason
     if failure is not None:
         result = {"code": 1, "state": "failed", "reason": failure, "http_status": None}

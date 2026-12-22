@@ -191,7 +191,7 @@ por las plantillas de ruta ya cerradas (`/1/lists/{id}/cards` y `/1/cards/{id}?f
 | `present` | El id está en la lista, o el GET por id da 200 con `closed` falso | Exit 1, `MSG_BOARD_UNMAP_PRESENT`: la tarjeta existe; no se quita. |
 | `archived` | GET por id con 200 y `closed` verdadero | Exit 1, `MSG_BOARD_UNMAP_ARCHIVED`: archivada no es borrada. Se desarchiva en Trello, o se borra en Trello y se vuelve a correr `unmap`. |
 | `moved` | GET por id con 200 y otro `idList` | Exit 1, `MSG_BOARD_UNMAP_MOVED`: está en otra lista; se devuelve a la lista en Trello. |
-| `failed` | Cualquier otro caso: 401, 403, 400, 5xx, 429 agotado (reason `rate_limited`, sin número), timeout, conexión, TLS, redirección, respuesta grande o no JSON, o un 404 en el GET de la LISTA | Exit 1 con `_board_failure_line`, con la clave y el estado HTTP (3.2). Nada se quita. |
+| `failed` | Cualquier otro caso: 401, 403, 400, 5xx, 429 agotado (reason `rate_limited`, sin número), timeout, conexión, TLS, redirección, respuesta grande o no JSON, o un 404 en el GET de la LISTA | Exit 1 con `_board_failure_line`, con el estado HTTP y SIN la clave: `probe_card` no dice cuál de los dos GET falló y un 404 de la LISTA no debe leerse como «tarjeta borrada» (`failed_key` queda en `None` a propósito; 3.2 aplica a la lectura de `board read`). Nada se quita. |
 
 Por qué hace falta el GET de la lista con 200: demuestra que las credenciales valen y que tienen acceso al tablero. Sin él, un
 404 por un token de otro alcance o por un id del mapa ajeno se confundiría con «borrada». Riesgo residual (sin verificar): Trello

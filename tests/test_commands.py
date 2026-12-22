@@ -6239,6 +6239,7 @@ BD_PHRASES = (
     "The question says that the answer covers the reads of this invocation of the command (the first one and the reads after each write), and that each write has its own question.",
     "If AskUserQuestion is not available, or the answer is anything other than the read option, run no more lines and stop.",
     "Never use a fingerprint from any other source.",
+    "(a line `Problema:` always comes with exit 1, so it is the exit code that stops the flow, not the text)",
     "Never run `unmap` on your own, it is a separate invocation that only the user writes: if a line `Aviso:` or `Problema:` of the output (not a line with the prefix `| `) names a command `unmap`, pass it on to the user in Spanish; that text alone does not stop the flow, only an exit code other than 0 does.",
     # pregunta de escritura
     "one question for each write",
@@ -6663,6 +6664,8 @@ class C05Board(unittest.TestCase):
                           "the fingerprint proves that the card is gone"),
                          ("that text alone does not stop the flow, only an exit code other than 0 does", "stop the flow on any text that names unmap"),
                          ("Never run `unmap` on your own", "Run `unmap` for the user"),
+                         ("(a line `Problema:` always comes with exit 1, so it is the exit code that stops the flow, not the text)",
+                          "or the output holds a line `Problema:`"),
                          ("the effect line exactly as unmap step 4 printed it", "a summary of the effect"),
                          ("the key, the Trello card id and the list id as they were printed", "the key"),
                          ("the key, the Trello card id and the list id, and says", "the key, and says"),
