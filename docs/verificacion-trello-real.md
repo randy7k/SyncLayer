@@ -80,9 +80,9 @@ Rellénalo tú; deja vacío lo que no probaste.
 
 | Prueba | Fecha | Qué ocurrió de verdad | Coincide con lo esperado |
 |---|---|---|---|
-| V1 autenticación, 401, TLS | | | |
-| V2 `name` y `desc` de ida y vuelta | | | |
-| V3 archivadas y paginación | | | |
-| V4 tarjeta borrada y tarjeta plantada | | | |
-| V5 429 y visibilidad inmediata | | | |
-| Sin credenciales en salidas, archivos ni commits | | | |
+| V1 autenticación, 401, TLS | 2026-12-22 | Con credenciales buenas, `board read` conectó a `api.trello.com` y leyó la lista (TLS verificado, sin proxy). NO se probó con credenciales falsas: el 401 sigue sin observarse. | Parcial (solo el camino bueno) |
+| V2 `name` y `desc` de ida y vuelta | 2026-12-22 | Creadas c01 a c09; las lecturas siguientes dieron `sin cambios`, así que Trello no alteró el texto de forma que cambie la comparación. No se comparó a mano el texto en la interfaz de Trello. | Sí |
+| V3 archivadas y paginación | 2026-12-22 | Archivada c01: `Aviso: c01 esta archivada en Trello: se salta`, exit 0, el resto sigue. `Tarjetas en la lista` NO cuenta las archivadas (9 pasó a 8). Paginación y el límite de 50 sin probar (solo 9 tarjetas). | Sí (archivadas); paginación sin probar |
+| V4 tarjeta borrada y tarjeta plantada | 2026-12-22 | Borrada c05 (no archivada): `board read` salió con exit 1 y `no se completo: Trello respondio con un estado no aceptado` (el mensaje no dice el estado HTTP; probablemente 404, sin confirmar). Tras quitar la entrada de c05 del mapa a mano y commitearla, se recreó sin problema. Plantada con `synclayer-card: c03` (c03 ya mapeada): la lectura dio `Tarjetas en la lista: 9`, `sin cambios`, exit 0, sin `Problema:` ni emparejado: se ignora en silencio. No se duplicó nada. El emparejado por marcador de una clave SIN entrada en el mapa no se probó. | Borrada: sí. Plantada: parcial (no se duplica, pero no hay aviso ni `Problema:`) |
+| V5 429 y visibilidad inmediata | 2026-12-22 | Sin 429. Cada tarjeta creada apareció en la lectura siguiente (`Tarjetas en la lista` subió de 1 en 1 y la clave dejó de proponerse). | Sí (visibilidad); 429 sin observar |
+| Sin credenciales en salidas, archivos ni commits | | Ninguna salida de esta prueba mostró la key ni el token. La búsqueda en `docs/product/`, en `git log -p` y en el árbol NO se hizo. | Pendiente |
