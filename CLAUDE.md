@@ -68,6 +68,12 @@ Aviso de procesos de espera huérfanos (se ejecuta desde el clon, no se instala;
 python -I -B tools/orphan_check.py [--min-age MINUTOS] [--show-cmdline]
 ```
 
+Prueba real automatizada de Trello (la ejecuta el USUARIO en su consola, nunca el modelo; crea y actualiza tarjetas c901 a c905 en una lista descartable con las variables `SYNCLAYER_TRELLO_KEY` y `SYNCLAYER_TRELLO_TOKEN`; nunca se ha ejecutado contra un Trello real; ver `docs/verificacion-trello-real.md`, «Prueba real automatizada»):
+
+```
+python -I -B tools/trello_live_check.py --list ID_DE_24_HEX --this-list-is-disposable [--steps S1,S2,...|all] [--non-interactive] [--confirm-list ID] [--report ARCHIVO]
+```
+
 CLI de los comandos `/sl-*` (Fase 8, T6 a T8; se ejecuta desde el clon, no se instala; lee, escribe la configuración con `--global` y, desde T8,
 ejecuta el instalador con Windows PowerShell por su ruta fija; desde la Fase 9, `level N` sin `--global` escribe el nivel del proyecto y `level --inherit --confirm HUELLA` BORRA las copias del proyecto). `--target` es obligatorio (ruta absoluta con unidad). `apply --confirm` INSTALA DE
 VERDAD: en las pruebas pasa siempre `--target` a una carpeta temporal, nunca el `~/.claude` real:

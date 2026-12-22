@@ -95,3 +95,29 @@ Rellénalo tú; deja vacío lo que no probaste.
 | V5 429 y visibilidad inmediata | 2026-12-22 | Sin 429. Cada tarjeta creada apareció en la lectura siguiente (`Tarjetas en la lista` subió de 1 en 1 y la clave dejó de proponerse). | Sí (visibilidad); 429 sin observar |
 | V6 estado real de borrada, movida y desconocida | | | |
 | Sin credenciales en salidas, archivos ni commits | | Ninguna salida de esta prueba mostró la key ni el token. La búsqueda en `docs/product/`, en `git log -p` y en el árbol NO se hizo. | Pendiente |
+
+## Prueba real automatizada
+
+Hay un script que repite estas comprobaciones contra una lista descartable y apunta el resultado. Lo ejecutas tú, en tu consola, con las variables de entorno definidas como en «Antes de empezar» (paso 5). El script NUNCA se ha ejecutado contra un Trello real: hasta que lo corras y anotes el resultado en el registro, nada de lo que hace está verificado.
+
+```
+python -I -B tools/trello_live_check.py --list <id-de-la-lista> --this-list-is-disposable [--confirm-list <el-mismo-id>]
+```
+
+Opciones: `--steps S1,S3,...` o `all` (por defecto, S1 a S5 más S6 a S8); `--non-interactive` omite los semimanuales (con `--steps` explícito salen SKIPPED, y también si no hay entrada, EOF); `--confirm-list <id>` (igual a `--list`) sustituye a la pregunta en la que, antes de la primera escritura, el script te pide reescribir el id de la lista (con `--non-interactive` y pasos que escriben, S3 o S5, es obligatoria; si no coincide, código 2 sin escribir); y `--report <archivo>` (guarda la salida; no sobrescribe un archivo existente y se rechaza una ruta dentro del repositorio, porque lleva ids de lista y de tarjetas: guárdalo fuera de cualquier repositorio).
+
+Qué hace, con claves sintéticas `c901` a `c905` y un mapa en memoria (sin lanzador, sin `sl_cli`, sin git; nunca borra ni archiva):
+
+- Se niega (código 1, sin escribir) si la lista tiene alguna tarjeta que no lleve el marcador de una clave `c9xx`, y repite esa comprobación antes de cada escritura. NO impide escribir en una lista vacía de un tablero real (por eso pide reescribir el id) ni ve las tarjetas archivadas. Usa una lista nueva y vacía en cada corrida: S2 falla y corta la corrida si no está vacía. Antes de leer las credenciales comprueba que `sl_trello` y los módulos que importa salen de la carpeta `tools/` del script.
+- **S1** credenciales inventadas: un GET real debe dar un error de estado; anota el estado HTTP real (V1).
+- **S2** vista previa de la lista vacía: solo altas.
+- **S3** crea `c901` a `c903`, una escritura por invocación, confirmando con la huella de esa vista previa.
+- **S4** ida y vuelta (V2): la lectura siguiente debe dar «sin cambios»; si no, imprime solo los nombres de los campos que difieren.
+- **S5** cambia el título de `c901`, lo actualiza y vuelve a leer.
+- **S6** (semimanual, V4) te pide crear a mano una tarjeta cuya descripción empiece por `synclayer-card: c902`; espera el aviso de marcador duplicado y ninguna escritura sobre `c902`.
+- **S7** (semimanual, V3) te pide archivar la tarjeta de `c903`; espera el aviso de archivada y que se salte solo esa clave.
+- **S8** (semimanual, V4a y V6) te pide ELIMINAR la tarjeta original de `c902` (en la interfaz de Trello hay que archivarla primero y luego usar «Eliminar»; archivarla sola no vale) y la indica por su título sintético, porque el id de 24 hexadecimales no se ve en la interfaz (el script lo imprime solo como dato). Comprueba con `probe_card` que da «absent» y que el GET por id da el estado HTTP 404, además de `c901` presente y, solo si S7 llegó a preguntar, `c903` archivada.
+
+Lo que imprime sale de plantillas fijas y de datos del propio script (claves, ids, nombres de campo, estados); nunca texto devuelto por Trello ni credenciales. Termina con una tabla PASS, FAIL o SKIPPED por paso y código de salida 0 solo si no hubo FAIL.
+
+Qué NO cubre: el 429 real y la visibilidad inmediata en condiciones de carga (S9, NO PROBADO), la paginación y el límite de 50 tarjetas, las capas de `sl_cli`, el lanzador y la skill `/sl-board`, ni Claude Code real. Las tarjetas creadas siguen en la lista: borra el tablero descartable y revoca el token al terminar.
