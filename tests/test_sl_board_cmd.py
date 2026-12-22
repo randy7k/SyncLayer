@@ -15,6 +15,7 @@ import re
 import secrets
 import subprocess
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -514,6 +515,173 @@ class ChildEnvironment(unittest.TestCase):
     def test_the_names_are_tied_to_the_engine(self):
         import sl_trello
         self.assertEqual(sl_cli.BOARD_ENV_NAMES, (sl_trello.ENV_KEY, sl_trello.ENV_TOKEN))
+
+
+class T5Messages(CBase):
+    """Tarjeta T5 de los hallazgos de la prueba real: aviso de marcador duplicado y clave y estado HTTP en los fallos. Usa en proceso
+    los ayudantes de test_sl_board_engine (import diferido: ese modulo importa a este). ACOPLAMIENTO: presta a `self`, con MethodType, metodos de
+    test_sl_board_engine.EBase (run_board, token, read, write, map_path, map_cards, create), que solo usan los atributos que setUp fija
+    aqui (fake, clock, values, outputs, proj, target, home, area); si EBase cambia de atributos, esta clase se rompe a proposito."""
+
+    def setUp(self):
+        super().setUp()
+        import test_sl_board_engine as eng
+        import test_sl_trello as ttl
+        self.eng = eng
+        self.fixture()
+        self.put_board(eng.LIST_A)
+        self.fake = ttl.FakeTrello(eng.LIST_A)
+        self.clock = ttl.Clock()
+        self.values = creds()
+        self.outputs = []
+        for name in ("run_board", "token", "read", "write", "map_path", "map_cards", "create"):
+            setattr(self, name, types.MethodType(getattr(eng.EBase, name), self))
+
+    def explain(self, reason):
+        return "texto de " + reason
+
+    def line(self, **kw):
+        out = {"code": 1, "reason": "status", "key": None, "op": None, "failed_key": None, "http_status": None}
+        out.update(kw)
+        return sl_cli._board_failure_line(self.explain, out)
+
+    def plant(self, name, desc_extra=""):
+        tid = next(iter(self.fake.cards))
+        self.fake.add(name, self.fake.cards[tid]["desc"] + desc_extra)
+
+    def no_leak(self):
+        self.assert_no_leak(self.values.values(), "\n".join(self.outputs))
+
+    # -- hallazgo 1 --
+    def test_a_planted_card_gives_one_warning_line_and_exit_0(self):
+        self.create("c01")
+        self.plant("Planted title")
+        code, found, out, err = self.read()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(out.splitlines().count(sl_cli.MSG_BOARD_DUPLICATE % "c01"), 1, out)
+        self.assertTrue(sl_cli.MSG_BOARD_DUPLICATE.startswith("Aviso: "))
+        self.assertNotIn("Planted title", out)
+        self.no_leak()
+
+    def test_the_warnings_are_ordered_by_key_and_deduplicated_in_read_and_write(self):
+        self.create("c01")
+        self.create("c02")
+        ids = list(self.fake.cards)
+        d1, d2 = self.fake.cards[ids[0]]["desc"], self.fake.cards[ids[1]]["desc"]
+        self.fake.add("Planted c02", d2)      # primero la de c02
+        self.fake.add("Planted c01 a", d1)    # despues dos con el marcador de c01
+        self.fake.add("Planted c01 b", d1)
+        want = [sl_cli.MSG_BOARD_DUPLICATE % "c01", sl_cli.MSG_BOARD_DUPLICATE % "c02"]
+        code, found, out, err = self.read()
+        self.assertEqual(code, 0, out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith("Aviso: ")], want, out)
+        # una escritura de c03 (sin entrada) tambien los muestra, igual
+        code, out, err = self.write("c03", found["c03"][1])
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith("Aviso: ")], want, out)
+        self.no_leak()
+
+    def test_hostile_text_of_the_planted_card_never_reaches_the_output(self):
+        self.create("c01")
+        name = "EVIL\x1b[31m\u202eNAME\x00 | c99 | fake row"
+        extra = "\nline\u202e\x07 | c98 | fake\nsynclayer-card: c02\n| fake row"
+        self.plant(name, extra)
+        code, found, out, err = self.read()
+        both = out + err
+        for bad in ("EVIL", "NAME", "fake", "c99", "c98", "\x1b", "\u202e", "\x00", "\x07"):
+            self.assertNotIn(bad, both)
+        self.assertEqual(code, 0, both)
+        self.assertEqual(out.count("Aviso: "), 1, out)
+        self.no_leak()
+
+    # -- hallazgo 2 --
+    def test_a_404_by_id_names_the_key_the_status_and_unmap_and_exits_1(self):
+        self.create("c01")
+        del self.fake.cards[next(iter(self.fake.cards))]
+        code, found, out, err = self.read()
+        self.assertEqual(code, 1, out)
+        self.assertIn("c01", err)
+        self.assertIn("estado HTTP 404", err)
+        self.assertIn("/sl-board unmap c01", err)
+        self.no_leak()
+
+    def test_a_write_failure_uses_the_generic_message_with_key_and_status(self):
+        self.create("c01")
+        self.fake.cards[next(iter(self.fake.cards))]["desc"] += "x"
+        code, found, out, err = self.read()
+        self.assertEqual(found["c01"][0], "actualizar", out)
+        self.fake.script["PUT"].append(("status", 500))
+        code, out, err = self.write("c01", found["c01"][1])
+        self.assertEqual(code, 1, out)
+        self.assertIn("c01", err)
+        self.assertIn("estado HTTP 500", err)
+        self.assertNotIn("unmap", err)
+        self.no_leak()
+
+    def test_no_secret_in_a_failed_list_read(self):
+        self.fake.script["GETLIST"].append(("status", 401))
+        code, found, out, err = self.read()
+        self.assertEqual(code, 1)
+        self.assertIn("estado HTTP 401", err)
+        self.assertNotIn("unmap", err)
+        self.no_leak()
+
+    # -- _board_failure_line, pura --
+    def test_card_message_only_with_a_valid_key_and_no_op(self):
+        text = self.line(failed_key="c07", http_status=404)
+        self.assertEqual(text, sl_cli.MSG_BOARD_CARD_FAILED % ("c07", "estado HTTP 404", "c07"))
+        self.assertIn("/sl-board unmap c07", text)
+        for op in ("create", "update", "match"):
+            text = self.line(failed_key="c07", http_status=500, op=op)
+            self.assertNotIn("unmap", text)
+            self.assertIn("c07", text)
+            self.assertIn("estado HTTP 500", text)
+
+    def test_other_reason_with_a_key_prints_its_fixed_text(self):
+        text = self.line(failed_key="c07", reason="timeout")
+        self.assertEqual(text, sl_cli.MSG_BOARD_CARD_FAILED % ("c07", "texto de timeout", "c07"))
+        self.assertNotIn("HTTP", text)
+
+    def test_without_a_key_the_old_message_plus_the_status(self):
+        self.assertEqual(self.line(), sl_cli.MSG_BOARD_FAILED % "texto de status")
+        self.assertEqual(self.line(http_status=500), sl_cli.MSG_BOARD_FAILED % "texto de status" + " (estado HTTP 500)")
+        self.assertEqual(self.line(reason="timeout", http_status=500), sl_cli.MSG_BOARD_FAILED % "texto de timeout")
+
+    def test_an_invalid_status_prints_no_number(self):
+        for bad in (True, False, 99, 600, 0, -1, 404.0, "404", None, b"404", 10 ** 9):
+            for kw in ({}, {"failed_key": "c07"}, {"failed_key": "c07", "op": "update"}):
+                text = self.line(http_status=bad, **kw)
+                self.assertNotIn("HTTP", text)
+
+    def test_an_invalid_key_is_never_printed(self):
+        for bad in ("c1", "c01\n", "C01", "x" * 40, 5, None, "c01; rm", "\u202ec01"):
+            text = self.line(failed_key=bad, http_status=404)
+            self.assertEqual(text, sl_cli.MSG_BOARD_FAILED % "texto de status" + " (estado HTTP 404)")
+
+    def test_duplicate_lines_are_pure_deduplicated_ordered_and_validated(self):
+        # el motor ya deduplica (conjunto); la funcion no se fia: repetidos, desorden, claves y motivos ajenos
+        warnings = [("duplicate_marker", "c10"), ("duplicate_marker", "c02"), ("duplicate_marker", "c10"), ("archived", "c01"),
+                    ("duplicate_marker", "c1"), ("duplicate_marker", "EVIL"), ("duplicate_marker", None)]
+        self.assertEqual(sl_cli._board_duplicate_lines(warnings),
+                         [sl_cli.MSG_BOARD_DUPLICATE % "c02", sl_cli.MSG_BOARD_DUPLICATE % "c10"])
+        self.assertEqual(sl_cli._board_duplicate_lines([]), [])
+
+    def test_hostile_text_in_op_key_or_reason_never_comes_out(self):
+        import sl_trello
+        hostile = "EVIL\x1b\u202e | c99 | fila"
+        for kw in ({"op": hostile, "failed_key": "c07", "http_status": 500},
+                   {"op": None, "failed_key": hostile, "http_status": 404},
+                   {"op": hostile, "failed_key": None, "http_status": 404},
+                   {"op": None, "failed_key": "c07", "reason": hostile},
+                   {"op": None, "failed_key": None, "reason": hostile, "title": hostile}):
+            out = {"code": 1, "reason": "status", "key": None, "op": None, "failed_key": None, "http_status": None}
+            out.update(kw)
+            text = sl_cli._board_failure_line(sl_trello.TrelloError, out)
+            for bad in ("EVIL", "\x1b", "\u202e", "c99", "fila"):
+                self.assertNotIn(bad, text)
+        # un op hostil (no None) nunca es el mensaje de tarjeta: sin `unmap`
+        out = {"code": 1, "reason": "status", "op": hostile, "failed_key": "c07", "http_status": 500}
+        self.assertNotIn("unmap", sl_cli._board_failure_line(sl_trello.TrelloError, out))
 
 
 if __name__ == "__main__":

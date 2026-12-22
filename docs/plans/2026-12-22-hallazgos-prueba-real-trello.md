@@ -126,7 +126,7 @@ Cambios en `sl_trello`:
 
 ```
 MSG_BOARD_CARD_FAILED = ("no se completo: no se pudo leer en Trello la tarjeta del mapa de %s (%s). Si se borro en Trello, el "
-                         "usuario puede quitar su entrada del mapa con /sl-board unmap %s; si no, revisa el acceso al tablero")
+                         "usuario puede quitar su entrada del mapa con /sl-board unmap %s; si no, el usuario revisa el acceso al tablero")
 MSG_BOARD_HTTP = "estado HTTP %d"
 ```
 

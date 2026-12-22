@@ -369,6 +369,11 @@ MSG_BOARD_PERSIST_MATCH = ("no se pudo guardar el mapa al guardar una tarjeta em
 MSG_BOARD_BAD_KEY = "la lectura devolvio una escritura con una clave no valida: no se muestra nada mas"
 MSG_BOARD_READ_END = "Fin de la lectura: %d escrituras"
 MSG_BOARD_FAILED = "no se completo: %s"
+MSG_BOARD_CARD_FAILED = ("no se completo: no se pudo leer en Trello la tarjeta del mapa de %s (%s). Si se borro en Trello, el "
+                         "usuario puede quitar su entrada del mapa con /sl-board unmap %s; si no, el usuario revisa el acceso al tablero")
+MSG_BOARD_HTTP = "estado HTTP %d"
+MSG_BOARD_DUPLICATE = ("Aviso: en la lista hay otra tarjeta con el marcador de %s, que ya esta en el mapa: se ignora (no se "
+                       "empareja, no se guarda y no se escribe sobre ella); si no la creo SyncLayer, el usuario la revisa en Trello")
 MSG_BOARD_UNKNOWN_REASON = "motivo desconocido"
 MSG_BOARD_NOTHING = ("la clave %s ya no tiene una escritura pendiente: no se escribio nada. El usuario vuelve a leer con /sl-board")
 MSG_BOARD_INIT_TOKEN = ("Huella del alta del tablero: %s. Guardarlo es decision del usuario: hace falta su respuesta afirmativa a la "
@@ -4011,6 +4016,36 @@ def _board_reason_text(explain, reason):
         return MSG_BOARD_UNKNOWN_REASON
 
 
+def _board_http_text(out):
+    """` estado HTTP N` (el texto de MSG_BOARD_HTTP) solo con `reason` igual a `status` y un `http_status` que sea un int EXACTO de 100 a
+    599; en otro caso None. Lee solo el dict del resultado, nunca un objeto de error."""
+    status = out.get("http_status")
+    if out.get("reason") == "status" and type(status) is int and 100 <= status <= 599:
+        return MSG_BOARD_HTTP % status
+    return None
+
+
+def _board_failure_line(explain, out):
+    """PURA: la linea de un fallo de preview_step o sync_step. MSG_BOARD_CARD_FAILED (nombra /sl-board unmap, que esta funcion no
+    ejecuta) SOLO con `failed_key` valido y `op` None (fallo de la lectura por id de una tarjeta del mapa); con un `op` de escritura, el
+    mensaje generico con la clave y el estado; sin clave valida, MSG_BOARD_FAILED. Imprime solo `failed_key` (validada) y `http_status`
+    (validado) del dict, nunca atributos de un error ni texto del tablero."""
+    reason = _board_reason_text(explain, out.get("reason"))
+    http = _board_http_text(out)
+    key = out.get("failed_key")
+    if not (type(key) is str and sl_product.valid_key(key)):
+        return MSG_BOARD_FAILED % (reason + (" (%s)" % http if http else ""))
+    if out.get("op") is None:
+        return MSG_BOARD_CARD_FAILED % (key, http or reason, key)
+    return MSG_BOARD_FAILED % ("%s (%s)" % (reason, key + ", " + http if http else key))
+
+
+def _board_duplicate_lines(warnings):
+    """Una linea `Aviso:` por clave validada con el aviso `duplicate_marker`, sin repetir y ordenada por numero de clave."""
+    keys = set(k for reason, k in warnings if reason == "duplicate_marker" and type(k) is str and sl_product.valid_key(k))
+    return [MSG_BOARD_DUPLICATE % k for k in sorted(keys, key=_board_number)]
+
+
 def _board_saved_lines(cur, ok):
     """C3: `Guardado: docs/product/board-map.json` siempre que el mapa cambio en esta invocacion (tambien si lo que sigue fallo) y, ante
     un fallo, el aviso de que quedo modificado y hay que versionarlo."""
@@ -4026,7 +4061,7 @@ def _board_show_read(out, explain, describe):
     if out["listed"] is not None:
         _say(MSG_BOARD_LISTED % (out["listed"], BOARD_LIST_SUSPECT))
     if out["code"] != 0:
-        _say(MSG_BOARD_FAILED % _board_reason_text(explain, out["reason"]), sys.stderr)
+        _say(_board_failure_line(explain, out), sys.stderr)
         return 1
     if not all(sl_product.valid_key(info.key) for info in out["writes"]):
         _say(MSG_BOARD_BAD_KEY, sys.stderr)
@@ -4041,6 +4076,8 @@ def _board_show_read(out, explain, describe):
         lines = [MSG_BOARD_ARCHIVED % key for key in sorted(set(archived), key=_board_number) if sl_product.valid_key(key)]
     for line in lines:
         _say(visible_escapes(line))
+    for line in _board_duplicate_lines(out["warnings"]):
+        _say(line)
     for key in sorted(out["matches"], key=_board_number):
         if sl_product.valid_key(key):
             _say(MSG_BOARD_UNPAIRED % key)
@@ -4075,12 +4112,14 @@ def _board_show_write(result, key, cur, explain):
         if result["reason"] == "persist_failed" and result["op"] == "match":
             _say(MSG_BOARD_PERSIST_MATCH, sys.stderr)
         else:
-            _say(MSG_BOARD_FAILED % _board_reason_text(explain, result["reason"]), sys.stderr)
+            _say(_board_failure_line(explain, result), sys.stderr)
         before = [k for k in result["matched"] if sl_product.valid_key(k)]
         if before:
             _say(MSG_BOARD_PAIRED_BEFORE % ", ".join(before))
     for k in archived:
         _say(MSG_BOARD_ARCHIVED % k)
+    for line in _board_duplicate_lines(result["warnings"]):
+        _say(line)
     _board_saved_lines(cur, code == 0)
     return code
 
