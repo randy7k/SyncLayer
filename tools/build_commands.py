@@ -33,7 +33,7 @@ import sys
 PREFIXES = ("sl", "synclayer")
 # Comandos con lanzador (T10), comandos sin el (T10b: handoff) y comandos hibridos (Fase 10: clear; despues prd, backlog, sprint, release y board). La plantilla de un comando
 # sin lanzador no lleva el fragmento comun (que habla de lo que imprime el comando) ni la linea de invocacion, ni nombra el
-# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus lineas de invocacion: tres en clear, cinco en prd, seis en backlog, trece en sprint; en release, la lista de RELEASE_ALLOWED; en board, cinco del lanzador y la lista BOARD_ALLOWED).
+# lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus lineas de invocacion: tres en clear, cinco en prd, seis en backlog, trece en sprint; en release, la lista de RELEASE_ALLOWED; en board, ocho del lanzador (board, read, write, init, init --confirm, unmap, unmap --confirm de la lectura y unmap --confirm de la baja) y la lista BOARD_ALLOWED).
 LAUNCHER_COMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
 STANDALONE_COMMANDS = ("handoff",)
 HYBRID_COMMANDS = ("clear", "prd", "backlog", "sprint", "release", "board")
