@@ -1,0 +1,88 @@
+# Prueba real de la integración con Trello
+
+Guía para que el propietario compruebe, con un tablero descartable, lo que las pruebas automáticas no pueden comprobar (V1 a V5 de «Límites de la integración con el tablero» del `README.md`). Todas las pruebas del repositorio usan un servicio simulado: nada de esto está verificado contra un Trello real hasta que rellenes el registro del final. No marques nada como verificado en la documentación hasta entonces.
+
+Lo que sigue son pasos para ejecutar tú, a mano. Nada de esta guía se ejecutó.
+
+## Antes de empezar
+
+1. **Reinstala.** Las skills `/sl-board` y `/synclayer-board` y el lanzador nuevo solo llegan a `~/.claude` al reinstalar. Haz primero un `-DryRun` y lee lo que dice:
+
+   ```
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -DryRun
+   ```
+
+   Si el ensayo sale bien, instala sin `-DryRun`. Reinicia después las sesiones de Claude Code abiertas.
+2. **Trabaja en una copia del proyecto, no en el original.** `board init` y `board write` escriben `docs/product/board.json` y `docs/product/board-map.json` y hacen commits. Haz un clon local temporal (por ejemplo, `git clone c:\NotionGroup\SyncLayer <carpeta-temporal>`), abre Claude Code en esa carpeta y bórrala al terminar. El clon trae las tarjetas c01 a c05 del sprint s1.
+3. **Tablero descartable.** Crea en Trello un tablero nuevo solo para esto, con una lista vacía (por ejemplo, «Prueba SyncLayer»). No uses un tablero con datos reales ni compartido con otras personas: lo que envía `/sl-board` (títulos y notas de release) lo ve cualquiera que vea el tablero.
+4. **API key y token.** Crea una key desde la administración de Power-Ups de Trello (el token lo autoriza tu usuario). Pide lectura y escritura, y una expiración corta (por ejemplo, 1 día). Los pasos exactos siguen la documentación de Trello y pueden haber cambiado: si difieren, anótalo en el registro.
+5. **Variables de entorno, solo en esta consola.** En PowerShell, con tus valores, y abre Claude Code desde esa misma consola:
+
+   ```
+   $env:SYNCLAYER_TRELLO_KEY = '<tu-key>'
+   $env:SYNCLAYER_TRELLO_TOKEN = '<tu-token>'
+   ```
+
+   Nunca los escribas en un archivo del repositorio ni los pegues en el chat. Las hereda toda orden de esa sesión: úsala solo para esta prueba.
+6. **Id de la lista.** Son 24 caracteres hexadecimales. Una forma posible es abrir el JSON del tablero en el navegador, con tu sesión de Trello, y copiar el `id` de la lista (si el procedimiento cambia, anótalo). Guárdalo con `/sl-board init <id-de-la-lista>` y contesta la pregunta.
+
+## Qué observar
+
+Para cada prueba, anota en el registro lo que ocurrió de verdad. «Esperado» es lo que dicen el código y el README; si Trello hace otra cosa, eso es el hallazgo.
+
+### V1. Autenticación y errores reales (TLS, 401)
+
+1. Con una key y un token inventados pero con forma válida (8 a 512 caracteres alfanuméricos, por ejemplo `aaaaaaaaaaaa`), corre `/sl-board`, contesta que sí a la pregunta de lectura y mira el resultado.
+2. **Esperado:** `board read` sale con código 1 y un mensaje fijo con la razón (por ejemplo, un `status`); no aparece ninguna credencial en la salida; no se crea ni se modifica nada.
+3. Anota el estado HTTP real que Trello da para una credencial mala y si el mensaje es comprensible. Después vuelve a poner las credenciales buenas.
+4. Si la conexión falla por el certificado (por ejemplo, una red con inspección TLS), anótalo: el cliente verifica el certificado y no usa proxy.
+
+### V2. Ida y vuelta de `name` y `desc`
+
+1. Con las credenciales buenas, corre `/sl-board`, contesta la lectura y la escritura de la primera tarjeta (c01).
+2. En Trello, abre la tarjeta creada y compara el título y la descripción con lo que mostró la pregunta (la primera línea de la descripción debe ser `synclayer-card: c01`).
+3. Vuelve a correr `/sl-board` (otra lectura).
+4. **Esperado:** `sin cambios` para c01. Si Trello cambió el texto (recortes, saltos de línea, markdown, espacios), la lectura propondrá una actualización de c01 cada vez: anota exactamente qué cambió; eso obliga a ajustar el motor.
+
+### V3. Paginación y tarjetas archivadas
+
+1. Escribe las cinco tarjetas (una pregunta y una escritura por cada una). Compara `Tarjetas en la lista: N` de la lectura con las que ves en la lista de Trello.
+2. Archiva en Trello una tarjeta ya escrita (por ejemplo, c01). Corre otra lectura.
+3. **Esperado:** un `Aviso:` de tarjeta archivada y se salta solo esa clave; el resto sigue. Anota si `Tarjetas en la lista` cuenta o no las archivadas (si la API las devuelve).
+4. Opcional: crea a mano en Trello hasta tener 50 tarjetas en la lista. **Esperado:** la lectura sale con código 1 por `list_suspect` y no crea tarjetas nuevas. Anota si la lista devuelve las 50 en una sola respuesta o recortada (paginación).
+
+### V4. Tarjeta borrada y tarjeta plantada
+
+1. Borra en Trello (no archives) una tarjeta mapeada, por ejemplo c05, y corre una lectura. **Esperado (suposición del README):** código 1 y el lote bloqueado, porque el GET por id no da 200. Anota el estado real que devolvió Trello. Para recuperar el tablero, quita la entrada de c05 de `docs/product/board-map.json` a mano en la copia.
+2. Crea a mano en Trello una tarjeta cuyo título sea cualquiera y cuya descripción empiece por `synclayer-card: c03`. Corre una lectura. **Esperado:** se empareja o se bloquea con un `Problema:` (clave que no coincide, emparejado ambiguo), nunca se duplica en silencio. Anota qué salió y si la pregunta de escritura mostró el aviso de tarjetas emparejadas.
+
+### V5. Límite de peticiones (429) y visibilidad inmediata
+
+1. Provocar un 429 real es difícil y no hace falta insistir: si durante la prueba aparece `rate_limited` o un mensaje de espera, anota cuándo y con cuántas peticiones.
+2. **Visibilidad inmediata:** justo después de una escritura que crea una tarjeta, corre la lectura siguiente. **Esperado:** `sin cambios` para esa clave (la tarjeta nueva aparece enseguida en la lista). Si no aparece y la lectura propone crearla otra vez, anótalo: sería una duplicación posible.
+
+### Comprobaciones transversales
+
+- Cada escritura tuvo su propia pregunta con `No escribir` primero y ninguna opción recomendada.
+- Ninguna salida, ningún archivo de `docs/product/`, ningún commit (`git log -p`) ni la carpeta del clon contienen la key ni el token. Búscalos con las herramientas de tu editor.
+- Los commits fueron solo `product: board init` y `product: board map <clave>`, y tocaron solo `docs/product/`.
+- Un Ctrl+C durante una escritura (si quieres probarlo) deja `Guardado: docs/product/board-map.json` y un mensaje; la lectura siguiente empareja por marcador.
+
+## Al terminar
+
+1. **Revoca el token** en Trello y cierra la consola con las variables definidas (o borra las variables de esa sesión).
+2. Borra el tablero descartable y la carpeta del clon.
+3. Rellena el registro y decide qué pasa con los límites del README: las marcas «sin verificar» se cambian después, a mano y con tu registro delante, no antes.
+
+## Registro
+
+Rellénalo tú; deja vacío lo que no probaste.
+
+| Prueba | Fecha | Qué ocurrió de verdad | Coincide con lo esperado |
+|---|---|---|---|
+| V1 autenticación, 401, TLS | | | |
+| V2 `name` y `desc` de ida y vuelta | | | |
+| V3 archivadas y paginación | | | |
+| V4 tarjeta borrada y tarjeta plantada | | | |
+| V5 429 y visibilidad inmediata | | | |
+| Sin credenciales en salidas, archivos ni commits | | | |
