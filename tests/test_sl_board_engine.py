@@ -208,7 +208,7 @@ class Write(EBase):
         before = self.fake.count("POST")
         code, out, err = self.write("c01", found["c01"][1])
         self.assertEqual((code, err), (0, ""), out)
-        self.assertEqual(out.splitlines()[1:], ["Resultado: creada", SAVED])
+        self.assertEqual(out.splitlines()[1:], ["Resumen:", "- Se creo la tarjeta c01.", "Resultado: creada", SAVED])
         self.assertEqual(self.fake.count("POST"), before + 1)
         self.assertEqual(list(self.map_cards()), ["c01"])
         self.assertEqual(self.map_cards()["c01"], list(self.fake.cards)[0])
@@ -239,7 +239,7 @@ class Write(EBase):
         self.assertEqual(found["c02"][0], "actualizar")
         code, out, err = self.write("c02", found["c02"][1])
         self.assertEqual((code, err), (0, ""), out)
-        self.assertEqual(out.splitlines()[1:], ["Resultado: actualizada"])
+        self.assertEqual(out.splitlines()[1:], ["Resumen:", "- Se actualizo la tarjeta c02.", "Resultado: actualizada"])
         self.assertEqual(self.fake.count("PUT"), 1)
         put = self.fake.writes()[-1]
         self.assertEqual(sorted(put["body"]), ["name"])
@@ -300,7 +300,8 @@ class Write(EBase):
         code, found, out, err = self.read()
         code, out, err = self.write("c02", found["c02"][1])
         self.assertEqual((code, err), (0, ""), out)
-        self.assertEqual(out.splitlines()[1:], ["Resultado: creada", sl_cli.MSG_BOARD_PAIRED_SAVED % "c01", SAVED])
+        self.assertEqual(out.splitlines()[1:], ["Resumen:", "- Se creo la tarjeta c02.", "Resultado: creada",
+                                                sl_cli.MSG_BOARD_PAIRED_SAVED % "c01", SAVED])
         self.assertEqual(sorted(self.map_cards()), ["c01", "c02"])
         self.assertEqual(self.fake.count("POST"), 2)   # c01 no se volvio a crear
 
@@ -311,7 +312,9 @@ class Write(EBase):
         self.fake.script["POST"].append(("error", "timeout"))
         code, out, err = self.write("c02", found["c02"][1])
         self.assertEqual(code, 1, out)
-        self.assertEqual(out.splitlines()[1:], [sl_cli.MSG_BOARD_PAIRED_BEFORE % "c01", SAVED])
+        motive, step = sl_cli.BOARD_PLAIN["create_unknown"]
+        self.assertEqual(out.splitlines()[1:], ["Resumen:", "- Atencion: %s (c02). Que hacer: %s." % (motive, step),
+                                                sl_cli.MSG_BOARD_PAIRED_BEFORE % "c01", SAVED])
         self.assertIn(sl_cli.MSG_BOARD_MAP_CHANGED, err.splitlines())
         self.assertIn(st.TrelloError("create_unknown").args[0], err)
         self.assertEqual(sorted(self.map_cards()), ["c01"])

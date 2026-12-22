@@ -359,6 +359,71 @@ MSG_BOARD_BAD_LIST = "valor invalido: lista: son 24 hexadecimales en minuscula (
 BOARD_LIST_SUSPECT = 50
 BOARD_VIEW_PROBLEMS = ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text", "moved")
 BOARD_RESULTS = {"created": "creada", "updated": "actualizada"}
+# Entrega 1 de Trello amigable, T1: el resumen en lenguaje claro (plan 3.1). BOARD_PLAIN es la tabla CERRADA motivo -> (motivo en llano,
+# paso a seguir) de todo lo que puede bloquear o frenar una lectura o una escritura: BOARD_VIEW_PROBLEMS, los problemas del plan
+# (sl_boardmap.PROBLEM_REASONS), sl_trello.REASONS y los dos estados sin escritura de board write. Una prueba exige que cubra todos. Son
+# textos fijos: nunca llevan texto del tablero, titulos, identificadores ni huellas.
+BOARD_SUMMARY_CAP = 20
+BOARD_WRITE_PLAIN_STATES = ("declined", "nothing")
+BOARD_FIELD_PLAIN = (("title", "titulo"), ("status", "estado"), ("points", "puntos"), ("tokens", "tokens"), ("release", "release"))
+BOARD_PLAIN = {
+    "key_mismatch": ("una tarjeta del tablero lleva el marcador de otra clave", "el usuario corrige o quita esa tarjeta en Trello y "
+                     "vuelve a leer con /sl-board"),
+    "ambiguous_match": ("hay mas de una tarjeta del tablero con el marcador de la misma clave", "el usuario deja una sola en Trello y "
+                        "vuelve a leer con /sl-board"),
+    "id_taken": ("una tarjeta del tablero con marcador ya pertenece a otra clave del mapa", "el usuario revisa en Trello cual debe "
+                 "quedar y vuelve a leer con /sl-board"),
+    "bad_card_text": ("una tarjeta del tablero tiene un marcador con un texto que SyncLayer no entiende", "el usuario corrige o quita "
+                      "esa tarjeta en Trello y vuelve a leer con /sl-board"),
+    "moved": ("una tarjeta del mapa esta en otra lista de Trello", "el usuario la devuelve a la lista configurada o la da de baja con "
+              "/sl-board unmap"),
+    "missing_board_card": ("una tarjeta del mapa ya no esta en la lista", "el usuario comprueba en Trello si se borro o se archivo y, "
+                           "si se borro, la da de baja con /sl-board unmap"),
+    "duplicate_id": ("dos claves del mapa apuntan a la misma tarjeta de Trello", "el usuario corrige docs/product/board-map.json a mano"),
+    "bad_board_card": ("una tarjeta del tablero tiene una forma que SyncLayer no entiende", "el usuario la revisa en Trello"),
+    "map_full": ("el mapa no admite mas tarjetas", "el usuario da de baja las tarjetas que ya no necesita con /sl-board unmap"),
+    "no_credentials": ("faltan las credenciales de Trello", "el usuario las define como variables de entorno antes de abrir Claude Code"),
+    "bad_credentials": ("las credenciales de Trello no tienen la forma esperada", "el usuario las vuelve a definir antes de abrir "
+                        "Claude Code"),
+    "bad_list_id": ("el identificador de la lista no es valido", "el usuario lo comprueba en docs/product/board.json"),
+    "timeout": ("Trello no respondio a tiempo", "el usuario vuelve a intentarlo en unos minutos"),
+    "connection": ("no se pudo conectar con Trello", "el usuario comprueba su conexion y vuelve a intentarlo"),
+    "tls": ("la conexion segura con Trello fallo", "el usuario comprueba su conexion y vuelve a intentarlo"),
+    "redirect": ("Trello respondio con una redireccion, que no se sigue", "el usuario vuelve a intentarlo mas tarde"),
+    "status": ("Trello rechazo la peticion", "el usuario comprueba las credenciales y la lista, y vuelve a intentarlo"),
+    "rate_limited": ("Trello limito el ritmo de peticiones", "el usuario espera unos minutos y vuelve a intentarlo"),
+    "too_big": ("la respuesta de Trello es demasiado grande", "el usuario revisa la lista en Trello"),
+    "bad_json": ("la respuesta de Trello no se pudo leer", "el usuario vuelve a intentarlo mas tarde"),
+    "bad_response": ("la respuesta de Trello no tiene la forma esperada", "el usuario vuelve a intentarlo mas tarde"),
+    "budget": ("se agoto el maximo de peticiones de esta vez", "el usuario vuelve a leer con /sl-board para seguir"),
+    "create_unknown": ("no se sabe si Trello creo la tarjeta", "el usuario vuelve a leer con /sl-board antes de repetir: si ya existe, "
+                       "se empareja sola"),
+    "persist_failed": ("no se pudo guardar el mapa", "el usuario revisa docs/product/board-map.json y vuelve a leer con /sl-board"),
+    "confirm_failed": ("no se pudo confirmar la escritura", "el usuario vuelve a leer con /sl-board"),
+    "blocked": ("hay un problema en el tablero o en el mapa", "el usuario lo resuelve y vuelve a leer con /sl-board"),
+    "list_suspect": ("la lista de Trello tiene %d tarjetas o mas y podria estar incompleta" % BOARD_LIST_SUSPECT,
+                     "el usuario archiva tarjetas que ya no necesita o usa otra lista"),
+    "desc_too_big": ("la descripcion de una tarjeta supera el maximo de Trello", "el usuario acorta las notas de la release"),
+    "bad_input": ("los datos de la tarjeta no tienen la forma esperada", "el usuario revisa las tarjetas del repositorio"),
+    "declined": ("la escritura cambio desde la lectura", "el usuario vuelve a leer con /sl-board"),
+    "nothing": ("la tarjeta ya no tiene una escritura pendiente", "el usuario vuelve a leer con /sl-board"),
+}
+# Fallos de `board write` DESPUES de enviar la escritura (o del mapa tras ella): el resultado es incierto o parcial, asi que no dicen
+# "no se escribio nada". Una prueba exige que _board_write_case use exactamente estas claves.
+BOARD_PLAIN_SENT = {
+    "create_persist": ("la tarjeta se creo en Trello pero el mapa no se guardo", "el usuario vuelve a leer con /sl-board antes de repetir: "
+                       "la tarjeta ya existe y se empareja sola"),
+    "update_unknown": ("puede que Trello haya aplicado el cambio", "el usuario vuelve a leer con /sl-board para ver el estado actual"),
+    "match_persist": ("el mapa puede haber cambiado: las tarjetas emparejadas se guardan una a una", "el usuario revisa "
+                      "docs/product/board-map.json, lo versiona y vuelve a leer con /sl-board"),
+}
+# Un 404 en la lectura por id de una tarjeta del mapa (tarjeta borrada) y un 404 de la LISTA (sin clave) no son lo mismo.
+BOARD_PLAIN_GONE = ("la tarjeta del mapa ya no existe en Trello", "el usuario la da de baja con /sl-board unmap %s")
+BOARD_PLAIN_LIST404 = ("Trello no encontro la lista configurada", "el usuario comprueba el identificador de la lista en "
+                       "docs/product/board.json")
+BOARD_PRE_SEND = ("rate_limited", "budget", "bad_credentials", "bad_list_id", "confirm_failed")
+BOARD_PLAIN_UNKNOWN = ("hubo un problema que SyncLayer no sabe explicar", "el usuario vuelve a leer con /sl-board")
+BOARD_PREVIEW_NOT_READ = "- Todavia no se leyo el tablero de Trello: para saber que se crearia o actualizaria hace falta leerlo."
 _BOARD_TRANSPORT = None   # SOLO pruebas: un objeto con send(...) que sustituye a HttpsTransport; solo lo lee _board_engine
 MSG_BOARD_LISTED = "Tarjetas en la lista: %d (no se crean tarjetas desde %d)"
 MSG_BOARD_UNPAIRED = "Emparejada sin guardar: %s (se guarda con la siguiente escritura confirmada)"
@@ -3891,6 +3956,162 @@ def _board_plan_lines(plan, archived):
     return lines
 
 
+def _board_valid_keys(keys):
+    """Las claves cNN validas y sin repetir, ordenadas por numero (todo lo demas se descarta)."""
+    return sorted(set(k for k in keys if type(k) is str and sl_product.valid_key(k)), key=_board_number)
+
+
+def _board_plural(count, one, many):
+    return one if count == 1 else many
+
+
+def _board_items(items):
+    """Los elementos ya armados (`c07` o `c03 (titulo)`) unidos por comas; mas de BOARD_SUMMARY_CAP: los primeros y `y N mas`."""
+    if len(items) > BOARD_SUMMARY_CAP:
+        return ", ".join(items[:BOARD_SUMMARY_CAP]) + " y %d mas" % (len(items) - BOARD_SUMMARY_CAP)
+    return ", ".join(items)
+
+
+def _board_join_words(words):
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " y " + words[-1]
+
+
+def _board_plain_pair(reason):
+    return BOARD_PLAIN[reason] if type(reason) is str and reason in BOARD_PLAIN else BOARD_PLAIN_UNKNOWN
+
+
+def _board_failure_pair(out):
+    """(motivo, paso) de un fallo de LECTURA de preview_step o sync_step: un 404 con clave valida y sin `op` es la tarjeta del mapa
+    borrada (el paso nombra la misma clave); un 404 sin clave es la lista; lo demas, la tabla."""
+    key = out.get("failed_key")
+    http = out.get("http_status")
+    if out.get("reason") == "status" and out.get("op") is None and type(http) is int and http == 404:
+        if type(key) is str and sl_product.valid_key(key):
+            return BOARD_PLAIN_GONE[0], BOARD_PLAIN_GONE[1] % key
+        return BOARD_PLAIN_LIST404
+    return _board_plain_pair(out.get("reason"))
+
+
+def _board_stop_line(reason, keys, stopped, pair=None):
+    """`- No se escribira nada: <motivo> (c01, c02). Que hacer: <paso>.` (`stopped` es el texto de lo que no se hizo; `pair` fija el
+    par motivo y paso en lugar de buscarlo por `reason`)."""
+    motive, step = pair if pair is not None else _board_plain_pair(reason)
+    shown = _board_items(keys)
+    return "- %s: %s%s. Que hacer: %s." % (stopped, motive, " (%s)" % shown if shown else "", step)
+
+
+def _board_skip_line(keys):
+    if not keys:
+        return None
+    return "- %s %d: %s." % (_board_plural(len(keys), "Se salta", "Se saltan"), len(keys),
+                             _board_items(["%s (archivada en Trello)" % k for k in keys]))
+
+
+def _board_summary_lines(out, total=None):
+    """PURA: el bloque `Resumen:` de `board read` en espanol llano, a partir del resultado de preview_step (`out`). Usa SOLO claves cNN
+    validadas, los nombres de campos de BOARD_FIELD_PLAIN, motivos de la tabla cerrada BOARD_PLAIN y numeros: nunca texto de Trello,
+    titulos, identificadores, huellas ni credenciales (los titulos salen en las lineas `| ` de siempre). Un grupo por frase, en orden de
+    clave y con tope de BOARD_SUMMARY_CAP claves (`y N mas`). `total` (cuantas tarjetas tiene la vista previa) permite contar las que no
+    cambian. Con un fallo o un bloqueo solo dice que no se escribira nada, el motivo y que hacer."""
+    lines = ["Resumen:"]
+    if out["code"] != 0:
+        key = out.get("failed_key")
+        lines.append(_board_stop_line(out.get("reason"), [key] if type(key) is str else [], "No se escribira nada",
+                                      _board_failure_pair(out)))
+        return lines
+    problems = [(r, k) for r, k in out["view_problems"] if type(k) is str and sl_product.valid_key(k)]
+    plan = out["plan"]
+    if plan is not None:
+        problems += [(r, k) for r, k in plan["problems"] if type(k) is str and sl_product.valid_key(k)]
+    if out["blocked"] or problems:
+        for reason in BOARD_PLAIN:
+            found = _board_valid_keys([k for r, k in problems if r == reason])
+            if found:
+                lines.append(_board_stop_line(reason, found, "No se escribira nada"))
+        if any(r not in BOARD_PLAIN for r, _k in problems):
+            lines.append(_board_stop_line(None, [], "No se escribira nada"))
+        if len(lines) == 1:
+            lines.append(_board_stop_line("blocked", [], "No se escribira nada"))
+        return lines
+    creates, updates = [], {}
+    for action in (plan["actions"] if plan is not None else []):
+        if type(action) is not dict or action.get("op") not in ("create", "update") or type(action.get("key")) is not str:
+            continue
+        if not sl_product.valid_key(action["key"]):
+            continue
+        if action["op"] == "create":
+            creates.append(action["key"])
+        elif type(action.get("fields")) is dict:
+            updates[action["key"]] = [word for name, word in BOARD_FIELD_PLAIN if name in action["fields"]]
+    creates = _board_valid_keys(creates)
+    skipped = _board_valid_keys(k for r, k in out["warnings"] if r == "archived")
+    if creates:
+        lines.append("- %s %d %s: %s." % (_board_plural(len(creates), "Se creara", "Se crearan"), len(creates),
+                                          _board_plural(len(creates), "tarjeta", "tarjetas"), _board_items(creates)))
+    if updates:
+        keys = _board_valid_keys(updates)
+        lines.append("- %s %d: %s." % (_board_plural(len(keys), "Se actualizara", "Se actualizaran"), len(keys),
+                                       _board_items([k + (" (%s)" % _board_join_words(updates[k]) if updates[k] else "") for k in keys])))
+    skip = _board_skip_line(skipped)
+    if skip is not None:
+        lines.append(skip)
+    if total is not None and type(total) is int:
+        same = total - len(creates) - len(updates) - len(skipped)
+        if same > 0:
+            lines.append("- Sin cambios: %d %s." % (same, _board_plural(same, "tarjeta", "tarjetas")))
+    if len(lines) == 1:
+        lines.append("- No hay nada que escribir.")
+    return lines
+
+
+def _board_write_case(result):
+    """PURA: (lead, par motivo-paso, mostrar la clave) de un fallo de `board write`. `No se escribio nada en Trello` SOLO cuando es cierto:
+    la escritura no llego a enviarse (op None, un fallo previo al envio, un rechazo 4xx conocido, declined, nothing, blocked). Tras
+    enviar (el mapa no se guardo tras crear, un POST o PUT de resultado desconocido, un fallo al guardar emparejadas) el resultado es
+    incierto o parcial y el texto lo dice (lead `Atencion`)."""
+    reason, op = result.get("reason"), result.get("op")
+    if result["code"] == 0:
+        return "No se escribio nada en Trello", _board_plain_pair(result["status"]), True
+    if reason == "persist_failed" and op == "match":
+        return "Atencion", BOARD_PLAIN_SENT["match_persist"], False
+    if reason == "persist_failed" and op == "create":
+        return "Atencion", BOARD_PLAIN_SENT["create_persist"], True
+    if reason == "persist_failed":
+        return "Atencion", _board_plain_pair(reason), True
+    if reason == "create_unknown":
+        return "Atencion", _board_plain_pair(reason), True
+    if op == "update" and reason not in BOARD_PRE_SEND:
+        http = result.get("http_status")
+        rejected = reason == "status" and type(http) is int and 400 <= http < 500 and http not in (408, 409)
+        if not rejected:
+            return "Atencion", BOARD_PLAIN_SENT["update_unknown"], True
+    return "No se escribio nada en Trello", _board_failure_pair(result), True
+
+
+def _board_write_summary_lines(result, key):
+    """PURA: el bloque `Resumen:` de `board write` a partir del resultado de sync_step. Misma regla que _board_summary_lines: solo la clave
+    validada, motivos de BOARD_PLAIN, BOARD_PLAIN_SENT y numeros."""
+    lines = ["Resumen:"]
+    shown = key if type(key) is str and sl_product.valid_key(key) else None
+    if result["code"] == 0 and result["status"] in BOARD_RESULTS:
+        word = "Se creo" if result["status"] == "created" else "Se actualizo"
+        lines.append("- %s la tarjeta %s." % (word, shown if shown is not None else "pedida"))
+    else:
+        lead, pair, with_key = _board_write_case(result)
+        if result["code"] != 0 and type(result.get("failed_key")) is str and sl_product.valid_key(result["failed_key"]):
+            shown = result["failed_key"]
+        lines.append(_board_stop_line(None, [shown] if shown is not None and with_key else [], lead, pair))
+    skip = _board_skip_line(_board_valid_keys(k for r, k in result["warnings"] if r == "archived"))
+    if skip is not None:
+        lines.append(skip)
+    return lines
+
+
+def _board_preview_summary_lines(count):
+    """PURA: el bloque `Resumen:` de la vista previa sin red: solo cuantas tarjetas hay y que hace falta leer el tablero."""
+    return ["Resumen:", "- La vista previa tiene %d %s." % (count, _board_plural(count, "tarjeta", "tarjetas")), BOARD_PREVIEW_NOT_READ]
+
+
 def _board_status(root):
     """`board` sin argumento (sin red, solo lectura): la rama de integracion, el tablero configurado, el mapa, si hay credenciales (sin
     decir cuales), la vista previa de `backlog preview` y, solo si el tablero esta configurado, las credenciales estan definidas, la vista
@@ -3909,6 +4130,8 @@ def _board_status(root):
         return 1
     branch = info["state"]["config"]["integration_branch"]
     list_id = None if files["board"] is None else files["board"]["list"]
+    for line in _board_preview_summary_lines(len(rows)):
+        _say(line)
     _say("Rama de integracion: " + (MSG_SPRINT_UNSET if branch is None else visible_escapes(branch)))
     _say("Tablero: lista " + list_id if list_id is not None else "Tablero: sin configurar")
     _say("Mapa: %d tarjetas" % len(files["map"]["cards"]) if files["map"] is not None else "Mapa: sin mapa")
@@ -4076,11 +4299,13 @@ def _board_saved_lines(cur, ok):
             _say(MSG_BOARD_MAP_CHANGED, sys.stderr)
 
 
-def _board_show_read(out, explain, describe):
+def _board_show_read(out, explain, describe, total=None):
     """La salida de `board read` a partir del resultado de preview_step. Solo lineas fijas, claves cNN validadas, la huella y las lineas
     de describe_write con el prefijo `| `; nunca texto del tablero. Exit 1 si no se pudo leer o el plan esta bloqueado."""
     if out["listed"] is not None:
         _say(MSG_BOARD_LISTED % (out["listed"], BOARD_LIST_SUSPECT))
+    for line in _board_summary_lines(out, total):
+        _say(line)
     if out["code"] != 0:
         _say(_board_failure_line(explain, out), sys.stderr)
         return 1
@@ -4114,6 +4339,8 @@ def _board_show_write(result, key, cur, explain):
     """La salida de `board write` a partir del resultado de sync_step y el codigo de salida: 0 solo con `created` o `updated`.
     `declined` es que la huella no era la de la escritura de hoy (C1): no se escribio nada. `nothing`: la clave ya no tiene accion; sus
     emparejados quedan SIN guardar (C2)."""
+    for line in _board_write_summary_lines(result, key):
+        _say(line)
     code = 1
     archived = [k for reason, k in result["warnings"] if reason == "archived" and sl_product.valid_key(k)]
     if result["code"] == 0 and result["status"] in BOARD_RESULTS:
@@ -4163,7 +4390,8 @@ def _board_engine(root, ctx, key, fingerprint, probe=None):
     if probe is not None:
         return _board_probe(sl_trello.probe_card, sl_trello.TrelloError, client, list_id, probe, explain)
     if key is None:
-        return _board_show_read(sl_trello.preview_step(client, list_id, ctx["rows"], mapping), explain, sl_trello.describe_write)
+        return _board_show_read(sl_trello.preview_step(client, list_id, ctx["rows"], mapping), explain, sl_trello.describe_write,
+                                len(ctx["rows"]))
     cur = {"cards": dict(mapping["cards"]), "etag": files["map_etag"], "saved": False, "writing": False}
     result = None
     try:

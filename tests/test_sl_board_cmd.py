@@ -61,10 +61,14 @@ class CBase(tbc.PBase):
         prev = (preview if preview is not None else self.preview()[1]).splitlines()
         lines = out.splitlines()
         self.assertEqual(lines[0], prev[0])
-        for index, start in ((1, "Rama de integracion: "), (2, "Tablero: "), (3, "Mapa: "), (4, "Credenciales de Trello: ")):
+        count = len([l for l in prev if re.match(r"\| c\d+ \| ", l)])
+        self.assertEqual(lines[1:4], sl_cli._board_preview_summary_lines(count))
+        self.assertEqual(lines[2], "- La vista previa tiene %d %s." % (count, "tarjeta" if count == 1 else "tarjetas"))
+        self.assertEqual(lines[3], sl_cli.BOARD_PREVIEW_NOT_READ)
+        for index, start in ((4, "Rama de integracion: "), (5, "Tablero: "), (6, "Mapa: "), (7, "Credenciales de Trello: ")):
             self.assertTrue(lines[index].startswith(start), lines[index])
-        self.assertEqual(lines[5:5 + len(prev) - 1], prev[1:])
-        return lines[5 + len(prev) - 1:]
+        self.assertEqual(lines[8:8 + len(prev) - 1], prev[1:])
+        return lines[8 + len(prev) - 1:]
 
     def assert_no_leak(self, values, text):
         """Ni el valor entero ni ninguna subcadena de 8 caracteres, ni los primeros ni los ultimos 6, aparecen en `text`."""
@@ -103,7 +107,7 @@ class Status(CBase):
         self.assertEqual((code, err), (0, ""), out)
         lines = out.splitlines()
         self.assertEqual(lines[0], "Alcance: proyecto " + self.proj)
-        self.assertEqual(lines[2:5], ["Tablero: sin configurar", "Mapa: sin mapa", "Credenciales de Trello: definidas"])
+        self.assertEqual(lines[5:8], ["Tablero: sin configurar", "Mapa: sin mapa", "Credenciales de Trello: definidas"])
         self.assertEqual(self.tail_of(out), [sl_cli.MSG_BOARD_NO_TOKEN_NOBOARD])
 
     def test_no_credentials_gives_no_hash(self):
@@ -113,7 +117,7 @@ class Status(CBase):
         code, out, err = self.bd(env=env)
         self.assertEqual((code, err), (0, ""), out)
         lines = out.splitlines()
-        self.assertEqual(lines[2:5], ["Tablero: lista " + LIST_ID, "Mapa: sin mapa", "Credenciales de Trello: no definidas"])
+        self.assertEqual(lines[5:8], ["Tablero: lista " + LIST_ID, "Mapa: sin mapa", "Credenciales de Trello: no definidas"])
         self.assertEqual(self.tail_of(out), [sl_cli.MSG_BOARD_NO_TOKEN_CREDS % "no definidas"])
 
     def test_bad_form_credentials_give_no_hash_and_are_not_echoed(self):
@@ -1155,6 +1159,502 @@ class T6NoNetwork(NoNetwork):
                 for word in ("socket", "urllib", "http.client", "subprocess", "os.system", "os.exec", "os.spawn", "ctypes"):
                     self.assertNotIn(word, text)
                 self.assert_no_leak(values.values(), out + text)
+
+
+
+# ---- T1 de la entrega 1 (Trello amigable): resumen en lenguaje claro ----
+HEX12 = re.compile(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])")
+HEX24 = re.compile(r"[0-9a-f]{24}")
+BANNED_WORDS = re.compile(r"(?<![a-z])(?<!usuario )(corre|repite|arregla|arreglala|ejecuta|vea)(?![a-z])")
+HOSTILE = "EVIL\x1b[31m\u202eNAME\x00 | c99 | fake row\nfila falsa"
+
+
+# Copias de los textos tomadas al importar: los mutantes de las pruebas parchean sl_cli y la expectativa no debe seguirlos.
+T1_SENT = dict(sl_cli.BOARD_PLAIN_SENT)
+T1_GONE = sl_cli.BOARD_PLAIN_GONE
+T1_LIST404 = sl_cli.BOARD_PLAIN_LIST404
+
+
+def t1_out(**kw):
+    base = {"code": 0, "reason": None, "plan": None, "matches": {}, "view_problems": [], "warnings": [], "writes": [],
+            "blocked": False, "listed": 0, "failed_key": None, "http_status": None}
+    base.update(kw)
+    return base
+
+
+def t1_plan(actions=(), problems=(), warnings=()):
+    return {"actions": list(actions), "problems": list(problems), "warnings": list(warnings),
+            "unchanged": not actions and not problems, "blocked": bool(problems)}
+
+
+def t1_create(key):
+    return {"op": "create", "key": key, "fields": {"title": HOSTILE, "status": "Todo", "points": 1, "tokens": None, "release": None}}
+
+
+def t1_update(key, *names):
+    return {"op": "update", "key": key, "id": "a" * 24, "fields": dict((n, HOSTILE) for n in names)}
+
+
+def t1_coverage_problems(table):
+    """Motivos que el motor puede dar y la tabla no cubre (lista vacia = cubre todo)."""
+    import sl_trello
+    needed = set(sl_cli.BOARD_VIEW_PROBLEMS) | set(bm.PROBLEM_REASONS) | set(sl_trello.REASONS) | set(sl_cli.BOARD_WRITE_PLAIN_STATES)
+    return sorted(needed - set(table))
+
+
+class T1SummaryPure(unittest.TestCase):
+    def lines(self, out, total=None):
+        return sl_cli._board_summary_lines(out, total)
+
+    def test_every_group_in_the_plan_wording(self):
+        actions = [t1_create("c07"), t1_create("c08"), t1_create("c09"), t1_update("c03", "title"),
+                   t1_update("c04", "status", "release")]
+        out = t1_out(plan=t1_plan(actions), warnings=[("archived", "c01")])
+        self.assertEqual(self.lines(out, total=10), [
+            "Resumen:",
+            "- Se crearan 3 tarjetas: c07, c08, c09.",
+            "- Se actualizaran 2: c03 (titulo), c04 (estado y release).",
+            "- Se salta 1: c01 (archivada en Trello).",
+            "- Sin cambios: 4 tarjetas."])
+
+    def test_singular_forms_and_three_fields(self):
+        out = t1_out(plan=t1_plan([t1_create("c01"), t1_update("c02", "title", "points", "tokens")]))
+        self.assertEqual(self.lines(out), ["Resumen:", "- Se creara 1 tarjeta: c01.",
+                                           "- Se actualizara 1: c02 (titulo, puntos y tokens)."])
+        out = t1_out(plan=t1_plan(), warnings=[("archived", "c01"), ("archived", "c02")])
+        self.assertEqual(self.lines(out, total=3)[1:], ["- Se saltan 2: c01 (archivada en Trello), c02 (archivada en Trello).",
+                                                       "- Sin cambios: 1 tarjeta."])
+
+    def test_numeric_order_not_text_order(self):
+        actions = [t1_create("c10"), t1_create("c02"), t1_create("c100")]
+        out = t1_out(plan=t1_plan(actions))
+        self.assertEqual(self.lines(out)[1], "- Se crearan 3 tarjetas: c02, c10, c100.")
+        out = t1_out(plan=t1_plan(), warnings=[("archived", "c10"), ("archived", "c02")])
+        self.assertIn("c02 (archivada en Trello), c10", self.lines(out)[1])
+
+    def test_cap_of_twenty_keys_per_group(self):
+        keys = ["c%02d" % n for n in range(1, 26)]
+        out = t1_out(plan=t1_plan([t1_create(k) for k in keys]))
+        line = self.lines(out)[1]
+        self.assertEqual(line, "- Se crearan 25 tarjetas: " + ", ".join(keys[:20]) + " y 5 mas.")
+        self.assertNotIn("c21", line)
+        exact = t1_out(plan=t1_plan([t1_create(k) for k in keys[:20]]))
+        self.assertNotIn(" mas", self.lines(exact)[1])
+        many = t1_out(plan=t1_plan([t1_update(k, "title") for k in keys]))
+        self.assertTrue(self.lines(many)[1].endswith("(titulo) y 5 mas."), self.lines(many)[1])
+
+    def test_nothing_to_write(self):
+        self.assertEqual(self.lines(t1_out(plan=t1_plan()), total=4), ["Resumen:", "- Sin cambios: 4 tarjetas."])
+        self.assertEqual(self.lines(t1_out(plan=t1_plan())), ["Resumen:", "- No hay nada que escribir."])
+
+    def test_blocked_view_and_plan_problems_in_plain_words(self):
+        for reason in sl_cli.BOARD_VIEW_PROBLEMS:
+            out = t1_out(view_problems=[(reason, "c02"), (reason, "c01")], blocked=True)
+            lines = self.lines(out)
+            motive, step = sl_cli.BOARD_PLAIN[reason]
+            self.assertEqual(lines, ["Resumen:", "- No se escribira nada: %s (c01, c02). Que hacer: %s." % (motive, step)])
+            self.assertNotIn(reason, "\n".join(lines))
+        for reason in bm.PROBLEM_REASONS:
+            out = t1_out(plan=t1_plan(problems=[(reason, "c05")]), blocked=True)
+            motive, step = sl_cli.BOARD_PLAIN[reason]
+            self.assertEqual(self.lines(out)[1], "- No se escribira nada: %s (c05). Que hacer: %s." % (motive, step))
+
+    def test_blocked_shows_no_group_of_writes(self):
+        out = t1_out(view_problems=[("moved", "c01")], plan=t1_plan([t1_create("c02")]), blocked=True)
+        self.assertEqual(len(self.lines(out)), 2)
+
+    def test_two_problems_two_lines_in_table_order(self):
+        out = t1_out(view_problems=[("moved", "c01"), ("key_mismatch", "c03")], blocked=True)
+        lines = self.lines(out)
+        order = list(sl_cli.BOARD_PLAIN)
+        self.assertLess(order.index("key_mismatch"), order.index("moved"))
+        self.assertIn(sl_cli.BOARD_PLAIN["key_mismatch"][0], lines[1])
+        self.assertIn(sl_cli.BOARD_PLAIN["moved"][0], lines[2])
+
+    def test_a_failure_uses_the_plain_text_of_its_reason(self):
+        for reason in ("status", "timeout", "list_suspect", "rate_limited"):
+            out = t1_out(code=1, reason=reason, blocked=True)
+            motive, step = sl_cli.BOARD_PLAIN[reason]
+            self.assertEqual(self.lines(out), ["Resumen:", "- No se escribira nada: %s. Que hacer: %s." % (motive, step)])
+        out = t1_out(code=1, reason="status", failed_key="c07", http_status=404)
+        self.assertIn("(c07)", self.lines(out)[1])
+        self.assertNotIn("404", "\n".join(self.lines(out)))
+        out = t1_out(code=1, reason=HOSTILE)
+        self.assertEqual(self.lines(out)[1], "- No se escribira nada: %s. Que hacer: %s." % sl_cli.BOARD_PLAIN_UNKNOWN)
+
+    def test_coverage_of_the_table_and_an_executed_mutant(self):
+        self.assertEqual(t1_coverage_problems(sl_cli.BOARD_PLAIN), [])
+        for reason in list(sl_cli.BOARD_PLAIN):
+            mutant = dict(sl_cli.BOARD_PLAIN)
+            del mutant[reason]
+            self.assertEqual(t1_coverage_problems(mutant), [reason], reason)
+
+    def test_the_texts_are_fixed_ascii_third_person_and_pass_the_message_rules(self):
+        for reason, (motive, step) in sl_cli.BOARD_PLAIN.items():
+            for text in (motive, step):
+                text.encode("ascii")
+                self.assertFalse(text.endswith(".") or "\n" in text or "%" in text, text)
+                self.assertIsNone(BANNED_WORDS.search(text.lower()), text)
+                self.assertNotIn("-h", text.split())
+                self.assertNotIn("--global", text)
+            self.assertTrue(step.startswith("el usuario"), step)
+            self.assertIsNone(HEX12.search(motive + step))
+        for text in sl_cli.BOARD_PLAIN_UNKNOWN:
+            text.encode("ascii")
+            self.assertIsNone(BANNED_WORDS.search(text.lower()), text)
+
+    def test_every_text_passes_the_message_rules_of_test_commands_and_a_mutant_fails(self):
+        import test_commands as tcm
+        texts = [t for pair in sl_cli.BOARD_PLAIN.values() for t in pair] + list(sl_cli.BOARD_PLAIN_UNKNOWN) + \
+            [sl_cli.BOARD_PREVIEW_NOT_READ]
+        self.assertGreater(len(texts), 60)
+        for text in texts:
+            self.assertEqual(tcm.message_problems(text), [], text)
+        for line in (self.lines(t1_out(view_problems=[("moved", "c01")], blocked=True))
+                     + sl_cli._board_write_summary_lines({"code": 1, "status": None, "reason": "status", "key": "c01", "warnings": [],
+                                                          "failed_key": None, "op": None}, "c01")
+                     + sl_cli._board_preview_summary_lines(2)):
+            self.assertEqual(tcm.message_problems(line), [], line)
+        for word in ("corre", "repite", "ejecuta", "arregla", "vea"):
+            mutant = sl_cli.BOARD_PLAIN["status"][1] + " y " + word + " de nuevo"
+            self.assertEqual(tcm.message_problems(mutant), ["imperativo: " + word])
+
+    def test_hostile_and_internal_text_never_reaches_the_summary(self):
+        info = types.SimpleNamespace(key="c01", op="create", fingerprint="0123456789ab", id="b" * 24)
+        out = t1_out(plan=t1_plan([t1_create("c07"), t1_update("c03", "title")]),
+                     warnings=[("archived", "c01"), ("archived", HOSTILE), ("duplicate_marker", "c02"), ("orphan", "c09"),
+                               ("archived", "c1"), ("archived", None)],
+                     view_problems=[], writes=[info], matches={"c04": "c" * 24})
+        text = "\n".join(self.lines(out, total=9))
+        for bad in ("EVIL", "NAME", "fake", "c99", "fila", "\x1b", "\u202e", "\x00", "0123456789ab", "b" * 24, "c" * 24,
+                    "duplicate", "marker", "probe", "orphan", "fingerprint", "Huella", "Escritura"):
+            self.assertNotIn(bad, text)
+        self.assertIsNone(HEX12.search(text))
+        self.assertIsNone(HEX24.search(text))
+        for line in text.splitlines()[1:]:
+            self.assertTrue(line.startswith("- "), line)
+        # solo las claves validas salen
+        self.assertIn("c01 (archivada en Trello)", text)
+        self.assertNotIn("c1 ", text)
+
+    def test_invalid_actions_and_keys_are_ignored(self):
+        junk = [None, 5, {"op": "create"}, {"op": "delete", "key": "c01", "fields": {}}, {"op": "create", "key": HOSTILE, "fields": {}},
+                {"op": "update", "key": "c02", "fields": {"evil": 1, "title": 2}}, t1_update("c04", "nope")]
+        out = t1_out(plan=t1_plan(junk))
+        lines = self.lines(out)
+        self.assertEqual(lines, ["Resumen:", "- Se actualizaran 2: c02 (titulo), c04."])
+
+    def test_pure_it_does_not_change_its_input(self):
+        out = t1_out(plan=t1_plan([t1_create("c07"), t1_update("c03", "title")]), warnings=[("archived", "c01")],
+                     view_problems=[("moved", "c02")])
+        before = repr(out)
+        self.lines(out, total=5)
+        self.assertEqual(repr(out), before)
+
+    def test_write_summary(self):
+        f = sl_cli._board_write_summary_lines
+        res = {"code": 0, "status": "created", "key": "c07", "reason": None, "op": "create", "warnings": [], "failed_key": None}
+        self.assertEqual(f(res, "c07"), ["Resumen:", "- Se creo la tarjeta c07."])
+        res = dict(res, status="updated", op="update")
+        self.assertEqual(f(res, "c07"), ["Resumen:", "- Se actualizo la tarjeta c07."])
+        res = dict(res, warnings=[("archived", "c02"), ("archived", HOSTILE)])
+        self.assertEqual(f(res, "c07")[2], "- Se salta 1: c02 (archivada en Trello).")
+        for status in ("declined", "nothing"):
+            res = {"code": 0, "status": status, "key": "c07", "reason": None, "op": None, "warnings": [], "failed_key": None}
+            motive, step = sl_cli.BOARD_PLAIN[status]
+            self.assertEqual(f(res, "c07"), ["Resumen:", "- No se escribio nada en Trello: %s (c07). Que hacer: %s." % (motive, step)])
+        res = {"code": 1, "status": None, "key": "c07", "reason": "status", "op": None, "warnings": [], "failed_key": None,
+               "http_status": 500}
+        motive, step = sl_cli.BOARD_PLAIN["status"]
+        self.assertEqual(f(res, "c07"), ["Resumen:", "- No se escribio nada en Trello: %s (c07). Que hacer: %s." % (motive, step)])
+        res = dict(res, reason=HOSTILE, failed_key=HOSTILE)
+        self.assertEqual(f(res, HOSTILE), ["Resumen:", "- No se escribio nada en Trello: %s. Que hacer: %s." % sl_cli.BOARD_PLAIN_UNKNOWN])
+
+    def wres(self, reason, op, http=None, key="c07", failed=None):
+        return {"code": 1, "status": None, "key": key, "reason": reason, "op": op, "warnings": [],
+                "failed_key": key if failed is None else failed, "http_status": http}
+
+    def branch_problems(self):
+        """Los nombres de las ramas de `board write` cuyo texto no es el verdadero (lista vacia = todas bien)."""
+        f = sl_cli._board_write_summary_lines
+        P, S = sl_cli.BOARD_PLAIN, T1_SENT
+        none = "No se escribio nada en Trello"
+        cases = [
+            ("create_persist", self.wres("persist_failed", "create"), "Atencion", S["create_persist"], "c07"),
+            ("create_unknown", self.wres("create_unknown", "create"), "Atencion", P["create_unknown"], "c07"),
+            ("update_timeout", self.wres("timeout", "update"), "Atencion", S["update_unknown"], "c07"),
+            ("update_connection", self.wres("connection", "update"), "Atencion", S["update_unknown"], "c07"),
+            ("update_bad_response", self.wres("bad_response", "update"), "Atencion", S["update_unknown"], "c07"),
+            ("update_500", self.wres("status", "update", 500), "Atencion", S["update_unknown"], "c07"),
+            ("update_408", self.wres("status", "update", 408), "Atencion", S["update_unknown"], "c07"),
+            ("update_400_rejected", self.wres("status", "update", 400), none, P["status"], "c07"),
+            ("update_rate_limited", self.wres("rate_limited", "update"), none, P["rate_limited"], "c07"),
+            ("create_rate_limited", self.wres("rate_limited", "create"), none, P["rate_limited"], "c07"),
+            ("create_rejected", self.wres("status", "create", 422), none, P["status"], "c07"),
+            ("confirm_failed", self.wres("confirm_failed", "update"), none, P["confirm_failed"], "c07"),
+            ("read_failure", self.wres("timeout", None, failed="c07"), none, P["timeout"], "c07"),
+            ("blocked", self.wres("blocked", None, failed=HOSTILE), none, P["blocked"], "c07"),
+            ("match_persist", self.wres("persist_failed", "match", key="c01", failed=HOSTILE), "Atencion", S["match_persist"], None),
+        ]
+        bad = []
+        for name, res, lead, pair, shown in cases:
+            want = "- %s: %s%s. Que hacer: %s." % (lead, pair[0], " (%s)" % shown if shown else "", pair[1])
+            got = f(res, "c07")
+            if got != ["Resumen:", want]:
+                bad.append(name)
+        for status in ("declined", "nothing"):
+            res = {"code": 0, "status": status, "key": "c07", "reason": None, "op": None, "warnings": [], "failed_key": None}
+            if f(res, "c07")[1] != "- %s: %s (c07). Que hacer: %s." % (none, P[status][0], P[status][1]):
+                bad.append(status)
+        return bad
+
+    def test_every_write_failure_branch_says_what_is_true(self):
+        self.assertEqual(self.branch_problems(), [])
+        S = sl_cli.BOARD_PLAIN_SENT
+        for name in ("create_persist", "update_unknown", "match_persist"):
+            S[name][0].encode("ascii")
+        # lo que dice cada texto de "tras enviar": nunca afirma que no se escribio nada
+        for pair in list(S.values()) + [sl_cli.BOARD_PLAIN["create_unknown"]]:
+            self.assertNotIn("no se escribio", " ".join(pair))
+        self.assertIn("se creo en Trello pero el mapa no se guardo", S["create_persist"][0])
+        self.assertIn("antes de repetir", sl_cli.BOARD_PLAIN["create_unknown"][1])
+        self.assertIn("puede que Trello haya aplicado el cambio", S["update_unknown"][0])
+
+    def test_executed_mutants_of_the_write_branches_are_caught(self):
+        orig = sl_cli._board_write_case
+        none = "No se escribio nada en Trello"
+
+        def always_not_written(res):
+            return (none, sl_cli._board_failure_pair(res), True) if res["code"] != 0 else orig(res)
+
+        def update_always_not_written(res):
+            if res["code"] != 0 and res.get("op") == "update":
+                return none, sl_cli._board_failure_pair(res), True
+            return orig(res)
+
+        def create_persist_not_written(res):
+            if res.get("reason") == "persist_failed" and res.get("op") == "create":
+                return none, sl_cli._board_plain_pair("persist_failed"), True
+            return orig(res)
+
+        def match_shows_the_asked_key(res):
+            lead, pair, _ = orig(res)
+            return lead, pair, True
+
+        def unknown_create_says_nothing_written(res):
+            return (none, orig(res)[1], True) if res.get("reason") == "create_unknown" else orig(res)
+
+        for mutant in (always_not_written, update_always_not_written, create_persist_not_written, match_shows_the_asked_key,
+                       unknown_create_says_nothing_written):
+            with mock.patch.object(sl_cli, "_board_write_case", mutant):
+                self.assertNotEqual(self.branch_problems(), [], mutant.__name__)
+        for name in sl_cli.BOARD_PLAIN_SENT:
+            with mock.patch.dict(sl_cli.BOARD_PLAIN_SENT, {name: sl_cli.BOARD_PLAIN["status"]}):
+                self.assertNotEqual(self.branch_problems(), [], name)
+        self.assertEqual(self.branch_problems(), [])
+
+    def test_a_404_by_id_and_a_404_of_the_list_are_told_apart(self):
+        f = self.lines
+
+        def gone_ok(lines):
+            want = "- No se escribira nada: %s (c07). Que hacer: %s." % (
+                T1_GONE[0], T1_GONE[1] % "c07")
+            return lines == ["Resumen:", want] and "/sl-board unmap c07" in lines[1] and "credenciales" not in lines[1]
+
+        def list_ok(lines):
+            want = "- No se escribira nada: %s. Que hacer: %s." % T1_LIST404
+            return lines == ["Resumen:", want] and "lista" in lines[1] and "unmap" not in lines[1]
+
+        by_id = t1_out(code=1, reason="status", failed_key="c07", http_status=404)
+        of_list = t1_out(code=1, reason="status", failed_key=None, http_status=404)
+        self.assertTrue(gone_ok(f(by_id)))
+        self.assertTrue(list_ok(f(of_list)))
+        # el mismo texto con otra clave nombra esa clave
+        self.assertIn("unmap c12", f(t1_out(code=1, reason="status", failed_key="c12", http_status=404))[1])
+        # un 500, un 404 con op de escritura o un estado que no es int exacto no son "tarjeta borrada"
+        for kw in ({"http_status": 500}, {"http_status": True}, {"http_status": "404"}, {"http_status": 404.0}):
+            self.assertFalse(gone_ok(f(t1_out(code=1, reason="status", failed_key="c07", **kw))), kw)
+        out = t1_out(code=1, reason="status", failed_key="c07", http_status=404, op="update")
+        self.assertNotIn("unmap", f(out)[1])
+        # mutantes: sin distinguir clave, o la lista como tarjeta
+        with mock.patch.object(sl_cli, "BOARD_PLAIN_GONE", sl_cli.BOARD_PLAIN["status"][:1] + ("el usuario revisa %s",)):
+            self.assertFalse(gone_ok(f(by_id)))
+        with mock.patch.object(sl_cli, "BOARD_PLAIN_LIST404", sl_cli.BOARD_PLAIN["status"]):
+            self.assertFalse(list_ok(f(of_list)))
+        with mock.patch.object(sl_cli, "_board_failure_pair", lambda out: sl_cli._board_plain_pair(out.get("reason"))):
+            self.assertFalse(gone_ok(f(by_id)))
+            self.assertFalse(list_ok(f(of_list)))
+
+    def test_the_list_limit_text_is_tied_to_the_engine_constant(self):
+        import sl_trello
+        self.assertEqual(sl_cli.BOARD_LIST_SUSPECT, sl_trello.LIST_SUSPECT)
+        self.assertIn("%d tarjetas o mas" % sl_trello.LIST_SUSPECT, sl_cli.BOARD_PLAIN["list_suspect"][0])
+        with mock.patch.object(sl_cli, "BOARD_LIST_SUSPECT", 51):
+            self.assertNotEqual(sl_cli.BOARD_LIST_SUSPECT, sl_trello.LIST_SUSPECT)
+
+    def test_write_states_are_the_ones_sync_step_can_return(self):
+        import sl_trello
+        with open(sl_trello.__file__, encoding="ascii") as handle:
+            src = handle.read()
+        oks = set(re.findall(r'_ok\("([a-z_]+)"', src))
+        self.assertEqual(oks, set(sl_cli.BOARD_RESULTS) | set(sl_cli.BOARD_WRITE_PLAIN_STATES))
+        fails = set(re.findall(r'_fail\("([a-z_]+)"', src)) | set(re.findall(r'_fail\(reason if known else "([a-z_]+)"', src))
+        self.assertTrue(fails)
+        self.assertEqual(sorted(fails - set(sl_cli.BOARD_PLAIN)), [])
+        self.assertEqual(sorted(fails & set(sl_trello.REASONS)), sorted(fails))
+        # un estado desconocido nunca rompe: cae en el texto de BOARD_PLAIN_UNKNOWN
+        res = {"code": 0, "status": "invented", "key": "c07", "reason": None, "op": None, "warnings": [], "failed_key": None}
+        self.assertEqual(sl_cli._board_write_summary_lines(res, "c07")[1],
+                         "- No se escribio nada en Trello: %s (c07). Que hacer: %s." % sl_cli.BOARD_PLAIN_UNKNOWN)
+        # un estado nuevo en sl_trello sin texto aqui rompe la prueba: mutante
+        self.assertNotEqual(oks | {"moved_ok"}, set(sl_cli.BOARD_RESULTS) | set(sl_cli.BOARD_WRITE_PLAIN_STATES))
+
+    def test_preview_summary(self):
+        f = sl_cli._board_preview_summary_lines
+        self.assertEqual(f(3), ["Resumen:", "- La vista previa tiene 3 tarjetas.", sl_cli.BOARD_PREVIEW_NOT_READ])
+        self.assertEqual(f(1)[1], "- La vista previa tiene 1 tarjeta.")
+        self.assertIn("leer", sl_cli.BOARD_PREVIEW_NOT_READ)
+        sl_cli.BOARD_PREVIEW_NOT_READ.encode("ascii")
+
+
+class T1SummaryEnd(CBase):
+    """`board read` (el resumen va justo tras `Tarjetas en la lista`) en proceso con el servicio simulado: el resumen sale, las lineas de hoy no cambian y nada sensible
+    entra al bloque. Presta a `self` ayudantes de test_sl_board_engine.EBase (ver T5Messages)."""
+
+    def setUp(self):
+        super().setUp()
+        import test_sl_board_engine as eng
+        import test_sl_trello as ttl
+        self.eng = eng
+        self.fixture()
+        self.put_board(eng.LIST_A)
+        self.fake = ttl.FakeTrello(eng.LIST_A)
+        self.clock = ttl.Clock()
+        self.values = creds()
+        self.outputs = []
+        for name in ("run_board", "token", "read", "write", "map_path", "map_cards", "create", "create_all"):
+            setattr(self, name, types.MethodType(getattr(eng.EBase, name), self))
+
+    def block(self, out):
+        lines = out.splitlines()
+        self.assertEqual(lines.count("Resumen:"), 1, out)
+        start = lines.index("Resumen:")
+        end = start + 1
+        while end < len(lines) and lines[end].startswith("- "):
+            end += 1
+        return lines[start:end]
+
+    def test_read_prints_the_summary_and_keeps_the_technical_lines(self):
+        code, found, out, err = self.read()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.block(out), ["Resumen:", "- Se crearan 3 tarjetas: c01, c02, c03."])
+        self.assertEqual(out.splitlines()[1:3], [sl_cli.MSG_BOARD_LISTED % (0, 50), "Resumen:"])
+        self.assertEqual(sorted(found), ["c01", "c02", "c03"])
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("Escritura: ")]), 3)
+        self.assertIn(sl_cli.MSG_BOARD_READ_END % 3, out.splitlines())
+        self.assert_no_leak(self.values.values(), "\n".join(self.outputs))
+
+    def test_read_after_creating_keeps_sin_cambios_and_counts_unchanged(self):
+        self.create_all()
+        code, found, out, err = self.read()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn("sin cambios", out.splitlines())
+        self.assertEqual(self.block(out), ["Resumen:", "- Sin cambios: 3 tarjetas."])
+        self.assertIsNone(HEX12.search("\n".join(self.block(out))))
+
+    def test_read_with_an_update_and_an_untouched_card(self):
+        self.create_all()
+        self.fake.cards[next(iter(self.fake.cards))]["desc"] += "x"
+        code, found, out, err = self.read()
+        self.assertEqual(code, 0, out + err)
+        block = "\n".join(self.block(out))
+        self.assertIn("Se actualizara 1: c01", block)
+        self.assertIn("- Sin cambios: 2 tarjetas.", block)
+        self.assertEqual(found["c01"][0], "actualizar")
+
+    def test_hostile_titles_never_reach_the_summary_or_forge_a_row(self):
+        self.fixture(titles={"c01": "EVIL NAME | c99 | fake row", "c02": "ok | c98 | row", "c03": "Title three"})
+        code, found, out, err = self.read()
+        self.assertEqual((code, err), (0, ""), out + err)
+        block = "\n".join(self.block(out))
+        self.assertEqual(block, "Resumen:\n- Se crearan 3 tarjetas: c01, c02, c03.")
+        for bad in ("fake", "c99", "c98"):
+            self.assertNotIn(bad, "\n".join(self.block(out)))
+        for line in out.splitlines():
+            if line.startswith("| "):
+                self.assertNotIn("\n", line)
+
+    def test_a_blocked_read_gives_plain_words(self):
+        self.create("c01")
+        del self.fake.cards[next(iter(self.fake.cards))]
+        code, found, out, err = self.read()
+        self.assertEqual(code, 1, out)
+        self.assertIn("c01", err)  # la linea tecnica de hoy sigue por stderr
+        block = "\n".join(self.block(out))
+        self.assertIn("No se escribira nada:", block)
+        self.assertNotIn("HTTP", block)
+        self.assertNotIn("unmap", block.replace("/sl-board unmap", ""))
+        self.assert_no_leak(self.values.values(), "\n".join(self.outputs))
+
+    def test_a_stale_fingerprint_is_explained_in_plain_words(self):
+        code, found, out, err = self.read()
+        code, out, err = self.write("c01", "0" * 12)
+        self.assertEqual(code, 1, out)
+        motive, step = sl_cli.BOARD_PLAIN["declined"]
+        self.assertEqual(self.block(out), ["Resumen:", "- No se escribio nada en Trello: %s (c01). Que hacer: %s." % (motive, step)])
+        self.assertIn(sl_cli.MSG_BOARD_WRITE_CHANGED, err)
+        self.assert_no_leak(self.values.values(), "\n".join(self.outputs))
+
+    def test_every_real_state_of_sync_step_gets_its_true_summary(self):
+        P = sl_cli.BOARD_PLAIN
+        none = "No se escribio nada en Trello"
+        seen = {}
+        code, found, out, err = self.read()
+        code, out, err = self.write("c01", found["c01"][1])
+        seen["created"] = self.block(out)
+        self.assertEqual(seen["created"], ["Resumen:", "- Se creo la tarjeta c01."])
+        code, out, err = self.write("c02", "0" * 12)
+        seen["declined"] = self.block(out)
+        self.assertEqual(seen["declined"], ["Resumen:", "- %s: %s (c02). Que hacer: %s." % ((none,) + P["declined"])])
+        self.create("c02")
+        self.create("c03")
+        code, out, err = self.write("c01", "0" * 12)
+        seen["nothing"] = self.block(out)
+        self.assertEqual(seen["nothing"], ["Resumen:", "- %s: %s (c01). Que hacer: %s." % ((none,) + P["nothing"])])
+        self.fake.cards[next(iter(self.fake.cards))]["desc"] += "x"
+        code, found, out, err = self.read()
+        code, out, err = self.write("c01", found["c01"][1])
+        seen["updated"] = self.block(out)
+        self.assertEqual(seen["updated"], ["Resumen:", "- Se actualizo la tarjeta c01."])
+        self.assertEqual(set(seen), set(sl_cli.BOARD_RESULTS) | set(sl_cli.BOARD_WRITE_PLAIN_STATES))
+        self.assert_no_leak(self.values.values(), "\n".join(self.outputs))
+
+    def test_a_real_404_by_id_names_the_card_and_unmap(self):
+        self.create("c01")
+        del self.fake.cards[next(iter(self.fake.cards))]
+        code, found, out, err = self.read()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.block(out)[1], "- No se escribira nada: %s (c01). Que hacer: %s." % (
+            sl_cli.BOARD_PLAIN_GONE[0], sl_cli.BOARD_PLAIN_GONE[1] % "c01"))
+        self.assertIn("/sl-board unmap c01", err)
+
+    def test_a_real_404_of_the_list_says_list(self):
+        self.fake.script["GETLIST"].append(("status", 404))
+        code, found, out, err = self.read()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.block(out)[1], "- No se escribira nada: %s. Que hacer: %s." % sl_cli.BOARD_PLAIN_LIST404)
+
+    def test_the_summary_comes_from_the_validated_data_only(self):
+        # ni huellas ni identificadores de Trello ni palabras internas en ningun bloque
+        code, found, out, err = self.read()
+        code, out2, err2 = self.write("c01", found["c01"][1])
+        self.assertEqual(self.block(out2), ["Resumen:", "- Se creo la tarjeta c01."])
+        self.assertEqual(out2.splitlines()[1:3], ["Resumen:", "- Se creo la tarjeta c01."])
+        for text in ("\n".join(self.block(out)), "\n".join(self.block(out2))):
+            self.assertIsNone(HEX12.search(text))
+            self.assertIsNone(HEX24.search(text))
+            for word in ("duplicate_marker", "probe", "fingerprint", "Huella"):
+                self.assertNotIn(word, text)
 
 
 if __name__ == "__main__":
