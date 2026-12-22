@@ -560,7 +560,7 @@ HISTORY_FINDINGS_REQUIRED = (
     ("el aviso de archivada: desarchivar o borrar y unmap", r"desarchivarla en Trello o borrarla all. y usar `unmap`"),
     ("BOARD_ALLOWED pasa a siete lineas", r"`BOARD_ALLOWED` pasa a siete l.neas"),
     ("39 archivos gestionados, arbol de 41 y veintiseis skills", r"39 archivos gestionados.{0,40}41.{0,40}veinti.{0,2}is skills"),
-    ("el 404 es una suposicion sin verificar (V6)", r"404.{0,120}suposici.n sin verificar \(V6\)"),
+    ("el 404 exacto de una tarjeta borrada se observo en real (S8)", r"404 exacto de una tarjeta borrada se observ. en real \(2026-12-22.{0,80}S8\)"),
     ("la huella de la baja no prueba la ausencia", r"no prueba la ausencia"),
     ("unmap necesita las credenciales y abre red", r"necesita las credenciales y abre red"),
     ("sin verificar", r"sin verificar"),
@@ -774,7 +774,7 @@ FIX_HISTORY_FINDINGS = """### A""" + chr(0xF1) + """adido (hallazgos de la prueb
   huellas `board-unmap-read` y `board-unmap`, dos preguntas propias y solo GET, que nunca quita una archivada o movida de lista y termina
   con el commit `product: board unmap <clave>`; el aviso de archivada dice como resolverla: desarchivarla en Trello o borrarla alli y
   usar `unmap`. `BOARD_ALLOWED` pasa a siete lineas. Siguen 39 archivos gestionados, arbol de 41 y veintiseis skills.
-- Limites: el estado 404 es una suposicion sin verificar (V6); la huella de la baja no prueba la ausencia; `unmap` necesita las
+- Limites: el estado 404 exacto de una tarjeta borrada se observo en real (2026-12-22, `tools/trello_live_check.py`, S8); la huella de la baja no prueba la ausencia; `unmap` necesita las
   credenciales y abre red. Sin verificar: un Trello real. Hay que reinstalar con `install.ps1`.
 """
 FIX_GUIDE_BOARD = """### Integraci""" + O_ACUTE + """n con el tablero

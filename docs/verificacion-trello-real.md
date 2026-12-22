@@ -88,17 +88,18 @@ Rellénalo tú; deja vacío lo que no probaste.
 
 | Prueba | Fecha | Qué ocurrió de verdad | Coincide con lo esperado |
 |---|---|---|---|
-| V1 autenticación, 401, TLS | 2026-12-22 | Con credenciales buenas, `board read` conectó a `api.trello.com` y leyó la lista (TLS verificado, sin proxy). NO se probó con credenciales falsas: el 401 sigue sin observarse. | Parcial (solo el camino bueno) |
+| V1 autenticación, 401, TLS | 2026-12-22 | Con credenciales buenas, `board read` conectó a `api.trello.com` y leyó la lista (TLS verificado, sin proxy). Con credenciales falsas (script automatizado, S1, 2026-12-22): un GET real dio HTTP 401. | Sí |
 | V2 `name` y `desc` de ida y vuelta | 2026-12-22 | Creadas c01 a c09; las lecturas siguientes dieron `sin cambios`, así que Trello no alteró el texto de forma que cambie la comparación. No se comparó a mano el texto en la interfaz de Trello. | Sí |
 | V3 archivadas y paginación | 2026-12-22 | Archivada c01: `Aviso: c01 esta archivada en Trello: se salta`, exit 0, el resto sigue. `Tarjetas en la lista` NO cuenta las archivadas (9 pasó a 8). Paginación y el límite de 50 sin probar (solo 9 tarjetas). | Sí (archivadas); paginación sin probar |
 | V4 tarjeta borrada y tarjeta plantada | 2026-12-22 | Borrada c05 (no archivada): `board read` salió con exit 1 y `no se completo: Trello respondio con un estado no aceptado` (el mensaje no dice el estado HTTP; probablemente 404, sin confirmar). Tras quitar la entrada de c05 del mapa a mano y commitearla, se recreó sin problema. Plantada con `synclayer-card: c03` (c03 ya mapeada): la lectura dio `Tarjetas en la lista: 9`, `sin cambios`, exit 0, sin `Problema:` ni emparejado: se ignora en silencio. No se duplicó nada. El emparejado por marcador de una clave SIN entrada en el mapa no se probó. | Borrada: sí. Plantada: parcial (no se duplica, pero no hay aviso ni `Problema:`) |
 | V5 429 y visibilidad inmediata | 2026-12-22 | Sin 429. Cada tarjeta creada apareció en la lectura siguiente (`Tarjetas en la lista` subió de 1 en 1 y la clave dejó de proponerse). | Sí (visibilidad); 429 sin observar |
-| V6 estado real de borrada, movida y desconocida | | | |
+| V6 estado real de borrada, movida y desconocida | 2026-12-22 | Script automatizado, S8: tras archivar y eliminar la tarjeta de c902 en la interfaz, `probe_card` dio `absent` y el GET por id dio HTTP 404 exacto; c901 dio `present` y c903 archivada dio `archived`. NO se probó una tarjeta movida a un tablero al que el token no llega (el posible falso `absent` sigue sin observar). | Borrada: sí. Movida: sin probar |
+| Corrida automatizada (`tools/trello_live_check.py`) | 2026-12-22 | S1 a S8 en PASS contra una lista descartable: 401 con credenciales falsas; ida y vuelta de `name` y `desc` sin cambios (S4); actualización de un título (S5); marcador duplicado: aviso `duplicate_marker` y ninguna escritura (S6); archivada: aviso `archived` y solo esa clave se salta (S7); eliminada: `absent` y 404 (S8). S9 (429 y visibilidad bajo carga) no se fuerza. | Sí |
 | Sin credenciales en salidas, archivos ni commits | | Ninguna salida de esta prueba mostró la key ni el token. La búsqueda en `docs/product/`, en `git log -p` y en el árbol NO se hizo. | Pendiente |
 
 ## Prueba real automatizada
 
-Hay un script que repite estas comprobaciones contra una lista descartable y apunta el resultado. Lo ejecutas tú, en tu consola, con las variables de entorno definidas como en «Antes de empezar» (paso 5). El script NUNCA se ha ejecutado contra un Trello real: hasta que lo corras y anotes el resultado en el registro, nada de lo que hace está verificado.
+Hay un script que repite estas comprobaciones contra una lista descartable y apunta el resultado. Lo ejecutas tú, en tu consola, con las variables de entorno definidas como en «Antes de empezar» (paso 5). El script se ejecutó una vez contra una lista descartable de un Trello real (2026-12-22, S1 a S8 en PASS, ver el registro); lo que no cubre (más abajo) sigue sin verificar.
 
 ```
 python -I -B tools/trello_live_check.py --list <id-de-la-lista> --this-list-is-disposable [--confirm-list <el-mismo-id>]
@@ -120,4 +121,4 @@ Qué hace, con claves sintéticas `c901` a `c905` y un mapa en memoria (sin lanz
 
 Lo que imprime sale de plantillas fijas y de datos del propio script (claves, ids, nombres de campo, estados); nunca texto devuelto por Trello ni credenciales. Termina con una tabla PASS, FAIL o SKIPPED por paso y código de salida 0 solo si no hubo FAIL.
 
-Qué NO cubre: el 429 real y la visibilidad inmediata en condiciones de carga (S9, NO PROBADO), la paginación y el límite de 50 tarjetas, las capas de `sl_cli`, el lanzador y la skill `/sl-board`, ni Claude Code real. Las tarjetas creadas siguen en la lista: borra el tablero descartable y revoca el token al terminar.
+Qué NO cubre: el 429 real y la visibilidad inmediata en condiciones de carga (S9, NO PROBADO), la paginación y el límite de 50 tarjetas, las capas de `sl_cli`, el lanzador y la skill `/sl-board`, ni Claude Code real. Las tarjetas creadas siguen en la lista: borra o archiva esa lista descartable (no un tablero que tenga otras listas con datos tuyos) y revoca el token al terminar.

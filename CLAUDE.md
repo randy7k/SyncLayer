@@ -68,7 +68,7 @@ Aviso de procesos de espera huérfanos (se ejecuta desde el clon, no se instala;
 python -I -B tools/orphan_check.py [--min-age MINUTOS] [--show-cmdline]
 ```
 
-Prueba real automatizada de Trello (la ejecuta el USUARIO en su consola, nunca el modelo; crea y actualiza tarjetas c901 a c905 en una lista descartable con las variables `SYNCLAYER_TRELLO_KEY` y `SYNCLAYER_TRELLO_TOKEN`; nunca se ha ejecutado contra un Trello real; ver `docs/verificacion-trello-real.md`, «Prueba real automatizada»):
+Prueba real automatizada de Trello (la ejecuta el USUARIO en su consola, nunca el modelo; crea y actualiza tarjetas c901 a c905 en una lista descartable con las variables `SYNCLAYER_TRELLO_KEY` y `SYNCLAYER_TRELLO_TOKEN`; ejecutada una vez contra una lista descartable de un Trello real (2026-12-22, S1 a S8 en PASS; lo no cubierto sigue sin verificar); ver `docs/verificacion-trello-real.md`, «Prueba real automatizada»):
 
 ```
 python -I -B tools/trello_live_check.py --list ID_DE_24_HEX --this-list-is-disposable [--steps S1,S2,...|all] [--non-interactive] [--confirm-list ID] [--report ARCHIVO]

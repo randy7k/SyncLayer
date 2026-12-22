@@ -99,7 +99,7 @@ SyncLayer/
 │   ├── sl_board.py        Flujo de producto: vista previa pura de los campos del tablero (`backlog preview`; sólo biblioteca estándar, sin E/S ni red; se ejecuta desde el clon)
 │   ├── sl_boardmap.py     Flujo de producto: mapa puro entre tarjetas del repositorio y del tablero y plan de sincronización idempotente (sólo biblioteca estándar, sin E/S ni red; se ejecuta desde el clon)
 │   ├── sl_trello.py       Integración con el tablero: cliente de Trello (HTTPS a api.trello.com, credenciales opacas, una escritura por llamada; sólo biblioteca estándar; lo importa `sl_cli` sólo dentro de `board`; se ejecuta desde el clon)
-│   ├── trello_live_check.py  Prueba real automatizada de Trello (V1 a V6) contra una lista descartable, con `sl_trello` y un mapa en memoria; la ejecuta el usuario en su consola, nunca se ha ejecutado contra un Trello real (ver `docs/verificacion-trello-real.md`)
+│   ├── trello_live_check.py  Prueba real automatizada de Trello (V1 a V6) contra una lista descartable, con `sl_trello` y un mapa en memoria; la ejecuta el usuario en su consola, ejecutado una vez contra una lista descartable de un Trello real (2026-12-22, S1 a S8 en PASS; lo no cubierto sigue sin verificar) (ver `docs/verificacion-trello-real.md`)
 │   ├── build_commands.py  Genera y comprueba (--check) las veintiséis skills de los comandos /sl-* y /synclayer-* (se ejecuta desde el clon)
 │   ├── commands_src/      Plantillas de las skills: una por comando (status, level, alias, plans, dryrun, apply, handoff, clear, prd, backlog, sprint, release, board) y _common.md; clear.md, prd.md, backlog.md, sprint.md, release.md y board.md son plantillas híbridas
 │   └── ui_static/         UI local: la página (index.html, app.js y app.css)
