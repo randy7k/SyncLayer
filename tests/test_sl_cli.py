@@ -1582,7 +1582,7 @@ def os_problems(text):
 
 
 # Tarjeta c05, T3: la red solo llega a sl_cli por sl_trello, importado DENTRO de estas dos funciones (nunca al cargar el modulo) y solo con
-# los nombres de la interfaz que fijo c04 (Client, read_credentials, TrelloError, preview_step, sync_step, describe_write, WriteInfo).
+# los nombres de la interfaz que fijo c04 (Client, read_credentials, TrelloError, preview_step, sync_step, describe_write, WriteInfo, probe_card).
 BOARD_NET_FUNCTIONS = ("_board_credentials", "_board_engine")
 SL_TRELLO_ALLOWED = ("Client", "read_credentials", "TrelloError", "preview_step", "sync_step", "describe_write", "WriteInfo", "probe_card")
 
@@ -2596,6 +2596,7 @@ class BoardNetVerifier(unittest.TestCase):
             "transport": base + "\ndef _board_engine():\n    import sl_trello\n    return sl_trello.HttpsTransport\n",
             "use-outside": base + engine + "\ndef _other():\n    return sl_trello.Client\n",
             "bare-name": base + "\ndef _board_engine():\n    import sl_trello\n    return sl_trello\n",
+            "module-as-argument": base + "\ndef _board_engine():\n    import sl_trello\n    return _board_probe(sl_trello, 1)\n",
             "alias-assignment": base + "\ndef _board_engine():\n    import sl_trello\n    _t = sl_trello\n    return _t.Client\n",
             "no-import-in-credentials": base.replace("        import sl_trello\n", "        pass\n", 1),
             "no-import-in-engine": base.replace("    import sl_trello\n    files = ctx[\"files\"]\n", "    files = ctx[\"files\"]\n", 1),
