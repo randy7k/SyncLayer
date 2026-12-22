@@ -629,6 +629,7 @@ VALID_FORMS = (
     ["board"], ["board", "--show-paths"], ["board", "init", LIST_ID], ["board", "init", LIST_ID, "--confirm", TOKEN],
     ["board", "read", "--confirm", TOKEN], ["board", "read", "--confirm", TOKEN, "--show-paths"],
     ["board", "write", "c07", "--confirm", TOKEN],
+    ["board", "unmap", "c07"], ["board", "unmap", "c07", "--confirm", TOKEN],   # hallazgo 3: 5 elementos como mucho, caben en MAX_ARGS
 )
 
 
@@ -661,6 +662,7 @@ class Case40Arguments(Base):
         ["board", "--global", "--global"], ["board", "read", "--confirm", TOKEN, "--confirm", TOKEN],
         ["board", "write", "c07", "--confirm", TOKEN, "--show-paths"],   # 6 elementos: supera MAX_ARGS (limite conocido)
         ["board", "init", LIST_ID, "--confirm", TOKEN, "--show-paths"],  # 6 elementos
+        ["board", "unmap", "c07", "--confirm", TOKEN, "--show-paths"],   # 6 elementos
         ["board", "x" * 65], ["board", "a b"], ["board", "$KEY"],
     )
 

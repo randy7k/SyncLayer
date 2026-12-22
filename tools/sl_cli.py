@@ -350,7 +350,7 @@ PREVIEW_NOTES_STATES = {"absent": "ausentes", "too_big": "demasiado grandes", "h
 BOARD_ENV_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
 BOARD_FILE_REL = "board.json"
 BOARD_MAP_REL = "board-map.json"
-BOARD_MODES = ("init", "read", "write")
+BOARD_MODES = ("init", "read", "write", "unmap")
 _BOARD_WORD_RE = re.compile("[a-z0-9]{1,24}")
 BOARD_CREDENTIAL_STATES = {"defined": "definidas", "absent": "no definidas", "bad_form": "con forma no valida",
                            "unavailable": "no disponibles (no se pudo cargar el modulo de Trello)"}
@@ -399,6 +399,25 @@ MSG_BOARD_NO_TOKEN_UNAVAILABLE = ("Sin huella de lectura: no se pudo cargar el m
 MSG_BOARD_NO_TOKEN_CUT = ("Sin huella de lectura: la vista previa se recorto y lo recortado no se pudo revisar; nada se enviaria sin "
                           "revisarlo entero")
 MSG_BOARD_NO_TOKEN_NOTES = "Sin huella de lectura: las notas de la release %s no estan listas (%s)"
+# Hallazgo 3 de la prueba real: `board unmap CLAVE` (tres pasos: vista previa local; lectura en Trello con su huella; baja con su huella).
+MSG_BOARD_UNMAP_ABSENT_KEY = ("Sin huella de lectura: la clave %s no tiene entrada en docs/product/board-map.json; no hay nada que quitar")
+MSG_BOARD_UNMAP_NOT_READY = "no se hizo nada: %s"
+MSG_BOARD_UNMAP_PRESENT = ("la tarjeta de %s existe en Trello: no se quito nada del mapa")
+MSG_BOARD_UNMAP_ARCHIVED = ("la tarjeta de %s esta archivada en Trello, no borrada: no se quito nada del mapa. El usuario la desarchiva en "
+                            "Trello, o la borra en Trello (no la archiva) y vuelve a ejecutar /sl-board unmap %s")
+MSG_BOARD_UNMAP_MOVED = ("la tarjeta de %s esta en otra lista de Trello: no se quito nada del mapa. El usuario la devuelve a la lista en "
+                         "Trello")
+MSG_BOARD_UNMAP_READ_CHANGED = ("la huella no es la de la lectura ni la de la baja vigentes, o algo cambio desde que se mostro: no se "
+                                "abrio ninguna conexion y no se escribio nada. Para ver la lectura nueva, el usuario vuelve a ejecutar "
+                                "/sl-board unmap %s")
+MSG_BOARD_UNMAP_CHANGED = ("la baja cambio desde que se mostro la huella: no se escribio nada. Para ver la lectura nueva, el usuario "
+                           "vuelve a ejecutar /sl-board unmap %s")
+MSG_BOARD_UNMAP_TOKEN = ("Huella de la baja: %s. Quitar la entrada del mapa es decision del usuario: hace falta su respuesta afirmativa a "
+                         "la pregunta de confirmacion de /sl-board unmap.")
+MSG_BOARD_UNMAP_EFFECT = ("Trello confirmo que la tarjeta ya no existe. Ahora no se borra ni se recrea nada en Trello: en la siguiente "
+                          "sincronizacion la clave %s se propone como tarjeta nueva")
+MSG_BOARD_UNMAP_SAVED_NOTE = ("Pendiente del usuario: docs/product/board-map.json cambio; versionarlo es decision suya (SyncLayer no toca "
+                              "el control de versiones)")
 MSG_BACKLOG_NO_PRD = "no hay docs/product/PRD.md: no hay nada que admitir"
 MSG_ADMIT_REFUSED = ("no se admitio nada: hay tarjetas con problemas (ver las lineas Problema); el usuario las corrige y vuelve a "
                      "ejecutar /sl-backlog admit")
@@ -971,8 +990,8 @@ def build_parser():
     # `board` (tarjeta c05): sin argumento la vista previa local y la huella de lectura; `init LISTA` (dos pasos, huella); `read` y `write
     # CLAVE` (T4; --confirm obligatorio). La forma exacta la valida main antes de leer nada.
     p = sub.add_parser("board", allow_abbrev=False, parents=[common], help="integracion con el tablero de Trello")
-    p.add_argument("mode", nargs="?", default=None, type=_board_mode_arg, metavar="init|read|write",
-                   help="init LISTA (en dos pasos, con huella) | read | write CLAVE (read y write llevan la huella que imprimio la lectura)")
+    p.add_argument("mode", nargs="?", default=None, type=_board_mode_arg, metavar="init|read|write|unmap",
+                   help="init LISTA (en dos pasos, con huella) | read | write CLAVE (read y write llevan la huella que imprimio la lectura) | unmap CLAVE (tres pasos, con huella)")
     p.add_argument("first", nargs="?", default=None, type=_board_word_arg, metavar="LISTA|CLAVE")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
@@ -4028,7 +4047,7 @@ def _board_http_text(out):
 def _board_failure_line(explain, out):
     """PURA: la linea de un fallo de preview_step o sync_step. MSG_BOARD_CARD_FAILED (nombra /sl-board unmap, que esta funcion no
     ejecuta) SOLO con `failed_key` valido y `op` None (fallo de la lectura por id de una tarjeta del mapa); con un `op` de escritura, el
-    mensaje generico con la clave y el estado; sin clave valida, MSG_BOARD_FAILED. Imprime solo `failed_key` (validada) y `http_status`
+    mensaje generico con la clave y el estado (tambien `board unmap`, con op "probe"); sin clave valida, MSG_BOARD_FAILED. Imprime solo `failed_key` (validada) y `http_status`
     (validado) del dict, nunca atributos de un error ni texto del tablero."""
     reason = _board_reason_text(explain, out.get("reason"))
     http = _board_http_text(out)
@@ -4124,18 +4143,22 @@ def _board_show_write(result, key, cur, explain):
     return code
 
 
-def _board_engine(root, ctx, key, fingerprint):
+def _board_engine(root, ctx, key, fingerprint, probe=None):
     """La UNICA puerta de sl_cli al motor de red (sl_trello, importado AQUI y en _board_credentials, nunca al cargar el modulo). Sin
     `key` es la lectura (`board read`: solo GET, preview_step, nunca persiste ni escribe en Trello); con `key`, `board write`: UNA
     escritura por sync_step, con `_board_confirm` (C1: la huella debe ser la de esa escritura) y `_board_persist` (C2: el mapa solo
     cambia dentro de sync_step, tras la confirmacion; C3: `Guardado:` aun si lo que sigue falla). Cliente con transporte HTTPS propio
-    de sl_trello salvo que una prueba ponga _BOARD_TRANSPORT. Imprime solo lineas fijas, claves y huellas."""
+    de sl_trello salvo que una prueba ponga _BOARD_TRANSPORT. Imprime solo lineas fijas, claves y huellas. Con `probe` (el id de Trello de
+    una tarjeta del mapa; `board unmap`) solo hace los dos GET de sl_trello.probe_card y devuelve {"state", "line"}: el estado y, si fallo, la
+    linea fija con la clave y el estado HTTP; no imprime ni escribe nada."""
     import sl_trello
     files = ctx["files"]
     list_id = files["board"]["list"]
     mapping = files["map"] if files["map"] is not None else sl_boardmap.empty_map()
     explain = sl_trello.TrelloError
     client = sl_trello.Client(ctx["credentials"], transport=_BOARD_TRANSPORT)
+    if probe is not None:
+        return _board_probe(sl_trello, client, list_id, key, probe, explain)
     if key is None:
         return _board_show_read(sl_trello.preview_step(client, list_id, ctx["rows"], mapping), explain, sl_trello.describe_write)
     cur = {"cards": dict(mapping["cards"]), "etag": files["map_etag"], "saved": False, "writing": False}
@@ -4150,6 +4173,129 @@ def _board_engine(root, ctx, key, fingerprint):
         _board_saved_lines(cur, False)
         raise
     return _board_show_write(result, key, cur, explain)
+
+
+def _board_probe(sl_trello, client, list_id, key, ident, explain):
+    """El resultado de sl_trello.probe_card como {"state", "line"}; un TrelloError (ids invalidos, imposible tras parse_map) es `failed`."""
+    result = None
+    failure = None
+    try:
+        result = sl_trello.probe_card(client, list_id, ident)
+    except sl_trello.TrelloError as exc:
+        failure = exc.reason
+    if failure is not None:
+        result = {"code": 1, "state": "failed", "reason": failure, "http_status": None}
+    if result["state"] != "failed":
+        return {"state": result["state"], "line": None}
+    # sin clave: probe_card no dice cual de los dos GET fallo y un 404 de la LISTA no debe leerse como "tarjeta borrada" de `key`
+    out = {"code": 1, "reason": result.get("reason"), "failed_key": None, "op": "probe", "http_status": result.get("http_status")}
+    return {"state": "failed", "line": _board_failure_line(explain, out)}
+
+
+def _board_unmap_prepare(root, key):
+    """Lo local de `board unmap` (sin red): board.json, board-map.json y las credenciales; NO el estado del producto, las filas ni las notas
+    (la baja no envia nada). (None, []) tras un mensaje fijo si un archivo no se pudo leer; si no, (ctx, motivos) con los motivos fijos por
+    los que no hay huella (sin tablero, clave sin entrada en el mapa, credenciales no definidas) y, en ctx, `files`, `credentials`, `list_id`,
+    `ident` (el id del MAPA del repositorio) y `base` (lo que atan las dos huellas)."""
+    files = _board_load(root)
+    if files is None:
+        return None, []
+    reasons = []
+    list_id = None if files["board"] is None else files["board"]["list"]
+    if list_id is None:
+        reasons.append(MSG_BOARD_NO_TOKEN_NOBOARD)
+    cards = files["map"]["cards"] if files["map"] is not None else {}
+    ident = cards.get(key)
+    if ident is None:
+        reasons.append(MSG_BOARD_UNMAP_ABSENT_KEY % key)
+    status, credentials = _board_credentials()
+    if status == "unavailable":
+        reasons.append(MSG_BOARD_NO_TOKEN_UNAVAILABLE)
+    elif status != "defined":
+        reasons.append(MSG_BOARD_NO_TOKEN_CREDS % BOARD_CREDENTIAL_STATES[status])
+    base = (os.path.normcase(root), files["board_etag"], files["map_etag"], list_id, key, ident)
+    return {"files": files, "credentials": credentials, "list_id": list_id, "ident": ident, "base": base}, reasons
+
+
+def _board_unmap_state_line(state, line, key):
+    """El mensaje fijo de un resultado de probe_card que no autoriza la baja (todo salvo `absent`)."""
+    if state == "present":
+        return MSG_BOARD_UNMAP_PRESENT % key
+    if state == "archived":
+        return MSG_BOARD_UNMAP_ARCHIVED % (key, key)
+    if state == "moved":
+        return MSG_BOARD_UNMAP_MOVED % key
+    return line
+
+
+def _board_unmap_probe(root, ctx, key):
+    """Un probe_card por _board_engine: (estado, linea fija de fallo o None)."""
+    got = _board_engine(root, ctx, key, None, probe=ctx["ident"])
+    return got["state"], got["line"]
+
+
+def _board_unmap(root, key, confirm):
+    """`board unmap CLAVE [--confirm HUELLA]` en tres pasos (la baja de la entrada de una tarjeta borrada en Trello). 1) sin --confirm: vista
+    previa local, sin red, con la huella de la lectura (dominio `board-unmap-read`). 2) --confirm = huella de la lectura: recalcula; si
+    difiere sale 1 SIN abrir ninguna conexion; si coincide hace probe_card (solo GET) y SOLO con `absent` imprime la huella de la baja
+    (dominio `board-unmap`); no escribe. 3) --confirm = huella de la baja: repite lo local y un probe_card nuevo y, solo si sigue `absent` y
+    nada local cambio, escribe el mapa sin la clave por _board_write (UNICA escritura; un mapa que queda sin entradas NO se borra). La huella
+    de la baja ata la constante "absent": NO prueba la ausencia; la seguridad la da el probe_card nuevo del paso 3. Nunca escribe en Trello
+    ni recrea una tarjeta."""
+    ctx, reasons = _board_unmap_prepare(root, key)
+    if ctx is None:
+        return 1
+    if confirm is None:
+        if reasons:
+            for line in reasons:
+                _say(line)
+            return 0
+        _say("Clave: " + key)
+        _say("Tarjeta de Trello: " + ctx["ident"])
+        _say("Lista: " + ctx["list_id"])
+        _say("Huella de la lectura de la baja: " + _digest("board-unmap-read", *ctx["base"])[:12])
+        return 0
+    if reasons:
+        prefix = "Sin huella de lectura: "
+        for line in reasons:
+            _say(MSG_BOARD_UNMAP_NOT_READY % (line[len(prefix):] if line.startswith(prefix) else line), sys.stderr)
+        return 1
+    read_fp = _digest("board-unmap-read", *ctx["base"])[:12]
+    remove_fp = _digest("board-unmap", *(ctx["base"] + ("absent",)))[:12]
+    if confirm == read_fp:
+        state, line = _board_unmap_probe(root, ctx, key)
+        if state != "absent":
+            _say(_board_unmap_state_line(state, line, key), sys.stderr)
+            return 1
+        _say(MSG_BOARD_UNMAP_EFFECT % key)
+        _say(MSG_BOARD_UNMAP_TOKEN % remove_fp)
+        return 0
+    if confirm != remove_fp:
+        _say(MSG_BOARD_UNMAP_READ_CHANGED % key, sys.stderr)
+        return 1
+    state, line = _board_unmap_probe(root, ctx, key)
+    if state != "absent":
+        _say(_board_unmap_state_line(state, line, key), sys.stderr)
+        return 1
+    again, reasons = _board_unmap_prepare(root, key)
+    if again is None:
+        return 1
+    if reasons or again["base"] != ctx["base"]:
+        _say(MSG_BOARD_UNMAP_CHANGED % key, sys.stderr)
+        return 1
+    cards = dict(again["files"]["map"]["cards"])
+    del cards[key]
+    text = None
+    try:
+        text = sl_boardmap.serialize_map({"schema": sl_boardmap.SCHEMA, "cards": cards})
+    except sl_boardmap.MapError:
+        _say(MSG_BOARD_UNMAP_CHANGED % key, sys.stderr)
+        return 1
+    if not _board_write(root, BOARD_MAP_REL, text, again["files"]["map_etag"]):
+        return 1
+    _say("Guardado: docs/product/%s" % BOARD_MAP_REL)
+    _say(MSG_BOARD_UNMAP_SAVED_NOTE)
+    return 0
 
 
 def _board_init_plan(root, list_id):
@@ -4195,7 +4341,7 @@ def _board_init(root, list_id, confirm):
 
 
 def cmd_board(args, target):
-    """`board [init LISTA | read | write CLAVE] [--confirm HUELLA]` (tarjeta c05, T3 y T4). El proyecto es el de _resolve_project(--cwd).
+    """`board [init LISTA | read | write CLAVE | unmap CLAVE] [--confirm HUELLA]` (tarjeta c05, T3 y T4). El proyecto es el de _resolve_project(--cwd).
     Sin argumento: la vista previa local, el estado del tablero y la huella de lectura (sin red). `init`: dos pasos con huella (dominio
     `board-init`), escribe docs/product/board.json solo si no existe (sin red). `read`: solo GET, con la huella de la lectura. `write`:
     una escritura en Trello por invocacion, con la huella de esa escritura, y el guardado de docs/product/board-map.json. Escribe SOLO
@@ -4211,6 +4357,8 @@ def cmd_board(args, target):
         return _board_init(root, args.first, args.confirm)
     if args.mode == "read":
         return _board_do_read(root, args.confirm)
+    if args.mode == "unmap":
+        return _board_unmap(root, args.first, args.confirm)
     return _board_do_write(root, args.first, args.confirm)
 
 
@@ -4225,6 +4373,8 @@ def _board_form_problem(mode, first, confirm):
         return None if sl_boardmap.valid_trello_id(first) else MSG_BOARD_BAD_LIST
     if mode == "read":
         return "usage" if (first is not None or confirm is None) else None
+    if mode == "unmap":
+        return None if (first is not None and sl_product.valid_key(first)) else "usage"
     if first is None or confirm is None or not sl_product.valid_key(first):
         return "usage"
     return None

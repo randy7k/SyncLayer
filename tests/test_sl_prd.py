@@ -1009,10 +1009,10 @@ def product_problems(text):
     return problems
 
 
-# Quien puede llamar a `_board_write` (tarjeta c05): `_board_init` (board.json) y, desde T4, `_board_persist` (el guardado del mapa; es una
+# Quien puede llamar a `_board_write` (tarjeta c05): `_board_init` (board.json), `_board_unmap` (la baja de una entrada del mapa) y, desde T4, `_board_persist` (el guardado del mapa; es una
 # funcion de modulo y no una anidada en `_board_engine` porque el verificador mira la funcion mas cercana). El mutante `new-caller`
 # de la prueba usa una funcion que no esta en la lista.
-BOARD_WRITE_CALLERS = ("_board_init", "_board_persist", "_board_write")
+BOARD_WRITE_CALLERS = ("_board_init", "_board_persist", "_board_unmap", "_board_write")
 
 
 def board_write_problems(text):

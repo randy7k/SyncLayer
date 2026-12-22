@@ -35,6 +35,7 @@ OTHER_LIST = "b" * 24
 HASH_RE = re.compile(r"Huella de la lectura: ([0-9a-f]{12})\Z")
 INIT_RE = re.compile(r"Huella del alta del tablero: ([0-9a-f]{12})\.")
 ENV_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
+SAVED_LINE = "Guardado: docs/product/board-map.json"
 
 
 def creds():
@@ -682,6 +683,443 @@ class T5Messages(CBase):
         # un op hostil (no None) nunca es el mensaje de tarjeta: sin `unmap`
         out = {"code": 1, "reason": "status", "op": hostile, "failed_key": "c07", "http_status": 500}
         self.assertNotIn("unmap", sl_cli._board_failure_line(sl_trello.TrelloError, out))
+
+
+UNMAP_READ_RE = re.compile(r"Huella de la lectura de la baja: ([0-9a-f]{12})\Z")
+UNMAP_REMOVE_RE = re.compile(r"Huella de la baja: ([0-9a-f]{12})\. ")
+
+
+class T6Unmap(CBase):
+    """Hallazgo 3 de la prueba real: `board unmap CLAVE [--confirm HUELLA]`, tres pasos. Corre EN PROCESO con el FakeTrello de
+    tests/test_sl_trello.py por `_BOARD_TRANSPORT`. Mismo acoplamiento que T5Messages (presta metodos de test_sl_board_engine.EBase)."""
+
+    def setUp(self):
+        super().setUp()
+        import test_sl_board_engine as eng
+        import test_sl_trello as ttl
+        self.eng = eng
+        self.fixture()
+        self.put_board(eng.LIST_A)
+        self.fake = ttl.FakeTrello(eng.LIST_A)
+        self.clock = ttl.Clock()
+        self.values = creds()
+        self.outputs = []
+        for name in ("run_board", "token", "read", "write", "map_path", "map_cards", "create"):
+            setattr(self, name, types.MethodType(getattr(eng.EBase, name), self))
+
+    # -- ayudantes --
+    def unmap(self, key="c01", *rest, **kw):
+        return self.run_board("unmap", key, *rest, **kw)
+
+    def map_bytes(self):
+        with open(self.map_path(), "rb") as f:
+            return f.read()
+
+    def step1(self, key="c01"):
+        code, out, err = self.unmap(key)
+        self.assertEqual((code, err), (0, ""), out)
+        found = [m.group(1) for m in (UNMAP_READ_RE.fullmatch(l) for l in out.splitlines()) if m]
+        self.assertEqual(len(found), 1, out)
+        return found[0]
+
+    def delete_card(self, key="c01"):
+        tid = self.map_cards()[key]
+        gone = self.fake.cards.pop(tid)
+        return tid, gone
+
+    def step2(self, key="c01"):
+        code, out, err = self.unmap(key, "--confirm", self.step1(key))
+        found = [m.group(1) for m in (UNMAP_REMOVE_RE.match(l) for l in out.splitlines()) if m]
+        return code, found, out, err
+
+    def ready(self):
+        """c01 y c02 creadas y mapeadas; la tarjeta de c01 borrada en Trello. Devuelve (id de c01, la tarjeta borrada)."""
+        self.create("c01")
+        self.create("c02")
+        return self.delete_card("c01")
+
+    def no_leak(self):
+        self.assert_no_leak(self.values.values(), "\n".join(self.outputs))
+
+    def remove(self, key="c01"):
+        code, found, out, err = self.step2(key)
+        self.assertEqual(code, 0, out + err)
+        return found[0]
+
+    # -- paso 1 --
+    def test_step1_prints_key_card_list_and_read_fingerprint_without_network_or_writes(self):
+        self.create("c01")
+        tid = self.map_cards()["c01"]
+        log = len(self.fake.log)
+        before = self.snapshot()
+        code, out, err = self.unmap()
+        self.assertEqual((code, err), (0, ""), out)
+        lines = out.splitlines()
+        self.assertEqual(lines[1:4], ["Clave: c01", "Tarjeta de Trello: " + tid, "Lista: " + self.eng.LIST_A])
+        self.assertRegex(lines[4], UNMAP_READ_RE.pattern)
+        self.assertEqual(len(lines), 5, out)
+        self.assertEqual(len(self.fake.log), log)
+        self.assertEqual(self.snapshot(), before)
+        self.no_leak()
+
+    def test_step1_without_board_without_key_or_without_credentials_gives_a_fixed_line_and_no_fingerprint(self):
+        self.create("c01")
+        cases = (
+            ("c01", sl_cli.MSG_BOARD_NO_TOKEN_CREDS % "no definidas", dict(env=None)),
+            ("c02", sl_cli.MSG_BOARD_UNMAP_ABSENT_KEY % "c02", {}),
+        )
+        for key, line, kw in cases:
+            with self.subTest(key=key):
+                code, out, err = self.unmap(key, **kw)
+                self.assertEqual((code, err), (0, ""), out)
+                self.assertIn(line, out.splitlines())
+                self.assertNotRegex(out, "Huella")
+                self.assertNotIn("Tarjeta de Trello", out)
+        os.remove(self.board_path())
+        code, out, err = self.unmap()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn(sl_cli.MSG_BOARD_NO_TOKEN_NOBOARD, out.splitlines())
+        self.assertNotRegex(out, "Huella")
+        os.remove(self.map_path())
+        self.put_board(self.eng.LIST_A)
+        code, out, err = self.unmap()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn(sl_cli.MSG_BOARD_UNMAP_ABSENT_KEY % "c01", out.splitlines())
+
+    def test_an_invalid_key_is_usage_exit_2_before_reading_anything(self):
+        self.create("c01")
+        before = self.snapshot()
+        for args in (["unmap"], ["unmap", "c1"], ["unmap", "C01"], ["unmap", "c01x"], ["unmap", self.eng.LIST_A],
+                     ["unmap", "c01", "c02"], ["unmap", "c01", "--confirm", "zz"]):
+            with self.subTest(args=args):
+                code, out, err = self.bd(*args, env=creds())
+                self.assertEqual(code, 2, (out, err))
+                self.assertEqual(out, "")
+        self.assertEqual(self.snapshot(), before)
+
+    # -- paso 2 --
+    def test_step2_with_a_fingerprint_of_another_domain_opens_no_connection(self):
+        self.create("c01")
+        log = len(self.fake.log)
+        read_board = self.token()
+        files = sl_cli._board_load(self.proj)
+        other = sl_cli._digest("board-init", os.path.normcase(self.proj), self.eng.LIST_A, "x", "y")[:12]
+        same_parts = (os.path.normcase(self.proj), files["board_etag"], files["map_etag"], self.eng.LIST_A, "c01",
+                      files["map"]["cards"]["c01"])
+        unmap_dom = sl_cli._digest("board-unmap", *(same_parts + ("absent",)))[:12]
+        read_dom = sl_cli._digest("board-read", *same_parts)[:12]
+        for fp in (read_board, other, read_dom, "0" * 12):
+            with self.subTest(fp=fp):
+                code, out, err = self.unmap("c01", "--confirm", fp)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(err.strip(), sl_cli.MSG_BOARD_UNMAP_READ_CHANGED % "c01")
+                self.assertEqual(len(self.fake.log), log)
+        # la huella de la baja (dominio `board-unmap`) es el paso 3: no escribe si la tarjeta existe, pero SI abre la red (un probe)
+        code, out, err = self.unmap("c01", "--confirm", unmap_dom)
+        self.assertEqual((code, err.strip()), (1, sl_cli.MSG_BOARD_UNMAP_PRESENT % "c01"), out)
+        self.assertGreater(len(self.fake.log), log)
+        self.assertIn("c01", self.map_cards())
+
+    def test_each_probe_result_gives_its_message_and_code(self):
+        self.create("c01")
+        tid = self.map_cards()["c01"]
+        card = self.fake.cards[tid]
+        # present: la tarjeta esta en la lista
+        code, found, out, err = self.step2()
+        self.assertEqual((code, found, err.strip()), (1, [], sl_cli.MSG_BOARD_UNMAP_PRESENT % "c01"), out)
+        # archived: la lista no la devuelve y el GET por id da closed verdadero
+        card["closed"] = True
+        self.fake.hide_closed = True
+        code, found, out, err = self.step2()
+        self.assertEqual((code, found, err.strip()), (1, [], sl_cli.MSG_BOARD_UNMAP_ARCHIVED % ("c01", "c01")), out)
+        self.assertIn("/sl-board unmap c01", err)
+        # moved: en otra lista
+        card["closed"] = False
+        self.fake.hide_closed = False
+        card["list"] = self.eng.LIST_B
+        code, found, out, err = self.step2()
+        self.assertEqual((code, found, err.strip()), (1, [], sl_cli.MSG_BOARD_UNMAP_MOVED % "c01"), out)
+        # failed: 401 en la lista, 404 en la lista (no es una baja), timeout
+        card["list"] = self.eng.LIST_A
+        for step, kind, text in ((("status", 401), "GETLIST", "estado HTTP 401"), (("status", 404), "GETLIST", "estado HTTP 404"),
+                                 (("error", "timeout"), "GETLIST", "no se completo")):
+            with self.subTest(step=step):
+                self.fake.script[kind].append(step)
+                code, found, out, err = self.step2()
+                self.assertEqual((code, found), (1, []), out)
+                self.assertIn(text, err)
+                self.assertNotIn("c01", err)   # un fallo de la LISTA no se atribuye a la clave (un 404 no es "tarjeta borrada")
+        # failed: 500 por id (la tarjeta no esta en la lista)
+        del self.fake.cards[tid]
+        self.fake.script["GETCARD"].append(("status", 500))
+        code, found, out, err = self.step2()
+        self.assertEqual((code, found), (1, []), out)
+        self.assertIn("estado HTTP 500", err)
+        self.assertNotIn("/sl-board unmap", err)
+        self.assertNotIn("c01", err)
+        self.no_leak()
+
+    def test_steps_2_and_3_missing_prerequisites_do_not_claim_there_is_no_fingerprint(self):
+        self.ready()
+        fp = self.remove()
+        for confirm in (self.step1(), fp):
+            with self.subTest(confirm=confirm):
+                code, out, err = self.unmap("c01", "--confirm", confirm, env=None)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("Sin huella", err)
+                self.assertTrue(err.startswith("no se hizo nada: las credenciales de Trello no definidas"), err)
+                self.assertNotRegex(err, r"\b(ejecuta|define|crea)\b")
+
+    def test_only_absent_prints_the_removal_fingerprint_and_step2_never_writes(self):
+        self.ready()
+        writes = len(self.fake.writes())
+        before = self.snapshot()
+        code, found, out, err = self.step2()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(len(found), 1, out)
+        self.assertIn(sl_cli.MSG_BOARD_UNMAP_EFFECT % "c01", out.splitlines())
+        self.assertIn("decision del usuario", out)
+        self.assertEqual(len(self.fake.writes()), writes)
+        self.assertEqual(self.snapshot(), before)
+        self.assertNotIn("Guardado", out)
+        self.no_leak()
+
+    # -- paso 3 --
+    def test_step3_removes_only_the_key_and_leaves_the_rest_canonical(self):
+        self.ready()
+        keep = self.map_cards()["c02"]
+        writes = len(self.fake.writes())
+        fp = self.remove()
+        code, out, err = self.unmap("c01", "--confirm", fp)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn(SAVED_LINE, out.splitlines())
+        self.assertIn(sl_cli.MSG_BOARD_UNMAP_SAVED_NOTE, out.splitlines())
+        self.assertEqual(self.map_bytes(), bm.serialize_map({"schema": 1, "cards": {"c02": keep}}).encode("ascii"))
+        self.assertEqual(len(self.fake.writes()), writes)   # nada se escribio ni se recreo en Trello
+        self.no_leak()
+
+    def test_removing_the_last_entry_leaves_an_empty_cards_and_keeps_the_file(self):
+        self.create("c01")
+        self.delete_card()
+        fp = self.remove()
+        code, out, err = self.unmap("c01", "--confirm", fp)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertTrue(os.path.isfile(self.map_path()))
+        self.assertEqual(self.map_bytes(), bm.serialize_map(bm.empty_map()).encode("ascii"))
+        self.assertEqual(json.loads(self.map_bytes()), {"schema": 1, "cards": {}})
+
+    def test_step3_rereads_and_a_card_that_came_back_is_not_removed(self):
+        tid, gone = self.ready()
+        fp = self.remove()
+        self.fake.cards[tid] = gone
+        before = self.map_bytes()
+        code, out, err = self.unmap("c01", "--confirm", fp)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(err.strip(), sl_cli.MSG_BOARD_UNMAP_PRESENT % "c01")
+        self.assertEqual(self.map_bytes(), before)
+
+    def test_a_changed_map_or_board_json_gives_exit_1_without_writing(self):
+        self.ready()
+        fp = self.remove()
+        log = len(self.fake.log)
+        before = self.map_bytes()
+        cards = self.map_cards()
+        cards["c03"] = "9" * 24
+        with open(self.map_path(), "wb") as f:
+            f.write(bm.serialize_map({"schema": 1, "cards": cards}).encode("ascii"))
+        changed = self.map_bytes()
+        code, out, err = self.unmap("c01", "--confirm", fp)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(err.strip(), sl_cli.MSG_BOARD_UNMAP_READ_CHANGED % "c01")
+        self.assertEqual(self.map_bytes(), changed)
+        self.assertNotEqual(changed, before)
+        self.assertEqual(len(self.fake.log), log)
+        # board.json con otra lista
+        with open(self.map_path(), "wb") as f:
+            f.write(before)
+        fp = self.remove()
+        self.put_board(OTHER_LIST)
+        code, out, err = self.unmap("c01", "--confirm", fp)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.map_bytes(), before)
+
+    def test_a_change_between_the_probe_and_the_write_is_caught_without_writing(self):
+        self.ready()
+        fp = self.remove()
+        before = self.map_bytes()
+        real = sl_cli._board_unmap_probe
+
+        def probe_then_change(root, ctx, key):
+            got = real(root, ctx, key)
+            cards = self.map_cards()
+            cards["c03"] = "9" * 24
+            with open(self.map_path(), "wb") as f:
+                f.write(bm.serialize_map({"schema": 1, "cards": cards}).encode("ascii"))
+            return got
+
+        with mock.patch.object(sl_cli, "_board_unmap_probe", probe_then_change):
+            code, out, err = self.unmap("c01", "--confirm", fp)
+        changed = self.map_bytes()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(err.strip(), sl_cli.MSG_BOARD_UNMAP_CHANGED % "c01")
+        self.assertIn(b"c03", changed)
+        self.assertIn(b"c01", changed)
+        self.assertNotEqual(changed, before)
+
+    def change_during_probe(self, change, mutant=False):
+        """Paso 3 con `change()` aplicado justo tras el probe. Con `mutant` el segundo `_board_unmap_prepare` se reemplaza por uno que
+        solo relee el MAPA (board.json queda como estaba al principio): el cambio de board.json ya no se vera."""
+        self.ready()
+        fp = self.remove()
+        real = sl_cli._board_unmap_probe
+        real_prepare = sl_cli._board_unmap_prepare
+        calls = []
+
+        def probe_then_change(root, ctx, key):
+            got = real(root, ctx, key)
+            change()
+            return got
+
+        def map_only(root, key):
+            ctx, reasons = real_prepare(root, key)
+            calls.append(1)
+            if len(calls) == 1 or ctx is None:
+                first.append(ctx["base"] if ctx is not None else None)
+                return ctx, reasons
+            base = list(first[0])
+            base[2] = ctx["base"][2]   # solo el mapa se relee; board.json (etag y lista) queda como estaba
+            ctx["base"] = tuple(base)
+            return ctx, reasons
+
+        first = []
+        patches = [mock.patch.object(sl_cli, "_board_unmap_probe", probe_then_change)]
+        if mutant:
+            patches.append(mock.patch.object(sl_cli, "_board_unmap_prepare", map_only))
+        before = self.map_bytes()
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            code, out, err = self.unmap("c01", "--confirm", fp)
+        return code, out, err, before
+
+    def test_board_json_changed_during_the_probe_is_caught_without_writing(self):
+        code, out, err, before = self.change_during_probe(lambda: self.put_board(OTHER_LIST))
+        self.assertEqual(code, 1, out)
+        self.assertEqual(err.strip(), sl_cli.MSG_BOARD_UNMAP_CHANGED % "c01")
+        self.assertEqual(self.map_bytes(), before)
+
+    def test_the_board_json_variant_dies_with_a_mutant_that_rereads_only_the_map(self):
+        code, out, err, before = self.change_during_probe(lambda: self.put_board(OTHER_LIST), mutant=True)
+        self.assertEqual(code, 0, out)           # el mutante escribe: la prueba de arriba lo detectaria
+        self.assertNotEqual(self.map_bytes(), before)
+
+    def test_a_hard_link_to_the_map_before_step_3_blocks_the_write(self):
+        self.ready()
+        fp = self.remove()
+        before = self.map_bytes()
+        twin = os.path.join(self.tmp, "map-twin.json")
+        try:
+            os.link(self.map_path(), twin)
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("el sistema de archivos no admite enlaces duros")
+        code, out, err = self.unmap("c01", "--confirm", fp)
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("Guardado", out)
+        self.assertEqual(self.map_bytes(), before)
+        with open(twin, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_step_1_loads_the_trello_module_only_to_read_the_credentials(self):
+        import sl_trello
+        self.create("c01")
+        with contextlib.ExitStack() as stack:
+            creds_spy = stack.enter_context(mock.patch.object(sl_trello, "read_credentials", wraps=sl_trello.read_credentials))
+            spies = [stack.enter_context(mock.patch.object(sl_trello, name)) for name in
+                     ("probe_card", "preview_step", "sync_step", "HttpsTransport")]
+            log = len(self.fake.log)
+            code, out, err = self.unmap()
+        self.assertEqual(len(self.fake.log), log)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(creds_spy.call_count, 1)
+        for spy in spies:
+            spy.assert_not_called()
+
+    def test_the_read_fingerprint_used_as_the_removal_fingerprint_never_writes(self):
+        self.ready()
+        before = self.map_bytes()
+        read_fp = self.step1()
+        for _ in range(2):
+            code, out, err = self.unmap("c01", "--confirm", read_fp)
+            self.assertEqual(code, 0, out)           # es el paso 2: lee y nada mas
+            self.assertNotIn("Guardado", out)
+            self.assertEqual(self.map_bytes(), before)
+
+    def test_an_invalid_map_or_a_link_is_not_replaced(self):
+        self.ready()
+        fp = self.remove()
+        with open(self.map_path(), "wb") as f:
+            f.write(b"not json\n")
+        log = len(self.fake.log)
+        code, out, err = self.unmap("c01", "--confirm", fp)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.map_bytes(), b"not json\n")
+        self.assertEqual(len(self.fake.log), log)
+        os.remove(self.map_path())
+        target = os.path.join(self.tmp, "elsewhere.json")
+        with open(target, "wb") as f:
+            f.write(b"{}")
+        try:
+            os.symlink(target, self.map_path())
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("sin privilegio para crear un enlace simbolico")
+        code, out, err = self.unmap("c01", "--confirm", fp)
+        self.assertEqual(code, 1, out)
+        with open(target, "rb") as f:
+            self.assertEqual(f.read(), b"{}")
+
+    def test_after_the_removal_a_read_proposes_to_create_the_key(self):
+        self.ready()
+        self.assertEqual(self.unmap("c01", "--confirm", self.remove())[0], 0)
+        code, found, out, err = self.read()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(found["c01"][0], "crear", out)
+        self.assertEqual(self.write("c01", found["c01"][1])[0], 0)
+        self.assertIn("c01", self.map_cards())
+        self.assertEqual(len(self.map_cards()["c01"]), 24)
+        self.no_leak()
+
+    def test_nothing_but_get_ever_reaches_trello_during_unmap(self):
+        self.ready()
+        writes = len(self.fake.writes())
+        log = len(self.fake.log)
+        self.unmap("c01", "--confirm", self.remove())
+        self.assertEqual(len(self.fake.writes()), writes)
+        self.assertEqual(sorted(set(e["method"] for e in self.fake.log[log:])), ["GET"])
+
+    def test_messages_are_ascii_and_carry_no_board_text(self):
+        names = [n for n in dir(sl_cli) if n.startswith("MSG_BOARD_UNMAP_")]
+        self.assertGreaterEqual(len(names), 9)
+        for name in names:
+            getattr(sl_cli, name).encode("ascii")
+
+
+class T6NoNetwork(NoNetwork):
+    test_board_and_init_produce_no_network_or_process_events = None
+    test_the_hook_does_see_the_network = None
+
+    def test_step1_and_a_foreign_fingerprint_open_no_network_and_no_process(self):
+        self.fixture()
+        self.put_board()
+        self.put_map(bm.serialize_map({"schema": 1, "cards": {"c01": "5" * 24}}))
+        values = creds()
+        for args in (["board", "unmap", "c01"], ["board", "unmap", "c01", "--confirm", "0" * 12]):
+            with self.subTest(args=args):
+                code, out, events = self.run_wrapped(args, values)
+                self.assertEqual(code, 0 if len(args) == 3 else 1, out)
+                text = json.dumps(events)
+                for word in ("socket", "urllib", "http.client", "subprocess", "os.system", "os.exec", "os.spawn", "ctypes"):
+                    self.assertNotIn(word, text)
+                self.assert_no_leak(values.values(), out + text)
 
 
 if __name__ == "__main__":
