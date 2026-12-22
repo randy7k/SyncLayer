@@ -191,7 +191,7 @@ por las plantillas de ruta ya cerradas (`/1/lists/{id}/cards` y `/1/cards/{id}?f
 | `present` | El id está en la lista, o el GET por id da 200 con `closed` falso | Exit 1, `MSG_BOARD_UNMAP_PRESENT`: la tarjeta existe; no se quita. |
 | `archived` | GET por id con 200 y `closed` verdadero | Exit 1, `MSG_BOARD_UNMAP_ARCHIVED`: archivada no es borrada. Se desarchiva en Trello, o se borra en Trello y se vuelve a correr `unmap`. |
 | `moved` | GET por id con 200 y otro `idList` | Exit 1, `MSG_BOARD_UNMAP_MOVED`: está en otra lista; se devuelve a la lista en Trello. |
-| `failed` | Cualquier otro caso: 401, 403, 400, 5xx, 429 agotado, timeout, conexión, TLS, redirección, respuesta grande o no JSON, o un 404 en el GET de la LISTA | Exit 1 con `_board_failure_line`, con la clave y el estado HTTP (3.2). Nada se quita. |
+| `failed` | Cualquier otro caso: 401, 403, 400, 5xx, 429 agotado (reason `rate_limited`, sin número), timeout, conexión, TLS, redirección, respuesta grande o no JSON, o un 404 en el GET de la LISTA | Exit 1 con `_board_failure_line`, con la clave y el estado HTTP (3.2). Nada se quita. |
 
 Por qué hace falta el GET de la lista con 200: demuestra que las credenciales valen y que tienen acceso al tablero. Sin él, un
 404 por un token de otro alcance o por un id del mapa ajeno se confundiría con «borrada». Riesgo residual (sin verificar): Trello
@@ -358,7 +358,8 @@ Reglas para todas las tareas:
 - Pruebas, una por fila de la tabla:
   - `absent` sólo con lista 200 y 404 exacto;
   - un 404 de la lista da `failed`;
-  - 401, 403, 400, 410, 500 y 429 agotado dan `failed` con su número;
+  - 401, 403, 400, 410 y 500 dan `failed` con su número; 429 agotado da `failed` con reason `rate_limited` y sin número
+    (el cliente reintenta el 429 y, agotado, lanza `rate_limited` sin estado HTTP);
   - timeout, TLS y redirección dan `failed` sin número;
   - 200 con `closed` verdadero da `archived`;
   - otro `idList` da `moved`;
@@ -505,6 +506,7 @@ T8 depende sólo de H3. Se puede adelantar, pero nunca en paralelo con otro `sin
 |---|---|
 | Trello responde a una tarjeta borrada con un número distinto de 404 (S1). | Falla cerrado: nunca quita de más. Se revisa `UNMAP_ABSENT_STATUS` tras la prueba real (sección 7). |
 | Un 404 por falta de acceso se toma como «borrada». | Exige antes el GET de la lista con 200. Sólo 404 exacto en el GET por id. El caso residual (id de otro tablero) sólo quita una entrada ya errónea y no toca Trello. |
+| POSIBLE (`hector`): una tarjeta mapeada se mueve a otro tablero al que el token no llega y Trello responde 404 en vez de 401 o 403. | `unmap` vería `absent` y quitar la entrada dejaría un duplicado entre tableros en la siguiente sincronización (se crearía una tarjeta nueva). No se puede verificar estáticamente: se anota en V6 de la guía de prueba real y se decide con el estado HTTP observado. |
 | `unmap` lee con las credenciales: todo proceso de la sesión hereda las variables (M1 de `hector`) y la lectura no tiene plazo total del cuerpo con `chunked` (L1). | Mismas mitigaciones que `board read`: token de expiración corta, tablero dedicado y las reglas opcionales del README. Las dos lecturas tienen su propia pregunta. |
 | La lista de destino sale de `board.json`, que puede venir de un tercero (L2). | La pregunta de lectura de `unmap` lo dice y muestra el id. |
 | El modelo encadena `unmap` tras un fallo de lectura, o encadena la lectura y la baja. | La skill lo prohíbe (frases fijadas con mutantes). Hay dos huellas de dominios distintos. La regla `ask` sobre `*--confirm*` lo cubre (sin verificar, G1). |

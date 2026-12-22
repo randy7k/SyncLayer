@@ -734,6 +734,70 @@ def preview_step(client, list_id, rows, mapping):
     return out
 
 
+UNMAP_ABSENT_STATUS = 404
+PROBE_STATES = ("absent", "present", "archived", "moved", "failed")
+
+
+def _probe(state, reason=None, http_status=None):
+    return {"code": 1 if state == "failed" else 0, "state": state, "reason": reason, "http_status": http_status}
+
+
+def _probe_read(client, path):
+    """(valor, None) o (None, (reason, http_status)). El error se captura aqui y se devuelve como dato: probe_card lo
+    traduce a un resultado `failed`; nada se relanza."""
+    failure = None
+    value = None
+    try:
+        value = client.request("GET", path)
+    except TrelloError as err:
+        failure = (err.reason, _status_of(err))
+    return value, failure
+
+
+def probe_card(client, list_id, ident):
+    """Solo GET (la lista y la tarjeta por id; plantillas ya cerradas); nunca persiste. Devuelve {"code", "state",
+    "reason", "http_status"} sin texto del tablero. state: 'absent' SOLO si el GET de la lista da 200, el id no esta en ella
+    y el GET por id da el estado EXACTO UNMAP_ABSENT_STATUS (404); 'present' (el id esta en la lista, o 200 con closed
+    falso), 'archived' (200 con closed verdadero), 'moved' (200 con otro idList); 'failed' (code 1, con reason y el estado
+    HTTP si lo hubo) en cualquier otro caso, incluido un 404 en el GET de la LISTA. Con el id dentro de la lista
+    devuelve 'present' sin mirar `closed` (falla seguro: nunca autoriza una baja). Con 200, closed verdadero y otro
+    idList gana 'archived'. list_id o ident invalidos lanzan TrelloError antes de pedir nada."""
+    if not sl_boardmap.valid_trello_id(list_id):
+        raise TrelloError("bad_list_id")
+    if not sl_boardmap.valid_trello_id(ident):
+        raise TrelloError("bad_input")
+    raw, failure = _probe_read(client, _LIST_PATH % list_id)
+    if failure is not None:
+        return _probe("failed", failure[0], failure[1])
+    bad = False
+    cards = []
+    try:
+        cards = _list_cards(raw, list_id)
+    except TrelloError:
+        bad = True
+    if bad:
+        return _probe("failed", "bad_response")
+    if ident in set(card["id"] for card in cards):
+        return _probe("present")
+    item, failure = _probe_read(client, _CARD_FIELDS_PATH % ident)
+    if failure is not None:
+        if failure[0] == "status" and failure[1] == UNMAP_ABSENT_STATUS:
+            return _probe("absent")
+        return _probe("failed", failure[0], failure[1])
+    where = item.get("idList") if type(item) is dict else None
+    try:
+        card = _one_card(item, ident)
+    except TrelloError:
+        card = None
+    if card is None or not sl_boardmap.valid_trello_id(where):
+        return _probe("failed", "bad_response")
+    if card["closed"]:
+        return _probe("archived")
+    if where != list_id:
+        return _probe("moved")
+    return _probe("present")
+
+
 def _persist(persist, key, ident):
     """True solo si persist(key, id) devuelve exactamente True; si lanza, no."""
     answer = None

@@ -61,6 +61,14 @@ Para cada prueba, anota en el registro lo que ocurrió de verdad. «Esperado» e
 1. Provocar un 429 real es difícil y no hace falta insistir: si durante la prueba aparece `rate_limited` o un mensaje de espera, anota cuándo y con cuántas peticiones.
 2. **Visibilidad inmediata:** justo después de una escritura que crea una tarjeta, corre la lectura siguiente. **Esperado:** `sin cambios` para esa clave (la tarjeta nueva aparece enseguida en la lista). Si no aparece y la lectura propone crearla otra vez, anótalo: sería una duplicación posible.
 
+### V6. Estado real de una tarjeta borrada, movida y desconocida
+
+Tres casos a probar a mano. En cada uno anota el estado HTTP real que devuelve Trello al GET por id (no lo supongas) y qué clasificaría `unmap`. No marques nada como verificado hasta tenerlo registrado.
+
+1. **Borrada:** borra en Trello (no archives) una tarjeta mapeada y mira el estado del GET por id.
+2. **Movida a un tablero sin acceso:** mueve una tarjeta mapeada a un tablero al que el token no llega y mira el estado. Si es 404 y no 401 o 403, `unmap` la vería como borrada.
+3. **Id inexistente:** pon en una copia del mapa un id de 24 hexadecimales que no exista y mira el estado.
+
 ### Comprobaciones transversales
 
 - Cada escritura tuvo su propia pregunta con `No escribir` primero y ninguna opción recomendada.
@@ -85,4 +93,5 @@ Rellénalo tú; deja vacío lo que no probaste.
 | V3 archivadas y paginación | 2026-12-22 | Archivada c01: `Aviso: c01 esta archivada en Trello: se salta`, exit 0, el resto sigue. `Tarjetas en la lista` NO cuenta las archivadas (9 pasó a 8). Paginación y el límite de 50 sin probar (solo 9 tarjetas). | Sí (archivadas); paginación sin probar |
 | V4 tarjeta borrada y tarjeta plantada | 2026-12-22 | Borrada c05 (no archivada): `board read` salió con exit 1 y `no se completo: Trello respondio con un estado no aceptado` (el mensaje no dice el estado HTTP; probablemente 404, sin confirmar). Tras quitar la entrada de c05 del mapa a mano y commitearla, se recreó sin problema. Plantada con `synclayer-card: c03` (c03 ya mapeada): la lectura dio `Tarjetas en la lista: 9`, `sin cambios`, exit 0, sin `Problema:` ni emparejado: se ignora en silencio. No se duplicó nada. El emparejado por marcador de una clave SIN entrada en el mapa no se probó. | Borrada: sí. Plantada: parcial (no se duplica, pero no hay aviso ni `Problema:`) |
 | V5 429 y visibilidad inmediata | 2026-12-22 | Sin 429. Cada tarjeta creada apareció en la lectura siguiente (`Tarjetas en la lista` subió de 1 en 1 y la clave dejó de proponerse). | Sí (visibilidad); 429 sin observar |
+| V6 estado real de borrada, movida y desconocida | | | |
 | Sin credenciales en salidas, archivos ni commits | | Ninguna salida de esta prueba mostró la key ni el token. La búsqueda en `docs/product/`, en `git log -p` y en el árbol NO se hizo. | Pendiente |

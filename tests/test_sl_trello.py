@@ -2612,6 +2612,202 @@ class EngineErrorKey(EngineCase):
         self.assertEqual(str(ctx.exception), st._MESSAGES["status"])
 
 
+class EngineProbe(EngineCase):
+    """T4: probe_card. Solo GET; 'absent' solo con lista 200 y un 404 EXACTO por id; todo lo demas que no se ve es 'failed'."""
+
+    GONE = "%024x" % 0x5f00000000000000000000ff
+
+    def probe(self, ident=None, list_id=LIST_A):
+        return st.probe_card(self.client(), list_id, self.GONE if ident is None else ident)
+
+    def test_absent_only_with_a_200_list_without_the_id_and_an_exact_404(self):
+        r = self.probe()
+        self.assertEqual(r, {"code": 0, "state": "absent", "reason": None, "http_status": None})
+        self.assertEqual([(e["method"], e["path"]) for e in self.fake.log],
+                         [("GET", "/1/lists/%s/cards" % LIST_A), ("GET", "/1/cards/%s?fields=name,desc,closed,idList" % self.GONE)])
+
+    def test_a_404_on_the_list_is_failed_and_the_card_is_never_asked(self):
+        self.fake.script["GETLIST"].append(("status", 404))
+        r = self.probe()
+        self.assertEqual(r, {"code": 1, "state": "failed", "reason": "status", "http_status": 404})
+        self.assertEqual(len(self.fake.log), 1)
+
+    def test_other_statuses_on_the_card_are_failed_with_their_number(self):
+        for status in (401, 403, 400, 410, 500, 502, 404 + 1):
+            self.reset()
+            self.fake.script["GETCARD"].append(("status", status))
+            r = self.probe()
+            self.assertEqual((r["code"], r["state"], r["reason"], r["http_status"]), (1, "failed", "status", status), status)
+
+    def test_other_statuses_on_the_list_are_failed_with_their_number(self):
+        for status in (401, 403, 400, 410, 500):
+            self.reset()
+            self.fake.script["GETLIST"].append(("status", status))
+            r = self.probe()
+            self.assertEqual((r["state"], r["http_status"]), ("failed", status), status)
+            self.assertEqual(len(self.fake.log), 1)
+
+    def test_an_exhausted_429_is_failed_with_no_number(self):
+        for kind in ("GETLIST", "GETCARD"):
+            self.reset()
+            for _ in range(len(st.RETRY_429) + 1):
+                self.fake.script[kind].append(("status", 429))
+            r = self.probe()
+            self.assertEqual(r, {"code": 1, "state": "failed", "reason": "rate_limited", "http_status": None}, kind)
+
+    def test_timeout_tls_connection_and_redirect_are_failed_without_a_number(self):
+        for kind in ("GETLIST", "GETCARD"):
+            for reason in ("timeout", "tls", "connection"):
+                self.reset()
+                self.fake.script[kind].append(("error", reason))
+                r = self.probe()
+                self.assertEqual(r, {"code": 1, "state": "failed", "reason": reason, "http_status": None}, (kind, reason))
+            self.reset()
+            self.fake.script[kind].append(("status", 302))
+            r = self.probe()
+            self.assertEqual((r["state"], r["reason"], r["http_status"]), ("failed", "redirect", None), kind)
+
+    def test_a_response_that_is_not_json_or_has_the_wrong_shape_is_failed(self):
+        for kind, body in (("GETLIST", b"{rota"), ("GETLIST", b"{}"), ("GETCARD", b"{rota"), ("GETCARD", b"[]"),
+                           ("GETCARD", b'{"id":"%s","name":"n","desc":"d","closed":false}' % self.GONE.encode("ascii"))):
+            self.reset()
+            if kind == "GETCARD":
+                self.fake.script["GETLIST"].append(("body", b"[]"))
+            self.fake.script[kind].append(("body", body))
+            r = self.probe()
+            self.assertEqual((r["code"], r["state"]), (1, "failed"), (kind, body))
+            self.assertIn(r["reason"], ("bad_json", "bad_response"))
+
+    def test_200_with_closed_true_is_archived(self):
+        tid = self.fake.add("T", "D", closed=True)
+        self.fake.hide_closed = True
+        r = self.probe(tid)
+        self.assertEqual(r, {"code": 0, "state": "archived", "reason": None, "http_status": None})
+
+    def test_another_list_is_moved(self):
+        tid = self.fake.add("T", "D", list_id=LIST_B)
+        r = self.probe(tid)
+        self.assertEqual(r, {"code": 0, "state": "moved", "reason": None, "http_status": None})
+
+    def test_the_id_in_the_list_is_present_without_asking_by_id(self):
+        tid = self.fake.add("T", "D")
+        r = self.probe(tid)
+        self.assertEqual(r, {"code": 0, "state": "present", "reason": None, "http_status": None})
+        self.assertEqual(len(self.fake.log), 1)
+
+    def test_a_card_by_id_open_in_the_list_is_present(self):
+        tid = self.fake.add("T", "D")
+        self.fake.script["GETLIST"].append(("body", b"[]"))
+        self.assertEqual(self.probe(tid)["state"], "present")
+        self.assertEqual(len(self.fake.log), 2)
+
+    def test_an_invalid_list_or_id_raises_before_any_request(self):
+        for list_id, ident, reason in (("x", self.GONE, "bad_list_id"), (LIST_A, "x", "bad_input"), (LIST_A, None, "bad_input"),
+                                       (None, self.GONE, "bad_list_id"), (LIST_A, self.GONE.upper(), "bad_input")):
+            with self.assertRaises(st.TrelloError) as ctx:
+                st.probe_card(self.client(), list_id, ident)
+            self.assertEqual(ctx.exception.reason, reason)
+        self.assertEqual(self.fake.log, [])
+
+    def test_only_get_never_persists_and_no_board_text_leaks(self):
+        tid = self.fake.add(HOSTILE, HOSTILE)
+        for ident in (tid, self.GONE):
+            for r in (self.probe(ident),):
+                self.assertNotIn("zqxhostile", repr(r))
+                self.assertEqual(sorted(r), ["code", "http_status", "reason", "state"])
+                self.assertIn(r["state"], st.PROBE_STATES)
+        self.assertEqual(set(e["method"] for e in self.fake.log), {"GET"})
+        self.assertEqual((self.fake.writes(), self.persisted, self.mapping), ([], [], {"schema": 1, "cards": {}}))
+
+    def test_archived_wins_over_moved_when_closed_and_in_another_list(self):
+        tid = self.fake.add("T", "D", closed=True, list_id=LIST_B)
+        r = self.probe(tid)
+        self.assertEqual((r["state"], r["code"]), ("archived", 0))
+
+    def test_a_too_big_response_is_failed_with_no_number(self):
+        for kind in ("GETLIST", "GETCARD"):
+            self.reset()
+            if kind == "GETCARD":
+                self.fake.script["GETLIST"].append(("body", b"[]"))
+            self.fake.script[kind].append(("error", "too_big"))
+            r = self.probe()
+            self.assertEqual(r, {"code": 1, "state": "failed", "reason": "too_big", "http_status": None}, kind)
+
+    def test_a_status_out_of_range_reaches_status_of_and_gives_none(self):
+        for weird in (99, 600):
+            for kind in ("GETLIST", "GETCARD"):
+                self.reset()
+                if kind == "GETCARD":
+                    self.fake.script["GETLIST"].append(("body", b"[]"))
+                self.fake.script[kind].append(("status", weird))
+                r = self.probe()
+                self.assertEqual((r["state"], r["reason"], r["http_status"]), ("failed", "status", None), (kind, weird))
+        err = st.TrelloError("status")
+        err.http_status = 600
+        self.assertIsNone(st._status_of(err))
+        err.http_status = 404
+        self.assertEqual(st._status_of(err), 404)
+
+    def test_the_constant_is_404(self):
+        self.assertEqual(st.UNMAP_ABSENT_STATUS, 404)
+
+    def test_a_non_int_status_never_gives_absent(self):
+        self.fake.script["GETCARD"].append(("status", "404"))
+        r = self.probe()
+        self.assertEqual((r["state"], r["http_status"]), ("failed", None))
+
+
+def _probe_violations(mod):
+    """Corre probe_card de `mod` (el modulo real o un mutante) y devuelve los casos en que dio 'absent' sin deberlo."""
+    class Script:
+        def __init__(self, lst, card):
+            self.lst, self.card, self.log = lst, card, []
+
+        def send(self, method, path, body, headers, timeout, max_bytes, deadline):
+            self.log.append(method)
+            return self.lst if "/lists/" in path else self.card
+
+    key, token = fresh()
+    bad = []
+    cases = [("list404-card404", (404, b""), (404, b"")), ("list404-card200", (404, b""), (200, b"{}"))]
+    cases += [("card%d" % n, (200, b"[]"), (n, b"")) for n in (400, 401, 403, 410, 500, 503)]
+    for name, lst, card in cases:
+        client = mod.Client(mod.read_credentials(env(key, token)), transport=Script(lst, card), clock=Clock(),
+                            sleep=Clock().sleep)
+        if mod.probe_card(client, LIST_A, "%024x" % 0x5f00000000000000000000ff)["state"] == "absent":
+            bad.append(name)
+    return bad
+
+
+def _mutant(old, new):
+    text = _module_text().replace("\r\n", "\n")
+    assert text.count(old) == 1, old
+    mod = type(sys)("sl_trello_mutant")
+    mod.__file__ = MODULE_PATH
+    exec(compile(text.replace(old, new), "sl_trello_mutant", "exec"), mod.__dict__)
+    return mod
+
+
+class ProbeMutation(unittest.TestCase):
+    """La propiedad de seguridad: 'absent' nunca sale de un 404 en la lista ni de un estado distinto de 404 por id."""
+
+    def test_the_real_module_has_no_violation(self):
+        self.assertEqual(_probe_violations(st), [])
+
+    def test_the_check_catches_absent_for_a_404_on_the_list(self):
+        mod = _mutant('        return _probe("failed", failure[0], failure[1])\n    bad = False',
+                      '        return _probe("absent")\n    bad = False')
+        self.assertEqual(_probe_violations(mod), ["list404-card404", "list404-card200"])
+
+    def test_the_check_catches_absent_for_any_status_on_the_id(self):
+        mod = _mutant('failure[0] == "status" and failure[1] == UNMAP_ABSENT_STATUS', 'failure[0] == "status"')
+        self.assertEqual(_probe_violations(mod), ["card%d" % n for n in (400, 401, 403, 410, 500, 503)])
+
+    def test_the_check_catches_a_changed_constant(self):
+        mod = _mutant("UNMAP_ABSENT_STATUS = 404", "UNMAP_ABSENT_STATUS = 500")
+        self.assertEqual(_probe_violations(mod), ["card500"])
+
+
 class EngineStatic(unittest.TestCase):
     def test_the_engine_does_not_print_or_log(self):
         tree = ast.parse(_module_text())

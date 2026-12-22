@@ -236,6 +236,27 @@ class C2FailClosed(Case):
         self.assertEqual(self.persisted, [])
 
 
+class C7Probe(Case):
+    """T4: probe_card solo hace GET por las dos plantillas ya cerradas, nunca persiste y no expone credenciales."""
+
+    def test_only_get_on_the_two_closed_templates_and_no_secret_in_the_result(self):
+        tid = self.fake.add("T", "D", closed=True)
+        self.fake.hide_closed = True
+        out = []
+        for ident in (tid, "%024x" % 0x5f00000000000000000000ff):
+            out.append(st.probe_card(self.client(), tt.LIST_A, ident))
+        self.fake.script["GETLIST"].append(("status", 401))
+        out.append(st.probe_card(self.client(), tt.LIST_A, tid))
+        self.assertEqual([r["state"] for r in out], ["archived", "absent", "failed"])
+        self.assertEqual(self.kinds(), {("GET", "list"), ("GET", "card")})
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(self.persisted, [])
+        self.assertEqual(secrets_in([repr(out)], (self.key, self.token)), [])
+        for entry in self.fake.log:
+            self.assertTrue(entry["path"].startswith(("/1/lists/", "/1/cards/")))
+            self.assertNotIn(self.token, entry["path"])
+
+
 def secret_strings(secrets):
     """Formas de texto de cada credencial: cruda, en minusculas, en mayusculas y porcentaje-codificada, y las mismas sin el
     primer caracter (la parte hexadecimal sin el prefijo de la credencial de prueba)."""
