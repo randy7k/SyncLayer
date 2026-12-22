@@ -4049,7 +4049,7 @@ def _board_http_text(out):
 def _board_failure_line(explain, out):
     """PURA: la linea de un fallo de preview_step o sync_step. MSG_BOARD_CARD_FAILED (nombra /sl-board unmap, que esta funcion no
     ejecuta) SOLO con `failed_key` valido y `op` None (fallo de la lectura por id de una tarjeta del mapa); con un `op` de escritura, el
-    mensaje generico con la clave y el estado (tambien `board unmap`, con op "probe"); sin clave valida, MSG_BOARD_FAILED. Imprime solo `failed_key` (validada) y `http_status`
+    mensaje generico con la clave y el estado; con op "probe" (`board unmap`) `failed_key` es None a proposito (un 404 en el GET de la LISTA no es "tarjeta borrada"), asi que sale MSG_BOARD_FAILED con el estado y sin clave; sin clave valida, MSG_BOARD_FAILED. Imprime solo `failed_key` (validada) y `http_status`
     (validado) del dict, nunca atributos de un error ni texto del tablero."""
     reason = _board_reason_text(explain, out.get("reason"))
     http = _board_http_text(out)

@@ -82,6 +82,7 @@ COMMANDS = tuple(bc.COMMANDS)
 SUBCOMMANDS = tuple(sl_cli.COMMANDS)
 
 claude_c05_frags = claude_bullets(r"Sprint s1, tarjeta c05\b", 1)
+claude_findings_frags = claude_bullets(r"Hallazgos de la prueba real de Trello", 1)
 
 
 # --- higiene propia de c05 ---------------------------------------------------------------------------------------------------
@@ -175,6 +176,23 @@ def history_frags(md):
 history_frags.expected = 1
 
 
+def history_findings_frags(md):
+    """El cuerpo de la entrada `### A<enie>adido (hallazgos de la prueba real de Trello)` de la seccion [Sin publicar]."""
+    m = re.search(r"^## \[Sin publicar\]\s*$(.*?)(?=^## |\Z)", md, re.S | re.M)
+    if not m:
+        return []
+    unreleased = m.group(1)
+    out = []
+    for head in re.finditer(r"^### A" + chr(0xF1) + r"adido \(hallazgos de la prueba real de Trello\)[^\n]*$", unreleased, re.M):
+        rest = unreleased[head.end():]
+        nxt = re.search(r"^### ", rest, re.M)
+        out.append(head.group(0) + (rest[:nxt.start()] if nxt else rest))
+    return out
+
+
+history_findings_frags.expected = 1
+
+
 def guide_board_frags(md):
     """La subseccion `### Integracion con el tablero` de la guia, hasta la siguiente `###` o `##`."""
     m = re.search(r"^### " + re.escape(T_BOARD) + r"(.*?)(?=^##+ |\Z)", md, re.S | re.M)
@@ -224,7 +242,7 @@ README_BOARD_REQUIRED = (
     ("el comando /sl-board y su gemelo", r"`/sl-board` y su gemelo `/synclayer-board`"),
     ("del repositorio al tablero, nunca al reves", r"del repositorio al tablero, nunca al rev.s"),
     ("skill hibrida con el subcomando board y BOARD_ALLOWED", r"h.brida.{0,300}`board`.{0,300}`BOARD_ALLOWED`"),
-    ("BOARD_ALLOWED tiene seis lineas", r"`BOARD_ALLOWED`.{0,80}seis l.neas"),
+    ("BOARD_ALLOWED tiene siete lineas", r"`BOARD_ALLOWED`.{0,80}siete l.neas"),
     ("no promete Planner", r"no promete Planner"),
     ("Planner, si algun dia, un trabajo posterior y aparte", r"Planner.{0,200}trabajo posterior y aparte"),
     ("enlace a Limites de la integracion", r"\]\(#l.mites-de-la-integraci.n-con-el-tablero\)"),
@@ -279,12 +297,24 @@ README_BOARD_REQUIRED = (
     ("Fin de la lectura", r"`Fin de la lectura: N escrituras`"),
     ("board write imprime Resultado y Guardado", r"`board write` imprime `Resultado: creada\|actualizada`.{0,200}`Guardado: docs/product/board-map\.json`"),
     ("una huella ajena sale 1 sin escribir", r"sale 1 sin escribir"),
+    # hallazgos de la prueba real: unmap, aviso de duplicado, errores con clave y estado, aviso de archivada
+    ("unmap: tres pasos y dos preguntas propias", r"`/sl-board unmap CLAVE`.{0,900}tres pasos, con dos preguntas propias"),
+    ("unmap: las dos huellas y sus dominios", r"`Huella de la lectura de la baja: <12 hex>` \(dominio `board-unmap-read`\).{0,1800}`Huella de la baja: <12 hex>` \(dominio `board-unmap`\)"),
+    ("unmap: las dos preguntas con la opcion de no hacerlo primera", r"`No leer la tarjeta en Trello` primero.{0,1500}`No quitar la entrada` primero"),
+    ("unmap: la lectura solo hace GET y el 404 autoriza la baja", r"s.lo hace GET.{0,400}estado 404"),
+    ("unmap: el commit product: board unmap", r"`product: board unmap <clave>`"),
+    ("unmap: no escribe en Trello", r"No borra, archiva ni recrea nada en Trello"),
+    ("unmap: cada respuesta vale solo para su paso", r"Cada respuesta vale s.lo para su paso"),
+    ("aviso de marcador duplicado, solo de abiertas", r"otra tarjeta ABIERTA con el marcador.{0,300}`duplicate_marker`"),
+    ("errores con clave y estado HTTP, el 429 agotado sin numero", r"nombra la clave y el estado HTTP.{0,700}429 agotado \(`rate_limited`\) no hay n.mero de estado"),
+    ("aviso de archivada: desarchivar o borrar y unmap", r"la desarchiva en Trello.{0,160}la borra en Trello \(no la archiva\).{0,100}`/sl-board unmap cNN`"),
 )
 README_BOARD_STALE = (
     (r"(?i:planner)[^.]{0,80}(?:est. soportad|ya funciona|est. disponible|se sincroniza)", "Planner prometido",
      "Planner esta soportado desde esta tarjeta."),
     (r"(?i:\bBOARD_PENDING\b[^.]{0,80}(?:pendiente|hasta T10))", "el andamio BOARD_PENDING como pendiente",
      "El andamio BOARD_PENDING sigue pendiente hasta T10."),
+    (r"`BOARD_ALLOWED`.{0,80}seis l.neas", "BOARD_ALLOWED de seis lineas (ahora siete)", "La lista cerrada `BOARD_ALLOWED` tiene seis lineas."),
 )
 
 README_BOARD_LIMITS_REQUIRED = (
@@ -329,6 +359,17 @@ README_BOARD_LIMITS_REQUIRED = (
     ("el tablero es de terceros", r"El tablero es de terceros"),
     ("tarjeta borrada en Trello: board read sale 1 y bloquea el lote", r"borra en Trello una tarjeta que figura en el mapa.{0,200}`board read` sale 1 y bloquea el lote"),
     ("missing_board_card y map_full solo a mano", r"`missing_board_card` y `map_full` s.lo se resuelven editando a mano `docs/product/board-map\.json`"),
+    ("la recuperacion de una borrada ya no es manual", r"La recuperaci.n ya no es manual: `/sl-board unmap cNN`"),
+    ("la lectura sigue bloqueando hasta que el usuario ejecute unmap", r"sigue bloqueando hasta que el usuario lo ejecute"),
+    ("unmap: el 404 es una suposicion sin verificar (V6)", r"`UNMAP_ABSENT_STATUS`.{0,300}suposici.n, sin verificar \(V6 de `docs/verificacion-trello-real\.md`\)"),
+    ("unmap: una tarjeta movida a un tablero que el token no ve (posible)", r"POSIBLE, sin verificar: una tarjeta movida a un tablero que el token no ve"),
+    ("unmap: la huella de la baja no prueba la ausencia", r"NO prueba la ausencia.{0,100}lectura nueva \(`probe_card`\)"),
+    ("unmap: necesita las credenciales y abre red, mismos M1 y L1", r"`unmap` necesita las credenciales y abre red.{0,60}M1 y L1"),
+    ("unmap: no quita una archivada ni una movida de lista", r"No quita una tarjeta archivada ni una movida a otra lista"),
+    ("unmap: la tarjeta plantada solo se avisa", r"s.lo se avisa, nunca se toca"),
+    ("unmap: el paso 1 corre board y un problema ajeno la bloquea", r"corre `board`, as. que un problema del producto ajeno a la baja"),
+    ("unmap: una archivada no se quita con unmap (en el limite de las archivadas)", r"`unmap` no quita una tarjeta archivada"),
+    ("unmap con --show-paths suma 6 elementos", r"`board unmap cNN --confirm H --show-paths`"),
     ("sin cambios no aparecera nunca", r"`sin cambios` no aparecer.a nunca"),
     # MAX_ARGS
     ("tope de argumentos del lanzador: MAX_ARGS = 5 con --show-paths", r"`board write cNN --confirm H --show-paths`.{0,200}`MAX_ARGS = 5`"),
@@ -363,12 +404,15 @@ README_BOARD_LIMITS_UNVERIFIED = (
     ("L4: si la lista devuelve las archivadas", r"Una sola lista y un tope de 50"),
     ("el tablero de terceros y la normalizacion de name y desc", r"El tablero es de terceros"),
     ("V1 a V5 contra un Trello real", r"Trello real \(V1 a V5\)"),
+    ("unmap: el 404 de una borrada y la tarjeta movida", r"`unmap`: qu. prueba y qu. no"),
     ("el efecto en un Claude Code real, la rama POSIX y PowerShell 7", r"efecto de `/sl-board` en un Claude Code real"),
 )
 README_BOARD_LIMITS_STALE = (
     (r"(?i:pruebas de presencia de frases[^.]{0,80}(?<!no )impiden a.adir)", "las pruebas de presencia dichas como un control",
      "Las pruebas de presencia de frases impiden anadir texto contradictorio."),
     (r"(?i:probado contra (?:un )?Trello real)", "probado contra un Trello real", "Esta probado contra Trello real."),
+    (r"(?i:borrada en Trello[^.]{0,60}editando a mano el mapa)", "la recuperacion manual de una borrada (ahora unmap)",
+     "Una tarjeta borrada en Trello se recupera editando a mano el mapa."),
 )
 
 # "Comandos": trece comandos, doce subcomandos, veintiseis skills; las filas salen del codigo.
@@ -378,6 +422,8 @@ README_CMD_REQUIRED = (
     ("doce subcomandos de sl_cli", r"Los doce subcomandos de `tools/sl_cli\.py`"),
     ("el lanzador acepta los mismos doce", r"lanzador acepta los mismos doce"),
     ("la fila de /sl-board nombra init", r"\| `/sl-board` y `/synclayer-board` \|[^|]*`init LISTA`"),
+    ("la fila de /sl-board nombra unmap", r"\| `/sl-board` y `/synclayer-board` \|[^|]*`unmap CLAVE`"),
+    ("la fila del subcomando board nombra unmap", r"\| `board` \|[^|]*`unmap CLAVE`"),
     ("la fila del subcomando board nombra init, read y write", r"\| `board` \|[^|]*`init LISTA`[^|]*`read --confirm HUELLA`[^|]*`write CLAVE --confirm HUELLA`"),
     ("el enlace a Integracion con el tablero", r"\]\(#integraci.n-con-el-tablero\)"),
 ) + tuple(
@@ -418,7 +464,7 @@ CLAUDE_C05_REQUIRED = (
     ("rama de la tarjeta", BRANCH),
     ("la nota de decision", DECISION_NAME),
     ("trabajo de sprint, no de un plan por fases", r"trabajo de sprint, NO de un plan por fases"),
-    ("las formas de board", r"board \[init LISTA \| read \| write CLAVE\] \[--confirm\]"),
+    ("las formas de board", r"board \[init LISTA \| read \| write CLAVE \| unmap CLAVE\] \[--confirm\]"),
     ("BOARD_ALLOWED", r"`BOARD_ALLOWED`"),
     ("BOARD_ENV_NAMES", r"`BOARD_ENV_NAMES`"),
     ("_BOARD_TRANSPORT", r"`_BOARD_TRANSPORT`"),
@@ -470,6 +516,66 @@ HISTORY_REQUIRED = (
     ("V1 a V5 sin verificar", r"V1 a V5"),
     ("sin verificar", r"sin verificar|no verificad"),
     ("reinstalar", r"reinstalar con `install\.ps1`"),
+)
+CLAUDE_FINDINGS_REQUIRED = (
+    ("el plan", r"2026-12-22-hallazgos-prueba-real-trello"),
+    ("la rama", r"fix/hallazgos-trello"),
+    ("fuera del flujo de sprints", r"FUERA del flujo de sprints"),
+    ("el aviso duplicate_marker, solo de tarjetas abiertas", r"`duplicate_marker`.{0,400}ABIERTA|ABIERTA.{0,400}`duplicate_marker`"),
+    ("TrelloError con http_status y key", r"TrelloError`.{0,60}`http_status` y `key`"),
+    ("failed_key y http_status en los resultados", r"`failed_key` y `http_status`"),
+    ("el estado HTTP es un int exacto de 100 a 599", r"`int` EXACTO de 100 a 599"),
+    ("board unmap con su forma", r"`board unmap CLAVE \[--confirm HUELLA\]`"),
+    ("los tres pasos", r"Paso 1 sin red.{0,2000}Paso 2.{0,2000}Paso 3"),
+    ("la huella board-unmap-read", r"`board-unmap-read`"),
+    ("la huella board-unmap", r"`board-unmap`"),
+    ("probe_card", r"`sl_trello\.probe_card"),
+    ("UNMAP_ABSENT_STATUS = 404", r"`UNMAP_ABSENT_STATUS` = 404"),
+    ("la clasificacion absent, present, archived, moved y failed", r"`absent`.{0,500}`present`.{0,200}`archived`.{0,200}`moved`.{0,200}`failed`"),
+    ("la unica escritura es _board_write y BOARD_WRITE_CALLERS suma _board_unmap", r"`_board_write`.{0,400}`BOARD_WRITE_CALLERS`.{0,80}suma `_board_unmap`"),
+    ("BOARD_ALLOWED pasa a siete lineas con la nueva", r"`BOARD_ALLOWED` pasa a SIETE l.neas.{0,200}product: board unmap <clave>"),
+    ("el aviso de archivada nombra unmap", r"`MSG_BOARD_ARCHIVED`.{0,300}`/sl-board unmap cNN`"),
+    ("las dos preguntas de la skill con la opcion de no hacerlo primera", r"`No leer la tarjeta en Trello` primero.{0,300}`No quitar la entrada` primero"),
+    ("el 404 es una suposicion sin verificar (V6)", r"SUPOSICI.N, sin verificar contra un Trello real \(V6 de `docs/verificacion-trello-real\.md`\)"),
+    ("una tarjeta movida a un tablero que el token no ve", r"POSIBLE, sin verificar: una tarjeta movida a un tablero que el token no ve"),
+    ("la huella de la baja no prueba la ausencia", r"NO prueba la ausencia"),
+    ("una archivada no se quita", r"una archivada NO se quita"),
+    ("el bloqueo de la lectura por id sigue (H4)", r"sigue bloqueando todo el lote \(H4\)"),
+    ("las pruebas por modulo y sin tests.test_sl_cli entero", r"`tests\.test_sl_trello`.{0,600}no corras `tests\.test_sl_cli` entero"),
+    ("las correcciones posteriores a las revisiones no se re-revisaron", r"NO fueron re-revisadas"),
+    ("sin verificar: Claude Code real, POSIX y PowerShell 7", r"Claude Code real \(G1.{0,200}POSIX y PowerShell 7"),
+    ("reinstalar con install.ps1", r"reinstalar con `install\.ps1`"),
+)
+HISTORY_FINDINGS_REQUIRED = (
+    ("el plan", r"2026-12-22-hallazgos-prueba-real-trello"),
+    ("la rama", r"fix/hallazgos-trello"),
+    ("aviso de marcador duplicado, de una tarjeta abierta", r"marcador duplicado.{0,300}abierta|abierta.{0,300}marcador"),
+    ("los errores nombran la clave y el estado HTTP", r"nombran la clave y el estado HTTP"),
+    ("board unmap CLAVE", r"`board unmap CLAVE`"),
+    ("las dos huellas", r"`board-unmap-read` y `board-unmap`"),
+    ("dos preguntas propias y solo GET", r"dos preguntas propias y s.lo GET"),
+    ("la lectura confirma la ausencia con el estado 404", r"estado 404"),
+    ("nunca quita una archivada o movida de lista", r"nunca quita una archivada o movida de lista"),
+    ("el commit product: board unmap", r"`product: board unmap <clave>`"),
+    ("el aviso de archivada: desarchivar o borrar y unmap", r"desarchivarla en Trello o borrarla all. y usar `unmap`"),
+    ("BOARD_ALLOWED pasa a siete lineas", r"`BOARD_ALLOWED` pasa a siete l.neas"),
+    ("39 archivos gestionados, arbol de 41 y veintiseis skills", r"39 archivos gestionados.{0,40}41.{0,40}veinti.{0,2}is skills"),
+    ("el 404 es una suposicion sin verificar (V6)", r"404.{0,120}suposici.n sin verificar \(V6\)"),
+    ("la huella de la baja no prueba la ausencia", r"no prueba la ausencia"),
+    ("unmap necesita las credenciales y abre red", r"necesita las credenciales y abre red"),
+    ("sin verificar", r"sin verificar"),
+    ("reinstalar con install.ps1", r"reinstalar con `install\.ps1`"),
+)
+CLAUDE_C05_UNMAP = (
+    ("el bullet c05 nombra la forma unmap en el parser", r"unmap CLAVE\] \[--confirm\]"),
+    ("el bullet c05 nombra unmap en el caso de 5 y 6 elementos", r"`board unmap c05 --confirm H` tiene 5 elementos"),
+    ("el bullet c05 dice siete lineas de BOARD_ALLOWED", r"SIETE desde `fix/hallazgos-trello`"),
+)
+CLAUDE_C05_STALE_UNMAP = (
+    (r"`BOARD_ALLOWED`[^.]{0,80}\(6 l.neas:", "BOARD_ALLOWED de 6 lineas sin la de unmap en c05", "La lista cerrada `BOARD_ALLOWED` (6 lineas: x)."),
+)
+CLAUDE_FINDINGS_STALE = (
+    (r"BOARD_ALLOWED.{0,40}\(6 l.neas\)", "BOARD_ALLOWED de 6 lineas sin la de unmap", "La lista cerrada `BOARD_ALLOWED` (6 lineas) es la de c05."),
 )
 HISTORY_STALE = (
     (r"Pendiente de retirar", "el andamio dicho como pendiente de retirar", "Pendiente de retirar: el andamio BOARD_PENDING."),
@@ -523,7 +629,7 @@ DECISION_REQUIRED = (
 # --- muestras sinteticas ------------------------------------------------------------------------------------------------------
 FIX_BOARD = """La integracion (decisiones en [integracion](docs/decisiones/2026-12-21-integracion-trello.md)) refleja las tarjetas en una lista,
 del repositorio al tablero, nunca al reves. El comando es `/sl-board` y su gemelo `/synclayer-board`. Es una skill hibrida: usa el
-subcomando `board` y una lista cerrada de ordenes de git, `BOARD_ALLOWED`, de seis lineas. Esta integracion no promete Planner: Planner
+subcomando `board` y una lista cerrada de ordenes de git, `BOARD_ALLOWED`, de siete lineas. Esta integracion no promete Planner: Planner
 no tiene aqui ningun camino y, si algun dia se hace, sera un trabajo posterior y aparte. Los limites estan en
 [Limites](#l""" + I_ACUTE + "mites-de-la-integraci" + O_ACUTE + """n-con-el-tablero).
 
@@ -535,6 +641,11 @@ no tiene aqui ningun camino y, si algun dia se hace, sera un trabajo posterior y
   tras la respuesta, `board write <clave> --confirm <huella-de-la-escritura>` y el commit `product: board map <clave>`.
 - `/sl-board init LISTA` guarda el id en `docs/product/board.json`. Va en dos pasos con huella, sin red, tras la pregunta `No guardar el
   tablero` primero. Hace el commit `product: board init`. Solo da de alta un tablero nuevo.
+- `/sl-board unmap CLAVE` quita del mapa la entrada de una tarjeta borrada en Trello. Va en tres pasos, con dos preguntas propias. Paso 1:
+  vista previa local con `Huella de la lectura de la baja: <12 hex>` (dominio `board-unmap-read`). Pregunta `No leer la tarjeta en Trello`
+  primero. Paso 2: solo hace GET y, solo si la tarjeta no existe (estado 404), imprime `Huella de la baja: <12 hex>` (dominio
+  `board-unmap`). Pregunta `No quitar la entrada` primero. Paso 3: escribe el mapa y la skill hace el commit `product: board unmap <clave>`.
+  No borra, archiva ni recrea nada en Trello. Cada respuesta vale solo para su paso.
 
 **Como conectar Trello.** Sin verificar contra Trello real (V1 a V5).
 
@@ -558,6 +669,8 @@ de una escritura. La huella no es una confirmacion del usuario. Una invocacion h
 **Salida.** `board read` imprime `Tarjetas en la lista: N`, `Emparejada sin guardar: <clave>`, `Escritura: <clave> (crear|actualizar)
 <huella>` y `Fin de la lectura: N escrituras`. `board write` imprime `Resultado: creada|actualizada` y `Guardado:
 docs/product/board-map.json`. Una huella distinta sale 1 sin escribir.
+
+**Avisos y errores.** Se avisa de otra tarjeta ABIERTA con el marcador de una clave del mapa (`duplicate_marker`). Un fallo nombra la clave y el estado HTTP; con el 429 agotado (`rate_limited`) no hay numero de estado. Una archivada: el usuario la desarchiva en Trello o, si quiere sustituirla, la borra en Trello (no la archiva) y quita su entrada con `/sl-board unmap cNN`.
 """
 FIX_BOARD_LIMITS = """Lo marcado sin verificar no se comprobo en una maquina real. No hay ninguna prueba contra un Trello real: usan un servicio
 simulado y un transporte inyectado.
@@ -575,10 +688,11 @@ simulado y un transporte inyectado.
   Una lectura sola no guarda nada.
 - **Una sola lista y un tope de 50.** `LIST_SUSPECT`: falla cerrado y sin perdida de datos. Una archivada sale como `Aviso:` y se salta
   solo esa clave; si borras su entrada del mapa a mano, se recrea. Un miembro puede congelar una clave archivando su tarjeta o plantar
-  tarjetas para llenar la lista hasta 50. Si la lista devuelve las archivadas esta sin verificar (V3).
+  tarjetas para llenar la lista hasta 50. Si la lista devuelve las archivadas esta sin verificar (V3). `unmap` no quita una tarjeta archivada.
 - **Las notas y los titulos se publican tal cual.** Los ve cualquiera que vea el tablero. Si la vista previa se recorta, no hay huella
   de lectura y nada se envia.
-- **Tarjeta borrada.** Si alguien borra en Trello una tarjeta que figura en el mapa, `board read` sale 1 y bloquea el lote; `missing_board_card` y `map_full` solo se resuelven editando a mano `docs/product/board-map.json`. Sin verificar.
+- **Tarjeta borrada.** Si alguien borra en Trello una tarjeta que figura en el mapa, `board read` sale 1 y bloquea el lote. La recuperacion ya no es manual: `/sl-board unmap cNN` quita la entrada, pero la lectura sigue bloqueando hasta que el usuario lo ejecute. `missing_board_card` y `map_full` solo se resuelven editando a mano `docs/product/board-map.json`. Sin verificar.
+- **`unmap`: que prueba y que no.** Solo procede con el GET de la lista sin su id y el GET por id con estado 404 (`UNMAP_ABSENT_STATUS`): que Trello de 404 para una borrada es una suposicion, sin verificar (V6 de `docs/verificacion-trello-real.md`). POSIBLE, sin verificar: una tarjeta movida a un tablero que el token no ve podria dar 404. La huella de la baja NO prueba la ausencia: la proteccion es la lectura nueva (`probe_card`) antes de quitar. `unmap` necesita las credenciales y abre red (solo GET): valen M1 y L1. No quita una tarjeta archivada ni una movida a otra lista; la tarjeta plantada solo se avisa, nunca se toca. El paso 1 de la skill corre `board`, asi que un problema del producto ajeno a la baja tambien la bloquea. `board unmap cNN --confirm H --show-paths` suma 6 elementos y `MAX_ARGS = 5` lo rechaza.
 - **El tablero es de terceros.** Trello puede normalizar el texto y `sin cambios` no apareceria nunca. Posible, sin verificar (V2).
 - **Tope de argumentos del lanzador.** `board write cNN --confirm H --show-paths` suman 6 elementos y `MAX_ARGS = 5` los rechaza. La
   skill nunca anade `--show-paths`.
@@ -597,13 +711,13 @@ simulado y un transporte inyectado.
 
 def _cmd_table():
     rows = {c: "| `/sl-%s` y `/synclayer-%s` | hace algo | No |\n" % (c, c) for c in COMMANDS}
-    rows["board"] = "| `/sl-board` y `/synclayer-board` | Sin argumento; `init LISTA` y lectura | Si |\n"
+    rows["board"] = "| `/sl-board` y `/synclayer-board` | Sin argumento; `init LISTA`, `unmap CLAVE` y lectura | Si |\n"
     return "| Comando | Que hace | Cambia algo |\n|---|---|---|\n" + "".join(rows[c] for c in COMMANDS)
 
 
 def _sub_table():
     rows = {c: "| `%s` | hace algo | Nada |\n" % c for c in SUBCOMMANDS}
-    rows["board"] = "| `board` | Sin argumento; `init LISTA`, `read --confirm HUELLA` y `write CLAVE --confirm HUELLA` | Con `--confirm`, escribe |\n"
+    rows["board"] = "| `board` | Sin argumento; `init LISTA`, `read --confirm HUELLA` y `write CLAVE --confirm HUELLA` y `unmap CLAVE` con `--confirm HUELLA` | Con `--confirm`, escribe |\n"
     return "| Subcomando | Que hace | Escribe |\n|---|---|---|\n" + "".join(rows[c] for c in SUBCOMMANDS)
 
 
@@ -618,7 +732,7 @@ FIX_INSTALL = ("`install.ps1` copia 39 archivos; el arbol instalado es de 41 arc
                "rechaza `prd`, `backlog`, `sprint`, `release` y `board` hasta reinstalar.")
 FIX_CLAUDE = """  - Sprint s1, tarjeta c05 (plan `docs/plans/2026-12-21-c05-comando-integracion-tablero.md`, decisiones en
     `docs/decisiones/2026-12-21-integracion-trello.md`, rama `card/s1-c05-comando-integracion-tablero`; trabajo de sprint, NO de un plan
-    por fases): subcomando `board [init LISTA | read | write CLAVE] [--confirm]`. Conteos: 39 gestionados, arbol de 41 y veintiseis skills;
+    por fases): subcomando `board [init LISTA | read | write CLAVE | unmap CLAVE] [--confirm]`. Conteos: 39 gestionados, arbol de 41 y veintiseis skills;
     doce subcomandos y trece comandos. `import sl_trello` solo dentro de `_board_credentials` y `_board_engine`; `_child_env()` NUNCA
     incluye las dos variables; `BOARD_ENV_NAMES`; `_BOARD_TRANSPORT`. Huellas `board-read` y `board-init`. Escritura por `_board_write`.
     Skill con `BOARD_ALLOWED`. El andamio `BOARD_PENDING` se retiro; `tests/test_c05_docs.py`. LIMITES: M1, L1, L2, L3, L4 con
@@ -634,6 +748,34 @@ FIX_HISTORY = """### A""" + chr(0xF1) + """adido (Sprint s1, tarjeta c05, integr
   arbol de 41 y veintiseis skills; trece comandos, doce subcomandos. README: secciones "Integracion con el tablero" y "Limites de la
   integracion con el tablero". Pruebas `tests/test_sl_board_cmd.py`; el andamio `BOARD_PENDING` se retiro. Limites: las credenciales las
   hereda la sesion. Sin verificar: V1 a V5 contra Trello real. Hay que reinstalar con `install.ps1`.
+"""
+FIX_CLAUDE_C05_UNMAP = """  - Sprint s1, tarjeta c05 (plan x): parser `board [init LISTA | read | write CLAVE | unmap CLAVE] [--confirm]`. `board unmap c05 --confirm H`
+    tiene 5 elementos y cabe. `BOARD_ALLOWED` de `tools/build_commands.py` (6 lineas en c05, SIETE desde `fix/hallazgos-trello`: x).
+"""
+FIX_CLAUDE_FINDINGS = """  - Hallazgos de la prueba real de Trello (2026-12-22, rama `fix/hallazgos-trello`; plan
+    `docs/plans/2026-12-22-hallazgos-prueba-real-trello.md`; trabajo FUERA del flujo de sprints): cuatro hallazgos.
+    (1) `duplicate_marker`: una tarjeta ABIERTA con el marcador de una clave mapeada se avisa. (2) `TrelloError` gana `http_status` y
+    `key`; los resultados traen `failed_key` y `http_status`, un `int` EXACTO de 100 a 599. (3) `board unmap CLAVE [--confirm HUELLA]`:
+    Paso 1 sin red con la huella `board-unmap-read`; Paso 2 con `sl_trello.probe_card` (`absent`, con `UNMAP_ABSENT_STATUS` = 404,
+    `present`, `archived`, `moved` o `failed`) y la huella `board-unmap`; Paso 3 escribe por `_board_write` (el unico escritor;
+    `BOARD_WRITE_CALLERS` de `tests/test_sl_prd.py` suma `_board_unmap`). (4) `MSG_BOARD_ARCHIVED` nombra `/sl-board unmap cNN`.
+    `BOARD_ALLOWED` pasa a SIETE lineas con `git commit -m "product: board unmap <clave>"`. La skill: `No leer la tarjeta en Trello`
+    primero y, aparte, `No quitar la entrada` primero. Pruebas por modulo: `tests.test_sl_trello`, `tests.test_sl_board_cmd`; no corras
+    `tests.test_sl_cli` entero. LIMITES: el 404 es una SUPOSICION, sin verificar contra un Trello real (V6 de
+    `docs/verificacion-trello-real.md`); POSIBLE, sin verificar: una tarjeta movida a un tablero que el token no ve; la huella de la baja
+    NO prueba la ausencia; una archivada NO se quita; la lectura por id sigue bloqueando todo el lote (H4). Las correcciones
+    posteriores a las revisiones NO fueron re-revisadas. Sin verificar: Claude Code real (G1), la rama POSIX y PowerShell 7. Hay que
+    reinstalar con `install.ps1`.
+"""
+FIX_HISTORY_FINDINGS = """### A""" + chr(0xF1) + """adido (hallazgos de la prueba real de Trello)
+
+- 2026-12-22: cuatro hallazgos (plan `docs/plans/2026-12-22-hallazgos-prueba-real-trello.md`, rama `fix/hallazgos-trello`). Aviso de
+  marcador duplicado de una tarjeta abierta; los errores nombran la clave y el estado HTTP; forma nueva `board unmap CLAVE` con las
+  huellas `board-unmap-read` y `board-unmap`, dos preguntas propias y solo GET, que nunca quita una archivada o movida de lista y termina
+  con el commit `product: board unmap <clave>`; el aviso de archivada dice como resolverla: desarchivarla en Trello o borrarla alli y
+  usar `unmap`. `BOARD_ALLOWED` pasa a siete lineas. Siguen 39 archivos gestionados, arbol de 41 y veintiseis skills.
+- Limites: el estado 404 es una suposicion sin verificar (V6); la huella de la baja no prueba la ausencia; `unmap` necesita las
+  credenciales y abre red. Sin verificar: un Trello real. Hay que reinstalar con `install.ps1`.
 """
 FIX_GUIDE_BOARD = """### Integraci""" + O_ACUTE + """n con el tablero
 
@@ -676,6 +818,12 @@ TARGETS = (
            fixture=md_of((p11.T_INSTALL, FIX_INSTALL))),
     Target("claude_c05", "CLAUDE.md c05", claude_c05_frags, CLAUDE_C05_REQUIRED, hygiene_board_notes,
            stale=CLAUDE_C05_STALE, fixture=FIX_CLAUDE),
+    Target("claude_c05_unmap", "CLAUDE.md c05 con unmap", claude_c05_frags, CLAUDE_C05_UNMAP, hygiene_board_notes,
+           stale=CLAUDE_C05_STALE_UNMAP, fixture=FIX_CLAUDE_C05_UNMAP),
+    Target("claude_findings", "CLAUDE.md hallazgos de la prueba real", claude_findings_frags, CLAUDE_FINDINGS_REQUIRED,
+           hygiene_board_notes, stale=CLAUDE_FINDINGS_STALE, fixture=FIX_CLAUDE_FINDINGS),
+    Target("history_findings", "HISTORY.md hallazgos de la prueba real", history_findings_frags, HISTORY_FINDINGS_REQUIRED,
+           hygiene_board_history, fixture="# Historial" + NL + NL + "## [Sin publicar]" + NL + NL + FIX_HISTORY_FINDINGS + NL + "## 2026-11-19" + NL),
     Target("history", "HISTORY.md c05", history_frags, HISTORY_REQUIRED, hygiene_board_history, stale=HISTORY_STALE,
            fixture="# Historial" + NL + NL + "## [Sin publicar]" + NL + NL + FIX_HISTORY + NL + "## 2026-11-19" + NL),
     Target("guide_board", "docs/agentes.md Integracion", guide_board_frags, GUIDE_BOARD_REQUIRED, hygiene_board_guide,
@@ -689,7 +837,7 @@ TARGETS = (
     Target("decision", "docs/decisiones nota de c05", decision_frags, DECISION_REQUIRED, hygiene_decision, fixture=FIX_DECISION),
 )
 PATHS = {"readme_board": README, "readme_board_limits": README, "readme_cmd": README, "readme_structure": README,
-         "readme_tests": README, "readme_install": README, "claude_c05": CLAUDE_MD, "history": HISTORY, "guide_board": GUIDE,
+         "readme_tests": README, "readme_install": README, "claude_c05": CLAUDE_MD, "claude_c05_unmap": CLAUDE_MD, "claude_findings": CLAUDE_MD, "history_findings": HISTORY, "history": HISTORY, "guide_board": GUIDE,
          "guide_bullet": GUIDE, "rules_flow": RULES, "rules_config": RULES, "decision": DECISION}
 
 
@@ -755,6 +903,10 @@ def command_truth_problems():
         out.append("los comandos no son los subcomandos mas handoff")
     if "board" not in COMMANDS or "board" not in SUBCOMMANDS:
         out.append("board falta en los comandos o en los subcomandos")
+    if len(bc.BOARD_ALLOWED) != 7:
+        out.append("build_commands.BOARD_ALLOWED tiene %d lineas, no siete" % len(bc.BOARD_ALLOWED))
+    if 'git commit -m "product: board unmap <clave>" -- docs/product/board-map.json' not in bc.BOARD_ALLOWED:
+        out.append("falta la linea de commit de board unmap en BOARD_ALLOWED")
     if hasattr(p8r, "BOARD_PENDING"):
         out.append("test_phase8_readme todavia define BOARD_PENDING")
     if sorted(p8r.SUBCOMMANDS) != sorted(SUBCOMMANDS):
