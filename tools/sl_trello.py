@@ -680,8 +680,9 @@ def _infos(list_id, data):
 def preview_step(client, list_id, rows, mapping):
     """Solo GET. Devuelve {"code", "reason", "plan", "matches", "view_problems", "warnings", "writes", "blocked", "listed"}:
     listed = cuantas tarjetas devolvio la lista (entero; None si no se leyo; c05 lo imprime, E10); warnings
-    (siempre presente) = [(motivo, clave)] sin texto del tablero; hoy ("archived", clave): tarjeta mapeada archivada, se
-    salta solo esa clave (E4 = a); code 1 con reason si no
+    (siempre presente) = [(motivo, clave)] sin texto del tablero; ("archived", clave): tarjeta mapeada archivada, se
+    salta solo esa clave (E4 = a); ("duplicate_marker", clave): tarjeta abierta con el marcador de una clave ya mapeada
+    (otro id), solo aviso: no bloquea, no entra a matches ni a la huella; code 1 con reason si no
     se pudo leer o evaluar (lista sospechosa, descripcion demasiado grande, entrada o respuesta invalida); code 0 en lo
     demas, con blocked verdadero si hay problemas (view_problems o plan["problems"]) y writes vacia. writes: un WriteInfo por
     accion del plan, en orden de clave; cada WriteInfo lleva en `matches` los emparejados por marcador (tambien en
@@ -763,8 +764,9 @@ def sync_step(client, list_id, rows, mapping, key, confirm, persist):
     confirme (huella). Un POST con resultado desconocido da create_unknown y no se repite.
     Devuelve {"code", "status" o "reason", "key", "op", "id", "matched", "pending_matches", "warnings"}; matched,
     pending_matches y warnings son SIEMPRE listas (posiblemente vacias): las claves emparejadas y persistidas en esta
-    invocacion, las emparejadas que quedaron sin persistir y los avisos [(motivo, clave)] (hoy "archived": esa clave se
-    salta, status "nothing" si es `key`); nunca credenciales ni texto del tablero; no imprime."""
+    invocacion, las emparejadas que quedaron sin persistir y los avisos [(motivo, clave)] ("archived": esa clave se
+    salta, status "nothing" si es `key`; "duplicate_marker": solo aviso, no cambia la accion ni persiste nada);
+    nunca credenciales ni texto del tablero; no imprime."""
     matched = []
     pending = []
     warnings = []

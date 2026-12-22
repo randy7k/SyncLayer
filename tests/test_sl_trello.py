@@ -1891,6 +1891,83 @@ class EnginePlantedMatch(EngineCase):
         self.assertEqual(order, [("persist", "c01", 0)])
 
 
+class EngineDuplicateMarker(EngineCase):
+    """T2 de los hallazgos de la prueba real: una tarjeta abierta plantada con el marcador de una clave YA mapeada (otro
+    id) es solo un AVISO ("duplicate_marker", clave): cruza el motor sin bloquear, sin entrar a matches ni a la huella."""
+
+    ROWS = [row(), row(key="c02", title="Dos")]
+
+    def setUp(self):
+        EngineCase.setUp(self)
+        self.tid = self.create([row()])
+        self.persisted = []
+
+    def plant(self):
+        return self.fake.add(*bm_args("c01"))
+
+    def test_preview_step_reports_the_warning_without_blocking(self):
+        dup = self.plant()
+        out = self.preview(self.ROWS)
+        self.assertEqual((out["code"], out["reason"]), (0, None))
+        self.assertEqual(out["warnings"], [("duplicate_marker", "c01")])
+        self.assertEqual(out["matches"], {})
+        self.assertEqual(out["view_problems"], [])
+        self.assertEqual([w.key for w in out["writes"]], ["c02"])
+        self.assertEqual(out["writes"][0].matches, ())
+        self.assertNotIn(dup, repr(out["writes"]))
+
+    def test_sync_step_reports_the_warning_and_writes_only_the_asked_key(self):
+        dup = self.plant()
+        before = len(self.fake.writes())
+        result = self.sync(self.ROWS, "c02")
+        self.assertEqual((result["code"], result["status"]), (0, "created"))
+        self.assertEqual(result["warnings"], [("duplicate_marker", "c01")])
+        self.assertEqual((result["matched"], result["pending_matches"]), ([], []))
+        new = self.fake.writes()[before:]
+        self.assertEqual([(w["method"], w["path"]) for w in new], [("POST", "/1/cards")])
+        self.assertFalse(any(dup in w["path"] for w in self.fake.writes()))
+        self.assertEqual(self.persisted, [("c02", result["id"])])
+        self.assertNotIn(("c01", dup), self.persisted)
+
+    def test_the_fingerprint_of_another_write_is_the_same_with_and_without_the_planted_card(self):
+        clean = self.preview(self.ROWS)["writes"][0]
+        self.plant()
+        planted = self.preview(self.ROWS)["writes"][0]
+        self.assertEqual((clean.key, planted.key), ("c02", "c02"))
+        self.assertEqual(clean.fingerprint, planted.fingerprint)
+
+    def test_the_fingerprint_of_the_update_of_the_duplicated_key_is_the_same(self):
+        clean = self.preview([row(title="Nuevo")])["writes"][0]
+        self.plant()
+        planted = self.preview([row(title="Nuevo")])["writes"][0]
+        self.assertEqual((clean.key, clean.op, planted.key, planted.op), ("c01", "update", "c01", "update"))
+        self.assertEqual(clean.fingerprint, planted.fingerprint)
+
+    def test_the_warning_alone_persists_nothing(self):
+        self.plant()
+        result = self.sync(self.ROWS, "c01")   # c01 ya sincronizada: nada que escribir
+        self.assertEqual((result["code"], result["status"]), (0, "nothing"))
+        self.assertEqual(result["warnings"], [("duplicate_marker", "c01")])
+        self.assertEqual(result["pending_matches"], [])
+        self.assertEqual(self.persisted, [])
+        declined = self.sync(self.ROWS, "c02", confirm=lambda info: False)
+        self.assertEqual(declined["status"], "declined")
+        self.assertEqual(self.persisted, [])
+        self.sync(self.ROWS, "c02")
+        self.assertEqual([k for k, _ in self.persisted], ["c02"])
+
+    def test_an_update_of_the_mapped_card_never_touches_the_planted_one(self):
+        dup = self.plant()
+        result = self.sync([row(title="Nuevo")], "c01")
+        self.assertEqual((result["status"], result["id"]), ("updated", self.tid))
+        self.assertEqual(result["warnings"], [("duplicate_marker", "c01")])
+        puts = [w for w in self.fake.writes() if w["method"] == "PUT"]
+        self.assertEqual([w["path"] for w in puts], ["/1/cards/" + self.tid])
+        self.assertFalse(any(dup in w["path"] for w in self.fake.writes()))
+        self.assertNotIn(dup, [ident for _, ident in self.persisted])
+        self.assertEqual(self.persisted, [])
+
+
 class EngineMoved(EngineCase):
     """M2: una tarjeta mapeada que vive en otra lista (u otro tablero) no se actualiza: problema 'moved'."""
 
