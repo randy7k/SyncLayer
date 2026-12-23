@@ -350,10 +350,27 @@ PREVIEW_NOTES_STATES = {"absent": "ausentes", "too_big": "demasiado grandes", "h
 BOARD_ENV_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
 BOARD_FILE_REL = "board.json"
 BOARD_MAP_REL = "board-map.json"
-BOARD_MODES = ("init", "read", "write", "unmap")
+BOARD_MODES = ("init", "read", "write", "unmap", "check")
 _BOARD_WORD_RE = re.compile("[a-z0-9]{1,24}")
 BOARD_CREDENTIAL_STATES = {"defined": "definidas", "absent": "no definidas", "bad_form": "con forma no valida",
                            "unavailable": "no disponibles (no se pudo cargar el modulo de Trello)"}
+# Entrega 1 de Trello amigable, T2: `board check` (plan 3.2, parte local, sin red). Textos FIJOS: nunca llevan credenciales, ids ni titulos.
+BOARD_CHECK_FIX_CREDS_ABSENT = ("define las variables de entorno SYNCLAYER_TRELLO_KEY y SYNCLAYER_TRELLO_TOKEN antes de abrir Claude Code; "
+                                "nunca en el chat ni en el repositorio")
+BOARD_CHECK_FIX_CREDS_BAD = ("al menos una de las dos variables SYNCLAYER_TRELLO_KEY y SYNCLAYER_TRELLO_TOKEN no tiene la forma esperada; "
+                             "vuelve a definirlas antes de abrir Claude Code, nunca en el chat ni en el repositorio")
+BOARD_CHECK_FIX_CREDS_UNAVAILABLE = "no se pudo cargar el modulo de Trello del clon de SyncLayer; reinstala o actualiza el clon"
+BOARD_CHECK_FIX_BOARD_ABSENT = "configura la lista de Trello con `board init LISTA` (la lista son 24 hexadecimales)"
+BOARD_CHECK_FIX_BOARD_BAD = ("docs/product/board.json no se puede leer o su esquema no es el que esta version entiende (el 1); "
+                             "corrigelo o borralo a mano y vuelve a configurarlo con `board init LISTA`")
+BOARD_CHECK_FIX_MAP_BAD = ("docs/product/board-map.json no se puede leer o su formato o esquema no es el esperado "
+                           "({\"schema\": 1, \"cards\": {clave: id}}); corrigelo a mano o restauralo desde el historial del repositorio")
+BOARD_CHECK_FIX_STATE_BAD = ("docs/product/product.json no se puede leer o no es valido; corrigelo a mano o restauralo desde el "
+                             "historial del repositorio")
+BOARD_CHECK_FIX_STATE ="todavia no hay docs/product/product.json: aprueba el PRD con `/sl-prd approve`"
+MSG_BOARD_CHECK_ORPHANS = ("Aviso: el mapa tiene %d %s de tarjetas que ya no estan admitidas en el producto (no se borran; revisa "
+                           "docs/product/board-map.json)")
+MSG_BOARD_CHECK_NO_TOKEN = "Sin huella de la comprobacion: falta algo de lo anterior"
 MSG_BOARD_BAD_LIST = "valor invalido: lista: son 24 hexadecimales en minuscula (el identificador de la lista de Trello)"
 # Tarjeta c05, T4: `board read` y `board write`. BOARD_LIST_SUSPECT es copia de sl_trello.LIST_SUSPECT (atada por prueba).
 BOARD_LIST_SUSPECT = 50
@@ -1057,8 +1074,8 @@ def build_parser():
     # `board` (tarjeta c05): sin argumento la vista previa local y la huella de lectura; `init LISTA` (dos pasos, huella); `read` y `write
     # CLAVE` (T4; --confirm obligatorio). La forma exacta la valida main antes de leer nada.
     p = sub.add_parser("board", allow_abbrev=False, parents=[common], help="integracion con el tablero de Trello")
-    p.add_argument("mode", nargs="?", default=None, type=_board_mode_arg, metavar="init|read|write|unmap",
-                   help="init LISTA (en dos pasos, con huella) | read | write CLAVE (read y write llevan la huella que imprimio la lectura) | unmap CLAVE (tres pasos, con huella)")
+    p.add_argument("mode", nargs="?", default=None, type=_board_mode_arg, metavar="init|read|write|unmap|check",
+                   help="init LISTA (en dos pasos, con huella) | check (comprobacion local, sin red) | read | write CLAVE (read y write llevan la huella que imprimio la lectura) | unmap CLAVE (tres pasos, con huella)")
     p.add_argument("first", nargs="?", default=None, type=_board_word_arg, metavar="LISTA|CLAVE")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
@@ -4572,8 +4589,87 @@ def _board_init(root, list_id, confirm):
     return 0
 
 
+def _board_check_read(root, rel, parse):
+    """(estado, objeto, etag) de un archivo del area para `board check`: `ok`, `absent` o `unreadable` (ProductError o MapError: el motivo
+    no se imprime, solo el texto fijo de la comprobacion). Solo lee."""
+    try:
+        got = sl_product.read_area_file(root, rel)
+        if got is None:
+            return "absent", None, sl_product.ETAG_ABSENT
+        return "ok", parse(got.text), got.etag
+    except (sl_product.ProductError, sl_boardmap.MapError):
+        return "unreadable", None, sl_product.ETAG_ABSENT
+
+
+def _board_check(root):
+    """`board check` (sin red, solo lectura): una linea `Comprobacion:` por punto (`bien` o `falta`) y, si falta, `Como arreglarlo:` con un
+    texto fijo. Puntos: credenciales (sin decir cuales ni su valor), board.json, board-map.json (ausente es normal antes de la primera
+    escritura; claves que ya no estan admitidas = aviso), rama de integracion (`sin fijar` es un dato, no una falta). Si lo local esta
+    bien (credenciales definidas, board.json valido y product.json presente), `Huella de la comprobacion:` (dominio `board-check`:
+    proyecto, etag de board.json y lista). Lee solo product.json (no el PRD: un PRD roto no oculta el diagnostico). Exit 0 si pudo leer
+    todo y 1 si un archivo es ilegible. No escribe nada y no abre red."""
+    state_status, state, _state_etag = _board_check_read(root, STATE_REL, sl_product.parse_state)
+    board_status, board, board_etag = _board_check_read(root, BOARD_FILE_REL, sl_boardmap.parse_board)
+    map_status, mapping, _map_etag = _board_check_read(root, BOARD_MAP_REL, sl_boardmap.parse_map)
+    cred_status, credentials = _board_credentials()
+    credentials = None
+    ready = True
+    code = 0
+
+    def point(label, ok, detail, fix=None):
+        _say("Comprobacion: %s: %s (%s)" % (label, "bien" if ok else "falta", detail))
+        if not ok:
+            _say("Como arreglarlo: " + fix)
+
+    if cred_status == "defined":
+        point("credenciales de Trello", True, "definidas")
+    else:
+        ready = False
+        fix = {"absent": BOARD_CHECK_FIX_CREDS_ABSENT, "bad_form": BOARD_CHECK_FIX_CREDS_BAD}.get(cred_status, BOARD_CHECK_FIX_CREDS_UNAVAILABLE)
+        point("credenciales de Trello", False, BOARD_CREDENTIAL_STATES[cred_status].split(" (")[0], fix)
+    if board_status == "ok":
+        point("board.json", True, "lista configurada")
+    else:
+        ready = False
+        if board_status == "unreadable":
+            code = 1
+            point("board.json", False, "ilegible", BOARD_CHECK_FIX_BOARD_BAD)
+        else:
+            point("board.json", False, "ausente", BOARD_CHECK_FIX_BOARD_ABSENT)
+    if map_status == "ok":
+        count = len(mapping["cards"])
+        point("board-map.json", True, "%d %s" % (count, _board_plural(count, "tarjeta", "tarjetas")))
+        if state is not None:
+            orphans = len([k for k in mapping["cards"] if k not in state["cards"]])
+            if orphans:
+                _say(MSG_BOARD_CHECK_ORPHANS % (orphans, _board_plural(orphans, "entrada", "entradas")))
+    elif map_status == "absent":
+        point("board-map.json", True, "ausente: es normal antes de la primera escritura")
+    else:
+        ready = False
+        code = 1
+        point("board-map.json", False, "ilegible", BOARD_CHECK_FIX_MAP_BAD)
+    if state_status == "unreadable":
+        ready = False
+        code = 1
+        point("product.json", False, "ilegible", BOARD_CHECK_FIX_STATE_BAD)
+    elif state is None:
+        ready = False
+        point("rama de integracion", False, "no hay product.json", BOARD_CHECK_FIX_STATE)
+    elif state["config"]["integration_branch"] is None:
+        point("rama de integracion", True, "sin fijar: los commits van a la rama actual")
+    else:
+        point("rama de integracion", True, "fijada")
+    if ready:
+        _say("Huella de la comprobacion: " + _digest("board-check", os.path.normcase(root), board_etag, board["list"])[:12])
+    else:
+        _say(MSG_BOARD_CHECK_NO_TOKEN)
+    return code
+
+
 def cmd_board(args, target):
-    """`board [init LISTA | read | write CLAVE | unmap CLAVE] [--confirm HUELLA]` (tarjeta c05, T3 y T4). El proyecto es el de _resolve_project(--cwd).
+    """`board [init LISTA | check | read | write CLAVE | unmap CLAVE] [--confirm HUELLA]` (tarjeta c05, T3 y T4). El proyecto es el de _resolve_project(--cwd).
+    `check`: comprobacion local de solo lectura, sin red (ver _board_check).
     Sin argumento: la vista previa local, el estado del tablero y la huella de lectura (sin red). `init`: dos pasos con huella (dominio
     `board-init`), escribe docs/product/board.json solo si no existe (sin red). `read`: solo GET, con la huella de la lectura. `write`:
     una escritura en Trello por invocacion, con la huella de esa escritura, y el guardado de docs/product/board-map.json. Escribe SOLO
@@ -4587,6 +4683,8 @@ def cmd_board(args, target):
         return _board_status(root)
     if args.mode == "init":
         return _board_init(root, args.first, args.confirm)
+    if args.mode == "check":
+        return _board_check(root)
     if args.mode == "read":
         return _board_do_read(root, args.confirm)
     if args.mode == "unmap":
@@ -4595,8 +4693,8 @@ def cmd_board(args, target):
 
 
 def _board_form_problem(mode, first, confirm):
-    """La forma de `board` ya parseada, sin leer nada: None si es una de las validas (board; init LISTA [--confirm HUELLA]; read --confirm
-    HUELLA; write CLAVE --confirm HUELLA), "usage" si no lo es y un mensaje fijo si la lista no son 24 hexadecimales (exit 2 en los dos)."""
+    """La forma de `board` ya parseada, sin leer nada: None si es una de las validas (board; check; init LISTA [--confirm HUELLA]; read --confirm
+    HUELLA; write CLAVE --confirm HUELLA; unmap CLAVE [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si la lista no son 24 hexadecimales (exit 2 en los dos)."""
     if mode is None:
         return "usage" if (first is not None or confirm is not None) else None
     if mode == "init":
@@ -4607,6 +4705,8 @@ def _board_form_problem(mode, first, confirm):
         return "usage" if (first is not None or confirm is None) else None
     if mode == "unmap":
         return None if (first is not None and sl_product.valid_key(first)) else "usage"
+    if mode == "check":
+        return "usage" if (first is not None or confirm is not None) else None
     if first is None or confirm is None or not sl_product.valid_key(first):
         return "usage"
     return None

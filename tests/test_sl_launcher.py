@@ -630,6 +630,7 @@ VALID_FORMS = (
     ["board", "read", "--confirm", TOKEN], ["board", "read", "--confirm", TOKEN, "--show-paths"],
     ["board", "write", "c07", "--confirm", TOKEN],
     ["board", "unmap", "c07"], ["board", "unmap", "c07", "--confirm", TOKEN],   # hallazgo 3: 5 elementos como mucho, caben en MAX_ARGS
+    ["board", "check"], ["board", "check", "--show-paths"],   # Trello amigable T2: `check` cabe en el alfabeto, sin cambiar el lanzador
 )
 
 

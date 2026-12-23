@@ -1657,5 +1657,277 @@ class T1SummaryEnd(CBase):
                 self.assertNotIn(word, text)
 
 
+HASH_CHECK_RE = re.compile(r"Huella de la comprobacion: ([0-9a-f]{12})\Z")
+
+
+class T2Check(CBase):
+    """Entrega 1 de Trello amigable, T2: `board check` sin red y sin escritura (plan 3.2, parte local)."""
+
+    def ready(self, branch="main"):
+        state = self.fixture()
+        state["config"]["integration_branch"] = branch
+        self.assertEqual(tbc.sp.validate_state(state), [])
+        self.put_state(state)
+        self.put_board()
+        return state
+
+    def check(self, env=None):
+        code, out, err = self.bd("check", env=creds() if env is None else env)
+        return code, out.splitlines(), err
+
+    def labels(self, lines):
+        return [l for l in lines if l.startswith("Comprobacion:")]
+
+    def test_everything_ready_has_four_good_points_and_a_hash(self):
+        self.ready()
+        values = creds()
+        code, lines, err = self.check(values)
+        self.assertEqual((code, err), (0, ""), lines)
+        self.assertEqual(lines[0], "Alcance: proyecto " + self.proj)
+        marks = self.labels(lines)
+        self.assertEqual(len(marks), 4, lines)
+        self.assertTrue(all(": bien (" in m for m in marks), marks)
+        self.assertFalse([l for l in lines if l.startswith("Como arreglarlo:")])
+        found = [HASH_CHECK_RE.fullmatch(l) for l in lines]
+        self.assertEqual(len([m for m in found if m]), 1, lines)
+        self.assert_no_leak(values.values(), "\n".join(lines) + err)
+        self.assertEqual(self.check(values)[1], lines)
+
+    def expected_hash(self, list_id=LIST_ID):
+        etag = sl_cli.sl_product.read_area_file(self.proj, sl_cli.BOARD_FILE_REL).etag
+        return sl_cli._digest("board-check", os.path.normcase(self.proj), etag, list_id)[:12]
+
+    def test_the_hash_is_the_board_check_digest_of_project_etag_and_list(self):
+        self.ready()
+        lines = self.check()[1]
+        found = [HASH_CHECK_RE.fullmatch(l) for l in lines]
+        self.assertEqual([m.group(1) for m in found if m], [self.expected_hash()])
+
+    def test_the_hash_changes_with_the_board_json_etag_alone(self):
+        self.ready()
+        first = [m.group(1) for m in map(HASH_CHECK_RE.fullmatch, self.check()[1]) if m]
+        with open(self.board_path(), "wb") as f:
+            f.write(json.dumps({"schema": 1, "list": LIST_ID}).encode("ascii"))
+        code, lines, err = self.check()
+        self.assertEqual(code, 0, lines)
+        second = [m.group(1) for m in map(HASH_CHECK_RE.fullmatch, lines) if m]
+        self.assertEqual(second, [self.expected_hash()])
+        self.assertEqual((len(first), len(second)), (1, 1))
+        self.assertNotEqual(first, second)
+
+    def test_the_hash_changes_with_the_list(self):
+        self.ready()
+        first = [l for l in self.check()[1] if l.startswith("Huella")]
+        self.put_board(OTHER_LIST)
+        second = [l for l in self.check()[1] if l.startswith("Huella")]
+        self.assertEqual((len(first), len(second)), (1, 1))
+        self.assertNotEqual(first, second)
+
+    def test_absent_credentials_say_how_to_fix_and_give_no_hash(self):
+        self.ready()
+        code, lines, err = self.check({name: "" for name in ENV_NAMES})
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Comprobacion: credenciales de Trello: falta (no definidas)", lines)
+        self.assertIn("Como arreglarlo: " + sl_cli.BOARD_CHECK_FIX_CREDS_ABSENT, lines)
+        for word in ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN", "nunca en el chat"):
+            self.assertIn(word, sl_cli.BOARD_CHECK_FIX_CREDS_ABSENT)
+        self.assertIn(sl_cli.MSG_BOARD_CHECK_NO_TOKEN, lines)
+        self.assertFalse([l for l in lines if l.startswith("Huella")])
+
+    def test_bad_form_credentials_are_never_echoed_nor_detailed(self):
+        self.ready()
+        bad = {ENV_NAMES[0]: "!" + secrets.token_hex(12), ENV_NAMES[1]: secrets.token_hex(16)}
+        code, lines, err = self.check(bad)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Comprobacion: credenciales de Trello: falta (con forma no valida)", lines)
+        self.assertIn("Como arreglarlo: " + sl_cli.BOARD_CHECK_FIX_CREDS_BAD, lines)
+        self.assert_no_leak(bad.values(), "\n".join(lines) + err)
+        # no dice cual de las dos
+        self.assertNotIn("la clave", sl_cli.BOARD_CHECK_FIX_CREDS_BAD)
+        self.assertFalse([l for l in lines if l.startswith("Huella")])
+
+    def test_an_unavailable_module_has_its_own_fix(self):
+        self.ready()
+        buf = io.StringIO()
+        with mock.patch.object(sl_cli, "_board_credentials", return_value=("unavailable", None)), contextlib.redirect_stdout(buf):
+            self.assertEqual(sl_cli._board_check(self.proj), 0)
+        lines = buf.getvalue().splitlines()
+        self.assertIn("Como arreglarlo: " + sl_cli.BOARD_CHECK_FIX_CREDS_UNAVAILABLE, lines)
+        self.assertFalse([l for l in lines if l.startswith("Huella")])
+
+    def test_no_board_json_points_to_init(self):
+        state = self.ready()
+        os.remove(self.board_path())
+        code, lines, err = self.check()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Comprobacion: board.json: falta (ausente)", lines)
+        self.assertIn("Como arreglarlo: " + sl_cli.BOARD_CHECK_FIX_BOARD_ABSENT, lines)
+        self.assertIn("init", sl_cli.BOARD_CHECK_FIX_BOARD_ABSENT)
+        self.assertFalse([l for l in lines if l.startswith("Huella")])
+
+    def test_an_unreadable_board_json_is_exit_1(self):
+        for content in (b"{nonsense", json.dumps({"schema": 2, "list": LIST_ID}).encode("ascii")):
+            with self.subTest(content=content):
+                self.ready()
+                with open(self.board_path(), "wb") as f:
+                    f.write(content)
+                code, lines, err = self.check()
+                self.assertEqual(code, 1, lines)
+                self.assertIn("Comprobacion: board.json: falta (ilegible)", lines)
+                self.assertIn("Como arreglarlo: " + sl_cli.BOARD_CHECK_FIX_BOARD_BAD, lines)
+                self.assertFalse([l for l in lines if l.startswith("Huella")])
+
+    def test_an_absent_map_is_normal(self):
+        self.ready()
+        code, lines, err = self.check()
+        self.assertEqual(code, 0)
+        self.assertIn("Comprobacion: board-map.json: bien (ausente: es normal antes de la primera escritura)", lines)
+        self.assertEqual(len([l for l in lines if HASH_CHECK_RE.fullmatch(l)]), 1)
+
+    def test_an_unreadable_map_is_exit_1(self):
+        self.ready()
+        self.put_map("{nonsense")
+        code, lines, err = self.check()
+        self.assertEqual(code, 1, lines)
+        self.assertIn("Comprobacion: board-map.json: falta (ilegible)", lines)
+        self.assertIn("Como arreglarlo: " + sl_cli.BOARD_CHECK_FIX_MAP_BAD, lines)
+        self.assertFalse([l for l in lines if l.startswith("Huella")])
+
+    def test_orphan_map_entries_are_a_warning_and_exit_0_with_hash(self):
+        self.ready()
+        self.put_map(bm.serialize_map({"schema": 1, "cards": {"c02": "c" * 24, "c99": "d" * 24}}))
+        code, lines, err = self.check()
+        self.assertEqual((code, err), (0, ""), lines)
+        self.assertIn("Comprobacion: board-map.json: bien (2 tarjetas)", lines)
+        self.assertIn(sl_cli.MSG_BOARD_CHECK_ORPHANS % (1, "entrada"), lines)
+        self.assertEqual(len([l for l in lines if HASH_CHECK_RE.fullmatch(l)]), 1)
+        self.assertNotIn("c" * 24, "\n".join(lines))
+
+    def test_an_unset_integration_branch_is_data_and_does_not_block_the_hash(self):
+        state = self.ready()
+        state["config"]["integration_branch"] = None
+        self.put_state(state)
+        code, lines, err = self.check()
+        self.assertEqual((code, err), (0, ""), lines)
+        self.assertIn("Comprobacion: rama de integracion: bien (sin fijar: los commits van a la rama actual)", lines)
+        self.assertFalse([l for l in lines if l.startswith("Como arreglarlo:")])
+        self.assertEqual([m.group(1) for m in map(HASH_CHECK_RE.fullmatch, lines) if m], [self.expected_hash()])
+
+    def test_a_broken_prd_does_not_hide_the_diagnosis(self):
+        self.ready()
+        with open(os.path.join(self.area, "PRD.md"), "wb") as f:
+            f.write(b"not a prd at all\n")
+        code, lines, err = self.check()
+        self.assertEqual((code, err), (0, ""), lines)
+        self.assertEqual(len(self.labels(lines)), 4, lines)
+        self.assertEqual(len([l for l in lines if HASH_CHECK_RE.fullmatch(l)]), 1)
+
+    def test_an_unreadable_product_json_is_exit_1_with_its_fix_and_no_hash(self):
+        self.ready()
+        with open(os.path.join(self.area, "product.json"), "wb") as f:
+            f.write(b"{nonsense")
+        code, lines, err = self.check()
+        self.assertEqual(code, 1, lines)
+        self.assertIn("Comprobacion: product.json: falta (ilegible)", lines)
+        self.assertIn("Como arreglarlo: " + sl_cli.BOARD_CHECK_FIX_STATE_BAD, lines)
+        self.assertFalse([l for l in lines if l.startswith("Huella")])
+
+    def test_a_valid_map_with_another_schema_does_not_say_only_cannot_read(self):
+        self.ready()
+        self.put_map(json.dumps({"schema": 2, "cards": {}}))
+        code, lines, err = self.check()
+        self.assertEqual(code, 1, lines)
+        self.assertIn("Como arreglarlo: " + sl_cli.BOARD_CHECK_FIX_MAP_BAD, lines)
+        self.assertIn("esquema", sl_cli.BOARD_CHECK_FIX_MAP_BAD)
+
+    def test_the_map_count_uses_the_singular(self):
+        self.ready()
+        self.put_map(bm.serialize_map({"schema": 1, "cards": {"c02": "c" * 24}}))
+        self.assertIn("Comprobacion: board-map.json: bien (1 tarjeta)", self.check()[1])
+
+    def test_without_product_json_there_is_no_orphan_warning(self):
+        self.ready()
+        os.remove(os.path.join(self.area, "product.json"))
+        self.put_map(bm.serialize_map({"schema": 1, "cards": {"c99": "d" * 24}}))
+        code, lines, err = self.check()
+        self.assertEqual(code, 0, lines)
+        self.assertFalse([l for l in lines if l.startswith("Aviso:")])
+        self.assertIn("Comprobacion: rama de integracion: falta (no hay product.json)", lines)
+
+    def test_malformed_forms_are_exit_2_before_reading(self):
+        # sin product.json la comprobacion sale 0 (no 1): un 2 solo puede venir de la forma, antes de leer
+        for extra in (["c01"], ["--confirm", "0" * 12], ["c01", "--confirm", "0" * 12], ["x"]):
+            with self.subTest(extra=extra):
+                code, out, err = self.bd("check", *extra, env=creds())
+                self.assertEqual(code, 2, (out, err))
+                self.assertNotIn("Alcance:", out)
+
+    def test_only_the_labelled_lines_and_no_secrets_ids_or_titles(self):
+        self.ready()
+        self.put_map(bm.serialize_map({"schema": 1, "cards": {"c02": "c" * 24, "c99": "d" * 24}}))
+        code, lines, err = self.check()
+        allowed = ("Comprobacion:", "Como arreglarlo:", "Aviso:", "Huella de la comprobacion:", "Sin huella de la comprobacion:")
+        self.assertEqual(lines[0][:8], "Alcance:")
+        for line in lines[1:]:
+            self.assertTrue(line.startswith(allowed), line)
+        text = "\n".join(lines)
+        for title in ("Title one", "Title two", "Title three"):
+            self.assertNotIn(title, text)
+        self.assertNotIn(LIST_ID, text)
+        self.assertNotIn("c" * 24, text)
+
+    def test_the_form_problem_table(self):
+        self.assertIsNone(sl_cli._board_form_problem("check", None, None))
+        self.assertEqual(sl_cli._board_form_problem("check", "c01", None), "usage")
+        self.assertEqual(sl_cli._board_form_problem("check", None, "0" * 12), "usage")
+
+
+class T2CheckNoEvents(NoNetwork):
+    def test_check_produces_no_network_write_or_process_events(self):
+        state = self.fixture()
+        state["config"]["integration_branch"] = "main"
+        self.put_state(state)
+        self.put_board()
+        values = creds()
+        code, out, events = self.run_wrapped(["board", "check"], values)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(events, [])
+        self.assert_no_leak(values.values(), out + json.dumps(events))
+        self.assertTrue(any(l.startswith("Huella de la comprobacion:") for l in out.splitlines()), out)
+
+    def test_check_leaves_the_project_untouched(self):
+        state = self.fixture()
+        state["config"]["integration_branch"] = "main"
+        self.put_state(state)
+        self.put_board()
+
+        def snapshot():
+            out = {}
+            for base, _dirs, files in os.walk(self.proj):
+                for name in files:
+                    path = os.path.join(base, name)
+                    with open(path, "rb") as f:
+                        out[path] = f.read()
+            return out
+        before = snapshot()
+        self.assertEqual(self.bd("check", env=creds())[0], 0)
+        self.assertEqual(snapshot(), before)
+
+    def test_check_loads_trello_only_for_the_credentials(self):
+        self.fixture()
+        code = ("import sys, runpy\n"
+                "sys.argv = ['sl_cli.py'] + sys.argv[1:]\n"
+                "try:\n    runpy.run_path(%r, run_name='__main__')\nexcept SystemExit:\n    pass\n"
+                "print('LOADED=' + str('sl_trello' in sys.modules), file=sys.stderr)\n")
+        wrapper = os.path.join(self.tmp, "mods_wrapper3.py")
+        tc.write(wrapper, code % tc.SCRIPT)
+        env = dict(os.environ)
+        env["HOME"] = env["USERPROFILE"] = self.home
+        proc = subprocess.run([sys.executable, "-I", "-B", wrapper, "--target", self.target, "--cwd", self.proj, "board", "check"],
+                              cwd=self.work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=120)
+        self.assertIn("LOADED=True", proc.stderr.decode("utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
