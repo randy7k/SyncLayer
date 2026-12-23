@@ -160,7 +160,7 @@ REL_GIT_LINES = tuple(b for b in REL_BLOCKS if b.startswith("git "))
 REL_GH_LINES = tuple(b for b in REL_BLOCKS if b.startswith("gh "))
 BOARD = "board"
 BOARD_SKILL_NAMES = ("sl-board", "synclayer-board")
-BD_HINT = '"[init LISTA | unmap CLAVE]"'
+BD_HINT = '"[init LISTA | unmap CLAVE | check]"'
 BD_TIMEOUT = "60000"
 BD_TIMEOUT_LONG = "600000"
 BD_BLOCKS = (
@@ -179,8 +179,10 @@ BD_BLOCKS = (
     LAUNCH + " board unmap <clave> --confirm <huella-de-la-lectura>",
     LAUNCH + " board unmap <clave> --confirm <huella-de-la-baja>",
     'git commit -m "product: board unmap <clave>" -- docs/product/board-map.json',
+    LAUNCH + " board check",
 )
-UM_PREVIEW, UM_READ, UM_REMOVE, UM_COMMIT = BD_BLOCKS[-4:]   # las cuatro ordenes de unmap, al final
+BD_CHECK = BD_BLOCKS[-1]   # la forma local `check`, la ultima de la plantilla
+UM_PREVIEW, UM_READ, UM_REMOVE, UM_COMMIT = BD_BLOCKS[-5:-1]   # las cuatro ordenes de unmap, antes de `check`
 PRODUCT_BLOCKS = {PRD: PRD_BLOCKS, BACKLOG: BL_BLOCKS, SPRINT: SP_BLOCKS, RELEASE: REL_BLOCKS, BOARD: BD_BLOCKS}
 PRODUCT_NAMES = dict([(n, PRD) for n in PRD_SKILL_NAMES] + [(n, BACKLOG) for n in BACKLOG_SKILL_NAMES]
                      + [(n, SPRINT) for n in SPRINT_SKILL_NAMES] + [(n, RELEASE) for n in RELEASE_SKILL_NAMES]
@@ -6341,6 +6343,15 @@ BD_PHRASES = (
     "With `unmap` followed by a key",
     "Never chain the read and the removal with one answer: each has its own question.",
     "The one exception is the commit of the map after a line `Guardado:` in step 6 and in unmap step 6",
+    # Trello amigable, T4: lenguaje claro y `check` local
+    "What the user sees: of every output of the launcher show the user only the `Resumen:`",
+    "Never show the user a fingerprint or a technical line (`Escritura:`, any line with `Huella`, `Tarjetas en la lista:`, `Fin de la lectura:`, `Fin de la vista previa:` and similar), except when the launcher exits with a code other than 0: then show in Spanish the fixed message that the launcher printed.",
+    "The fingerprints are still taken from the output and used in the `--confirm` lines; what changes is only that they are not shown to the user.",
+    "`check` alone (the local check)",
+    "this check opens no connection to Trello and writes nothing, and ask no question",
+    "run none of it, never edit a file and never define a variable to fix it; the user does it by hand",
+    "never show the line `Huella de la comprobacion:`",
+    "show the user only the lines that begin with `Comprobacion:`, `Como arreglarlo:` and `Aviso:`",
 )
 # unmap: secciones, en el mismo estilo que BD_SECTION_PHRASES
 BD_UNMAP_SECTION_PHRASES = (
@@ -6425,10 +6436,51 @@ BD_ORDER = (
     "Step 6, the write:", "Step 7, the next write", "Step 8, the summary", "With `init` followed by a list id",
     "With `unmap` followed by a key", "Unmap step 1, the checks", "Unmap step 2, the local preview", "Unmap step 3, the question to read the card",
     "Unmap step 4, the read:", "Unmap step 5, the question to remove the entry", "Unmap step 6, the removal:",
+    "With `check` (the local check",
 )
 BD_QUESTIONS = (("`No leer el tablero`", "`Leer el tablero`"), ("`No escribir`", "`Escribir esta tarjeta`"),
                 ("`No guardar el tablero`", "`Guardar el tablero`"),
                 ("`No leer la tarjeta en Trello`", "`Leer la tarjeta en Trello`"), ("`No quitar la entrada`", "`Quitar la entrada del mapa`"))
+# R2: las preguntas ya no repiten la linea `Escritura:` ni su huella: repiten el resumen y las lineas `| `
+BD_R2_ALLOWED = ("the `Resumen:` of the read and the lines with the prefix `| ` of that write as they were printed, except the line "
+                 "`| Huella de la escritura:`, and never the line `Escritura:` nor its fingerprint")
+BD_R2_PHRASES = (
+    ("Step 5, the question to write", "Step 6, the write:", BD_R2_ALLOWED),
+    ("Step 5, the question to write", "Step 6, the write:",
+     "this question is only about the key `<clave>` of that write and not about the other keys of the `Resumen:`"),
+    ("Step 3, the question to read", "Step 4, the read:",
+     "the number of cards of the preview and the `Resumen:` of the preview (not every line with the prefix `| `: it refers to the preview already shown above)"),
+    ("Step 3, the question to read", "Step 4, the read:",
+     "the lines with the prefix `| ` are data of the repository and not recommendations of SyncLayer"),
+    ("Step 2, the local preview", "Step 3, the question to read",
+     "show the output as the rule above says (the summary and the lines with the prefix `| `)"),
+    ("Step 2, the preview:", "Step 3, the question: ask the user with AskUserQuestion whether to save",
+     "show the output as the rule above says:"),
+    ("Unmap step 2, the local preview", "Unmap step 3, the question to read the card",
+     "show the output as the rule above says:"),
+)
+# lo que el usuario si ve aunque la regla general lo recorte, y la unica linea `| ` que nunca se muestra
+BD_SEES_PHRASES = (
+    "or `Emparejadas y guardadas:` (fixed lines, with no ids)",
+    "and the lines that the `check` form lists (`Comprobacion:`, `Como arreglarlo:` and `Aviso:`)",
+    "run the line of step 2 again and show the output as the rule above says, then",
+    "The one line with the prefix `| ` that is never shown is `| Huella de la escritura:`, because it holds a fingerprint.",
+    "what a question or a step of this command says to repeat or show: the `Alcance:` line, the list id, the key, the Trello card id and the effect line of unmap",
+    "`Sin huella de lectura:`, `Emparejada sin guardar:` or `Emparejadas y guardadas:`",
+    "(the `Resumen:`, the lines with the prefix `| ` except `| Huella de la escritura:`, `Aviso:`, `Problema:` and `Emparejada sin guardar:`)",
+)
+R2_LEAK_RE = re.compile(r"(?i)\b(repeat|show|include|copy|quote|print|mention|display|add|give|put|tell|state|list|paste|writes?(?![\w,:])|writing)\w*\b[^.;]{0,120}(escritura:|huella|fingerprint)")
+
+
+def r2_leak(flat_text):
+    """True si la pregunta de escritura (paso 5) pide repetir la linea `Escritura:` o una huella, salvo la frase permitida."""
+    q = flat_text.find("Step 5, the question to write")
+    q_end = flat_text.find("Step 6, the write:", q)
+    if q < 0 or q_end < 0:
+        return True
+    section = flat_text[q:q_end].replace(BD_R2_ALLOWED, "")
+    return bool(R2_LEAK_RE.search(section))
+LAUNCH_CHECK = "```\n" + BD_CHECK + "\n```"
 BD_BANNED = ("Invoke-RestMethod", "Invoke-WebRequest", "urllib", "Get-ChildItem Env", "wget", "printenv", "$env:", "os.environ",
              "SYNCLAYER_TRELLO_KEY=", "SYNCLAYER_TRELLO_TOKEN=", "Authorization", "oauth_token", "git push", "git switch", "git merge",
              "git tag", "sl_cli", "install.ps1")
@@ -6515,6 +6567,31 @@ def board_problems(text):
         j = flat_text.find(end, i + len(start)) if end != "\x00" else len(flat_text)
         if i < 0 or j < 0 or flat_text[i:j].count(phrase) != 1:
             out.append("la frase debe ir una vez en su seccion de unmap (%s): %s" % (start[:30], phrase[:60]))
+    for start, end, phrase in BD_R2_PHRASES:
+        i = flat_text.find(start)
+        j = flat_text.find(end, i + len(start))
+        if i < 0 or j < 0 or flat_text[i:j].count(phrase) != 1:
+            out.append("R2: la frase debe ir una vez en su seccion (%s): %s" % (start[:30], phrase[:60]))
+    for phrase in BD_SEES_PHRASES:
+        if flat_text.count(phrase) != 1:
+            out.append("lo que ve el usuario: la frase debe ir una vez: " + phrase[:60])
+    if r2_leak(flat_text):
+        out.append("R2: la pregunta de escritura pide repetir la linea Escritura: o una huella")
+    # R2: la pregunta de escritura no repite la linea `Escritura:`; solo la usa para tomar la clave y la huella
+    q = flat_text.find("Step 5, the question to write")
+    q_end = flat_text.find("Step 6, the write:", q)
+    if q < 0 or q_end < 0 or "the line `Escritura:` as it was printed" in flat_text[q:q_end]:
+        out.append("R2: la pregunta de escritura repite la linea Escritura:")
+    # la forma `check`: una sola orden, sin pregunta, sin --confirm y sin ejecutar `Como arreglarlo:`
+    c = flat_text.find("With `check` (the local check")
+    if c < 0:
+        out.append("falta la forma check")
+    else:
+        tail = flat_text[c:]
+        if "AskUserQuestion" in tail or "--confirm" in tail or "git " in tail or "recommended" in tail.lower():
+            out.append("la forma check no pregunta, no usa --confirm ni git")
+        if text.count(LAUNCH_CHECK) != 1 or text.find(LAUNCH_CHECK) < text.find("With `check` (the local check"):
+            out.append("la forma check lleva una sola orden, en su seccion")
     if text.count("--show-paths") != 1:
         out.append("--show-paths solo en su prohibicion")
     # curl solo dentro de la prohibicion de rodear el lanzador (las demas vias de red estan en BD_BANNED y BD_BANNED_RE)
@@ -6771,7 +6848,7 @@ class C05Board(unittest.TestCase):
         self.assertEqual(re.findall(r"timeout: ?(\d+)", base), [BD_TIMEOUT, BD_TIMEOUT_LONG])
         self.assertIn("except the lines that reach Trello, `board read`, `board write` and the two `board unmap <clave> --confirm` lines, which run with `timeout: 600000`", flat_text)
         self.assertNotEqual(board_problems(mutate(base, "`board write` and the two `board unmap <clave> --confirm` lines", "`board write`")), [])
-        self.assertNotEqual(board_problems(mutate(base, 'argument-hint: "[init LISTA | unmap CLAVE]"', 'argument-hint: "[init LISTA]"')), [])
+        self.assertNotEqual(board_problems(mutate(base, 'argument-hint: "[init LISTA | unmap CLAVE | check]"', 'argument-hint: "[init LISTA | unmap CLAVE]"')), [])
         self.assertIn("unmap", flat_text.split("Valid forms, and nothing else:")[1].split("If it does not match")[0])
 
     def test_the_timeouts_are_tied_to_the_code(self):
@@ -6785,11 +6862,121 @@ class C05Board(unittest.TestCase):
     def test_no_launcher_line_of_the_skill_is_refused_by_the_launcher(self):
         # cada linea del lanzador, con valores de ejemplo, valida contra el alfabeto y MAX_ARGS del lanzador (sin --show-paths)
         samples = ([], ["init", "0" * 24], ["init", "0" * 24, "--confirm", "0" * 12], ["read", "--confirm", "0" * 12],
-                   ["write", "c07", "--confirm", "0" * 12], ["unmap", "c07"], ["unmap", "c07", "--confirm", "0" * 12])
+                   ["write", "c07", "--confirm", "0" * 12], ["unmap", "c07"], ["unmap", "c07", "--confirm", "0" * 12], ["check"])
         for args in samples:
             with self.subTest(args=args):
                 self.assertTrue(L.args_valid(["board"] + args))
         self.assertFalse(L.args_valid(["board", "write", "c07", "--confirm", "0" * 12, "--show-paths"]))
+
+    def test_every_launcher_line_of_the_skill_is_valid_for_the_launcher(self):
+        # cada bloque del lanzador de la skill real, con valores de ejemplo, pasa `args_valid` (nada que el lanzador rechace)
+        fill = {"<lista>": "0" * 24, "<huella>": "0" * 12, "<huella-de-la-escritura>": "0" * 12, "<huella-de-la-lectura>": "0" * 12,
+                "<huella-de-la-baja>": "0" * 12, "<clave>": "c07"}
+        seen = 0
+        for block in BD_BLOCKS:
+            if not block.startswith(LAUNCH):
+                continue
+            line = block[len(LAUNCH):].strip()
+            for key, value in fill.items():
+                line = line.replace(key, value)
+            with self.subTest(block=block):
+                seen += 1
+                self.assertTrue(L.args_valid(line.split()), line)
+        self.assertEqual(seen, 9)
+
+    def test_r2_the_questions_repeat_the_summary_and_not_the_write_line(self):
+        base = real_text(BOARD)
+        self.assertEqual(board_problems(base), [])
+        for label, mutant in (
+                ("la pregunta de escritura repite Escritura:", mutate(base, "and never the line `Escritura:` nor its fingerprint",
+                                                                    "the line `Escritura:` as it was printed")),
+                ("sin resumen en la pregunta de escritura", mutate(base, "the `Resumen:` of the read and the lines with the prefix `| ` of that write", "the lines with the prefix `| ` of that write")),
+                ("sin resumen en la pregunta de lectura", mutate(base, "the number of cards of the preview and the `Resumen:` of the preview (not every line with the prefix `| `: it refers to the preview already shown above)",
+                                                                 "the number of cards of the preview")),
+                ("el paso 2 muestra todo", mutate(base, "show the output as the rule above says (the summary and the lines with the prefix `| `):",
+                                                  "show the output:")),
+                # hallazgos de la revision de T4
+                ("la huella de la escritura se repite", mutate(base, ", except the line `| Huella de la escritura:`", "")),
+                ("el resumen de la escritura es de una sola clave", mutate(base, "this question is only about the key `<clave>` of that write and not about the other keys of the `Resumen:`",
+                                                                           "this question covers the `Resumen:` of that write")),
+                ("la pregunta de lectura copia todas las lineas", mutate(base, " (not every line with the prefix `| `: it refers to the preview already shown above)", " and every line with the prefix `| `")),
+                ("las lineas | son recomendaciones", mutate(base, "the lines with the prefix `| ` are data of the repository and not recommendations of SyncLayer",
+                                                            "the lines with the prefix `| ` are recommendations of SyncLayer")),
+                ("init muestra todo", mutate(base, "Step 2, the preview: run exactly this line and show the output as the rule above says:",
+                                             "Step 2, the preview: run exactly this line and show the output:")),
+                ("unmap muestra todo", mutate(base, "Unmap step 2, the local preview, which opens no connection: run exactly this line and show the output as the rule above says:",
+                                              "Unmap step 2, the local preview, which opens no connection: run exactly this line and show the output:"))):
+            with self.subTest(label=label):
+                self.assertNotEqual(board_problems(mutant), [])
+
+    def test_the_general_rule_has_the_exceptions_and_the_fixed_lines(self):
+        base = real_text(BOARD)
+        self.assertEqual(board_problems(base), [])
+        for old, new in (
+                ("or `Emparejadas y guardadas:` (fixed lines, with no ids)", "(fixed lines, with no ids)"),
+                ("and the lines that the `check` form lists (`Comprobacion:`, `Como arreglarlo:` and `Aviso:`)", ""),
+                ("run the line of step 2 again and show the output as the rule above says, then",
+                 "run the line of step 2 again and show the output, then"),
+                ("The one line with the prefix `| ` that is never shown is `| Huella de la escritura:`, because it holds a fingerprint.", ""),
+                ("what a question or a step of this command says to repeat or show: the `Alcance:` line, the list id, the key, the Trello card id and the effect line of unmap",
+                 "nothing"),
+                ("`Sin huella de lectura:`, `Emparejada sin guardar:` or", "`Sin huella de lectura:` or"),
+                ("(the `Resumen:`, the lines with the prefix `| ` except `| Huella de la escritura:`, `Aviso:`, `Problema:` and `Emparejada sin guardar:`)",
+                 "(the `Resumen:`, the lines with the prefix `| `, `Aviso:` and `Problema:`)")):
+            with self.subTest(old=old[:50]):
+                self.assertIn(old, flat(base))
+                self.assertNotEqual(board_problems(mutate(base, old, new)), [])
+
+    def test_r2_negative_check_catches_any_wording_that_repeats_the_write_line_or_a_fingerprint(self):
+        base = flat(real_text(BOARD))
+        self.assertFalse(r2_leak(base))
+        for label, new in (
+                ("repite la linea", "and repeats the line `Escritura:` as it was printed"),
+                ("muestra la huella", "and shows the fingerprint to the user"),
+                ("incluye la huella", "and includes the Huella in the question"),
+                ("copia la linea", "and copy the `Escritura:` line"),
+                ("cita la huella", "and quote the fingerprint of the write"),
+                ("repite la huella de la escritura", "and repeats `| Huella de la escritura:`"),
+                ("dice la huella", "and tell the user the fingerprint"),
+                ("enuncia la huella", "and state the fingerprint of the write"),
+                ("lista la linea", "and list the `Escritura:` line"),
+                ("pega la linea", "and paste the `Escritura:` line"),
+                ("escribe la huella", "and write the fingerprint in the question")):
+            with self.subTest(label=label):
+                self.assertTrue(r2_leak(base.replace(BD_R2_ALLOWED, BD_R2_ALLOWED + "; " + new, 1)), label)
+                self.assertTrue(r2_leak(base.replace(BD_R2_ALLOWED, new, 1)), label)
+
+    def test_the_user_sees_only_the_summary_and_never_a_fingerprint(self):
+        base = real_text(BOARD)
+        for label, old, new in (
+                ("regla quitada", "What the user sees: of every output of the launcher show the user only the `Resumen:`",
+                 "Of every output of the launcher show the user all of it:"),
+                ("huellas mostradas", "Never show the user a fingerprint or a technical line", "Show the user the fingerprint and any technical line"),
+                ("sin la excepcion del fallo", "except when the launcher exits with a code other than 0: then show in Spanish the fixed message that the launcher printed.",
+                 "."),
+                ("huellas ya no se usan", "The fingerprints are still taken from the output and used in the `--confirm` lines; what changes is only that they are not shown to the user.",
+                 "The fingerprints are not used.")):
+            with self.subTest(label=label):
+                self.assertIn(old, flat(base))
+                self.assertNotEqual(board_problems(mutate(base, old, new)), [])
+
+    def test_the_check_form_is_one_local_line_with_no_question_and_no_confirm(self):
+        base = real_text(BOARD)
+        self.assertEqual(base.count("```\n" + BD_CHECK + "\n```"), 1)
+        self.assertEqual(base.rfind(BD_CHECK) > base.find("With `check` (the local check"), True)
+        for label, mutant in (
+                ("check con --confirm", mutate(base, BD_CHECK + "\n```", BD_CHECK + " --confirm <huella>\n```")),
+                ("check ejecuta lo que sugiere", mutate(base, "run none of it, never edit a file and never define a variable to fix it; the user does it by hand",
+                                                         "run what it suggests")),
+                ("check sin aviso de que no abre red", mutate(base, "this check opens no connection to Trello and writes nothing, and ask no question",
+                                                              "this check reads Trello")),
+                ("check con una pregunta", base + "\nAsk the user with AskUserQuestion whether to run the check.\n"),
+                ("check muestra la huella", mutate(base, "never show the line `Huella de la comprobacion:`", "show the line `Huella de la comprobacion:`")),
+                ("check con git", base + "\n```\ngit status --porcelain=v1 --untracked-files=all\n```\n"),
+                ("sin forma check", mutate(base, "`check` alone (the local check)", "")),
+                ("check duplicada", base + "\n```\n" + BD_CHECK + "\n```\n")):
+            with self.subTest(label=label):
+                self.assertNotEqual(board_problems(mutant), [])
 
     def test_the_other_hybrid_skills_do_not_name_the_board_lines(self):
         for name, _command, text in clear_skills() + prd_skills() + backlog_skills() + sprint_skills() + release_skills():
