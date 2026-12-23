@@ -1572,7 +1572,7 @@ class T1SummaryEnd(CBase):
         self.assertIn("- Sin cambios: 2 tarjetas.", block)
         self.assertEqual(found["c01"][0], "actualizar")
 
-    def test_hostile_titles_never_reach_the_summary_or_forge_a_row(self):
+    def test_hostile_titles_never_reach_the_summary_or_fake_a_row(self):
         self.fixture(titles={"c01": "EVIL NAME | c99 | fake row", "c02": "ok | c98 | row", "c03": "Title three"})
         code, found, out, err = self.read()
         self.assertEqual((code, err), (0, ""), out + err)

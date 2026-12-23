@@ -4730,10 +4730,20 @@ def _sprint_velocity_text(state):
     return MSG_SPRINT_NO_DATA if value is None else "%.1f puntos" % value
 
 
-def _sprint_status(info, an):
+def _sprint_board_line(root):
+    """`Tablero: configurado` si docs/product/board.json se puede leer con las funciones de area, `Tablero: sin configurar` si no existe
+    o no se puede leer ni analizar. Sin red, sin escribir y sin imprimir el contenido (ni el id de la lista): la skill de sprint solo lo usa para
+    avisar de que el tablero no se actualiza solo."""
+    # un board.json ilegible (tope, carpeta, JSON malo) cuenta como `sin configurar`; el diagnostico es de `board check`
+    status = _board_check_read(root, BOARD_FILE_REL, sl_boardmap.parse_board)[0]
+    return "Tablero: " + ("configurado" if status == "ok" else "sin configurar")
+
+
+def _sprint_status(info, an, root):
     """`sprint` sin argumento: el estado del sprint, solo lectura. Salida: el sprint sin cerrar, el presupuesto, el tope de dias (sin
-    fijar dice que no hay tope), la rama de integracion, la velocidad medida, las tarjetas del sprint (cada una con BOARD_PREFIX), el
-    cierre `Fin del tablero: N lineas` y una linea `Problema:` por problema. Nunca el cuerpo de una tarjeta."""
+    fijar dice que no hay tope), la rama de integracion, la linea `Tablero:` (configurado o sin configurar, sin red), la velocidad
+    medida, las tarjetas del sprint (cada una con BOARD_PREFIX), el cierre `Fin del tablero: N lineas` y una linea `Problema:` por
+    problema. Nunca el cuerpo de una tarjeta."""
     state = info["state"]
     live = _sprint_live(state) if state is not None else None
     config = state["config"] if state is not None else {"budget_tokens": None, "cap_days": None, "integration_branch": None}
@@ -4745,6 +4755,7 @@ def _sprint_status(info, an):
     _say("Tope de dias: " + (MSG_SPRINT_NO_CAP if config["cap_days"] is None else "%d" % config["cap_days"]))
     branch = config["integration_branch"]
     _say("Rama de integracion: " + (MSG_SPRINT_UNSET if branch is None else visible_escapes(branch)))
+    _say(_sprint_board_line(root))
     keys = set()
     if live is not None:
         keys = set(k for k, e in an["entries"].items() if e["sprint"] == live["n"])
@@ -5424,7 +5435,7 @@ def cmd_sprint(args, target):
         return 1
     an = _backlog_analyze(info)
     if args.mode is None:
-        return _sprint_status(info, an)
+        return _sprint_status(info, an, root)
     if args.mode == "start":
         return _sprint_two_step(root, _sprint_start_plan, args.confirm, "start", info, an)
     if args.mode == "close":

@@ -757,6 +757,62 @@ class A11Status(Base):
         self.assertIn("Presupuesto de tokens: 77", lines)
         self.assertNotIn("| c03", "\n".join(lines))
 
+    def board_line(self):
+        lines = [l for l in self.status_lines() if l.startswith("Tablero:")]
+        self.assertEqual(len(lines), 1, lines)
+        return lines[0]
+
+    def test_t3_the_board_line_says_sin_configurar_without_board_json(self):
+        self.three()
+        before = self.snap()
+        self.assertEqual(self.board_line(), "Tablero: sin configurar")
+        self.assertEqual(self.snap(), before)
+
+    def test_t3_the_board_line_says_configurado_with_board_json_and_never_prints_the_id(self):
+        import sl_boardmap
+        self.three()
+        list_id = "0123456789abcdef01234567"
+        path = os.path.join(self.proj, "docs", "product", "board.json")
+        with open(path, "wb") as f:
+            f.write(sl_boardmap.serialize_board({"schema": sl_boardmap.BOARD_SCHEMA, "list": list_id}).encode("ascii"))
+        code, out, err = self.scli()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual([l for l in out.splitlines() if l.startswith("Tablero:")], ["Tablero: configurado"])
+        self.assertNotIn(list_id, out)
+
+    def test_t3_an_unreadable_board_json_counts_as_sin_configurar(self):
+        self.three()
+        path = os.path.join(self.proj, "docs", "product", "board.json")
+        with open(path, "wb") as f:
+            f.write(b"{not json")
+        self.assertEqual(self.board_line(), "Tablero: sin configurar")
+
+    def test_t3_the_status_with_a_board_has_no_write_events_and_does_not_load_sl_trello(self):
+        import sl_boardmap
+        self.three()
+        path = os.path.join(self.proj, "docs", "product", "board.json")
+        with open(path, "wb") as f:
+            f.write(sl_boardmap.serialize_board({"schema": sl_boardmap.BOARD_SCHEMA, "list": "0123456789abcdef01234567"}).encode("ascii"))
+        code, out, events = self.saudit([])
+        self.assertEqual((code, events), (0, []), out)
+        self.assertIn("Tablero: configurado", out)
+        with mock.patch.dict(sys.modules):
+            sys.modules.pop("sl_trello", None)
+            code, out, err = self.sin_process(sl_cli, [])
+            self.assertEqual(code, 0, err)
+            self.assertIn("Tablero: configurado", out)
+            self.assertNotIn("sl_trello", sys.modules)
+
+    def test_t3_a_board_json_that_is_a_folder_or_too_big_counts_as_sin_configurar(self):
+        self.three()
+        path = os.path.join(self.proj, "docs", "product", "board.json")
+        os.mkdir(path)
+        self.assertEqual(self.board_line(), "Tablero: sin configurar")
+        os.rmdir(path)
+        with open(path, "wb") as f:
+            f.write(b"x" * 5000)
+        self.assertEqual(self.board_line(), "Tablero: sin configurar")
+
     def test_the_status_is_read_only_with_no_events(self):
         self.three()
         self.scli("add", "c01")
