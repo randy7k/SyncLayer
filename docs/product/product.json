@@ -10,7 +10,7 @@
   "c08": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "history-secciones-versionadas", "sprint": null, "state": "backlog"},
   "c09": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "verificaciones-en-real", "sprint": null, "state": "backlog"},
   "c10": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "listas-por-estado", "sprint": null, "state": "backlog"},
-  "c11": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "mover-tarjeta-lista-estado", "sprint": 2, "state": "todo"},
+  "c11": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "mover-tarjeta-lista-estado", "sprint": null, "state": "backlog"},
   "c12": {"id": null, "intervals": [], "measure": null, "points": 8, "release": null, "slug": "lote-confirmado-huella", "sprint": 2, "state": "todo"},
   "c13": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "interruptor-modo-automatico", "sprint": 2, "state": "todo"},
   "c14": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "escritura-modo-automatico", "sprint": 2, "state": "todo"},
@@ -38,7 +38,7 @@
  "schema": 1,
  "sprints": [
   {"added": [], "budget_tokens": 250000000, "cap_days": 14, "closed": "2026-12-24T17:05:24Z", "committed": ["c01", "c02", "c03", "c04", "c05"], "dropped": [], "measured_tokens": 391790595, "n": 1, "points_committed": 24, "points_done": 24, "started": "2026-12-19T05:26:44Z", "state": "closed"},
-  {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": null, "committed": ["c10", "c11", "c12", "c13", "c14"], "dropped": ["c10"], "measured_tokens": null, "n": 2, "points_committed": 28, "points_done": null, "started": "2026-12-24T17:09:03Z", "state": "open"}
+  {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": null, "committed": ["c10", "c11", "c12", "c13", "c14"], "dropped": ["c10", "c11"], "measured_tokens": null, "n": 2, "points_committed": 28, "points_done": null, "started": "2026-12-24T17:09:03Z", "state": "open"}
  ],
  "version": "1.0.0"
 }
