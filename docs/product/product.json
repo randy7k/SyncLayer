@@ -16,7 +16,7 @@
   "c14": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "escritura-modo-automatico", "sprint": 2, "state": "todo"}
  },
  "config": {"budget_tokens": 350000000, "cap_days": 14, "integration_branch": "main"},
- "prd": {"approved": "2026-12-24T16:54:43Z", "sha256": "ef2d9c06fa1be626c9fa28c5b79603793fde5803e44a3023cccc5be786f68426"},
+ "prd": {"approved": "2026-12-24T17:22:44Z", "sha256": "b7718d93bf16938f4aa0f54f57ec0461f7c90ceb593bc28354ce90c54b002766"},
  "releases": [],
  "schema": 1,
  "sprints": [

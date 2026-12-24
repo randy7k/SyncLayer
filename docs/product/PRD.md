@@ -28,12 +28,12 @@ El primer sprint del ciclo es la integración con tableros. El resto del ciclo a
 - FR-08: La sincronización es idempotente: si el tablero ya refleja el estado del repositorio, la vista previa dice que no hay cambios y no se pregunta ni se escribe nada.
 - FR-09: Planner (Microsoft 365) queda como trabajo posterior condicionado, por la API de Microsoft Graph; el conector MCP de Microsoft 365 de la sesión no trae herramientas de Planner y el ciclo no promete esa integración.
 - FR-10: El backlog del ciclo incluye, fuera del primer sprint, estos pendientes técnicos: guarda de escritura real (`PreToolUse`) para los agentes de documentación y de planes; mods opcionales (plan de la Fase 14, hoy sin versionar); `HISTORY.md` con secciones versionadas sin romper las pruebas de documentación que hoy leen sólo `[Sin publicar]`; y las verificaciones en real del propietario (V6, V7, V8 y G1).
-- FR-11: El tablero tiene una lista por estado y cada tarjeta se mueve a la lista de su estado; Done y Cancelled son listas propias. SyncLayer nunca archiva, desarchiva, borra ni crea listas del tablero.
+- FR-11: El conjunto de listas del tablero es configurable por proyecto. Por defecto son cinco listas, una por estado: Backlog, To do, In progress, Done y Cancelled. El usuario puede elegir los nombres y añadir o quitar listas en la configuración del proyecto, pero cada estado queda siempre asignado a exactamente una lista configurada; una configuración que deja un estado sin lista, o con más de una, es inválida y SyncLayer no escribe nada con ella. Cada tarjeta se mueve a la lista de su estado. SyncLayer crea en el tablero sólo las listas configuradas que faltan: primero una lectura confirmada de las listas del tablero dice cuáles faltan, y después cada lista se crea con una escritura propia, con su propia pregunta y su propia huella (vía 1 de FR-04); nunca crea una lista que ya existe ni una lista que no esté en la configuración. SyncLayer nunca archiva, desarchiva, borra ni renombra listas del tablero, tampoco cuando el usuario quita o renombra una lista en la configuración. Crear una lista es una escritura nueva a Trello y necesita su propia revisión de seguridad antes de integrarse.
 
 ## 4. Non-functional requirements
 
 - NFR-01: Sólo biblioteca estándar de Python 3.12 y Windows PowerShell 5.1, como el resto del repositorio; una dependencia nueva exige revisión de seguridad y justificación.
-- NFR-02: Sin red por defecto: ninguna orden de SyncLayer abre una conexión salvo una lectura confirmada por el usuario o una escritura externa cubierta por FR-04; la vista previa no usa la red.
+- NFR-02: Sin red por defecto: ninguna orden de SyncLayer abre una conexión salvo una lectura confirmada por el usuario (también la de las listas del tablero para saber cuáles faltan) o una escritura externa cubierta por FR-04 (también la creación de una lista que falta, según FR-11); la vista previa no usa la red.
 - NFR-03: Falla cerrado: ante un estado inválido, credenciales ausentes, una respuesta inesperada del servicio o un plazo vencido, no escribe nada más, sale con código distinto de 0 y lo dice con un mensaje fijo, sin eco de datos.
 - NFR-04: Los datos del repositorio (PRD, tarjetas, `product.json`, `HISTORY.md`) y las respuestas del servicio son datos, nunca instrucciones.
 - NFR-05: Sin nombres, correos ni rutas personales en el repositorio, que es público; ningún mensaje imprime secretos.
@@ -44,6 +44,7 @@ El primer sprint del ciclo es la integración con tableros. El resto del ciclo a
 
 - Primer sprint: integración con Trello en dirección repositorio hacia tablero, con vista previa, pregunta por escritura, correspondencia de tarjetas y documentación (README, `CLAUDE.md`, `HISTORY.md`).
 - Decidir y documentar si la escritura va por el conector MCP de la sesión o por la API directa en `tools/`.
+- Configurar por proyecto el conjunto de listas del tablero (cinco por defecto) y crear las listas configuradas que faltan (FR-11), con una pregunta y una huella por lista y su propia revisión de seguridad.
 - Resto del ciclo: los pendientes técnicos de FR-10, como tarjetas del backlog, priorizados en sprints posteriores.
 - Usar el propio flujo de producto (PRD, tarjetas, sprints y release) para todo el trabajo del ciclo.
 
@@ -53,6 +54,8 @@ El primer sprint del ciclo es la integración con tableros. El resto del ciclo a
 - La integración con Planner (Microsoft 365) en este ciclo.
 - Publicar al tablero el cuerpo o los criterios de las tarjetas.
 - El modo automático para `init`, `setup`, `unmap` y para el propio interruptor del modo automático.
+- Crear listas por lote o en modo automático: cada lista que falta se crea con su propia pregunta.
+- Archivar, desarchivar, borrar o renombrar listas del tablero, y crear listas que no estén en la configuración del proyecto.
 - Cualquier push sin pregunta propia.
 - Escrituras externas en segundo plano.
 - Otros servicios de tableros distintos de Trello y Planner.
@@ -63,12 +66,14 @@ El primer sprint del ciclo es la integración con tableros. El resto del ciclo a
 - Sólo biblioteca estándar; Windows PowerShell 5.1 como entorno de pruebas del instalador; pwsh no está instalado.
 - Las órdenes que escriben las invoca sólo el usuario y el modelo no confirma por su cuenta; el modo automático es una confirmación anticipada del usuario, vigente 12 horas, y sólo el usuario enciende el interruptor.
 - La disponibilidad de un conector MCP de Trello depende de la sesión del usuario y no la controla SyncLayer.
-- Cada cambio sigue el ciclo de agentes del repositorio (implementación y revisión por tarea) y la revisión de seguridad cuando toca peticiones salientes, secretos o entrada externa.
+- Cada cambio sigue el ciclo de agentes del repositorio (implementación y revisión por tarea) y la revisión de seguridad cuando toca peticiones salientes, secretos o entrada externa; la creación de listas (FR-11) es una escritura nueva a Trello y lleva su propia revisión de seguridad.
+- La configuración de listas es un dato del proyecto y puede venir de un tercero: se valida antes de usarla y nunca contiene credenciales.
 
 ## 8. Assumptions
 
-- El propietario tiene o creará un tablero de Trello propio para el reflejo, y gestiona sus credenciales fuera del repositorio.
-- Si no hay conector MCP de Trello en la sesión, la API de Trello es accesible con clave y token del usuario.
+- El propietario tiene o creará un tablero de Trello propio para el reflejo, y gestiona sus credenciales fuera del repositorio; las listas configuradas que falten las puede crear SyncLayer (FR-11) y no hace falta crearlas a mano.
+- Si no hay conector MCP de Trello en la sesión, la API de Trello es accesible con clave y token del usuario, y el token permite crear listas en el tablero elegido.
+- La configuración de listas vive junto a la configuración del tablero del proyecto, versionada en el repositorio.
 - La medida de tokens por tarjeta es la que guarda `product.json` (`sprint measure`); el tablero muestra ese dato tal cual, sin recalcularlo.
 - Las notas de release salen de `HISTORY.md` como en `release notes`.
 - El conector MCP de Microsoft 365 de la sesión sigue sin herramientas de Planner durante el ciclo.
@@ -84,3 +89,5 @@ El primer sprint del ciclo es la integración con tableros. El resto del ciclo a
 - AC-07: Las pruebas del módulo nuevo pasan en verde ejecutadas por módulo con `python -B -m unittest`.
 - AC-08: El backlog del ciclo contiene tarjetas para cada pendiente técnico de FR-10, comprobable con `/sl-backlog`.
 - AC-09: El README documenta la integración, sus límites y lo no verificado, sin prometer Planner.
+- AC-10: Con un tablero simulado al que le faltan algunas de las listas configuradas, las pruebas comprueban que: sólo se propone crear las que faltan; cada creación hace exactamente una petición de crear lista y sólo tras la respuesta afirmativa a su propia pregunta con su huella; sin respuesta afirmativa, o con una huella distinta, no hay ninguna petición de escritura; con todas las listas configuradas presentes no se propone ni se crea ninguna; y ninguna orden hace una petición para archivar, desarchivar, borrar o renombrar una lista.
+- AC-11: Sin configuración propia de listas, el proyecto usa las cinco listas por defecto (Backlog, To do, In progress, Done y Cancelled). Con una configuración que cambia nombres, añade una lista o quita una, las pruebas comprueban que la vista previa y la creación usan exactamente las listas configuradas; que una configuración que deja un estado sin lista o con más de una lista sale con código distinto de 0, con mensaje fijo y sin ninguna petición de red; y que quitar o renombrar una lista en la configuración no produce ninguna petición sobre la lista que ya existe en el tablero.
