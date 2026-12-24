@@ -19,7 +19,7 @@
   "c17": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "comando-crear-listas", "sprint": null, "state": "backlog"}
  },
  "config": {"budget_tokens": 350000000, "cap_days": 14, "integration_branch": "main"},
- "prd": {"approved": "2026-12-24T17:22:44Z", "sha256": "b7718d93bf16938f4aa0f54f57ec0461f7c90ceb593bc28354ce90c54b002766"},
+ "prd": {"approved": "2026-12-24T18:50:19Z", "sha256": "3c8305f307cddc723946843231aaa3e4feb05de7e56549cb2472b9372c21f113"},
  "releases": [],
  "schema": 1,
  "sprints": [
