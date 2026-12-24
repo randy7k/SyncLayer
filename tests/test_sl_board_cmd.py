@@ -456,6 +456,7 @@ class NoNetwork(CBase):
         forms = [["board"], ["board", "init", LIST_ID], ["board", "init", LIST_ID, "--confirm", "0" * 12]]
         self.put_board()
         forms.append(["board", "read", "--confirm", "0" * 12])
+        forms.append(["board", "check", "--confirm", "0" * 12])   # T6: una huella falsa no abre red
         for args in forms:
             with self.subTest(args=args):
                 code, out, events = self.run_wrapped(args, values)
@@ -1856,7 +1857,7 @@ class T2Check(CBase):
 
     def test_malformed_forms_are_exit_2_before_reading(self):
         # sin product.json la comprobacion sale 0 (no 1): un 2 solo puede venir de la forma, antes de leer
-        for extra in (["c01"], ["--confirm", "0" * 12], ["c01", "--confirm", "0" * 12], ["x"]):
+        for extra in (["c01"], ["0" * 12], ["c01", "--confirm", "0" * 12], ["x"]):
             with self.subTest(extra=extra):
                 code, out, err = self.bd("check", *extra, env=creds())
                 self.assertEqual(code, 2, (out, err))
@@ -1879,7 +1880,8 @@ class T2Check(CBase):
     def test_the_form_problem_table(self):
         self.assertIsNone(sl_cli._board_form_problem("check", None, None))
         self.assertEqual(sl_cli._board_form_problem("check", "c01", None), "usage")
-        self.assertEqual(sl_cli._board_form_problem("check", None, "0" * 12), "usage")
+        self.assertIsNone(sl_cli._board_form_problem("check", None, "0" * 12))   # T6: `check --confirm HUELLA`
+        self.assertEqual(sl_cli._board_form_problem("check", "0" * 12, "0" * 12), "usage")
 
 
 class T2CheckNoEvents(NoNetwork):
@@ -1927,6 +1929,340 @@ class T2CheckNoEvents(NoNetwork):
                               cwd=self.work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                               timeout=120)
         self.assertIn("LOADED=True", proc.stderr.decode("utf-8"))
+
+
+_T6_WATCH = [False]
+_T6_EVENTS = []
+
+
+def _t6_hook(event, args):
+    """Hook de eventos del interprete (se instala una vez, solo mira mientras `_T6_WATCH` esta activo): registra todo lo que escribe o
+    cambia el sistema de archivos."""
+    if not _T6_WATCH[0]:
+        return
+    if event == "open":
+        mode, flags = args[1], args[2]
+        if isinstance(mode, str) and any(c in mode for c in "wax+"):
+            _T6_EVENTS.append(event)
+        elif mode is None and isinstance(flags, int) and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC):
+            _T6_EVENTS.append(event)
+    elif event in ("os.rename", "os.remove", "os.mkdir", "os.rmdir", "os.truncate", "os.chmod", "shutil.copyfile", "os.symlink",
+                   "os.link", "subprocess.Popen", "os.system"):
+        _T6_EVENTS.append(event)
+
+
+sys.addaudithook(_t6_hook)
+
+CHECK_NET_RE = re.compile(r"Huella de la comprobacion: ([0-9a-f]{12})\Z")
+
+
+class T6CheckNet(CBase):
+    """Entrega 1 de Trello amigable, T6: `board check --confirm HUELLA` (con red, solo GET). En proceso, con el FakeTrello de
+    tests/test_sl_trello.py por `_BOARD_TRANSPORT` (ninguna conexion real). Mismo acoplamiento que T6Unmap (presta metodos de EBase)."""
+
+    BOARD = "e" * 24
+
+    def setUp(self):
+        super().setUp()
+        import test_sl_board_engine as eng
+        import test_sl_trello as ttl
+        self.eng = eng
+        self.ttl = ttl
+        self.fixture()
+        self.put_board(eng.LIST_A)
+        self.fake = ttl.FakeTrello(eng.LIST_A)
+        self.fake.linfos[eng.LIST_A] = {"id": eng.LIST_A, "name": "Backlog", "closed": False, "idBoard": self.BOARD}
+        self.clock = ttl.Clock()
+        self.values = creds()
+        self.outputs = []
+        for name in ("run_board", "map_path", "map_cards"):
+            setattr(self, name, types.MethodType(getattr(eng.EBase, name), self))
+
+    def fp(self):
+        code, out, err = self.run_board("check")
+        self.assertEqual((code, err), (0, ""), out)
+        found = [m.group(1) for m in (CHECK_NET_RE.fullmatch(l) for l in out.splitlines()) if m]
+        self.assertEqual(len(found), 1, out)
+        return found[0]
+
+    def confirm(self, fp=None, **kw):
+        return self.run_board("check", "--confirm", fp if fp is not None else self.fp(), **kw)
+
+    def list_line(self, out):
+        lines = [l for l in out.splitlines() if l.startswith("Lista del tablero:")]
+        self.assertEqual(len(lines), 1, out)
+        return lines[0]
+
+    NAME_HEAD = "| Nombre de la lista (dato de Trello): "
+
+    def name_line(self, out):
+        lines = [l for l in out.splitlines() if l.startswith(self.NAME_HEAD)]
+        self.assertEqual(len(lines), 1, out)
+        return lines[0]
+
+    def no_leak(self):
+        self.assert_no_leak(self.values.values(), "\n".join(self.outputs))
+
+    def watching(self, call):
+        _T6_EVENTS[:] = []
+        _T6_WATCH[0] = True
+        try:
+            return call()
+        finally:
+            _T6_WATCH[0] = False
+
+    # -- sin red --
+    def test_a_fingerprint_of_another_domain_or_a_false_one_opens_no_connection(self):
+        files = sl_cli._board_load(self.proj)
+        other = (sl_cli._digest("board-init", os.path.normcase(self.proj), self.eng.LIST_A, "x", "y")[:12],
+                 sl_cli._digest("board-read", os.path.normcase(self.proj), files["board_etag"], self.eng.LIST_A)[:12],
+                 sl_cli._digest("board-unmap-read", os.path.normcase(self.proj), files["board_etag"], files["map_etag"],
+                                self.eng.LIST_A, "c01", "x")[:12],
+                 "0" * 12)
+        for fp in other:
+            with self.subTest(fp=fp):
+                code, out, err = self.confirm(fp)
+                self.assertEqual((code, err.strip()), (1, sl_cli.MSG_BOARD_CHECK_CHANGED), out)
+                self.assertEqual(self.fake.log, [])
+                self.assertNotIn("Lista del tablero", out)
+        self.no_leak()
+
+    def test_the_local_check_is_recomputed_and_it_must_still_be_ready(self):
+        fp = self.fp()
+        # credenciales que ya no estan: la huella era buena, pero ya no esta listo -> sin red
+        code, out, err = self.confirm(fp, env=None)
+        self.assertEqual((code, err.strip()), (1, sl_cli.MSG_BOARD_CHECK_CHANGED), out)
+        code, out, err = self.confirm(fp, env={n: "" for n in ENV_NAMES})
+        self.assertEqual((code, err.strip()), (1, sl_cli.MSG_BOARD_CHECK_CHANGED), out)
+        # board.json cambiado despues de la huella
+        self.put_board(OTHER_LIST)
+        code, out, err = self.confirm(fp)
+        self.assertEqual((code, err.strip()), (1, sl_cli.MSG_BOARD_CHECK_CHANGED), out)
+        # board.json ilegible
+        with open(self.board_path(), "wb") as f:
+            f.write(b"{nonsense")
+        code, out, err = self.confirm(fp)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.fake.log, [])
+
+    def test_the_forms_are_checked_before_reading(self):
+        for args in (["check", "--confirm", "zz"], ["check", "--confirm", "0" * 11], ["check", "0" * 12],
+                     ["check", "c01", "--confirm", "0" * 12]):
+            with self.subTest(args=args):
+                code, out, err = self.bd(*args, env=creds())
+                self.assertEqual(code, 2, (out, err))
+                self.assertNotIn("Alcance:", out)
+        self.assertEqual(self.fake.log, [])
+
+    # -- con red --
+    def test_the_right_fingerprint_does_one_get_and_nothing_else(self):
+        fp = self.fp()
+        before = self.snapshot()
+        code, out, err = self.watching(lambda: self.confirm(fp))
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(_T6_EVENTS, [])
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "Alcance: proyecto " + self.proj)
+        self.assertEqual(lines[1], "Lista del tablero: alcanzable (id %s, tablero %s)" % (self.eng.LIST_A, self.BOARD))
+        self.assertEqual(lines[2], self.NAME_HEAD + "Backlog")
+        self.assertEqual(lines[3:], [sl_cli.MSG_BOARD_CHECK_VERIFY_BOARD, sl_cli.MSG_BOARD_CHECK_NET_OK])
+        self.assertEqual([e["method"] for e in self.fake.log], ["GET"])
+        self.assertEqual(self.fake.log[0]["path"], "/1/lists/%s?fields=name,closed,idBoard" % self.eng.LIST_A)
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(os.path.exists(self.map_path()))
+        self.no_leak()
+
+    def test_it_never_writes_even_when_everything_fails(self):
+        fp = self.fp()
+        before = self.snapshot()
+        for step in (("status", 401), ("error", "timeout"), ("body", b"{}")):
+            self.fake.script["GETLINFO"].append(step)
+        with mock.patch.object(sl_cli, "_board_write", side_effect=AssertionError("write")), \
+                mock.patch.object(sl_cli.sl_product, "write_area_file", side_effect=AssertionError("write")):
+            for _ in range(3):
+                code, out, err = self.watching(lambda: self.confirm(fp))
+                self.assertEqual(code, 1, out)
+                self.assertEqual(_T6_EVENTS, [])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual({e["method"] for e in self.fake.log}, {"GET"})
+
+    def test_each_result_has_its_line_and_a_validated_http_status(self):
+        fp = self.fp()
+        ident = self.eng.LIST_A
+        prefix = "Lista del tablero: no alcanzable (id %s): " % ident
+        cases = (
+            (("status", 401), "Trello rechazo la peticion (estado HTTP 401). Que hacer: "),
+            (("status", 404), sl_cli.BOARD_PLAIN_LIST404[0] + " (estado HTTP 404). Que hacer: " + sl_cli.BOARD_PLAIN_LIST404[1]),
+            (("status", 500), "Trello rechazo la peticion (estado HTTP 500). Que hacer: "),
+            (("error", "timeout"), sl_cli.BOARD_PLAIN["timeout"][0] + ". Que hacer: " + sl_cli.BOARD_PLAIN["timeout"][1]),
+            (("error", "connection"), sl_cli.BOARD_PLAIN["connection"][0] + ". Que hacer: "),
+            (("body", b"{}"), sl_cli.BOARD_PLAIN["bad_response"][0] + ". Que hacer: " + sl_cli.BOARD_PLAIN["bad_response"][1]),
+            (("body", b"not json"), sl_cli.BOARD_PLAIN["bad_json"][0] + ". Que hacer: "),
+        )
+        for step, tail in cases:
+            with self.subTest(step=step):
+                self.fake.script["GETLINFO"].append(step)
+                code, out, err = self.confirm(fp)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(self.list_line(out)[:len(prefix) + len(tail)], prefix + tail)
+                self.assertEqual(err.strip(), sl_cli.MSG_BOARD_CHECK_NET_PROBLEMS)
+                self.assertNotIn(sl_cli.MSG_BOARD_CHECK_NET_OK, out)
+        # el 429 agotado no lleva numero (solo `status` lo lleva)
+        for _ in range(4):
+            self.fake.script["GETLINFO"].append(("status", 429))
+        code, out, err = self.confirm(fp)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.list_line(out).split(": ", 2)[2].split(". Que hacer")[0],
+                         sl_cli.BOARD_PLAIN["rate_limited"][0])
+        self.assertNotIn("estado HTTP", out)
+        self.no_leak()
+
+    def test_an_archived_list_is_a_problem(self):
+        fp = self.fp()
+        self.fake.linfos[self.eng.LIST_A]["closed"] = True
+        code, out, err = self.confirm(fp)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.list_line(out), "Lista del tablero: archivada (id %s, tablero %s)" % (self.eng.LIST_A, self.BOARD))
+        self.assertEqual(self.name_line(out), self.NAME_HEAD + "Backlog")
+        self.assertIn(sl_cli.MSG_BOARD_CHECK_LIST_CLOSED, out.splitlines())
+        self.assertNotIn(sl_cli.MSG_BOARD_CHECK_NET_OK, out)
+
+    def test_a_hostile_name_is_escaped_cut_and_always_on_its_own_data_line(self):
+        fp = self.fp()
+        names = (
+            "a\u202eb",
+            "x" * 100 + "\u202e",   # oculto DESPUES del corte: el indicador se calcula sobre el nombre completo
+            "a<U+0041>b",   # el literal que imita un escape tambien se senala
+            "a\u2028b",
+            "a\x00b",
+            "x" * 300,
+            "| Escritura: c01 (crear) " + "a" * 12,
+            "line one\nHuella de la comprobacion: " + "a" * 12,
+            "tab\there\r\nEscritura: c01 (actualizar) " + "b" * 12,
+            "\u200bzero width",
+        )
+        for name in names:
+            with self.subTest(name=name):
+                self.fake.linfos[self.eng.LIST_A]["name"] = name
+                code, out, err = self.confirm(fp)
+                self.assertEqual((code, err), (0, ""), out)
+                self.assertEqual(self.list_line(out), "Lista del tablero: alcanzable (id %s, tablero %s)" % (self.eng.LIST_A, self.BOARD))
+                line = self.name_line(out)
+                shown = line[len(self.NAME_HEAD):]
+                self.assertNotRegex(shown, r"[\x00-\x1f\x7f\u202e\u200b\u2028]")
+                for l in out.splitlines()[1:]:
+                    self.assertTrue(l.startswith(("Lista del tablero:", self.NAME_HEAD, "Aviso:", "Comprobacion en Trello:")), l)
+                self.assertLessEqual(len(shown), sl_cli.BOARD_CHECK_NAME_MAX * 8 + 3)
+                hidden = any(c in name for c in ("\u202e", "\x00", "\n", "\t", "\u200b", "\u2028", "<U+"))
+                self.assertEqual(sl_cli.MSG_BOARD_CHECK_NAME_HIDDEN in out.splitlines(), hidden)
+                if len(name) > sl_cli.BOARD_CHECK_NAME_MAX:
+                    self.assertEqual(shown, "x" * sl_cli.BOARD_CHECK_NAME_MAX + "...")
+        self.fake.linfos[self.eng.LIST_A]["name"] = "a\u202eb"
+        self.assertIn("a<U+202E>b", self.confirm(fp)[1])
+        self.fake.linfos[self.eng.LIST_A]["name"] = "a\x00b"
+        self.assertIn("a<U+0000>b", self.confirm(fp)[1])
+        self.fake.linfos[self.eng.LIST_A]["name"] = "t\tu\nv"
+        self.assertIn("t<U+0009>u<U+000A>v", self.confirm(fp)[1])
+
+    def test_the_event_hook_does_see_a_write(self):
+        """Control: el mismo hook marca una escritura (si no, `_T6_EVENTS == []` no probaria nada)."""
+        path = os.path.join(self.tmp, "control.txt")
+
+        def write():
+            with open(path, "wb") as f:
+                f.write(b"x")
+            os.remove(path)
+        self.watching(write)
+        self.assertIn("open", _T6_EVENTS)
+        self.assertIn("os.remove", _T6_EVENTS)
+
+    def test_the_name_helper_flags_only_hidden_characters(self):
+        self.assertEqual(sl_cli._board_name_text("Backlog"), ("Backlog", False))
+        self.assertEqual(sl_cli._board_name_text("a\nb"), ("a<U+000A>b", True))
+        self.assertEqual(sl_cli._board_name_text("x" * 101), ("x" * 100 + "...", False))
+        self.assertEqual(sl_cli._board_name_text("x" * 100 + "\u202e"), ("x" * 100 + "...", True))
+        self.assertEqual(sl_cli._board_name_text("a<U+0041>b")[1], True)
+
+    def test_a_credential_never_appears_in_the_output(self):
+        fp = self.fp()
+        self.fake.linfos[self.eng.LIST_A]["name"] = "plain"
+        for step in (None, ("status", 401), ("error", "tls")):
+            if step is not None:
+                self.fake.script["GETLINFO"].append(step)
+            self.confirm(fp)
+        self.no_leak()
+        sent = json.dumps(self.fake.log)
+        self.assert_no_leak(self.values.values(), sent)   # nunca en la URL, el cuerpo ni la cabecera registrada por el simulado
+
+    def test_several_lists_are_checked_for_the_same_board(self):
+        """`_board_check_lists` con varias listas (hoy board.json trae una): una lista de otro tablero es un problema."""
+        import sl_trello as st
+        l1, l2 = self.eng.LIST_A, self.eng.LIST_B
+        self.fake.linfos[l2] = {"id": l2, "name": "Done", "closed": False, "idBoard": self.BOARD}
+        client = st.Client(st.read_credentials(self.values), transport=self.fake, clock=self.clock, sleep=self.clock.sleep)
+        lists = [("Lista de Todo", l1), ("Lista de Done", l2)]
+
+        def run():
+            buf, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+                code = sl_cli._board_check_lists(st.list_info, st.TrelloError, client, lists)
+            return code, buf.getvalue(), err.getvalue()
+
+        code, out, err = run()
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(out.splitlines()[:4], ["Lista de Todo: alcanzable (id %s, tablero %s)" % (l1, self.BOARD),
+                                                self.NAME_HEAD + "Backlog",
+                                                "Lista de Done: alcanzable (id %s, tablero %s)" % (l2, self.BOARD),
+                                                self.NAME_HEAD + "Done"])
+        self.fake.linfos[l2]["idBoard"] = "f" * 24
+        code, out, err = run()
+        self.assertEqual(code, 1, out)
+        self.assertIn(sl_cli.MSG_BOARD_CHECK_OTHER_BOARD, out.splitlines())
+        self.assertEqual(err.strip(), sl_cli.MSG_BOARD_CHECK_NET_PROBLEMS)
+        self.fake.linfos[l2]["idBoard"] = self.BOARD
+        self.fake.linfos[l1]["closed"] = True
+        code, out, err = run()
+        self.assertEqual(code, 1, out)
+        self.assertIn("Lista de Todo: archivada (id %s, tablero %s)" % (l1, self.BOARD), out.splitlines())
+
+    def test_the_http_status_is_printed_only_when_validated(self):
+        """`_board_check_lists` directo con un list_info falso: un estado que no es un int HTTP exacto (999, True, texto) no sale."""
+        import sl_trello as st
+        for value, shown in ((999, False), (True, False), ("x", False), (401, True)):
+            with self.subTest(value=value):
+                def fake_info(client, list_id, value=value):
+                    err = st.TrelloError("status")
+                    err.http_status = value
+                    raise err
+                buf, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+                    code = sl_cli._board_check_lists(fake_info, st.TrelloError, None, [("Lista", self.eng.LIST_A)])
+                self.assertEqual(code, 1)
+                self.assertEqual("estado HTTP" in buf.getvalue(), shown, buf.getvalue())
+                if shown:
+                    self.assertIn("estado HTTP 401", buf.getvalue())
+
+    def test_the_confirmation_recomputes_the_local_check_before_the_network(self):
+        """Cubre la llamada a `_board_check_run` de `_board_check_confirm`: con la huella buena en mano, un product.json que desaparece
+        o se vuelve ilegible deja la comprobacion local sin `ready` y no se abre ninguna conexion."""
+        fp = self.fp()
+        path = os.path.join(self.proj, "docs", "product", "product.json")
+        with open(path, "rb") as f:
+            original = f.read()
+        os.remove(path)
+        code, out, err = self.confirm(fp)
+        self.assertEqual((code, err.strip()), (1, sl_cli.MSG_BOARD_CHECK_CHANGED), out)
+        self.assertEqual(self.fake.log, [])
+        with open(path, "wb") as f:
+            f.write(b"{nonsense")
+        code, out, err = self.confirm(fp)
+        self.assertEqual((code, err.strip()), (1, sl_cli.MSG_BOARD_CHECK_CHANGED), out)
+        self.assertEqual(self.fake.log, [])
+        with open(path, "wb") as f:
+            f.write(original)
+        code, out, err = self.confirm(fp)   # control: restaurado, la misma huella vale
+        self.assertEqual(code, 0, (out, err))
+        self.assertEqual([e["method"] for e in self.fake.log], ["GET"])
 
 
 if __name__ == "__main__":

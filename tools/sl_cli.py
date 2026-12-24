@@ -344,8 +344,8 @@ MSG_PREVIEW_WARNING = ("Aviso: las notas de release y los titulos son texto libr
                        "posibles secretos; revisarlos antes de publicarlos es tarea del usuario")
 PREVIEW_NOTES_STATES = {"absent": "ausentes", "too_big": "demasiado grandes", "hidden_chars": "con caracteres ocultos",
                         "history_unreadable": "HISTORY.md no se pudo leer"}
-# Tarjeta c05, T3: `board` (integracion con el tablero de Trello). `board` sin argumento y `board init LISTA` no abren red; `board read` y
-# `board write` (T4) la abren por el motor sl_trello, que se importa SOLO dentro de _board_credentials y _board_engine (nunca al cargar
+# Tarjeta c05, T3: `board` (integracion con el tablero de Trello). `board` sin argumento, `board init LISTA` y `board check` (sin --confirm) no abren red; `board read`,
+# `board write` (T4) y `board check --confirm HUELLA` (solo GET) la abren por el motor sl_trello, que se importa SOLO dentro de _board_credentials y _board_engine (nunca al cargar
 # el modulo). Las dos variables de entorno las lee SOLO _board_credentials; son copia de sl_trello.ENV_KEY y ENV_TOKEN (atada por prueba).
 BOARD_ENV_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
 BOARD_FILE_REL = "board.json"
@@ -371,6 +371,21 @@ BOARD_CHECK_FIX_STATE ="todavia no hay docs/product/product.json: aprueba el PRD
 MSG_BOARD_CHECK_ORPHANS = ("Aviso: el mapa tiene %d %s de tarjetas que ya no estan admitidas en el producto (no se borran; revisa "
                            "docs/product/board-map.json)")
 MSG_BOARD_CHECK_NO_TOKEN = "Sin huella de la comprobacion: falta algo de lo anterior"
+# Entrega 1 de Trello amigable, T6: `board check --confirm HUELLA` (con red, solo GET). Textos fijos: nunca texto del tablero salvo el nombre
+# de la lista, que sale en su propia linea de datos (`| Nombre de la lista (dato de Trello): ...`) por _board_name_text.
+BOARD_CHECK_NAME_LINE = "| Nombre de la lista (dato de Trello): "
+BOARD_CHECK_LIST_LABEL = "Lista del tablero"
+BOARD_CHECK_NAME_MAX = 100
+MSG_BOARD_CHECK_CHANGED = ("la comprobacion local cambio desde que se mostro la huella (o ya no esta lista): no se abrio ninguna "
+                           "conexion. El usuario vuelve a ejecutar /sl-board check")
+MSG_BOARD_CHECK_LIST_CLOSED = ("Aviso: la lista esta archivada en Trello. Que hacer: el usuario la desarchiva en Trello o configura "
+                               "otra con `board init`")
+MSG_BOARD_CHECK_NAME_HIDDEN = ("Aviso: el nombre de la lista trae caracteres ocultos o saltos de linea (se muestran escapados). Que "
+                               "hacer: el usuario comprueba en Trello que es la lista que espera")
+MSG_BOARD_CHECK_VERIFY_BOARD = "Aviso: el usuario comprueba en Trello que ese tablero es el suyo antes de sincronizar"
+MSG_BOARD_CHECK_OTHER_BOARD = "Las listas configuradas no son del mismo tablero de Trello. Que hacer: el usuario revisa board.json"
+MSG_BOARD_CHECK_NET_OK = "Comprobacion en Trello: todo bien (solo lectura: no se escribio nada)"
+MSG_BOARD_CHECK_NET_PROBLEMS = "La comprobacion en Trello encontro problemas (solo lectura: no se escribio nada); revisa las lineas anteriores"
 MSG_BOARD_BAD_LIST = "valor invalido: lista: son 24 hexadecimales en minuscula (el identificador de la lista de Trello)"
 # Tarjeta c05, T4: `board read` y `board write`. BOARD_LIST_SUSPECT es copia de sl_trello.LIST_SUSPECT (atada por prueba).
 BOARD_LIST_SUSPECT = 50
@@ -1075,7 +1090,7 @@ def build_parser():
     # CLAVE` (T4; --confirm obligatorio). La forma exacta la valida main antes de leer nada.
     p = sub.add_parser("board", allow_abbrev=False, parents=[common], help="integracion con el tablero de Trello")
     p.add_argument("mode", nargs="?", default=None, type=_board_mode_arg, metavar="init|read|write|unmap|check",
-                   help="init LISTA (en dos pasos, con huella) | check (comprobacion local, sin red) | read | write CLAVE (read y write llevan la huella que imprimio la lectura) | unmap CLAVE (tres pasos, con huella)")
+                   help="init LISTA (en dos pasos, con huella) | check (comprobacion local, sin red; con --confirm HUELLA abre red, solo GET) | read | write CLAVE (read y write llevan la huella que imprimio la lectura) | unmap CLAVE (tres pasos, con huella)")
     p.add_argument("first", nargs="?", default=None, type=_board_word_arg, metavar="LISTA|CLAVE")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
@@ -4389,9 +4404,10 @@ def _board_show_write(result, key, cur, explain):
     return code
 
 
-def _board_engine(root, ctx, key, fingerprint, probe=None):
+def _board_engine(root, ctx, key, fingerprint, probe=None, check=False):
     """La UNICA puerta de sl_cli al motor de red (sl_trello, importado AQUI y en _board_credentials, nunca al cargar el modulo). Sin
-    `key` es la lectura (`board read`: solo GET, preview_step, nunca persiste ni escribe en Trello); con `key`, `board write`: UNA
+    `key` es la lectura (`board read`: solo GET, preview_step, nunca persiste ni escribe en Trello); con `check` (`board check --confirm`)
+    solo hace el GET list_info de la lista de board.json e imprime sus lineas fijas; con `key`, `board write`: UNA
     escritura por sync_step, con `_board_confirm` (C1: la huella debe ser la de esa escritura) y `_board_persist` (C2: el mapa solo
     cambia dentro de sync_step, tras la confirmacion; C3: `Guardado:` aun si lo que sigue falla). Cliente con transporte HTTPS propio
     de sl_trello salvo que una prueba ponga _BOARD_TRANSPORT. Imprime solo lineas fijas, claves y huellas. Con `probe` (el id de Trello de
@@ -4404,6 +4420,9 @@ def _board_engine(root, ctx, key, fingerprint, probe=None):
     mapping = files["map"] if files["map"] is not None else sl_boardmap.empty_map()
     explain = sl_trello.TrelloError
     client = sl_trello.Client(ctx["credentials"], transport=_BOARD_TRANSPORT)
+    if check:
+        # `board check --confirm`: solo GET (list_info) de la lista de board.json; no imprime ni escribe nada mas que sus lineas fijas
+        return _board_check_lists(sl_trello.list_info, sl_trello.TrelloError, client, [(BOARD_CHECK_LIST_LABEL, list_id)])
     if probe is not None:
         return _board_probe(sl_trello.probe_card, sl_trello.TrelloError, client, list_id, probe, explain)
     if key is None:
@@ -4608,6 +4627,12 @@ def _board_check(root):
     bien (credenciales definidas, board.json valido y product.json presente), `Huella de la comprobacion:` (dominio `board-check`:
     proyecto, etag de board.json y lista). Lee solo product.json (no el PRD: un PRD roto no oculta el diagnostico). Exit 0 si pudo leer
     todo y 1 si un archivo es ilegible. No escribe nada y no abre red."""
+    return _board_check_run(root, _say)[0]
+
+
+def _board_check_run(root, say):
+    """El cuerpo de `board check`: (codigo, huella o None). `say` recibe cada linea (el paso con red lo pasa mudo para recalcular lo local
+    COMPLETO, `ready` incluido, sin repetir la salida). La huella es None si algo de lo local falta."""
     state_status, state, _state_etag = _board_check_read(root, STATE_REL, sl_product.parse_state)
     board_status, board, board_etag = _board_check_read(root, BOARD_FILE_REL, sl_boardmap.parse_board)
     map_status, mapping, _map_etag = _board_check_read(root, BOARD_MAP_REL, sl_boardmap.parse_map)
@@ -4615,11 +4640,12 @@ def _board_check(root):
     credentials = None
     ready = True
     code = 0
+    token = None
 
     def point(label, ok, detail, fix=None):
-        _say("Comprobacion: %s: %s (%s)" % (label, "bien" if ok else "falta", detail))
+        say("Comprobacion: %s: %s (%s)" % (label, "bien" if ok else "falta", detail))
         if not ok:
-            _say("Como arreglarlo: " + fix)
+            say("Como arreglarlo: " + fix)
 
     if cred_status == "defined":
         point("credenciales de Trello", True, "definidas")
@@ -4642,7 +4668,7 @@ def _board_check(root):
         if state is not None:
             orphans = len([k for k in mapping["cards"] if k not in state["cards"]])
             if orphans:
-                _say(MSG_BOARD_CHECK_ORPHANS % (orphans, _board_plural(orphans, "entrada", "entradas")))
+                say(MSG_BOARD_CHECK_ORPHANS % (orphans, _board_plural(orphans, "entrada", "entradas")))
     elif map_status == "absent":
         point("board-map.json", True, "ausente: es normal antes de la primera escritura")
     else:
@@ -4661,15 +4687,93 @@ def _board_check(root):
     else:
         point("rama de integracion", True, "fijada")
     if ready:
-        _say("Huella de la comprobacion: " + _digest("board-check", os.path.normcase(root), board_etag, board["list"])[:12])
+        token = _digest("board-check", os.path.normcase(root), board_etag, board["list"])[:12]
+        say("Huella de la comprobacion: " + token)
     else:
-        _say(MSG_BOARD_CHECK_NO_TOKEN)
-    return code
+        say(MSG_BOARD_CHECK_NO_TOKEN)
+    return code, token
+
+
+def _board_name_text(name):
+    """El nombre de una lista de Trello (texto de un tercero) como texto de UNA linea: recortado a BOARD_CHECK_NAME_MAX caracteres,
+    con visible_escapes y con el salto de linea y el tabulador (que visible_escapes deja pasar) escapados. Devuelve (texto, oculto):
+    `oculto` es True si algun caracter se escapo, el nombre trae saltos o tabuladores o el literal `<U+` (imitaria un escape); se calcula
+    sobre el nombre COMPLETO, no sobre el recortado."""
+    shown = visible_escapes(name[:BOARD_CHECK_NAME_MAX]).replace("\n", "<U+000A>").replace("\t", "<U+0009>")
+    if len(name) > BOARD_CHECK_NAME_MAX:
+        shown += "..."
+    return shown, (visible_escapes(name) != name or "\n" in name or "\t" in name or "<U+" in name)
+
+
+def _board_check_lists(list_info, trello_error, client, lists):
+    """`board check --confirm` con red (solo GET, nada se escribe ni se persiste): por cada (etiqueta, id) de `lists`, list_info
+    (sl_trello.list_info, resuelto por _board_engine). Imprime `<etiqueta>: alcanzable (id X, tablero Y)` y, en su PROPIA linea con
+    prefijo de datos, `| Nombre de la lista (dato de Trello): <texto>` (texto del tablero, solo por _board_name_text), `archivada` o `no
+    alcanzable` con el motivo fijo de BOARD_PLAIN y el estado HTTP validado (_board_failure_pair y _board_http_text), el aviso de
+    comprobar el tablero y, con varias listas, si son del mismo tablero. Un nombre con caracteres ocultos o saltos de linea se senala.
+    0 solo si todas son alcanzables, abiertas y del mismo tablero; si no, 1."""
+    problems = 0
+    boards = set()
+    for label, list_id in lists:
+        info = None
+        failure = None
+        try:
+            info = list_info(client, list_id)
+        except trello_error as exc:
+            failure = {"reason": exc.reason, "http_status": exc.http_status, "failed_key": None, "op": None}
+        if failure is not None:
+            problems += 1
+            motive, step = _board_failure_pair(failure)
+            http = _board_http_text(failure)
+            _say("%s: no alcanzable (id %s): %s%s. Que hacer: %s" % (label, list_id, motive, " (%s)" % http if http else "", step))
+            continue
+        shown, hidden = _board_name_text(info["name"])
+        _say("%s: %s (id %s, tablero %s)" % (label, "archivada" if info["closed"] else "alcanzable", list_id, info["idBoard"]))
+        _say(BOARD_CHECK_NAME_LINE + shown)
+        if info["closed"]:
+            problems += 1
+            _say(MSG_BOARD_CHECK_LIST_CLOSED)
+        if hidden:
+            _say(MSG_BOARD_CHECK_NAME_HIDDEN)
+        boards.add(info["idBoard"])
+    if boards:
+        _say(MSG_BOARD_CHECK_VERIFY_BOARD)
+    if len(boards) > 1:
+        problems += 1
+        _say(MSG_BOARD_CHECK_OTHER_BOARD)
+    if problems:
+        _say(MSG_BOARD_CHECK_NET_PROBLEMS, sys.stderr)
+        return 1
+    _say(MSG_BOARD_CHECK_NET_OK)
+    return 0
+
+
+def _board_check_confirm(root, confirm):
+    """`board check --confirm HUELLA` (red: solo GET): recalcula lo local COMPLETO (_board_check_run, mudo: credenciales definidas,
+    board.json valido, `ready`); si no hay huella, difiere de la dada o las credenciales o board.json ya no son los mismos, sale 1 con
+    un mensaje fijo SIN abrir ninguna conexion. Si coincide, comprueba por _board_engine (modo check) cada lista distinta de
+    board.json. Nunca escribe (ni board-map.json) ni persiste."""
+    # La primera comparacion da `ready` (credenciales definidas, board.json y product.json bien); la segunda ata los archivos que de
+    # verdad van al motor (credenciales y board.json releidos). Las comparaciones redundantes son defensa en profundidad A PROPOSITO.
+    code, token = _board_check_run(root, lambda _line: None)
+    if token is None or token != confirm:
+        _say(MSG_BOARD_CHECK_CHANGED, sys.stderr)
+        return 1
+    status, credentials = _board_credentials()
+    files = _board_load(root)
+    if status != "defined" or files is None or files["board"] is None:
+        _say(MSG_BOARD_CHECK_CHANGED, sys.stderr)
+        return 1
+    if _digest("board-check", os.path.normcase(root), files["board_etag"], files["board"]["list"])[:12] != confirm:
+        _say(MSG_BOARD_CHECK_CHANGED, sys.stderr)
+        return 1
+    return _board_engine(root, {"files": files, "credentials": credentials}, None, None, check=True)
 
 
 def cmd_board(args, target):
     """`board [init LISTA | check | read | write CLAVE | unmap CLAVE] [--confirm HUELLA]` (tarjeta c05, T3 y T4). El proyecto es el de _resolve_project(--cwd).
-    `check`: comprobacion local de solo lectura, sin red (ver _board_check).
+    `check` sin --confirm: comprobacion local de solo lectura, sin red (ver _board_check); `check --confirm HUELLA`: abre red, solo GET de
+    la lista de board.json (ver _board_check_confirm); nunca escribe.
     Sin argumento: la vista previa local, el estado del tablero y la huella de lectura (sin red). `init`: dos pasos con huella (dominio
     `board-init`), escribe docs/product/board.json solo si no existe (sin red). `read`: solo GET, con la huella de la lectura. `write`:
     una escritura en Trello por invocacion, con la huella de esa escritura, y el guardado de docs/product/board-map.json. Escribe SOLO
@@ -4684,7 +4788,7 @@ def cmd_board(args, target):
     if args.mode == "init":
         return _board_init(root, args.first, args.confirm)
     if args.mode == "check":
-        return _board_check(root)
+        return _board_check(root) if args.confirm is None else _board_check_confirm(root, args.confirm)
     if args.mode == "read":
         return _board_do_read(root, args.confirm)
     if args.mode == "unmap":
@@ -4693,7 +4797,7 @@ def cmd_board(args, target):
 
 
 def _board_form_problem(mode, first, confirm):
-    """La forma de `board` ya parseada, sin leer nada: None si es una de las validas (board; check; init LISTA [--confirm HUELLA]; read --confirm
+    """La forma de `board` ya parseada, sin leer nada: None si es una de las validas (board; check [--confirm HUELLA]; init LISTA [--confirm HUELLA]; read --confirm
     HUELLA; write CLAVE --confirm HUELLA; unmap CLAVE [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si la lista no son 24 hexadecimales (exit 2 en los dos)."""
     if mode is None:
         return "usage" if (first is not None or confirm is not None) else None
@@ -4706,7 +4810,7 @@ def _board_form_problem(mode, first, confirm):
     if mode == "unmap":
         return None if (first is not None and sl_product.valid_key(first)) else "usage"
     if mode == "check":
-        return "usage" if (first is not None or confirm is not None) else None
+        return "usage" if first is not None else None   # `check` (local, sin red) o `check --confirm HUELLA` (red, solo GET)
     if first is None or confirm is None or not sl_product.valid_key(first):
         return "usage"
     return None
