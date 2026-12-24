@@ -6,8 +6,8 @@ requirement: FR-04
 priority: 100
 estimate: 5
 dependencies: c12, c13
-sprint: s2
-status: To Do
+sprint: -
+status: Backlog
 branch: -
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
