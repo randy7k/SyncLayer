@@ -18,7 +18,7 @@
   "c16": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "crear-listas-faltantes", "sprint": null, "state": "backlog"},
   "c17": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "comando-crear-listas", "sprint": null, "state": "backlog"},
   "c18": {"id": "s2-c18-dashboard-datos-proyecto", "intervals": [["2026-12-24T19:29:26Z", "2026-12-24T21:55:52Z"]], "measure": {"agent_seconds": 75436, "cache_creation_tokens": 5632624, "cache_read_tokens": 95420849, "calls": 22, "doubtful": 0, "input_tokens": 844, "output_tokens": 465460, "requests": 421, "wall_seconds": 8786}, "points": 8, "release": null, "slug": "dashboard-datos-proyecto", "sprint": 2, "state": "done"},
-  "c19": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "dashboard-pagina-escapada", "sprint": 2, "state": "todo"},
+  "c19": {"id": "s2-c19-dashboard-pagina-escapada", "intervals": [["2026-12-24T21:56:54Z", null]], "measure": null, "points": 5, "release": null, "slug": "dashboard-pagina-escapada", "sprint": 2, "state": "doing"},
   "c20": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "dashboard-refresco-una-accion", "sprint": 2, "state": "todo"},
   "c21": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "referencia-semanal-tokens", "sprint": null, "state": "backlog"},
   "c22": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "presupuesto-sprint-porcentaje", "sprint": null, "state": "backlog"},
