@@ -7,8 +7,8 @@ priority: 102
 estimate: 8
 dependencies: -
 sprint: s2
-status: To Do
-branch: -
+status: In Progress
+branch: card/s2-c18-dashboard-datos-proyecto
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
