@@ -43,6 +43,7 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import build_commands as bc  # noqa: E402
 import names as nm  # noqa: E402,F401  (los nombres de agente salen de aqui; este archivo no escribe ninguno)
 import sl_cli  # noqa: E402
+import sl_trello  # noqa: E402
 import test_phase8_docs as p8  # noqa: E402
 import test_phase8_readme as p8r  # noqa: E402
 import test_phase9_docs as p9  # noqa: E402
@@ -77,6 +78,7 @@ claude_bullets = p12.claude_bullets
 PLAN_PATH = r"2026-12-21-c05-comando-integracion-tablero"
 BRANCH = r"card/s1-c05-comando-integracion-tablero"
 DECISION_NAME = r"2026-12-21-integracion-trello"
+VERIFICATION = os.path.join(ROOT, "docs", "verificacion-trello-real.md")
 # Los trece comandos y los doce subcomandos: la verdad sale del codigo (el andamio BOARD_PENDING ya no existe).
 COMMANDS = tuple(bc.COMMANDS)
 SUBCOMMANDS = tuple(sl_cli.COMMANDS)
@@ -841,6 +843,290 @@ PATHS = {"readme_board": README, "readme_board_limits": README, "readme_cmd": RE
          "guide_bullet": GUIDE, "rules_flow": RULES, "rules_config": RULES, "decision": DECISION}
 
 
+# --- Trello amigable, entrega 1 (T10): lo que documentan T1 a T9 --------------------------------------------------------------
+T_V7 = "V7"
+claude_trello_frags = claude_bullets(r"Trello amigable, entrega 1\b", 1)
+
+
+def claude_board_cmd_frags(md):
+    """CLAUDE.md, seccion Comandos: desde las lineas `board ...` de `sl_cli` hasta el siguiente titulo `## ` (incluye el parrafo de la
+    integracion con el tablero)."""
+    m = re.search(r"^python -I -B tools/sl_cli\.py --target DIR board[ \n].*?(?=^## |\Z)", md, re.S | re.M)
+    return [m.group(0).rstrip("\n")] if m else []
+
+
+claude_board_cmd_frags.expected = 1
+
+
+def history_trello_frags(md):
+    """El cuerpo de la entrada `### A<enie>adido (Trello amigable, entrega 1, ...)` de la seccion [Sin publicar]."""
+    m = re.search(r"^## \[Sin publicar\]\s*$(.*?)(?=^## |\Z)", md, re.S | re.M)
+    if not m:
+        return []
+    unreleased = m.group(1)
+    out = []
+    for head in re.finditer(r"^### A" + chr(0xF1) + r"adido \(Trello amigable, entrega 1[^)]*\)[^\n]*$", unreleased, re.M):
+        rest = unreleased[head.end():]
+        nxt = re.search(r"^### ", rest, re.M)
+        out.append(head.group(0) + (rest[:nxt.start()] if nxt else rest))
+    return out
+
+
+history_trello_frags.expected = 1
+
+
+def verification_v7_frags(md):
+    """El cuerpo de la seccion `### V7.` de la guia de la prueba real y el cuerpo del registro `## Registro` (donde va la fila V7)."""
+    sec = re.search(r"^### V7\.[^\n]*\n(.*?)(?=^##+ |\Z)", md, re.S | re.M)
+    reg = re.search(r"^## Registro[^\n]*\n(.*?)(?=^## |\Z)", md, re.S | re.M)
+    return [sec.group(1).strip(), reg.group(1).strip()] if sec and reg else []
+
+
+verification_v7_frags.expected = 2
+
+README_FRIENDLY_REQUIRED = (
+    ("check local sin red", r"`/sl-board check` comprueba, sin red"),
+    ("Comprobacion y Como arreglarlo", r"`Comprobacion: <punto>: bien\|falta.{0,300}`Como arreglarlo:`"),
+    ("las credenciales nunca salen con su valor", r"nunca su valor"),
+    ("la huella de la comprobacion, dominio board-check", r"`Huella de la comprobacion: <12 hex>` \(dominio `board-check`\)"),
+    ("check con red: la pregunta con la opcion de no hacerlo primera", r"`No comprobar en Trello` primero, ninguna recomendada"),
+    ("check con red hace UN GET de la lista de board.json", r"UN GET de la lista de `board\.json`"),
+    ("check solo lee", r"S.lo lee: no escribe en Trello ni en el repositorio"),
+    ("boards y lists", r"`board boards` y `board lists TABLERO`"),
+    ("los dominios board-boards y board-lists", r"dominio `board-boards`.{0,80}dominio `board-lists`"),
+    ("TABLERO son 24 hexadecimales, exit 2 antes de leer", r"24 hexadecimales en min.scula: otra forma es exit 2 antes de leer nada"),
+    ("la propuesta solo con coincidencia EXACTA", r"`\| propuesta: <estado>` s.lo cuando el nombre coincide EXACTAMENTE"),
+    ("los topes BOARDS_MAX y LISTS_MAX", r"`BOARDS_MAX` y `LISTS_MAX`"),
+    ("setup no es una forma de sl_cli", r"No es una forma de `sl_cli`"),
+    ("setup termina en init", r"termina en `/sl-board init`"),
+    ("setup: dos preguntas con la opcion de no leer primera", r"`No leer los tableros` primero y `No leer las listas` primero, ninguna recomendada"),
+    ("setup: lee los nombres de TODOS los tableros, texto de terceros", r"nombres de TODOS los tableros abiertos del token, que son texto de terceros"),
+    ("setup: tandas de 3 mas Ninguno de estos", r"tandas de hasta 3 opciones m.s `Ninguno de estos`"),
+    ("setup: AskUserQuestion admite de 2 a 4 opciones", r"de 2 a 4 opciones"),
+    ("setup: la etiqueta es un numero, nunca el nombre", r"`Tablero <n>` o `Lista <n>`, nunca el nombre"),
+    ("setup: elegir no confirma ninguna escritura", r"Elegir no confirma ninguna escritura"),
+    ("setup: esquema 1 y una sola lista", r"esquema 1 y UNA sola lista"),
+    ("resumen en llano", r"bloque `Resumen:` en espa.ol llano"),
+    ("la tabla cerrada BOARD_PLAIN", r"`BOARD_PLAIN`"),
+    ("el resumen nunca lleva titulos, ids, huellas ni credenciales", r"nunca t.tulos, ids, huellas ni credenciales"),
+    ("tope de 20 claves", r"tope de 20 claves"),
+    ("la skill muestra solo el Resumen y las lineas |", r"s.lo el `Resumen:` y las l.neas `\| `"),
+    ("las huellas no se muestran salvo en un fallo", r"no se le muestran salvo cuando algo falla"),
+    ("las preguntas repiten el resumen y no la linea Escritura", r"repiten el resumen.{0,160}no la l.nea `Escritura:`"),
+    ("la linea Tablero de sprint", r"`Tablero: configurado` o `Tablero: sin configurar`"),
+    ("el aviso de sprint: frase fija", r"El tablero de Trello no se actualiza solo: escribe /sl-board"),
+    ("el aviso de sprint no ejecuta nada", r"nunca ejecuta `/sl-board`"),
+)
+README_FRIENDLY_STALE = (
+    (r"`?setup`? \(subcomando de `?sl_cli`?\)", "setup como subcomando de sl_cli", "`setup` (subcomando de `sl_cli`) guia la eleccion."),
+    (r"(?i:s.lo lee)[^.\n]{0,80}escribe `?board\.json`?", "setup que ademas escribe board.json", "`setup`: Solo lee Trello y ademas escribe board.json si falta."),
+    (r"aunque haya otra lista con el mismo estado", "propuesta con otra lista del mismo estado",
+     "La propuesta se hace aunque haya otra lista con el mismo estado."),
+)
+README_FRIENDLY_LIMITS_REQUIRED = (
+    ("listar tableros revela sus nombres", r"Listar tableros revela sus nombres \(sin verificar\)"),
+    ("los nombres de todos los tableros del token", r"nombres de TODOS los tableros abiertos del token, no s.lo el de este proyecto"),
+    ("entran en el contexto de la sesion", r"entran en el contexto de la sesi.n"),
+    ("V7 de la guia, fila vacia", r"V7 de `docs/verificacion-trello-real\.md`, fila vac.a"),
+    ("H1: las huellas no prueban quien contesta", r"no prueban qui.n contesta \(H1\)"),
+    ("las huellas atan el estado de las credenciales, nunca su valor", r"ESTADO de las credenciales.{0,40}nunca su valor"),
+    ("la huella no es una confirmacion del usuario", r"La huella no es una confirmaci.n del usuario"),
+    ("topes de 50 y 512", r"Hasta 50 tableros y 50 listas por lectura y 512 caracteres por nombre"),
+    ("con mas de 50 no se propone ningun estado", r"Con m.s de 50.{0,80}no se propone ning.n estado"),
+    ("un id invalido, ausente o repetido hace fallar toda la lectura", r"`id` inv.lido, ausente o repetido.{0,80}FALLAR toda la lectura"),
+    ("una fila mala se descarta y se cuenta", r"se descarta y se cuenta en un `Aviso:`"),
+    ("la propuesta exige un nombre EXACTO y unico", r"nombre EXACTO y .nico"),
+    ("el 404 de la lectura de listas", r"404 de la lectura de listas"),
+    ("setup y check son texto de la skill", r"`setup` y `check` son texto de la skill"),
+)
+README_FRIENDLY_LIMITS_UNVERIFIED = (
+    ("listar tableros revela sus nombres: contra un Trello real", r"Listar tableros revela sus nombres"),
+    ("las huellas de boards, lists y check: la regla ask", r"no prueban qui.n contesta"),
+    ("topes y propuesta: el estado de un tablero borrado", r"Topes y propuesta por nombre"),
+    ("setup y check: el efecto en un Claude Code real", r"`setup` y `check` son texto de la skill"),
+)
+README_FRIENDLY_CMD_REQUIRED = (
+    ("la fila de /sl-board nombra check y setup", r"\| `/sl-board` y `/synclayer-board` \|[^|]*`check`[^|]*`setup`"),
+    ("la fila de board nombra check, boards y lists", r"\| `board` \|[^|]*`check \[--confirm HUELLA\]`[^|]*`boards \[--confirm HUELLA\]`[^|]*`lists TABLERO \[--confirm HUELLA\]`"),
+    ("setup no es un subcomando", r"`setup` no es un subcomando: es un flujo de la skill"),
+)
+CLAUDE_FRIENDLY_CMD_REQUIRED = (
+    ("la forma board check", r"DIR board check \[--confirm HUELLA\]"),
+    ("la forma board boards", r"DIR board boards \[--confirm HUELLA\]"),
+    ("la forma board lists", r"DIR board lists TABLERO \[--confirm HUELLA\]"),
+    ("board check sin --confirm no abre red, dominio board-check", r"`board check` sin `--confirm` s.lo lee y NO abre red.{0,200}`board-check`"),
+    ("los dominios board-boards y board-lists", r"`board-boards` y `board-lists`"),
+    ("board setup no existe en sl_cli", r"`board setup` NO existe en `sl_cli`"),
+    ("setup es un flujo de la skill y no se lista como forma de sl_cli", r"flujo de la skill `/sl-board`.{0,200}no la listes como forma de `sl_cli`"),
+)
+CLAUDE_FRIENDLY_REQUIRED = (
+    ("el plan", r"2026-12-22-trello-amigable"),
+    ("la rama", r"feat/trello-amigable"),
+    ("fuera del flujo de sprints", r"FUERA del flujo de sprints"),
+    ("conteos", r"39 gestionados.{0,40}41.{0,40}veinti.{0,2}is skills"),
+    ("T1: BOARD_PLAIN y el resumen", r"`BOARD_PLAIN`"),
+    ("T1: tope BOARD_SUMMARY_CAP de 20", r"`BOARD_SUMMARY_CAP` de 20"),
+    ("T2: la huella board-check", r"`board-check`"),
+    ("T3: la linea Tablero de sprint y la frase fija", r"`Tablero: configurado\|sin configurar`.{0,500}El tablero de Trello no se actualiza solo: escribe /sl-board"),
+    ("T4: la regla de lo que ve el usuario", r"regla .qu. ve el usuario.{0,200}`Resumen:` y las l.neas `\| `"),
+    ("T4: desviacion declarada", r"DESVIACI.N declarada de T4"),
+    ("T5: las tres plantillas GET", r"/1/members/me/boards.{0,200}/1/boards/\{id\}/lists.{0,200}/1/lists/\{id\}"),
+    ("T5: list_boards, board_lists y list_info", r"`list_boards`, `board_lists` y `list_info`"),
+    ("T5: los topes", r"`BOARDS_MAX` 50, `LISTS_MAX` 50 y `NAME_MAX` 512"),
+    ("T5: items, more y skipped", r"\{items, more, skipped\}"),
+    ("T6: check --confirm sale 1 sin abrir red", r"`board check --confirm HUELLA`.{0,300}sale 1 SIN abrir red"),
+    ("T7: las huellas board-boards y board-lists", r"`board-boards` y `board-lists`"),
+    ("T7: la propuesta solo con coincidencia EXACTA", r"coincidencia EXACTA"),
+    ("T7: sin propuesta con more mayor que 0", r"`more` mayor que 0, no se propone"),
+    ("T8: tandas de 3 mas Ninguno de estos", r"tandas de 3 m.s `Ninguno de estos`"),
+    ("T8: AskUserQuestion admite de 2 a 4 opciones", r"de 2 a 4 opciones"),
+    ("T9: S10, S11 y S12 de solo lectura, los ejecuta SOLO el usuario", r"S10.{0,300}S11.{0,300}S12.{0,500}SOLO el usuario"),
+    ("V7", r"\bV7\b"),
+    ("H1: las huellas atan el ESTADO de las credenciales", r"\(H1\).{0,100}ESTADO de las credenciales"),
+    ("listar tableros revela los nombres de todos", r"nombres de TODOS los tableros abiertos"),
+    ("el 404 de la lectura de listas", r"404 de la lectura de listas"),
+    ("sin propuesta con more mayor que 0", r"Con `more` mayor que 0 no hay propuesta"),
+    ("deuda Minor: plural y frase sin fijar", r"DEUDA Minor abierta.{0,300}1 tableros mas.{0,200}show it in Spanish and stop"),
+    ("mejora anotada: mover las funciones puras a sl_boardmap", r"mover las funciones puras a `sl_boardmap`"),
+    ("correcciones sin re-revisar salvo T4 y T8", r"NO fueron re-revisadas, salvo T4 y T8"),
+    ("por modulo, sin tests.test_sl_cli entero", r"no corras `tests\.test_sl_cli` entero"),
+    ("sin verificar: Claude Code real, POSIX y PowerShell 7", r"Claude Code real \(G1.{0,200}POSIX y PowerShell 7"),
+    ("reinstalar con install.ps1", r"reinstalar con `install\.ps1`"),
+)
+HISTORY_FRIENDLY_REQUIRED = (
+    ("el plan", r"2026-12-22-trello-amigable"),
+    ("la rama", r"feat/trello-amigable"),
+    ("T1: el resumen en llano", r"bloque `Resumen:` en espa.ol llano"),
+    ("T2: board check local", r"`board check` local.{0,200}`board-check`"),
+    ("T3: la linea Tablero", r"`Tablero: configurado\|sin configurar`"),
+    ("T5: tres rutas GET con los topes", r"tres rutas GET nuevas en `sl_trello`.{0,300}512 caracteres"),
+    ("T7: boards y lists con sus huellas", r"`board boards` y `board lists TABLERO`.{0,80}`board-boards` y `board-lists`"),
+    ("T8: tandas de 3 opciones mas Ninguno de estos", r"tandas de 3 opciones m.s `Ninguno de estos`"),
+    ("T9: pasos S10 a S12 de solo lectura", r"pasos S10 a S12 de s.lo lectura"),
+    ("conteos", r"39 archivos gestionados.{0,40}41.{0,40}veinti.{0,2}is skills"),
+    ("Limites", r"L.mites:"),
+    ("los nombres de todos los tableros", r"nombres de todos los tableros abiertos del token"),
+    ("las huellas no son una confirmacion del usuario", r"no son una confirmaci.n del usuario"),
+    ("setup es un flujo de la skill", r"`board setup` es un flujo de la skill y no una forma de `sl_cli`"),
+    ("sin verificar V7", r"sin verificar.{0,80}\(V7\)"),
+    ("reinstalar con install.ps1", r"reinstalar con `install\.ps1`"),
+)
+VERIFICATION_V7_REQUIRED = (
+    ("solo lectura", r"S.lo lectura, con un tablero descartable"),
+    ("no lo supongas", r"no lo supongas"),
+    ("board boards", r"`board boards`"),
+    ("board lists y el 404 sin verificar", r"`board lists TABLERO`.{0,200}404.{0,40}sin verificar"),
+    ("board check --confirm", r"`board check --confirm`"),
+    ("la fila V7 del registro existe", r"\| V7 rutas de lectura[^|\n]*\|"),
+)
+
+FIX_FRIENDLY_BOARD = """- `/sl-board check` comprueba, sin red, que todo esta en su sitio. Imprime `Comprobacion: <punto>: bien|falta (<detalle>)` y, tras cada
+  falta, `Como arreglarlo:`; las credenciales salen como definidas, nunca su valor. Si lo local esta bien imprime `Huella de la
+  comprobacion: <12 hex>` (dominio `board-check`). Con la pregunta `No comprobar en Trello` primero, ninguna recomendada, la skill corre
+  `board check --confirm`: hace UN GET de la lista de `board.json`. Solo lee: no escribe en Trello ni en el repositorio.
+- `board boards` y `board lists TABLERO` leen con la huella de su dominio: dominio `board-boards` y dominio `board-lists`. `TABLERO` son 24
+  hexadecimales en minuscula: otra forma es exit 2 antes de leer nada. Imprimen `| propuesta: <estado>` solo cuando el nombre coincide
+  EXACTAMENTE con uno reconocido. El tope es de 50 (`BOARDS_MAX` y `LISTS_MAX`).
+- `/sl-board setup` es la configuracion guiada. No es una forma de `sl_cli`: termina en `/sl-board init`. Dos preguntas, `No leer los
+  tableros` primero y `No leer las listas` primero, ninguna recomendada; la primera avisa de que lee los nombres de TODOS los tableros
+  abiertos del token, que son texto de terceros. La eleccion va por tandas de hasta 3 opciones mas `Ninguno de estos` (AskUserQuestion
+  admite de 2 a 4 opciones); la etiqueta es `Tablero <n>` o `Lista <n>`, nunca el nombre. Elegir no confirma ninguna escritura. La lista
+  se guarda con `init`: esquema 1 y UNA sola lista.
+
+**Resumen en llano.** Un bloque `Resumen:` en espanol llano con la tabla cerrada `BOARD_PLAIN`: nunca titulos, ids, huellas ni
+credenciales, con un tope de 20 claves. La skill muestra solo el `Resumen:` y las lineas `| `; las huellas no se le muestran salvo cuando
+algo falla. Las preguntas repiten el resumen y no la linea `Escritura:`.
+
+**Aviso de sprint.** `Tablero: configurado` o `Tablero: sin configurar`. Frase fija: El tablero de Trello no se actualiza solo: escribe
+/sl-board. La skill nunca ejecuta `/sl-board` por ese aviso.
+"""
+FIX_FRIENDLY_LIMITS = """- **Listar tableros revela sus nombres (sin verificar).** Lee los nombres de TODOS los tableros abiertos del token, no solo el de este
+  proyecto, y entran en el contexto de la sesion. V7 de `docs/verificacion-trello-real.md`, fila vacia.
+- **Las huellas no prueban quien contesta (H1).** Atan el ESTADO de las credenciales, nunca su valor. La huella no es una confirmacion del
+  usuario; la regla `*--confirm*` esta sin verificar (G1).
+- **Topes y propuesta por nombre.** Hasta 50 tableros y 50 listas por lectura y 512 caracteres por nombre. Una fila mala se descarta y se cuenta en un `Aviso:`;
+  un `id` invalido, ausente o repetido hace FALLAR toda la lectura. Con mas de 50 no se propone
+  ningun estado. La propuesta exige un nombre EXACTO y unico. El 404 de la lectura de listas dice que Trello no encontro el tablero; el
+  estado exacto de un tablero borrado esta sin verificar.
+- **`setup` y `check` son texto de la skill.** Efecto en un Claude Code real sin verificar (G1).
+"""
+FIX_FRIENDLY_CMD = ("| `/sl-board` y `/synclayer-board` | Sin argumento; `check` y `setup` guian | Si |\n"
+                    "| `board` | `check [--confirm HUELLA]`; `boards [--confirm HUELLA]`; `lists TABLERO [--confirm HUELLA]`; "
+                    "`setup` no es un subcomando: es un flujo de la skill | Nada |\n")
+FIX_FRIENDLY_CLAUDE_CMD = """python -I -B tools/sl_cli.py --target DIR board
+python -I -B tools/sl_cli.py --target DIR board check [--confirm HUELLA]
+python -I -B tools/sl_cli.py --target DIR board boards [--confirm HUELLA]
+python -I -B tools/sl_cli.py --target DIR board lists TABLERO [--confirm HUELLA]
+
+Integraci""" + O_ACUTE + """n con el tablero (sprint s1, tarjeta c05; `board`; x): `board check` sin `--confirm` solo lee y NO abre red (`Huella de la comprobacion:`, dominio `board-check`). `board boards` y `board lists` usan `board-boards` y `board-lists`. `board setup` NO existe en `sl_cli`: es un flujo de la skill `/sl-board` y no la listes como forma de `sl_cli`.
+"""
+FIX_FRIENDLY_CLAUDE = """  - Trello amigable, entrega 1 (T1 a T9; plan `docs/plans/2026-12-22-trello-amigable.md`, rama `feat/trello-amigable`; trabajo FUERA del flujo de
+    sprints; siguen 39 gestionados, arbol de 41, veintiseis skills): `BOARD_PLAIN` y `BOARD_SUMMARY_CAP` de 20. `board check` con `board-check`.
+    `Tablero: configurado|sin configurar` y la frase El tablero de Trello no se actualiza solo: escribe /sl-board. La regla "que ve el
+    usuario": solo el `Resumen:` y las lineas `| `. DESVIACION declarada de T4: x. Tres plantillas GET: `/1/members/me/boards`,
+    `/1/boards/{id}/lists` y `/1/lists/{id}`; `list_boards`, `board_lists` y `list_info`; `BOARDS_MAX` 50, `LISTS_MAX` 50 y `NAME_MAX` 512;
+    `{items, more, skipped}`. `board check --confirm HUELLA` sale 1 SIN abrir red si la huella difiere. `board-boards` y `board-lists`;
+    coincidencia EXACTA; con `more` mayor que 0, no se propone. La skill: tandas de 3 mas `Ninguno de estos` (de 2 a 4 opciones). Pasos S10,
+    S11 y S12 de solo lectura; el script lo ejecuta SOLO el usuario. V7. LIMITES: (H1) las huellas atan el ESTADO de las credenciales; los
+    nombres de TODOS los tableros abiertos del token; el 404 de la lectura de listas; Con `more` mayor que 0 no hay propuesta. DEUDA Minor
+    abierta: el plural (1 tableros mas) y la frase `show it in Spanish and stop`; queda la mejora de mover las funciones puras a `sl_boardmap`. Las
+    correcciones NO fueron re-revisadas, salvo T4 y T8. Por modulo; no corras `tests.test_sl_cli` entero. Sin verificar: Claude Code real
+    (G1: setup), la rama POSIX y PowerShell 7. Hay que reinstalar con `install.ps1`.
+"""
+FIX_FRIENDLY_HISTORY = """### A""" + chr(0xF1) + """adido (Trello amigable, entrega 1, T1 a T9)
+
+- 2026-12-24: plan `docs/plans/2026-12-22-trello-amigable.md`, rama `feat/trello-amigable`. T1, bloque `Resumen:` en espanol llano. T2,
+  `board check` local con `Comprobacion:` y la huella (dominio `board-check`). T3, `Tablero: configurado|sin configurar`. T5, tres rutas GET
+  nuevas en `sl_trello` con topes de 50 tableros, 50 listas y 512 caracteres. T7, `board boards` y `board lists TABLERO` (huellas
+  `board-boards` y `board-lists`). T8, tandas de 3 opciones mas `Ninguno de estos`. T9, pasos S10 a S12 de solo lectura. Siguen 39 archivos
+  gestionados, arbol de 41 y veintiseis skills.
+- Limites: nombres de todos los tableros abiertos del token; las huellas no son una confirmacion del usuario; `board setup` es un flujo de la
+  skill y no una forma de `sl_cli`. Sin verificar: las rutas de lectura (V7), Claude Code real. Hay que reinstalar con `install.ps1`.
+"""
+FIX_FRIENDLY_V7 = """### V7. Rutas de lectura nuevas: tableros, listas e informacion de una lista
+
+Solo lectura, con un tablero descartable. Anota lo que ocurre de verdad; no lo supongas.
+
+1. **`board boards`:** x.
+2. **`board lists TABLERO`:** el estado HTTP real de un tablero inexistente (el 404 esta sin verificar).
+3. **`board check --confirm`:** x.
+
+### Comprobaciones transversales
+
+x
+
+## Registro
+
+| Prueba | Fecha | Que ocurrio | Coincide |
+|---|---|---|---|
+| V7 rutas de lectura (`board boards`) | | | |
+
+## Prueba real automatizada
+
+x
+"""
+
+TARGETS = TARGETS + (
+    Target("readme_friendly", "README Integracion (Trello amigable)", readme_frags(T_BOARD), README_FRIENDLY_REQUIRED, hygiene_board,
+           stale=README_FRIENDLY_STALE, fixture=md_of((T_BOARD, FIX_FRIENDLY_BOARD))),
+    Target("readme_friendly_limits", "README Limites (Trello amigable)", readme_frags(T_BOARD_LIMITS), README_FRIENDLY_LIMITS_REQUIRED,
+           hygiene_board_limits, unverified=README_FRIENDLY_LIMITS_UNVERIFIED, fixture=md_of((T_BOARD_LIMITS, FIX_FRIENDLY_LIMITS))),
+    Target("readme_friendly_cmd", "README Comandos (Trello amigable)", readme_frags(T_COMMANDS), README_FRIENDLY_CMD_REQUIRED, hygiene_board,
+           fixture=md_of((T_COMMANDS, FIX_FRIENDLY_CMD))),
+    Target("claude_friendly_cmd", "CLAUDE.md Comandos (Trello amigable)", claude_board_cmd_frags, CLAUDE_FRIENDLY_CMD_REQUIRED,
+           hygiene_board_notes, fixture=FIX_FRIENDLY_CLAUDE_CMD),
+    Target("claude_friendly", "CLAUDE.md Trello amigable", claude_trello_frags, CLAUDE_FRIENDLY_REQUIRED, hygiene_board_notes,
+           fixture=FIX_FRIENDLY_CLAUDE),
+    Target("history_friendly", "HISTORY.md Trello amigable", history_trello_frags, HISTORY_FRIENDLY_REQUIRED, hygiene_board_history,
+           fixture="# Historial" + NL + NL + "## [Sin publicar]" + NL + NL + FIX_FRIENDLY_HISTORY + NL + "## 2026-11-19" + NL),
+    Target("verification_v7", "docs/verificacion-trello-real.md V7", verification_v7_frags, VERIFICATION_V7_REQUIRED, hygiene_board_notes,
+           fixture=FIX_FRIENDLY_V7),
+)
+PATHS.update({"readme_friendly": README, "readme_friendly_limits": README, "readme_friendly_cmd": README,
+              "claude_friendly_cmd": CLAUDE_MD, "claude_friendly": CLAUDE_MD, "history_friendly": HISTORY,
+              "verification_v7": VERIFICATION})
+
+
 # --- comprobaciones globales de cada documento (sobre el archivo entero) --------------------------------------------------------
 def readme_index_problems(md):
     """El indice enlaza las dos secciones nuevas y cada titulo `## ...` aparece una sola vez."""
@@ -924,6 +1210,15 @@ def decision_problems(path):
 
 
 # --- pruebas ------------------------------------------------------------------------------------------------------------------
+class DocumentedNumbers(unittest.TestCase):
+    """Los numeros que dicen las pruebas de documentacion salen del codigo: si el codigo cambia, estas pruebas fallan."""
+
+    def test_the_documented_caps_are_the_code_constants(self):
+        self.assertEqual((sl_trello.BOARDS_MAX, sl_trello.LISTS_MAX, sl_trello.NAME_MAX), (50, 50, 512))
+        self.assertEqual(sl_cli.BOARD_SUMMARY_CAP, 20)
+        self.assertEqual(sl_cli.BOARD_CHECK_NAME_MAX, 100)
+
+
 class RealDocuments(unittest.TestCase):
     """El texto real de la documentacion de c05."""
 

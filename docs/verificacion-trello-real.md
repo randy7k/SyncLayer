@@ -69,6 +69,14 @@ Tres casos a probar a mano. En cada uno anota el estado HTTP real que devuelve T
 2. **Movida a un tablero sin acceso:** mueve una tarjeta mapeada a un tablero al que el token no llega y mira el estado. Si es 404 y no 401 o 403, `unmap` la vería como borrada.
 3. **Id inexistente:** pon en una copia del mapa un id de 24 hexadecimales que no exista y mira el estado.
 
+### V7. Rutas de lectura nuevas: tableros, listas e información de una lista
+
+Sólo lectura, con un tablero descartable. Anota lo que ocurre de verdad; no lo supongas.
+
+1. **`board boards`:** con `--confirm`, comprueba que el tablero descartable aparece por su id, que el tope de 50 y el aviso de `more` se comportan como dice el README y que los nombres salen escapados en su línea.
+2. **`board lists TABLERO`:** comprueba las listas abiertas, el estado HTTP real de un tablero inexistente (el 404 está sin verificar) y la propuesta por nombre con listas llamadas `Backlog`, `Por hacer`, `En curso`, `Hecho` y `Cancelada`.
+3. **`board check --confirm`:** comprueba `closed` e `idBoard` de la lista configurada.
+
 ### Comprobaciones transversales
 
 - Cada escritura tuvo su propia pregunta con `No escribir` primero y ninguna opción recomendada.
@@ -94,6 +102,7 @@ Rellénalo tú; deja vacío lo que no probaste.
 | V4 tarjeta borrada y tarjeta plantada | 2026-12-22 | Borrada c05 (no archivada): `board read` salió con exit 1 y `no se completo: Trello respondio con un estado no aceptado` (el mensaje no dice el estado HTTP; probablemente 404, sin confirmar). Tras quitar la entrada de c05 del mapa a mano y commitearla, se recreó sin problema. Plantada con `synclayer-card: c03` (c03 ya mapeada): la lectura dio `Tarjetas en la lista: 9`, `sin cambios`, exit 0, sin `Problema:` ni emparejado: se ignora en silencio. No se duplicó nada. El emparejado por marcador de una clave SIN entrada en el mapa no se probó. | Borrada: sí. Plantada: parcial (no se duplica, pero no hay aviso ni `Problema:`) |
 | V5 429 y visibilidad inmediata | 2026-12-22 | Sin 429. Cada tarjeta creada apareció en la lectura siguiente (`Tarjetas en la lista` subió de 1 en 1 y la clave dejó de proponerse). | Sí (visibilidad); 429 sin observar |
 | V6 estado real de borrada, movida y desconocida | 2026-12-22 | Script automatizado, S8: tras archivar y eliminar la tarjeta de c902 en la interfaz, `probe_card` dio `absent` y el GET por id dio HTTP 404 exacto; c901 dio `present` y c903 archivada dio `archived`. NO se probó una tarjeta movida a un tablero al que el token no llega (el posible falso `absent` sigue sin observar). | Borrada: sí. Movida: sin probar |
+| V7 rutas de lectura (`board boards`, `board lists`, `list_info` y propuesta por nombres) | | | |
 | Corrida automatizada (`tools/trello_live_check.py`) | 2026-12-22 | S1 a S8 en PASS contra una lista descartable: 401 con credenciales falsas; ida y vuelta de `name` y `desc` sin cambios (S4); actualización de un título (S5); marcador duplicado: aviso `duplicate_marker` y ninguna escritura (S6); archivada: aviso `archived` y solo esa clave se salta (S7); eliminada: `absent` y 404 (S8). S9 (429 y visibilidad bajo carga) no se fuerza. | Sí |
 | Sin credenciales en salidas, archivos ni commits | | Ninguna salida de esta prueba mostró la key ni el token. La búsqueda en `docs/product/`, en `git log -p` y en el árbol NO se hizo. | Pendiente |
 
