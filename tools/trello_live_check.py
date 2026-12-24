@@ -1,17 +1,18 @@
-"""Prueba real automatizada de la integracion con Trello (V1 a V6), para que la ejecute el USUARIO en su consola.
+"""Prueba real automatizada de la integracion con Trello (V1 a V6 y las rutas de configuracion guiada), para que la ejecute el USUARIO en su consola.
 
     python -I -B tools/trello_live_check.py --list ID_DE_LA_LISTA --this-list-is-disposable [--steps S1,S2,...]
                                             [--non-interactive] [--report ARCHIVO]
 
 Usa el motor existente (`sl_trello`, con `sl_boardmap`) contra una lista DESCARTABLE de un tablero descartable: sin lanzador,
-sin `sl_cli`, sin git y sin escribir archivos (salvo el informe opcional). El mapa vive en memoria y las filas son sinteticas
-(claves c901 a c905, nunca claves reales del proyecto). Las credenciales salen SOLO de SYNCLAYER_TRELLO_KEY y
+sin git y sin escribir archivos (salvo el informe opcional). De `sl_cli` solo usa dos funciones PURAS de S12 (la propuesta de
+listas por nombre). El mapa vive en memoria y las filas son sinteticas (claves c901 a c905, nunca claves reales del proyecto).
+S10 a S12 son de SOLO LECTURA (tableros, listas y propuesta por nombres) y no imprimen ningun nombre de Trello. Las credenciales salen SOLO de SYNCLAYER_TRELLO_KEY y
 SYNCLAYER_TRELLO_TOKEN; nunca se imprimen, ni van en argumentos, archivos o excepciones.
 
 Todo lo que se imprime sale de plantillas fijas y de datos del propio script (claves, ids, nombres de campo, estados enteros):
 JAMAS se imprime texto devuelto por Trello. Nunca borra ni archiva nada, y no abre ninguna puerta de red propia: toda peticion
 pasa por `sl_trello.Client`. La unica excepcion de nombre de modulo es `os`, y solo para `os.environ` al arrancar.
-No hace nada al importarse. Nunca se ha ejecutado contra un Trello real: nada de lo que hace esta verificado.
+Al importarse importa `sl_cli`, que puede terminar el proceso con exit 1 si falla la carga de sus modulos; fuera de eso no hace nada. Nunca se ha ejecutado contra un Trello real: nada de lo que hace esta verificado.
 """
 
 import os
@@ -25,17 +26,19 @@ if _TOOLS not in sys.path:
     sys.path.insert(0, _TOOLS)  # al principio: con -I un modulo homonimo de site-packages no debe ganar
 
 import sl_boardmap  # noqa: E402
+import sl_cli  # noqa: E402
 import sl_trello  # noqa: E402
 
 st = sl_trello
 
-ALL_STEPS = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8")
+ALL_STEPS = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S10", "S11", "S12")
 SEMI_MANUAL = ("S6", "S7", "S8")
 LIVE_KEYS = ("c901", "c902", "c903")
 ALL_KEYS = ("c901", "c902", "c903", "c904", "c905")
 FLAG_DISPOSABLE = "--this-list-is-disposable"
 FLAG_CONFIRM = "--confirm-list"
 WRITE_STEPS = ("S3", "S5")
+READ_ONLY_STEPS = ("S10", "S11", "S12")
 REPO_ROOT = Path(_TOOLS).parent
 
 TITLES = {
@@ -47,6 +50,9 @@ TITLES = {
     "S6": "marcador plantado (duplicado de c902)",
     "S7": "tarjeta archivada (c903)",
     "S8": "tarjeta eliminada (c902) y sondeo de c901, c902 y c903",
+    "S10": "tableros: el tablero descartable aparece (solo lectura)",
+    "S11": "listas del tablero y datos de la lista usada (solo lectura)",
+    "S12": "propuesta de listas por nombre (solo lectura)",
 }
 
 USAGE = ("uso: python -I -B tools/trello_live_check.py --list ID_DE_24_HEX " + FLAG_DISPOSABLE
@@ -135,7 +141,7 @@ def _parse_steps(text, interactive):
     parts = text.split(",")
     for part in parts:
         if part not in ALL_STEPS:
-            raise UsageError("--steps solo admite S1 a S8, separados por comas, o all")
+            raise UsageError("--steps solo admite S1 a S8 y S10 a S12, separados por comas, o all")
     return tuple(s for s in ALL_STEPS if s in parts)
 
 
@@ -200,6 +206,7 @@ class Context:
         self.mapping = {"schema": 1, "cards": {}}
         self.archived_asked = False
         self.s3_ok = False
+        self.board_id = None
 
     def client(self, credentials=None):
         """Un Client nuevo por operacion (cada uno vive UNA invocacion de 300 s; las esperas manuales no lo agotan)."""
@@ -449,6 +456,84 @@ def step_s7(ctx):
     return "PASS", ["aviso archived para c903, c903 se salta y las demas claves no cambian"]
 
 
+def _list_board(ctx):
+    """list_info de la lista usada -> (datos, None) o (None, lineas de FAIL). Solo GET."""
+    info = st.list_info(ctx.client(), ctx.list_id)
+    if info["id"] != ctx.list_id:  # defensa en profundidad: list_info ya valida el id y falla con bad_response
+        return None, ["la lista devuelta no es la pedida"]
+    return info, None
+
+
+def step_s10(ctx):
+    info, bad = _list_board(ctx)
+    if bad:
+        return "FAIL", bad
+    board = info["idBoard"]
+    found = st.list_boards(ctx.client())
+    ids = [item["id"] for item in found["items"]]
+    lines = ["tableros abiertos leidos: %d (y %d mas fuera del tope, %d filas descartadas)"
+             % (len(ids), found["more"], found["skipped"]), "tablero de la lista usada: " + board]
+    if board not in ids:
+        if found["more"]:
+            return "SKIPPED", lines + ["hay tableros fuera del tope de lectura: no se puede afirmar que falte (inconcluso)"]
+        return "FAIL", lines + ["el tablero de la lista no aparece entre los tableros abiertos del token"]
+    ctx.board_id = board
+    return "PASS", lines + ["el tablero descartable aparece por su id"]
+
+
+def step_s11(ctx):
+    info, bad = _list_board(ctx)
+    if bad:
+        return "FAIL", bad
+    board = info["idBoard"]
+    lines = ["lista %s: closed=%s, tablero %s" % (info["id"], "true" if info["closed"] else "false", board)]
+    problems = []
+    if info["closed"]:
+        problems.append("la lista esta archivada (closed true)")
+    if ctx.board_id is not None and ctx.board_id != board:
+        problems.append("idBoard no coincide con el tablero hallado en S10")
+    lists = st.board_lists(ctx.client(), board)
+    ids = [item["id"] for item in lists["items"]]
+    lines.append("listas abiertas del tablero: %d (y %d mas fuera del tope)" % (len(ids), lists["more"]))
+    absent = ctx.list_id not in ids
+    if absent and lists["more"] and not problems:
+        return "SKIPPED", lines + ["hay listas fuera del tope de lectura: no se puede afirmar que falte (inconcluso)"]
+    if absent:
+        problems.append("la lista usada no aparece entre las listas abiertas de su tablero")
+    if problems:
+        return "FAIL", lines + problems
+    compared = "idBoard coincide" if ctx.board_id is not None else "sin S10: idBoard no comparado"
+    return "PASS", lines + [compared + " y la lista esta abierta y listada"]
+
+
+def step_s12(ctx):
+    info, bad = _list_board(ctx)
+    if bad:
+        return "FAIL", bad
+    lists = st.board_lists(ctx.client(), info["idBoard"])
+    pairs = [(item["id"], item["name"]) for item in lists["items"]]
+    proposal = sl_cli._board_propose(pairs)
+    ambiguous = sl_cli._board_ambiguous(pairs)
+    states = [state for state, _names in sl_cli.BOARD_STATE_NAMES]
+    lines = ["listas leidas: %d" % len(pairs)]
+    for state in states:
+        if state in proposal:
+            lines.append("estado %s -> lista %s" % (state, proposal[state]))
+    ids = list(proposal.values())
+    # defensa en profundidad: la propuesta ya sale de `pairs` (ids unicos); se vuelve a comprobar a proposito
+    if len(proposal) == len(states) and len(set(ids)) == len(ids) and all(i in [p[0] for p in pairs] for i in ids):
+        return "PASS", lines + ["la propuesta empareja los %d estados por nombre" % len(states)]
+    missing = [state for state in states if state not in proposal and state not in ambiguous]
+    if missing:
+        lines.append("sin lista para: " + ", ".join(missing))
+    if ambiguous:
+        lines.append("ambiguos (mas de una lista): " + ", ".join(ambiguous))
+    lines.append("en Trello, crea a mano en ese tablero listas llamadas Backlog, Por hacer, En curso, Hecho y Cancelada y repite S12")
+    if lists["more"]:
+        lines.append("hay listas fuera del tope de lectura")
+    return "SKIPPED", lines
+
+
 def step_s8(ctx):
     missing = _needs_created(ctx)
     if missing:
@@ -486,7 +571,7 @@ def step_s8(ctx):
 
 
 STEP_FUNCTIONS = {"S1": step_s1, "S2": step_s2, "S3": step_s3, "S4": step_s4, "S5": step_s5, "S6": step_s6,
-                  "S7": step_s7, "S8": step_s8}
+                  "S7": step_s7, "S8": step_s8, "S10": step_s10, "S11": step_s11, "S12": step_s12}
 
 
 def run_step(ctx, sid, fn=None):
@@ -554,9 +639,11 @@ def main(argv, environ, transport=None, ask=input, out=None, clock=None, sleep=N
              + " (no se imprime ningun valor)")
         return 2
     for line in BANNER:
+        if line is BANNER[1] and all(s in READ_ONLY_STEPS for s in args["steps"]):
+            line = "- Ninguno de los pasos elegidos escribe en Trello (no crean ni actualizan tarjetas); con otros pasos el script puede crear y actualizar c901 a c905."
         emit(line)
     if args["report"] is not None:
-        emit("- El informe (--report) lleva ids de la lista y de las tarjetas: guardalo fuera de cualquier repositorio.")
+        emit("- El informe (--report) lleva ids del tablero, de sus listas y de las tarjetas: guardalo fuera de cualquier repositorio.")
     ctx = Context(credentials, args["list"], transport, ask, args["interactive"], emit, clock, sleep)
     try:
         code = _body(ctx, args, emit)
@@ -574,7 +661,9 @@ def main(argv, environ, transport=None, ask=input, out=None, clock=None, sleep=N
 def _modules_problem():
     """Texto fijo si sl_trello o los modulos que importa no salen de la carpeta de este script (un homonimo de site-packages
     recibiria las credenciales); None si todo esta en su sitio. Se comprueba ANTES de leer las credenciales."""
-    modules = (sl_trello, sl_boardmap, sl_boardmap.sl_board, sl_boardmap.sl_product)
+    # sl_cli y lo que sl_cli importa tambien se ejecutan al importar
+    modules = (sl_trello, sl_boardmap, sl_boardmap.sl_board, sl_boardmap.sl_product, sl_cli,
+               sl_cli.ui_config, sl_cli.ui_jobs, sl_cli.ui_server)
     here = Path(_TOOLS).resolve()
     for module in modules:
         try:

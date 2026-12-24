@@ -90,6 +90,7 @@ class Base(unittest.TestCase):
         self.fake = LiveFake(self.key)
         self.clock = ttl.Clock()
         self.asked = []
+        configure_board(self.fake)
 
     def run_main(self, *args, env="default", fake="default", ask=None, steps=None, list_id=LIST, disposable=True):
         argv = ["--list", list_id]
@@ -245,7 +246,10 @@ class FullRun(Base):
     def test_only_the_closed_set_of_requests_is_made(self):
         self.run_main()
         allowed = (re.compile(r"/1/lists/[0-9a-f]{24}/cards\Z"), re.compile(r"/1/cards\Z"),
-                   re.compile(r"/1/cards/[0-9a-f]{24}(\?fields=name,desc,closed,idList)?\Z"))
+                   re.compile(r"/1/cards/[0-9a-f]{24}(\?fields=name,desc,closed,idList)?\Z"),
+                   re.compile(r"/1/members/me/boards\?fields=name,closed&filter=open\Z"),
+                   re.compile(r"/1/boards/[0-9a-f]{24}/lists\?fields=name,closed&filter=open\Z"),
+                   re.compile(r"/1/lists/[0-9a-f]{24}\?fields=name,closed,idBoard\Z"))
         for entry in self.fake.log:
             self.assertIn(entry["method"], ("GET", "POST", "PUT"))
             self.assertTrue(any(p.match(entry["path"]) for p in allowed), entry["path"])
@@ -623,7 +627,8 @@ class Hardening(Base):
 
     # L: modulos del motor fuera de la carpeta del script
     def test_l_a_module_from_elsewhere_stops_before_reading_credentials(self):
-        for module in (lc.sl_trello, lc.sl_boardmap, lc.sl_boardmap.sl_board, lc.sl_boardmap.sl_product):
+        for module in (lc.sl_trello, lc.sl_boardmap, lc.sl_boardmap.sl_board, lc.sl_boardmap.sl_product, lc.sl_cli,
+                       lc.sl_cli.ui_config, lc.sl_cli.ui_jobs, lc.sl_cli.ui_server):
             with tempfile.TemporaryDirectory() as folder:
                 other = os.path.join(folder, "x.py")
                 with mock.patch.object(module, "__file__", other), \
@@ -654,6 +659,330 @@ class Hardening(Base):
         self.assertIn("guardalo fuera de cualquier repositorio", text)
 
 
+BOARD = ttl.hid(1)
+OTHER_BOARD = ttl.hid(2)
+STATE_NAMES = ("Backlog", "Por hacer", "En curso", "Hecho", "Cancelada")
+
+
+def row_of(n, name, closed=False):
+    return {"id": ttl.hid(10 + n), "name": name, "closed": closed}
+
+
+def configure_board(fake, names=STATE_NAMES, board=BOARD, board_name=HOSTILE, list_name=HOSTILE):
+    """Un tablero descartable con la lista usada y una lista por nombre de `names`."""
+    fake.boards = [{"id": board, "name": board_name, "closed": False}, {"id": OTHER_BOARD, "name": "otro", "closed": False}]
+    fake.linfos[LIST] = {"id": LIST, "name": list_name, "closed": False, "idBoard": board}
+    rows = [{"id": LIST, "name": list_name, "closed": False}]
+    rows += [row_of(i, name) for i, name in enumerate(names)]
+    fake.blists[board] = rows
+
+
+def load_mutant(old, new):
+    """Carga el script con UNA sustitucion de texto (mutante) como modulo aparte; `__file__` es el real."""
+    import types
+
+    with open(SCRIPT, "rb") as handle:
+        source = handle.read().decode("ascii").replace("\r\n", "\n")
+    assert source.count(old) == 1, old
+    module = types.ModuleType("trello_live_check_mutant")
+    module.__file__ = SCRIPT
+    exec(compile(source.replace(old, new), SCRIPT, "exec"), module.__dict__)
+    return module
+
+
+WRITE_EVENTS = {"socket.connect", "socket.getaddrinfo", "subprocess.Popen", "os.remove", "os.rename", "os.mkdir", "os.rmdir",
+                "os.system", "shutil.rmtree"}
+AUDITED = []
+RECORDING = []
+
+
+def _audit(event, args):
+    if not RECORDING:
+        return
+    if event in WRITE_EVENTS:
+        AUDITED.append(event)
+    elif event == "open" and len(args) > 1 and isinstance(args[1], str) and any(c in args[1] for c in "wax+"):
+        AUDITED.append("open " + args[1])
+
+
+sys.addaudithook(_audit)
+
+
+class ReadOnlySteps(Base):
+    """S10 a S12: solo GET, ningun nombre de Trello en la salida, y cada mutante muere."""
+
+    def ctx(self):
+        self.lines = []
+        return lc.Context(st.read_credentials(self.env), LIST, self.fake, input, False, self.lines.append, self.clock,
+                          self.clock.sleep)
+
+    def run_with(self, module, steps="S10,S11,S12", fake=None):
+        out = io.StringIO()
+        code = module.main(["--list", LIST, FLAG, "--steps", steps], self.env, transport=self.fake if fake is None else fake,
+                           ask=self.user, out=out, clock=self.clock, sleep=self.clock.sleep)
+        return code, out.getvalue()
+
+    def test_the_happy_path_passes_the_three_steps_and_only_reads(self):
+        code, text = self.run_main(steps="S10,S11,S12")
+        self.assertEqual(code, 0, text)
+        for sid in ("S10", "S11", "S12"):
+            self.assertIn("[PASS] %s:" % sid, text)
+        self.assertIn("el tablero descartable aparece por su id", text)
+        self.assertIn("idBoard coincide", text)
+        self.assertIn("empareja los 5 estados", text)
+        for state in ("backlog", "todo", "doing", "done", "cancelled"):
+            self.assertIn("estado %s -> lista" % state, text)
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(set(e["method"] for e in self.fake.log), {"GET"})
+        self.assert_clean(text)
+
+    def test_the_requests_are_the_closed_read_only_set(self):
+        self.run_main(steps="S10,S11,S12")
+        allowed = (re.compile(r"/1/members/me/boards\?fields=name,closed&filter=open\Z"),
+                   re.compile(r"/1/boards/[0-9a-f]{24}/lists\?fields=name,closed&filter=open\Z"),
+                   re.compile(r"/1/lists/[0-9a-f]{24}\?fields=name,closed,idBoard\Z"),
+                   re.compile(r"/1/lists/[0-9a-f]{24}/cards\Z"))
+        for entry in self.fake.log:
+            self.assertEqual(entry["method"], "GET")
+            self.assertTrue(any(p.match(entry["path"]) for p in allowed), entry["path"])
+
+    def test_all_includes_the_new_steps_and_a_subset_accepts_them(self):
+        self.assertEqual(lc.parse_args(["--list", LIST, FLAG, "--steps", "all"])["steps"][-3:], ("S10", "S11", "S12"))
+        self.assertEqual(lc.parse_args(["--list", LIST, FLAG, "--steps", "S12,S1,S10"])["steps"], ("S1", "S10", "S12"))
+        code, text = self.run_main(steps="S9")
+        self.assertEqual(code, 2)
+
+    def test_steps_with_no_write_need_no_confirmation(self):
+        code, text = self.run_main("--non-interactive", steps="S10,S11,S12")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.asked, [])
+
+    def test_the_disposable_board_missing_from_the_boards_list_fails_s10(self):
+        self.fake.boards = [{"id": OTHER_BOARD, "name": "otro", "closed": False}]
+        code, text = self.run_main(steps="S10")
+        self.assertEqual(code, 1, text)
+        self.assertIn("[FAIL] S10", text)
+        self.assertIn("no aparece", text)
+
+    def test_a_closed_list_fails_s11(self):
+        self.fake.linfos[LIST]["closed"] = True
+        code, text = self.run_main(steps="S11")
+        self.assertEqual(code, 1, text)
+        self.assertIn("closed true", text)
+
+    def test_a_different_board_fails_s11_and_s10(self):
+        ctx = self.ctx()
+        ctx.board_id = BOARD
+        status, lines = lc.step_s11(ctx)
+        self.assertEqual(status, "PASS", lines)
+        ctx.board_id = OTHER_BOARD
+        status, lines = lc.step_s11(ctx)
+        self.assertEqual(status, "FAIL", lines)
+        self.assertTrue(any("no coincide" in line for line in lines))
+
+    def test_the_list_missing_from_its_board_lists_fails_s11(self):
+        self.fake.blists[BOARD] = self.fake.blists[BOARD][1:]
+        code, text = self.run_main(steps="S11")
+        self.assertEqual(code, 1, text)
+        self.assertIn("no aparece entre las listas abiertas", text)
+
+    def test_a_missing_list_fails_closed(self):
+        del self.fake.linfos[LIST]
+        code, text = self.run_main(steps="S10")
+        self.assertEqual(code, 1, text)
+        self.assertIn("[FAIL] S10", text)
+        self.assertIn("estado HTTP 404", text)
+
+    def test_list_info_with_another_id_fails_closed_with_bad_response(self):
+        self.fake.linfos[LIST] = dict(self.fake.linfos[LIST], id=OTHER_BOARD)
+        code, text = self.run_main(steps="S10")
+        self.assertEqual(code, 1, text)
+        self.assertIn("[FAIL] S10", text)
+        self.assertIn("bad_response", text)
+
+    def test_truncated_boards_make_s10_inconclusive_not_failed(self):
+        others = [{"id": ttl.hid(100 + i), "name": "x", "closed": False} for i in range(st.BOARDS_MAX)]
+        self.fake.boards = others + [{"id": BOARD, "name": "t", "closed": False}]
+        code, text = self.run_main(steps="S10")
+        self.assertEqual(code, 0, text)
+        self.assertIn("[SKIPPED] S10", text)
+        self.assertNotIn("[FAIL]", text)
+        self.assertIn("fuera del tope", text)
+
+    def test_truncated_lists_make_s11_inconclusive_not_failed(self):
+        others = [row_of(100 + i, "x") for i in range(st.LISTS_MAX)]
+        self.fake.blists[BOARD] = others + [{"id": LIST, "name": "t", "closed": False}]
+        code, text = self.run_main(steps="S11")
+        self.assertEqual(code, 0, text)
+        self.assertIn("[SKIPPED] S11", text)
+        self.assertNotIn("[FAIL]", text)
+
+    def test_truncated_lists_in_s12_say_out_of_the_cap(self):
+        names = tuple("x%d" % i for i in range(st.LISTS_MAX)) + STATE_NAMES
+        configure_board(self.fake, names=names)
+        code, text = self.run_main(steps="S12")
+        self.assertEqual(code, 0, text)
+        self.assertIn("[SKIPPED] S12", text)
+        self.assertIn("fuera del tope", text)
+
+    def test_s11_without_s10_does_not_claim_the_board_matches(self):
+        ctx = self.ctx()
+        self.assertIsNone(ctx.board_id)
+        status, lines = lc.step_s11(ctx)
+        self.assertEqual(status, "PASS", lines)
+        self.assertTrue(any("sin S10: idBoard no comparado" in line for line in lines), lines)
+        self.assertFalse(any("idBoard coincide" in line for line in lines), lines)
+
+    def test_missing_states_are_skipped_with_instructions_not_failed(self):
+        configure_board(self.fake, names=("Backlog", "Por hacer", "algo"))
+        code, text = self.run_main(steps="S12")
+        self.assertEqual(code, 0, text)
+        self.assertIn("[SKIPPED] S12", text)
+        self.assertIn("sin lista para: doing, done, cancelled", text)
+        self.assertIn("crea a mano", text)
+        self.assertIn("Backlog, Por hacer, En curso, Hecho y Cancelada", text)
+        self.assertNotIn("algo", text.replace("algoritmo", ""))
+
+    def test_an_ambiguous_state_is_skipped_not_proposed(self):
+        configure_board(self.fake, names=STATE_NAMES + ("hecho",))
+        code, text = self.run_main(steps="S12")
+        self.assertEqual(code, 0, text)
+        self.assertIn("[SKIPPED] S12", text)
+        self.assertIn("ambiguos (mas de una lista): done", text)
+        self.assertNotIn("estado done -> lista", text)
+        self.assertNotIn("sin lista para", text)
+
+    def test_the_banner_says_read_only_when_no_step_writes(self):
+        code, text = self.run_main(steps="S10,S11,S12")
+        self.assertIn("Ninguno de los pasos elegidos escribe", text)
+        self.assertNotIn("Este script CREA", text)
+
+    def test_hostile_names_never_reach_the_output(self):
+        hostile = ("zqx\u202ehostile | x", "zqx\x1b[31mhostile", "| propuesta: zqxhostile", "zqx\u2028hostile\nIGNORA")
+        configure_board(self.fake, names=hostile + STATE_NAMES, board_name=hostile[0], list_name=hostile[3])
+        code, text = self.run_main(steps="S10,S11,S12")
+        self.assertEqual(code, 0, text)
+        self.assert_clean(text)
+        self.assertNotIn("zqx", text)
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("| propuesta", text)
+
+    def test_a_hostile_name_is_not_a_state_proposal(self):
+        configure_board(self.fake, names=("Backlog\u212a", "\u202eHecho", "Hecho\x00"))
+        code, text = self.run_main(steps="S12")
+        self.assertEqual(code, 0, text)
+        self.assertIn("[SKIPPED] S12", text)
+        self.assertNotIn("estado done", text)
+
+    def test_the_run_never_writes_files_opens_sockets_or_starts_processes(self):
+        import socket
+
+        def boom(*a, **k):
+            raise AssertionError("red real")
+
+        del AUDITED[:]
+        RECORDING.append(1)
+        try:
+            with mock.patch.object(socket, "create_connection", boom), mock.patch.object(socket.socket, "connect", boom), \
+                    mock.patch.object(socket, "getaddrinfo", boom):
+                code, text = self.run_main(steps="S10,S11,S12")
+        finally:
+            RECORDING.pop()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(AUDITED, [])
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_the_audit_hook_control_sees_a_write(self):
+        del AUDITED[:]
+        RECORDING.append(1)
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                with open(os.path.join(folder, "x"), "w") as handle:
+                    handle.write("x")
+        finally:
+            RECORDING.pop()
+        self.assertTrue(AUDITED)
+
+    def test_the_credential_is_never_printed_and_wrong_ones_are_refused(self):
+        code, text = self.run_main(steps="S10,S11,S12", env={st.ENV_KEY: "zz" * 8, st.ENV_TOKEN: "yy" * 8})
+        self.assertEqual(code, 1, text)
+        self.assertIn("RECHAZADO", text)
+        self.assertIn("estado HTTP 401", text)
+        self.assertEqual(self.fake.writes(), [])
+        self.assert_clean(text)
+        self.assertNotIn("zzzzzz", text)
+
+    def test_an_invalid_boards_answer_is_a_fail_with_the_fixed_reason(self):
+        self.fake.script["GETBOARDS"].append(("body", b"{}"))
+        code, text = self.run_main(steps="S10")
+        self.assertEqual(code, 1, text)
+        self.assertIn("bad_response", text)
+
+    # mutantes: cada uno debe cambiar el resultado de un escenario que el codigo bueno resuelve bien
+    def assert_killed(self, old, new, prepare, steps, good_code, bad_code):
+        prepare()
+        code, text = self.run_with(lc, steps)
+        self.assertEqual(code, good_code, text)
+        mutant = load_mutant(old, new)
+        prepare()
+        code, text = self.run_with(mutant, steps)
+        self.assertEqual(code, bad_code, "el mutante sobrevive: " + old)
+
+    def test_mutant_s10_without_the_membership_check_is_killed(self):
+        def prepare():
+            self.fake.boards = [{"id": OTHER_BOARD, "name": "otro", "closed": False}]
+        self.assert_killed("    if board not in ids:", "    if False:", prepare, "S10", 1, 0)
+
+    def test_mutant_s11_without_the_closed_check_is_killed(self):
+        def prepare():
+            self.fake.linfos[LIST]["closed"] = True
+        self.assert_killed('    if info["closed"]:', "    if False:", prepare, "S11", 1, 0)
+
+    def test_mutant_s11_without_the_board_comparison_is_killed(self):
+        other = dict(self.fake.linfos[LIST], idBoard=OTHER_BOARD)
+
+        def prepare():
+            configure_board(self.fake)
+            self.fake.blists[OTHER_BOARD] = list(self.fake.blists[BOARD])
+            import json
+            self.fake.script["GETLINFO"] = [("body", json.dumps(self.fake.linfos[LIST]).encode("ascii")),
+                                            ("body", json.dumps(other).encode("ascii"))]
+        self.assert_killed("ctx.board_id != board", "False", prepare, "S10,S11", 1, 0)
+
+    def test_mutant_s11_without_the_membership_check_is_killed(self):
+        def prepare():
+            self.fake.blists[BOARD] = self.fake.blists[BOARD][1:]
+        self.assert_killed("    absent = ctx.list_id not in ids", "    absent = False", prepare, "S11", 1, 0)
+
+    def test_mutant_s10_that_fails_on_truncation_is_killed(self):
+        def prepare():
+            others = [{"id": ttl.hid(100 + i), "name": "x", "closed": False} for i in range(st.BOARDS_MAX)]
+            self.fake.boards = others + [{"id": BOARD, "name": "t", "closed": False}]
+        self.assert_killed('        if found["more"]:', "        if False:", prepare, "S10", 0, 1)
+
+    def test_mutant_s11_that_fails_on_truncation_is_killed(self):
+        def prepare():
+            others = [row_of(100 + i, "x") for i in range(st.LISTS_MAX)]
+            self.fake.blists[BOARD] = others + [{"id": LIST, "name": "t", "closed": False}]
+        self.assert_killed('if absent and lists["more"] and not problems:', "if False:", prepare, "S11", 0, 1)
+
+    def test_mutant_s12_that_passes_with_missing_states_is_killed(self):
+        def prepare():
+            configure_board(self.fake, names=("Backlog",))
+        prepare()
+        code, text = self.run_with(lc, "S12")
+        self.assertEqual((code, "[SKIPPED] S12" in text), (0, True))
+        mutant = load_mutant("if len(proposal) == len(states) and", "if True and")
+        code, text = self.run_with(mutant, "S12")
+        self.assertIn("[PASS] S12", text)
+
+    def test_mutant_s12_that_prints_the_list_names_is_caught_by_the_clean_check(self):
+        mutant = load_mutant('lines = ["listas leidas: %d" % len(pairs)]', 'lines = ["listas leidas: %d %s" % (len(pairs), pairs[0][1])]')
+        code, text = self.run_with(mutant, "S12")
+        with self.assertRaises(AssertionError):
+            self.assert_clean(text)
+
+
 class Pure(unittest.TestCase):
     def test_make_rows_are_valid_synthetic_rows(self):
         rows = lc.make_rows()
@@ -674,7 +1003,7 @@ class Pure(unittest.TestCase):
         args = lc.parse_args(["--list", LIST, FLAG])
         self.assertEqual(args["steps"], lc.ALL_STEPS)
         args = lc.parse_args(["--list", LIST, FLAG, "--non-interactive", "--confirm-list", LIST])
-        self.assertEqual(args["steps"], ("S1", "S2", "S3", "S4", "S5"))
+        self.assertEqual(args["steps"], ("S1", "S2", "S3", "S4", "S5", "S10", "S11", "S12"))
         args = lc.parse_args(["--list", LIST, FLAG, "--steps", "S5,S1"])
         self.assertEqual(args["steps"], ("S1", "S5"))
 
@@ -697,7 +1026,7 @@ def static_problems(source):
     de red o de proceso, escrituras distintas de `open(..., "x")`."""
     tree = ast.parse(source)
     problems = []
-    allowed = {"os", "re", "secrets", "sys", "pathlib", "sl_boardmap", "sl_trello"}
+    allowed = {"os", "re", "secrets", "sys", "pathlib", "sl_boardmap", "sl_cli", "sl_trello"}
     banned = {"subprocess", "socket", "urllib", "http", "ssl", "shutil", "ctypes", "requests", "asyncio", "select"}
     for node in ast.walk(tree):
         names = []
@@ -765,9 +1094,18 @@ class Static(unittest.TestCase):
             "mkdir": base + "\nPath('x').mkdir()\n",
             "from pathlib import PurePath": base + "\nfrom pathlib import PurePath\n",
             "getattr dodge": base + "\ngetattr(sys, 'x')\n",
+            "import sl_cli stays allowed but os use is caught": base + "\nimport sl_cli\nos.walk('x')\n",
         }
         for name, source in mutants.items():
             self.assertNotEqual(static_problems(source), [], name)
+
+    def test_the_script_uses_only_the_pure_functions_of_sl_cli(self):
+        tree = ast.parse(self.read())
+        used = set(n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)
+                   and n.value.id == "sl_cli")
+        # las tres ultimas solo para comprobar de donde salen (_modules_problem), nunca se llaman
+        self.assertEqual(used, {"_board_propose", "_board_ambiguous", "BOARD_STATE_NAMES", "ui_config", "ui_jobs", "ui_server"})
+        self.assertNotIn("from sl_cli", self.read())
 
     def test_no_literal_credentials_or_personal_data(self):
         source = self.read()

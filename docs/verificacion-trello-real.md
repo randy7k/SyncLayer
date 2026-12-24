@@ -105,9 +105,17 @@ Hay un script que repite estas comprobaciones contra una lista descartable y apu
 python -I -B tools/trello_live_check.py --list <id-de-la-lista> --this-list-is-disposable [--confirm-list <el-mismo-id>]
 ```
 
-Opciones: `--steps S1,S3,...` o `all` (por defecto, S1 a S5 más S6 a S8); `--non-interactive` omite los semimanuales (con `--steps` explícito salen SKIPPED, y también si no hay entrada, EOF); `--confirm-list <id>` (igual a `--list`) sustituye a la pregunta en la que, antes de la primera escritura, el script te pide reescribir el id de la lista (con `--non-interactive` y pasos que escriben, S3 o S5, es obligatoria; si no coincide, código 2 sin escribir); y `--report <archivo>` (guarda la salida; no sobrescribe un archivo existente y se rechaza una ruta dentro del repositorio, porque lleva ids de lista y de tarjetas: guárdalo fuera de cualquier repositorio).
+Opciones: `--steps S1,S3,...` o `all` (por defecto, S1 a S8 más S10 a S12; con `--non-interactive`, S1 a S5 más S10 a S12); `--non-interactive` omite los semimanuales (con `--steps` explícito salen SKIPPED, y también si no hay entrada, EOF); `--confirm-list <id>` (igual a `--list`) sustituye a la pregunta en la que, antes de la primera escritura, el script te pide reescribir el id de la lista (con `--non-interactive` y pasos que escriben, S3 o S5, es obligatoria; si no coincide, código 2 sin escribir); y `--report <archivo>` (guarda la salida; no sobrescribe un archivo existente y se rechaza una ruta dentro del repositorio, porque lleva ids del tablero, de sus listas y de las tarjetas: guárdalo fuera de cualquier repositorio).
 
-Qué hace, con claves sintéticas `c901` a `c905` y un mapa en memoria (sin lanzador, sin `sl_cli`, sin git; nunca borra ni archiva):
+Preparación para S12: en el tablero descartable crea a mano cinco listas llamadas exactamente `Backlog`, `Por hacer`, `En curso`, `Hecho` y `Cancelada`; sin ellas S12 sale SKIPPED. Para repetir solo S12 (o S10 y S11), que son de solo lectura:
+
+```
+python -I -B tools/trello_live_check.py --list <id-de-la-lista> --this-list-is-disposable --steps S12
+```
+
+Aviso: S10 lee en memoria los nombres de TODOS los tableros abiertos del token (no los imprime). La guarda de lista ajena (se niega si hay tarjetas que no son de la prueba) aplica también a S10 a S12. Si el token ve más tableros o listas que el tope de lectura (50), S10 y S11 salen SKIPPED (inconcluso), no FAIL.
+
+Qué hace, con claves sintéticas `c901` a `c905` y un mapa en memoria (sin lanzador, sin git; de `sl_cli` solo usa dos funciones puras en S12; nunca borra ni archiva):
 
 - Se niega (código 1, sin escribir) si la lista tiene alguna tarjeta que no lleve el marcador de una clave `c9xx`, y repite esa comprobación antes de cada escritura. NO impide escribir en una lista vacía de un tablero real (por eso pide reescribir el id) ni ve las tarjetas archivadas. Usa una lista nueva y vacía en cada corrida: S2 falla y corta la corrida si no está vacía. Antes de leer las credenciales comprueba que `sl_trello` y los módulos que importa salen de la carpeta `tools/` del script.
 - **S1** credenciales inventadas: un GET real debe dar un error de estado; anota el estado HTTP real (V1).
@@ -118,7 +126,10 @@ Qué hace, con claves sintéticas `c901` a `c905` y un mapa en memoria (sin lanz
 - **S6** (semimanual, V4) te pide crear a mano una tarjeta cuya descripción empiece por `synclayer-card: c902`; espera el aviso de marcador duplicado y ninguna escritura sobre `c902`.
 - **S7** (semimanual, V3) te pide archivar la tarjeta de `c903`; espera el aviso de archivada y que se salte solo esa clave.
 - **S8** (semimanual, V4a y V6) te pide ELIMINAR la tarjeta original de `c902` (en la interfaz de Trello hay que archivarla primero y luego usar «Eliminar»; archivarla sola no vale) y la indica por su título sintético, porque el id de 24 hexadecimales no se ve en la interfaz (el script lo imprime solo como dato). Comprueba con `probe_card` que da «absent» y que el GET por id da el estado HTTP 404, además de `c901` presente y, solo si S7 llegó a preguntar, `c903` archivada.
+- **S10** (solo lectura) lee los tableros abiertos del token y comprueba que el tablero de la lista usada aparece por su id. Imprime solo ids y recuentos, ningún nombre.
+- **S11** (solo lectura) lee la lista usada (`closed` debe ser falso, `idBoard` debe coincidir con el tablero de S10) y las listas abiertas de ese tablero, entre las que debe estar la lista usada.
+- **S12** (solo lectura) pasa los nombres de las listas del tablero a la propuesta por nombres de `sl_cli` (`_board_propose`) y espera que con listas llamadas `Backlog`, `Por hacer`, `En curso`, `Hecho` y `Cancelada` empareje los cinco estados. Si faltan listas o un nombre aparece dos veces, termina en SKIPPED (no falla) y dice qué crear a mano en Trello. No imprime ningún nombre de lista.
 
-Lo que imprime sale de plantillas fijas y de datos del propio script (claves, ids, nombres de campo, estados); nunca texto devuelto por Trello ni credenciales. Termina con una tabla PASS, FAIL o SKIPPED por paso y código de salida 0 solo si no hubo FAIL.
+Lo que imprime sale de plantillas fijas y de datos del propio script (claves, ids, nombres de campo, estados, nombres de estado del propio script); nunca texto devuelto por Trello ni credenciales. Termina con una tabla PASS, FAIL o SKIPPED por paso y código de salida 0 solo si no hubo FAIL.
 
 Qué NO cubre: el 429 real y la visibilidad inmediata en condiciones de carga (S9, NO PROBADO), la paginación y el límite de 50 tarjetas, las capas de `sl_cli`, el lanzador y la skill `/sl-board`, ni Claude Code real. Las tarjetas creadas siguen en la lista: borra o archiva esa lista descartable (no un tablero que tenga otras listas con datos tuyos) y revoca el token al terminar.
