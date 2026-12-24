@@ -2647,7 +2647,7 @@ class MainRobustness(Base):
         os.makedirs(os.path.join(repo, "tools"))
         shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
         shutil.copy(SCRIPT, os.path.join(repo, "tools"))
-        for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py", "sl_boardmap.py"):
+        for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py", "sl_boardmap.py", "sl_dash.py"):
             shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
         write(os.path.join(repo, "tools", "ui_config.py"), ui_config_text)
         return os.path.join(repo, "tools", "sl_cli.py")
@@ -2665,7 +2665,7 @@ class MainRobustness(Base):
             os.makedirs(os.path.join(repo, "tools"))
             shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
             write(os.path.join(repo, "tools", "ui_config.py"), real_ui_config)
-            for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py", "sl_boardmap.py"):
+            for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py", "sl_boardmap.py", "sl_dash.py"):
                 shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
             write(os.path.join(repo, "tools", "sl_cli.py"), body)
             results[label] = run(["--target", self.target, "status"], cwd=self.other, home=self.home,

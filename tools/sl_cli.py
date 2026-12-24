@@ -196,6 +196,7 @@ try:
     import sl_product  # noqa: E402
     import sl_board  # noqa: E402
     import sl_boardmap  # noqa: E402
+    import sl_dash  # noqa: E402
 
     _ALIAS_RE = re.compile(ui_config.ALIAS_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
     _PLANS_RE = re.compile(ui_config.PLANS_DIR_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
@@ -604,6 +605,7 @@ SPRINT_TOKEN_FIELDS = sl_product.TOKEN_FIELDS   # una sola fuente: tambien la us
 MSG_SPRINT_NO_DATA = "sin datos medidos"
 MSG_SPRINT_UNSET = "sin fijar"
 MSG_SPRINT_NO_CAP = "sin tope"
+MSG_SPRINT_DAYS_UNKNOWN = "no se pudo calcular"
 MSG_SPRINT_NO_TOKEN_DATA = "Tokens estimados: sin datos medidos (no se estima nada sin tokens por punto medidos)"
 MSG_SPRINT_TOKENS_ESTIMATED = "Tokens estimados: %d (%d puntos x %d tokens por punto, mediana de lo medido)"
 MSG_SPRINT_TOKENS_OVER = "Aviso: los tokens estimados (%d) superan el presupuesto (%d); decide el usuario"
@@ -3426,10 +3428,19 @@ def _backlog_load(root):
     if info is None:
         return None
     try:
-        names, ignored = sl_product.list_area(root, CARDS_SUB)
+        recs, ignored = _cards_load(root)
     except sl_product.ProductError as exc:
         _prd_error(CARDS_SUB, exc)
         return None
+    info["recs"] = recs
+    info["ignored"] = ignored
+    return info
+
+
+def _cards_load(root):
+    """Las tarjetas de <root>/docs/product/cards/ como (recs, ignored); el bloque de tarjetas de `_backlog_load`, sin imprimir. El
+    ProductError de `list_area` (carpeta ilegible) lo deja pasar quien llama; un archivo que no se lee queda como rec con `reason`."""
+    names, ignored = sl_product.list_area(root, CARDS_SUB)
     recs = []
     for name in names:
         rec = {"name": name, "key": name.split("-", 1)[0], "card": None, "etag": None, "reason": None}
@@ -3448,9 +3459,7 @@ def _backlog_load(root):
             rec["reason"] = exc.reason
             rec["card"] = None
         recs.append(rec)
-    info["recs"] = recs
-    info["ignored"] = ignored
-    return info
+    return recs, ignored
 
 
 def _cards_digest(recs):
@@ -3561,22 +3570,33 @@ def _board_prd_line(info):
     return "PRD: sin aprobar"
 
 
-def _board_rows(info, an, keys=None):
-    """Una linea por tarjeta valida (o solo por las de `keys`, si se da), ya con el prefijo y con el titulo escapado: es lo unico que
-    sale de un archivo. Ordenadas por columna, prioridad y clave."""
+def _board_sorted(an, keys=None):
+    """[(clave, columna)] de las tarjetas validas (o solo las de `keys`, si se da), en el orden del tablero: columna, prioridad y
+    clave. Sin texto de archivo."""
     rows = []
     for key, card in an["valid"].items():
         if keys is not None and key not in keys:
             continue
         entry = an["entries"].get(key)
         column = BOARD_NEW if entry is None else entry["state"]
+        rows.append(((BOARD_COLUMNS.index(column), card["priority"], _board_number(key)), (key, column)))
+    rows.sort(key=lambda item: item[0])
+    return [pair for _, pair in rows]
+
+
+def _board_rows(info, an, keys=None):
+    """Una linea por tarjeta valida (o solo por las de `keys`, si se da), ya con el prefijo y con el titulo escapado: es lo unico que
+    sale de un archivo. Ordenadas por columna, prioridad y clave."""
+    rows = []
+    for key, column in _board_sorted(an, keys):
+        card = an["valid"][key]
+        entry = an["entries"].get(key)
         ident = entry["id"] if entry is not None and entry["id"] is not None else "s0-%s-%s" % (key, card["slug"])
         flag = " BLOQUEADA" if key in an["blocked"] else ""
         line = "%s%s %s %s est=%d pri=%d id=%s%s titulo: %s" % (BOARD_PREFIX, key, card["slug"], column, card["estimate"],
                                                                card["priority"], ident, flag, visible_escapes(card["title"]))
-        rows.append(((BOARD_COLUMNS.index(column), card["priority"], _board_number(key)), line))
-    rows.sort(key=lambda item: item[0])
-    return [line for _, line in rows]
+        rows.append(line)
+    return rows
 
 
 def _fit_rows(rows):
@@ -5078,19 +5098,24 @@ def _sprint_velocity_text(state):
     return MSG_SPRINT_NO_DATA if value is None else "%.1f puntos" % value
 
 
+def _board_configured(root):
+    """Verdadero si docs/product/board.json se puede leer con las funciones de area y analizar. Sin red, sin escribir y sin imprimir."""
+    # un board.json ilegible (tope, carpeta, JSON malo) cuenta como `sin configurar`; el diagnostico es de `board check`
+    return _board_check_read(root, BOARD_FILE_REL, sl_boardmap.parse_board)[0] == "ok"
+
+
 def _sprint_board_line(root):
     """`Tablero: configurado` si docs/product/board.json se puede leer con las funciones de area, `Tablero: sin configurar` si no existe
     o no se puede leer ni analizar. Sin red, sin escribir y sin imprimir el contenido (ni el id de la lista): la skill de sprint solo lo usa para
     avisar de que el tablero no se actualiza solo."""
-    # un board.json ilegible (tope, carpeta, JSON malo) cuenta como `sin configurar`; el diagnostico es de `board check`
-    status = _board_check_read(root, BOARD_FILE_REL, sl_boardmap.parse_board)[0]
-    return "Tablero: " + ("configurado" if status == "ok" else "sin configurar")
+    return "Tablero: " + ("configurado" if _board_configured(root) else "sin configurar")
 
 
 def _sprint_status(info, an, root):
     """`sprint` sin argumento: el estado del sprint, solo lectura. Salida: el sprint sin cerrar, el presupuesto, el tope de dias (sin
     fijar dice que no hay tope), la rama de integracion, la linea `Tablero:` (configurado o sin configurar, sin red), la velocidad
-    medida, las tarjetas del sprint (cada una con BOARD_PREFIX), el cierre `Fin del tablero: N lineas` y una linea `Problema:` por
+    medida, con el sprint abierto tres lineas (`Tokens medidos en el sprint`, `Puntos terminados` y `Dias usados`, tras `Puntos
+    comprometidos`; c18), las tarjetas del sprint (cada una con BOARD_PREFIX), el cierre `Fin del tablero: N lineas` y una linea `Problema:` por
     problema. Nunca el cuerpo de una tarjeta."""
     state = info["state"]
     live = _sprint_live(state) if state is not None else None
@@ -5110,6 +5135,11 @@ def _sprint_status(info, an, root):
         estimated = sum(an["valid"][k]["estimate"] for k in keys if k in an["valid"])
         if live["points_committed"] is not None:
             _say("Puntos comprometidos: %d" % live["points_committed"])
+        if live["state"] == "open":
+            days = sl_dash.days_used(live["started"], _utc_now())
+            _say("Tokens medidos en el sprint: %d" % _sprint_budget_used(state, live))
+            _say("Puntos terminados: %d" % sl_product.points_done(state, live["n"]))
+            _say("Dias usados: " + (MSG_SPRINT_DAYS_UNKNOWN if days is None else "%d" % days))
         _say("Tarjetas del sprint: %d (%d puntos estimados)" % (len(keys), estimated))
     _say("Velocidad (ultimos sprints): " + (_sprint_velocity_text(state) if state is not None else MSG_SPRINT_NO_DATA))
     _say_rows(_board_rows(info, an, keys))
@@ -5405,6 +5435,26 @@ def _sprint_move_plan(root, key, to, info, an):
     return _plan_result(True, 0, plan={"fp": None, "writes": writes, "done": done})
 
 
+def _sprint_pick(live, an):
+    """(clave, etiqueta) de la tarjeta que toca en el sprint abierto `live`: la primera `doing` (`En curso`), si no la primera `todo`
+    del sprint por prioridad y clave con las dependencias `done` y sin problemas (`Tarjeta`), si no (None, None). Solo lee."""
+    running = sorted((k for k, e in an["entries"].items() if e["state"] == "doing"), key=_board_number)
+    pick = None
+    label = None
+    if running:
+        pick, label = running[0], "En curso"
+    else:
+        ready = []
+        for key, item in an["entries"].items():
+            if item["state"] != "todo" or item["sprint"] != live["n"] or key not in an["valid"] or key in an["blocked"]:
+                continue
+            if all(dep in an["entries"] and an["entries"][dep]["state"] == "done" for dep in an["valid"][key]["dependencies"]):
+                ready.append((an["valid"][key]["priority"], _board_number(key), key))
+        if ready:
+            pick, label = min(ready)[2], "Tarjeta"
+    return pick, label
+
+
 def _sprint_next(info, an):
     """`sprint next`: que tarjeta toca, su ID y su rama; SOLO lee (ni escribe ni cambia estado). Exige product.json y un sprint
     abierto (exit 1 si no). Imprime, sin prefijo, lineas de forma fija que la skill compara por regex: `Rama de integracion: <nombre |
@@ -5426,25 +5476,13 @@ def _sprint_next(info, an):
         _say("Rama de integracion: " + MSG_SPRINT_UNSET)
         _say(MSG_SPRINT_NEXT_BRANCH, sys.stderr)
         return 1
-    running = sorted((k for k, e in an["entries"].items() if e["state"] == "doing"), key=_board_number)
-    pick = None
-    label = None
-    if running:
-        pick, label = running[0], "En curso"
+    pick, label = _sprint_pick(live, an)
+    if label == "En curso":
         if pick in an["cancel_blocked"] or pick not in an["valid"]:
             for line in _problem_lines(an, set([pick])):
                 _say(line)
             _say(MSG_SPRINT_BLOCKED % pick, sys.stderr)
             return 1
-    else:
-        ready = []
-        for key, item in an["entries"].items():
-            if item["state"] != "todo" or item["sprint"] != live["n"] or key not in an["valid"] or key in an["blocked"]:
-                continue
-            if all(dep in an["entries"] and an["entries"][dep]["state"] == "done" for dep in an["valid"][key]["dependencies"]):
-                ready.append((an["valid"][key]["priority"], _board_number(key), key))
-        if ready:
-            pick, label = min(ready)[2], "Tarjeta"
     try:
         if pick is not None:
             item = an["entries"][pick]
@@ -5466,6 +5504,128 @@ def _sprint_next(info, an):
     for line in _problem_lines(an):
         _say(line)
     return 0
+
+
+def _dash_load(root):
+    """Lectura tolerante del Dashboard (c18) de <root>/docs/product/: NUNCA lanza por el contenido, no imprime, no escribe y no repara.
+    Devuelve un dict con `state_status` y `prd_status` (ok, absent o invalid: un archivo ausente, ilegible, con enlace, demasiado grande
+    o no valido), `card_files` (len(recs) de `_cards_load`: todo archivo de tarjeta con nombre de forma cerrada, valido o no; los
+    ignorados no cuentan; 0 si la carpeta no se puede listar; es el mismo con cualquier estado y sale sin analizar nada), `cards_status`
+    (ok, absent si la carpeta no tiene ninguna entrada o no existe, unreadable si `_cards_load` fallo con ProductError: enlace, mas de
+    LIST_MAX_ENTRIES entradas, ilegible), `prd_approval` (draft, approved, changed de sl_product.prd_status, o None si no hay PRD valido
+    o estado: `prd_status` ok solo dice que el PRD se leyo y se analizo), `board`
+    (configured o not_configured, como la linea `Tablero:` de `sprint`), `records` (los N de los sprints cerrados con registro
+    `sprints/s<N>.md`: solo si el archivo existe, nunca su contenido) e `info` (con el estado ok, la misma forma que `_backlog_load`; si no, None).
+    Con el PRD invalido `prd` y `status` van a None (D9). Los errores de lectura son ProductError (motivo y mensaje fijos, que aqui no se
+    muestran); cualquier otro error inesperado deja el estado `internal` (fallo de la herramienta, no del archivo), sin eco del mensaje
+    (NFR-09). Limite: `list_area` no mira el tipo de cada entrada, asi que una carpeta llamada `s1.md` cuenta como registro (record
+    verdadero). Otro limite: si la carpeta `sprints` no se puede listar (enlace, junction, ilegible) todo `records` queda vacio sin
+    avisar: ningun sprint cerrado figura con registro."""
+    out = {"state_status": "absent", "prd_status": "absent", "prd_approval": None, "card_files": 0, "cards_status": "absent",
+           "board": "not_configured", "records": set(), "info": None}
+    try:
+        prd = None
+        sha = None
+        try:
+            got = sl_product.read_area_file(root, PRD_REL)
+            if got is not None:
+                prd = sl_product.parse_prd(got.text)
+                sha = sl_product.canonical_sha256(got.text)
+                out["prd_status"] = "ok"
+        except sl_product.ProductError:
+            prd = None
+            sha = None
+            out["prd_status"] = "invalid"
+        state = None
+        etag = sl_product.ETAG_ABSENT
+        try:
+            got = sl_product.read_area_file(root, STATE_REL)
+            if got is not None:
+                state = sl_product.parse_state(got.text)
+                etag = got.etag
+                out["state_status"] = "ok"
+        except sl_product.ProductError:
+            state = None
+            out["state_status"] = "invalid"
+        recs = []
+        ignored = 0
+        try:
+            recs, ignored = _cards_load(root)
+            out["cards_status"] = "ok" if (recs or ignored) else "absent"
+        except sl_product.ProductError:
+            recs = []
+            ignored = 0
+            out["cards_status"] = "unreadable"
+        out["card_files"] = len(recs)
+        out["board"] = "configured" if _board_configured(root) else "not_configured"
+        if state is None:
+            return out
+        status = None
+        if sha is not None:
+            try:
+                status = sl_product.prd_status(state, sha)
+            except sl_product.ProductError:
+                prd = None
+                sha = None
+                out["prd_status"] = "invalid"
+        out["prd_approval"] = status
+        names = frozenset()
+        try:
+            names = frozenset(sl_product.list_area(root, "sprints")[0])
+        except sl_product.ProductError:
+            names = frozenset()
+        out["records"] = set(item["n"] for item in state["sprints"] if item["state"] == "closed" and "s%d.md" % item["n"] in names)
+        out["info"] = {"prd": prd, "sha": sha, "state": state, "state_etag": etag, "status": status, "recs": recs, "ignored": ignored}
+    except Exception:   # NFR-09: un error no previsto no sale del lector ni se repite; fallo de la herramienta, no del archivo
+        out["state_status"] = "internal"
+        out["info"] = None
+    return out
+
+
+def _dash_collect(root, now=None):
+    """El diccionario del Dashboard (c18, sl_dash.build) de <root>: solo lee, no imprime, no escribe, no lanza procesos, no abre red,
+    no lee variables de entorno y no importa el cliente de Trello. Reutiliza SIN duplicar los calculos de `backlog` y `sprint`
+    (`_dash_load`, `_backlog_analyze`, `_board_sorted`, `_sprint_live`, `_sprint_budget_used`, `_sprint_cap_expired`, `_sprint_pick`);
+    la tarjeta en curso esta bloqueada con la misma regla que `_sprint_next` (sin rama de integracion fijada, o `cancel_blocked`, o sin
+    archivo valido). `now` es el instante UTC `AAAA-MM-DDTHH:MM:SSZ` (por defecto el reloj); uno mal formado no lanza: estado `internal`
+    y `generated` con el reloj. NUNCA lanza por el contenido ni por un fallo: sin product.json valido da `absent`, `invalid` (el archivo)
+    o `internal` (la herramienta), con mensaje fijo y nada mas que lo que no depende del estado. Con la carpeta de tarjetas ilegible no
+    se analizan archivos faltantes: un problema fijo y ninguna tarjeta."""
+    clock_ok = now is None or sl_dash.valid_instant(now)
+    when = now if (now is not None and clock_ok) else _utc_now()
+    loaded = _dash_load(root)
+    status = loaded["state_status"] if clock_ok else "internal"
+    if status == "ok":
+        try:
+            info = loaded["info"]
+            state = info["state"]
+            an = _backlog_analyze(info)
+            live = _sprint_live(state)
+            running = live is not None and live["state"] == "open"
+            figures = {"tokens_spent": _sprint_budget_used(state, live) if running else 0,
+                       "measured": running and live["measured_tokens"] is not None,
+                       "cap_expired": _sprint_cap_expired(live, when) if running else False,
+                       "next": _sprint_pick(live, an) if running else None,
+                       "new": list(an["new"]), "records": sorted(loaded["records"])}
+            order = _board_sorted(an)
+            if loaded["cards_status"] == "unreadable":
+                texts = [sl_dash.MSG_CARDS_UNREADABLE] + [item["text"] for item in an["problems"] if item["key"] is None]   # los que no dependen de las tarjetas (el PRD) se conservan
+                blocked = []
+                cancel_blocked = []
+            else:
+                texts = [item["text"] for item in an["problems"]]
+                blocked = sorted(an["blocked"], key=_board_number)
+                cancel_blocked = sorted(an["cancel_blocked"], key=_board_number)
+            return sl_dash.build("ok", state, loaded["prd_status"], an["valid"], order, texts, blocked, cancel_blocked, figures,
+                                 loaded["board"], when, loaded["card_files"], loaded["prd_approval"], loaded["cards_status"])
+        except Exception:   # NFR-09: sin eco; DashError incluido: `parse_state` ya acepto el estado, asi que el modulo puro que lo rechaza es un fallo de la herramienta
+            status = "internal"
+    try:
+        return sl_dash.build(status, None, loaded["prd_status"], {}, [], [], [], [], None, loaded["board"], when, loaded["card_files"],
+                             None, loaded["cards_status"])
+    except Exception:
+        return sl_dash.build("internal", None, "absent", {}, [], [], [], [], None, "not_configured", _utc_now(), 0,
+                             cards_status="absent")
 
 
 def _measure_stamp(text):

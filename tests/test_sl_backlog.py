@@ -186,6 +186,52 @@ class PureHelpers(unittest.TestCase):
 # A9: el tablero
 # ---------------------------------------------------------------------------------------------------------------
 
+class C18Extractions(Base):
+    """E2 y E4 (c18): `_cards_load` y `_board_sorted`, sin cambio de la salida de `backlog`."""
+
+    def test_cards_load_returns_recs_and_ignored_and_matches_backlog_load(self):
+        self.project({"c01": entry("a")}, cards=[("c01", "a", {})])
+        with open(os.path.join(self.cards_dir, "notes.txt"), "wb") as f:
+            f.write(b"x")
+        recs, ignored = sl_cli._cards_load(self.proj)
+        self.assertEqual([r["key"] for r in recs], ["c01"])
+        self.assertEqual(ignored, 1)
+        info = sl_cli._backlog_load(self.proj)
+        self.assertEqual((info["recs"], info["ignored"]), (recs, ignored))
+
+    def test_cards_load_lets_the_list_error_through_and_backlog_load_prints_the_fixed_message(self):
+        self.project({"c01": entry("a")}, cards=[("c01", "a", {})])
+        err = sp.ProductError(sp.REASONS[0])
+        buf = io.StringIO()
+        with mock.patch.object(sp, "list_area", side_effect=err):
+            with self.assertRaises(sp.ProductError):
+                sl_cli._cards_load(self.proj)
+            with contextlib.redirect_stderr(buf):
+                self.assertIsNone(sl_cli._backlog_load(self.proj))
+        expected = io.StringIO()
+        with contextlib.redirect_stderr(expected):
+            sl_cli._prd_error(sl_cli.CARDS_SUB, err)
+        self.assertNotEqual(expected.getvalue(), "")
+        self.assertEqual(buf.getvalue(), expected.getvalue())
+
+    def test_board_sorted_orders_by_column_priority_and_key(self):
+        # c09 y c02: misma columna y misma prioridad, insertadas al reves: solo el numero de la clave las ordena
+        an = {"valid": {"c04": {"priority": 5}, "c03": {"priority": 1}, "c09": {"priority": 5}, "c02": {"priority": 5}, "c01": {"priority": 9}},
+              "entries": {"c01": {"state": "done", "id": None}, "c09": {"state": "todo", "id": None}, "c02": {"state": "todo", "id": None},
+                          "c03": {"state": "todo", "id": None}}}
+        self.assertEqual(sl_cli._board_sorted(an),
+                         [("c04", sl_cli.BOARD_NEW), ("c03", "todo"), ("c02", "todo"), ("c09", "todo"), ("c01", "done")])
+        self.assertEqual(sl_cli._board_sorted(an, set(["c09", "c02", "c01"])), [("c02", "todo"), ("c09", "todo"), ("c01", "done")])
+        rows = sl_cli._board_rows(None, dict(an, blocked=set(["c02"]),
+                                             valid={k: dict(v, slug="s", estimate=1, title="t") for k, v in an["valid"].items()}))
+        self.assertEqual(rows, [
+            sl_cli.BOARD_PREFIX + "c04 s %s est=1 pri=5 id=s0-c04-s titulo: t" % sl_cli.BOARD_NEW,
+            sl_cli.BOARD_PREFIX + "c03 s todo est=1 pri=1 id=s0-c03-s titulo: t",
+            sl_cli.BOARD_PREFIX + "c02 s todo est=1 pri=5 id=s0-c02-s BLOQUEADA titulo: t",
+            sl_cli.BOARD_PREFIX + "c09 s todo est=1 pri=5 id=s0-c09-s titulo: t",
+            sl_cli.BOARD_PREFIX + "c01 s done est=1 pri=9 id=s0-c01-s titulo: t"])
+
+
 class A9Board(Base):
     def basic(self):
         self.project({"c01": entry("alpha"), "c02": entry("beta")},
@@ -1432,9 +1478,9 @@ class A15EndToEnd(unittest.TestCase):
 # verificadores estaticos con mutantes ejecutados
 # ---------------------------------------------------------------------------------------------------------------
 
-BACKLOG_FUNCS = ("_board_number", "_board_units", "_requirement_number", "_error_lines", "_backlog_load", "_cards_digest", "_problem",
-                 "_backlog_analyze", "_problem_lines", "_board_prd_line", "_board_rows", "_backlog_board", "_plan_result", "_admit_plan",
-                 "_cancel_plan", "_backlog_write", "_backlog_commit", "_backlog_two_step", "cmd_backlog")
+BACKLOG_FUNCS = ("_board_number", "_board_units", "_requirement_number", "_error_lines", "_cards_load", "_backlog_load", "_cards_digest", "_problem",
+                 "_backlog_analyze", "_problem_lines", "_board_prd_line", "_board_sorted", "_board_rows", "_backlog_board", "_plan_result", "_admit_plan",
+                 "_cancel_plan", "_backlog_write", "_backlog_commit", "_backlog_two_step", "cmd_backlog", "_dash_load", "_dash_collect")
 BACKLOG_SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MESSAGES", "STATES", "STATUS_OF_STATE", "read_area_file", "list_area", "write_area_file",
                       "parse_card", "next_state", "next_key", "has_cycle", "cycle_members", "mirror_card_text", "branch_name",
                       "serialize_state", "initial_state", "valid_key")

@@ -484,7 +484,7 @@ PARAMETRIZED = ("test_aliases.py", "aliases_ref.py", "test_levels.py", "levels_r
                 "test_phase13a_docs.py", "test_sl_release.py", "test_release_git.py", "test_board_git.py",
                 "test_phase13b_docs.py", "test_phase13b_verif.py", "test_sl_board.py", "test_sl_board_cli.py", "test_sl_board_cmd.py", "test_sl_board_engine.py",
                 "test_sl_boardmap.py", "test_sl_trello.py", "test_sl_trello_accept.py", "test_c05_docs.py",
-                "test_trello_live_check.py")
+                "test_trello_live_check.py", "test_sl_dash.py", "test_sl_dash_data.py")
 # Se buscan como subcadena, sin distinguir mayusculas: los nombres anteriores (en todos los archivos) y los nombres
 # vigentes (en todos salvo test_rename.py, que los lista a proposito: NEW_NAMES, MUTATED, el caso 17).
 # Lista cerrada de excepciones: identificadores de Python que llevan un nombre anterior dentro. Se quitan antes de

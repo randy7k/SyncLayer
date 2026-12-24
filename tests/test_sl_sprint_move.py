@@ -719,12 +719,12 @@ class A15MoveNextGrammar(Base):
         tree = ast.parse(tc.source_text())
         seen = 0
         for fn in tree.body:
-            if isinstance(fn, ast.FunctionDef) and fn.name in ("_sprint_move_plan", "_sprint_next", "_sprint_budget_used", "_sprint_cap_expired"):
+            if isinstance(fn, ast.FunctionDef) and fn.name in ("_sprint_move_plan", "_sprint_next", "_sprint_budget_used", "_sprint_cap_expired", "_sprint_pick"):
                 seen += 1
                 for node in ast.walk(fn):
                     if isinstance(node, ast.Return) and isinstance(node.value, ast.Constant) and type(node.value.value) is int:
                         self.assertIn(node.value.value, (0, 1), fn.name)
-        self.assertEqual(seen, 4)
+        self.assertEqual(seen, 5)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -796,6 +796,62 @@ class MoveNextMutants(Base):
 # garantias estaticas y de comportamiento
 # ---------------------------------------------------------------------------------------------------------------
 
+class C18SprintPick(unittest.TestCase):
+    """E3 (c18): la seleccion de la tarjeta de `sprint next`, directa sobre datos sinteticos."""
+
+    @staticmethod
+    def an(entries, valid, blocked=()):
+        return {"entries": entries, "valid": valid, "blocked": set(blocked), "cancel_blocked": set()}
+
+    @staticmethod
+    def ent(state, sprint=1):
+        return {"state": state, "sprint": sprint}
+
+    @staticmethod
+    def card(priority, deps=()):
+        return {"priority": priority, "dependencies": tuple(deps)}
+
+    def test_none_ready(self):
+        self.assertEqual(sl_cli._sprint_pick({"n": 1}, self.an({}, {})), (None, None))
+        an = self.an({"c01": self.ent("done")}, {"c01": self.card(10)})
+        self.assertEqual(sl_cli._sprint_pick({"n": 1}, an), (None, None))
+
+    def test_a_doing_card_wins_over_ready_ones(self):
+        an = self.an({"c02": self.ent("doing"), "c03": self.ent("doing"), "c01": self.ent("todo")},
+                     {"c01": self.card(1), "c02": self.card(9), "c03": self.card(9)})
+        self.assertEqual(sl_cli._sprint_pick({"n": 1}, an), ("c02", "En curso"))
+
+    def test_todo_by_priority_then_key(self):
+        an = self.an({"c03": self.ent("todo"), "c01": self.ent("todo"), "c02": self.ent("todo")},
+                     {"c01": self.card(20), "c02": self.card(10), "c03": self.card(10)})
+        self.assertEqual(sl_cli._sprint_pick({"n": 1}, an), ("c02", "Tarjeta"))
+
+    def test_unfinished_dependency_blocked_and_other_sprint_are_skipped(self):
+        an = self.an({"c01": self.ent("todo"), "c02": self.ent("todo"), "c03": self.ent("backlog"), "c04": self.ent("todo", 2),
+                      "c05": self.ent("doing", 1)},
+                     {"c01": self.card(1, ["c02"]), "c02": self.card(5), "c03": self.card(2), "c04": self.card(0)}, blocked=["c02"])
+        an["entries"]["c05"]["state"] = "todo"
+        an["valid"]["c05"] = self.card(3, ["c09"])
+        self.assertEqual(sl_cli._sprint_pick({"n": 1}, an), (None, None))
+        an["entries"]["c03"]["state"] = "todo"
+        self.assertEqual(sl_cli._sprint_pick({"n": 1}, an), ("c03", "Tarjeta"))
+
+    def test_a_todo_card_that_is_not_valid_is_skipped(self):
+        an = self.an({"c01": self.ent("todo"), "c02": self.ent("todo")}, {"c02": self.card(9)})
+        self.assertEqual(sl_cli._sprint_pick({"n": 1}, an), ("c02", "Tarjeta"))
+        an = self.an({"c01": self.ent("todo")}, {})
+        self.assertEqual(sl_cli._sprint_pick({"n": 1}, an), (None, None))
+
+    def test_a_doing_card_with_a_broken_file_is_still_returned(self):
+        # en entries pero no en valid: el lector de T5 necesita la clave aunque el archivo de la tarjeta este roto
+        an = self.an({"c01": self.ent("doing"), "c02": self.ent("todo")}, {"c02": self.card(1)})
+        self.assertEqual(sl_cli._sprint_pick({"n": 1}, an), ("c01", "En curso"))
+
+    def test_a_done_dependency_lets_the_card_through(self):
+        an = self.an({"c01": self.ent("done"), "c02": self.ent("todo")}, {"c01": self.card(1), "c02": self.card(1, ["c01"])})
+        self.assertEqual(sl_cli._sprint_pick({"n": 1}, an), ("c02", "Tarjeta"))
+
+
 class StaticAndWiring(Base):
     def test_all_state_goes_through_next_state_with_move(self):
         text = tc.source_text()
@@ -813,11 +869,13 @@ class StaticAndWiring(Base):
         cmd = text.split("def cmd_sprint(")[1].split("\nCOMMANDS = ")[0]
         self.assertIn("_sprint_one_step(root, _sprint_move_plan(", cmd)
         nxt = text.split("def _sprint_next(")[1].split("\ndef ")[0]
+        pick = text.split("def _sprint_pick(")[1].split("\ndef ")[0]
         for forbidden in ("_sprint_write", "_sprint_commit", "write_area_file", "next_state"):
             self.assertNotIn(forbidden, nxt)
+            self.assertNotIn(forbidden, pick)
 
     def test_the_new_functions_are_listed_for_the_static_verifier(self):
-        for name in ("_sprint_move_plan", "_sprint_next", "_sprint_budget_used", "_sprint_cap_expired"):
+        for name in ("_sprint_move_plan", "_sprint_next", "_sprint_pick", "_sprint_budget_used", "_sprint_cap_expired"):
             self.assertIn(name, ts.SPRINT_FUNCS)
 
     def test_the_moved_card_mirror_is_the_card_state(self):

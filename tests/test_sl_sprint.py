@@ -11,6 +11,7 @@ El archivo es ASCII y no lleva ningun nombre de agente como literal (esta en PAR
 
 import ast
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -757,6 +758,93 @@ class A11Status(Base):
         self.assertIn("Presupuesto de tokens: 77", lines)
         self.assertNotIn("| c03", "\n".join(lines))
 
+    # -- c18, T4: tokens medidos, puntos terminados y dias usados --
+    def figures(self, now):
+        code, out, err = self.sin_process(sl_cli, [], None, now)
+        self.assertEqual((code, err), (0, ""), out)
+        return out.splitlines()
+
+    def at(self, **delta):
+        started = datetime.datetime.strptime(self.sprint0()["started"], "%Y-%m-%dT%H:%M:%SZ")
+        return (started + datetime.timedelta(**delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def test_c18_the_three_figures_follow_the_committed_points_of_an_open_sprint(self):
+        self.open_sprint()
+        lines = self.figures(self.at(hours=1))
+        at = lines.index("Puntos comprometidos: 8")
+        self.assertEqual(lines[at + 1:at + 4], ["Tokens medidos en el sprint: 0", "Puntos terminados: 0", "Dias usados: 0"])
+        self.assertEqual(lines[at + 4].split(" ")[0:2], ["Tarjetas", "del"])
+        self.assertEqual(len([l for l in lines if l.startswith(("Tokens medidos", "Puntos terminados", "Dias usados"))]), 3)
+
+    def test_c18_the_tokens_are_the_measured_ones_of_the_sprint(self):
+        self.open_sprint()
+        state = self.read_state()
+        state["sprints"][0]["measured_tokens"] = 1234
+        with open(self.state_path, "wb") as f:
+            f.write(sp.serialize_state(state).encode("ascii"))
+        lines = self.figures(self.at(hours=1))
+        self.assertIn("Tokens medidos en el sprint: 1234", lines)
+        self.assertEqual(sl_cli._sprint_budget_used(state, state["sprints"][0]), 1234)
+
+    def test_c18_the_points_done_are_the_ones_of_sl_product(self):
+        self.open_sprint()
+        self.assertEqual(self.sin_process(sl_cli, ["move", "c01", "doing"], None, self.at(hours=1))[0], 0)
+        self.assertEqual(self.sin_process(sl_cli, ["move", "c01", "done"], None, self.at(hours=2))[0], 0)
+        lines = self.figures(self.at(hours=3))
+        self.assertIn("Puntos terminados: %d" % sp.points_done(self.read_state(), 1), lines)
+        self.assertIn("Puntos terminados: 3", lines)
+        self.assertIn("Puntos comprometidos: 8", lines)
+
+    def test_c18_the_days_are_whole_elapsed_days_and_the_cap_frontier_is_the_barrier_one(self):
+        self.open_sprint()
+        self.assertEqual(self.scli("set", "days", "3")[0], 0)
+        live = self.read_state()["sprints"][0]
+        for delta, days in ((dict(hours=1), 0), (dict(days=2, hours=23, minutes=59), 2), (dict(days=3), 3), (dict(days=3, hours=1), 3),
+                            (dict(days=-1), 0)):
+            with self.subTest(delta=delta):
+                lines = self.figures(self.at(**delta))
+                self.assertIn("Dias usados: %d" % days, lines)
+                self.assertEqual(days >= 3, sl_cli._sprint_cap_expired(live, self.at(**delta)))
+
+    def test_c18_an_unreadable_clock_gives_the_fixed_text_and_the_rest_stays(self):
+        self.open_sprint()
+        code, out, err = self.sin_process(sl_cli, [], None, "garbage")
+        self.assertEqual((code, err), (0, ""), out)
+        lines = out.splitlines()
+        self.assertIn("Dias usados: " + sl_cli.MSG_SPRINT_DAYS_UNKNOWN, lines)
+        self.assertIn("Tokens medidos en el sprint: 0", lines)
+        self.assertIn("Puntos terminados: 0", lines)
+        self.assertNotIn("garbage", out)
+
+    def test_c18_the_figures_are_absent_without_an_open_sprint(self):
+        prefixes = ("Tokens medidos", "Puntos terminados", "Dias usados")
+        self.three()
+        self.assertEqual([l for l in self.status_lines() if l.startswith(prefixes)], [])
+        self.scli("add", "c01")
+        self.assertIn("Sprint: s1 en planificacion", self.status_lines())
+        self.assertEqual([l for l in self.status_lines() if l.startswith(prefixes)], [])
+
+    def test_c18_the_other_forms_do_not_print_the_figures(self):
+        self.open_sprint()
+        prefixes = ("Tokens medidos en el sprint", "Puntos terminados", "Dias usados")
+        for args in (["next"],):
+            code, out, err = self.sin_process(sl_cli, args, None, self.at(hours=1))
+            self.assertEqual([l for l in out.splitlines() if l.startswith(prefixes)], [], args)
+        code, out, err = self.bcli()
+        self.assertEqual([l for l in out.splitlines() if l.startswith(prefixes)], [])
+
+    def test_c18_the_status_reads_the_clock_and_sl_dash_and_never_writes(self):
+        self.open_sprint()
+        before = self.snap()
+        self.figures(self.at(hours=1))
+        self.assertEqual(self.snap(), before)
+        text = tc.source_text()
+        body = text.split("def _sprint_status(")[1].split("\ndef ")[0]
+        for name in ("sl_dash.days_used(", "sl_product.points_done(", "_sprint_budget_used(", "_utc_now()"):
+            self.assertIn(name, body)
+        for forbidden in ("_sprint_write", "_sprint_commit", "write_area_file", "next_state", "sl_trello", "environ"):
+            self.assertNotIn(forbidden, body)
+
     def board_line(self):
         lines = [l for l in self.status_lines() if l.startswith("Tablero:")]
         self.assertEqual(len(lines), 1, lines)
@@ -786,6 +874,20 @@ class A11Status(Base):
         with open(path, "wb") as f:
             f.write(b"{not json")
         self.assertEqual(self.board_line(), "Tablero: sin configurar")
+
+    def test_c18_board_configured_matches_the_board_line(self):
+        import sl_boardmap
+        self.three()
+        self.assertIs(sl_cli._board_configured(self.proj), False)
+        self.assertEqual(self.board_line(), "Tablero: sin configurar")
+        path = os.path.join(self.proj, "docs", "product", "board.json")
+        with open(path, "wb") as f:
+            f.write(b"{not json")
+        self.assertIs(sl_cli._board_configured(self.proj), False)
+        with open(path, "wb") as f:
+            f.write(sl_boardmap.serialize_board({"schema": sl_boardmap.BOARD_SCHEMA, "list": "0123456789abcdef01234567"}).encode("ascii"))
+        self.assertIs(sl_cli._board_configured(self.proj), True)
+        self.assertEqual(self.board_line(), "Tablero: configurado")
 
     def test_t3_the_status_with_a_board_has_no_write_events_and_does_not_load_sl_trello(self):
         import sl_boardmap
@@ -1630,8 +1732,8 @@ class A15EndToEnd(unittest.TestCase):
 SPRINT_FUNCS = ("_sprint_live", "_sprint_velocity", "_sprint_velocity_text", "_sprint_status", "_sprint_card_plan", "_sprint_set_plan",
                 "_sprint_start_plan", "_sprint_write", "_sprint_commit", "_sprint_finish", "_sprint_one_step", "_sprint_two_step",
                 "_sprint_form_problem", "cmd_sprint", "_sprint_mode_arg", "_sprint_word_arg", "_say_rows",
-                "_sprint_move_plan", "_sprint_next", "_sprint_budget_used", "_sprint_cap_expired",
-                "_sprint_measure_plan", "_measure_read", "_measure_compute", "_measure_stamp", "_measure_utc", "_sprint_close_plan")
+                "_sprint_move_plan", "_sprint_next", "_sprint_budget_used", "_sprint_cap_expired", "_sprint_pick",
+                "_board_configured", "_dash_load", "_dash_collect", "_sprint_measure_plan", "_measure_read", "_measure_compute", "_measure_stamp", "_measure_utc", "_sprint_close_plan")
 SPRINT_CONST = r"(SPRINT_|MSG_SPRINT_|_SPRINT_)"
 
 
