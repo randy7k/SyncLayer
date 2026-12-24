@@ -632,6 +632,9 @@ VALID_FORMS = (
     ["board", "unmap", "c07"], ["board", "unmap", "c07", "--confirm", TOKEN],   # hallazgo 3: 5 elementos como mucho, caben en MAX_ARGS
     ["board", "check"], ["board", "check", "--show-paths"],   # Trello amigable T2: `check` cabe en el alfabeto, sin cambiar el lanzador
     ["board", "check", "--confirm", TOKEN], ["board", "check", "--confirm", TOKEN, "--show-paths"],   # T6: 4 y 5 elementos, caben
+    ["board", "boards"], ["board", "boards", "--show-paths"], ["board", "boards", "--confirm", TOKEN],   # T7: caben en el alfabeto
+    ["board", "boards", "--confirm", TOKEN, "--show-paths"],
+    ["board", "lists", LIST_ID], ["board", "lists", LIST_ID, "--confirm", TOKEN],   # T7: 3 y 5 elementos; con --show-paths serian 6 (rechazado)
 )
 
 
@@ -666,6 +669,8 @@ class Case40Arguments(Base):
         ["board", "init", LIST_ID, "--confirm", TOKEN, "--show-paths"],  # 6 elementos
         ["board", "unmap", "c07", "--confirm", TOKEN, "--show-paths"],   # 6 elementos
         ["board", "x" * 65], ["board", "a b"], ["board", "$KEY"],
+        ["board", "lists", LIST_ID, "--confirm", TOKEN, "--show-paths"],   # T7: 6 elementos, supera MAX_ARGS (limite conocido, como board write)
+        ["board", "lists", LIST_ID.upper()], ["board", "lists", LIST_ID + "!"], ["board", "boards", "--confirm", "abc"],
     )
 
     def test_invalid_lists_are_refused_without_launching_and_without_echo(self):

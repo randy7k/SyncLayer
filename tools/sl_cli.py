@@ -350,7 +350,7 @@ PREVIEW_NOTES_STATES = {"absent": "ausentes", "too_big": "demasiado grandes", "h
 BOARD_ENV_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
 BOARD_FILE_REL = "board.json"
 BOARD_MAP_REL = "board-map.json"
-BOARD_MODES = ("init", "read", "write", "unmap", "check")
+BOARD_MODES = ("init", "read", "write", "unmap", "check", "boards", "lists")
 _BOARD_WORD_RE = re.compile("[a-z0-9]{1,24}")
 BOARD_CREDENTIAL_STATES = {"defined": "definidas", "absent": "no definidas", "bad_form": "con forma no valida",
                            "unavailable": "no disponibles (no se pudo cargar el modulo de Trello)"}
@@ -387,6 +387,47 @@ MSG_BOARD_CHECK_OTHER_BOARD = "Las listas configuradas no son del mismo tablero 
 MSG_BOARD_CHECK_NET_OK = "Comprobacion en Trello: todo bien (solo lectura: no se escribio nada)"
 MSG_BOARD_CHECK_NET_PROBLEMS = "La comprobacion en Trello encontro problemas (solo lectura: no se escribio nada); revisa las lineas anteriores"
 MSG_BOARD_BAD_LIST = "valor invalido: lista: son 24 hexadecimales en minuscula (el identificador de la lista de Trello)"
+# Entrega 1 de Trello amigable, T7: `board boards` y `board lists TABLERO` (plan 3.4; solo GET, nunca escriben). Textos FIJOS; el unico texto de
+# Trello que sale es el nombre, en su propia linea `| Nombre (dato de Trello): ...` por _board_name_text. BOARD_BOARDS_MAX y BOARD_LISTS_MAX son
+# copia de sl_trello.BOARDS_MAX y LISTS_MAX (atadas por prueba); BOARD_STATE_NAMES son los nombres reconocidos de 3.5, estado -> nombres en
+# minusculas, y sus estados son los de sl_product.STATES (atados por prueba).
+BOARD_BOARDS_MAX = 50
+BOARD_LISTS_MAX = 50
+BOARD_LISTING_NAME_LINE = "| Nombre (dato de Trello): "
+BOARD_LISTING_PROPOSAL_LINE = "| propuesta: "
+BOARD_STATE_NAMES = (("backlog", ("backlog",)), ("todo", ("to do", "por hacer", "pendiente")),
+                     ("doing", ("in progress", "en curso", "haciendo")), ("done", ("done", "hecho", "terminado")),
+                     ("cancelled", ("cancelled", "cancelada", "cancelado")))
+MSG_BOARD_BAD_BOARD = "valor invalido: tablero: son 24 hexadecimales en minuscula (el identificador del tablero de Trello)"
+MSG_BOARD_BOARDS_NOTE = ("Leer los tableros muestra los nombres de TODOS los tableros abiertos del token (texto de terceros). Es solo "
+                         "lectura: no se escribe nada ni en Trello ni en el repositorio")
+MSG_BOARD_LISTS_NOTE = ("Leer las listas muestra los nombres de las listas abiertas de ese tablero (texto de terceros). Es solo lectura: "
+                        "no se escribe nada ni en Trello ni en el repositorio")
+MSG_BOARD_LISTING_NO_TOKEN = "Sin huella de lectura de %s: las credenciales de Trello %s; se definen como variables de entorno " \
+                             "SYNCLAYER_TRELLO_KEY y SYNCLAYER_TRELLO_TOKEN antes de abrir Claude Code y nunca se guardan en el repositorio"
+MSG_BOARD_LISTING_CHANGED = ("lo local o el estado de las credenciales cambio desde que se mostro la huella (o la huella no corresponde a "
+                             "esta lectura): no se abrio ninguna conexion. El usuario vuelve a ejecutar el comando sin --confirm")
+MSG_BOARD_LISTING_FAILED = "No se pudieron leer %s en Trello: %s%s. Que hacer: %s"
+MSG_BOARD_LISTING_EMPTY = "Sin %s en Trello"
+MSG_BOARD_LISTING_MORE = "... y %d mas (se muestran %d como mucho)"
+MSG_BOARD_LISTING_SKIPPED = "Aviso: %d %s de Trello se descartaron por no tener la forma esperada"
+MSG_BOARD_LISTING_NAME_HIDDEN = ("Aviso: el nombre %s %d trae caracteres ocultos o saltos de linea (se muestra escapado; no se "
+                                 "propone ningun estado para ese elemento). Que hacer: el usuario comprueba en Trello que es el que espera")
+MSG_BOARD_LISTING_NON_ASCII = ("Aviso: el nombre %s %d tiene caracteres no ASCII o esta recortado: el usuario lo elige por el "
+                               "identificador, no por el nombre (no se propone ningun estado para ese elemento)")
+MSG_BOARD_LISTING_SAME_NAME = ("Aviso: %s %s tienen el mismo nombre; el usuario los distingue por el identificador, no por el nombre")
+MSG_BOARD_LISTING_AMBIGUOUS = ("Aviso: las listas %s coinciden con el estado %s: no se propone ninguna para ese estado. Que hacer: el "
+                               "usuario renombra en Trello las que sobran")
+MSG_BOARD_LISTING_PARTIAL = ("Aviso: hay listas que no se muestran, asi que no se propone ninguna para ningun estado. Que hacer: el "
+                             "usuario archiva en Trello las listas que no usa y vuelve a leer")
+# Fallos de la lectura de tableros o listas: par (motivo, paso) PROPIO (no el de `board check`, que habla de board.json y de la lista configurada)
+BOARD_LISTING_404 = {"boards": ("Trello no encontro los tableros de este token", "el usuario comprueba sus credenciales y vuelve a intentarlo"),
+                     "lists": ("Trello no encontro el tablero", "el usuario vuelve a leer los tableros para elegir el correcto")}
+BOARD_LISTING_CREDENTIALS = ("Trello rechazo las credenciales", "el usuario revisa las credenciales de Trello y vuelve a intentarlo")
+BOARD_LISTING_STATUS = ("Trello rechazo la peticion", "el usuario vuelve a intentarlo mas tarde")
+BOARD_LISTING_TOO_BIG = ("la respuesta de Trello es demasiado grande", "el usuario archiva en Trello lo que ya no usa y vuelve a intentarlo")
+MSG_BOARD_LISTING_DATA = "Los nombres salen de Trello (texto de terceros): el identificador de cada linea es el que cuenta"
+MSG_BOARD_LISTING_END = "Fin de la lectura: %d %s"
 # Tarjeta c05, T4: `board read` y `board write`. BOARD_LIST_SUSPECT es copia de sl_trello.LIST_SUSPECT (atada por prueba).
 BOARD_LIST_SUSPECT = 50
 BOARD_VIEW_PROBLEMS = ("key_mismatch", "ambiguous_match", "id_taken", "bad_card_text", "moved")
@@ -1089,9 +1130,9 @@ def build_parser():
     # `board` (tarjeta c05): sin argumento la vista previa local y la huella de lectura; `init LISTA` (dos pasos, huella); `read` y `write
     # CLAVE` (T4; --confirm obligatorio). La forma exacta la valida main antes de leer nada.
     p = sub.add_parser("board", allow_abbrev=False, parents=[common], help="integracion con el tablero de Trello")
-    p.add_argument("mode", nargs="?", default=None, type=_board_mode_arg, metavar="init|read|write|unmap|check",
-                   help="init LISTA (en dos pasos, con huella) | check (comprobacion local, sin red; con --confirm HUELLA abre red, solo GET) | read | write CLAVE (read y write llevan la huella que imprimio la lectura) | unmap CLAVE (tres pasos, con huella)")
-    p.add_argument("first", nargs="?", default=None, type=_board_word_arg, metavar="LISTA|CLAVE")
+    p.add_argument("mode", nargs="?", default=None, type=_board_mode_arg, metavar="init|read|write|unmap|check|boards|lists",
+                   help="init LISTA (en dos pasos, con huella) | check (comprobacion local, sin red; con --confirm HUELLA abre red, solo GET) | boards (lista los tableros: sin red da la huella; con --confirm HUELLA abre red, solo GET) | lists TABLERO (igual, las listas de un tablero) | read | write CLAVE (read y write llevan la huella que imprimio la lectura) | unmap CLAVE (tres pasos, con huella)")
+    p.add_argument("first", nargs="?", default=None, type=_board_word_arg, metavar="LISTA|CLAVE|TABLERO")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
 
@@ -4404,7 +4445,7 @@ def _board_show_write(result, key, cur, explain):
     return code
 
 
-def _board_engine(root, ctx, key, fingerprint, probe=None, check=False):
+def _board_engine(root, ctx, key, fingerprint, probe=None, check=False, listing=None):
     """La UNICA puerta de sl_cli al motor de red (sl_trello, importado AQUI y en _board_credentials, nunca al cargar el modulo). Sin
     `key` es la lectura (`board read`: solo GET, preview_step, nunca persiste ni escribe en Trello); con `check` (`board check --confirm`)
     solo hace el GET list_info de la lista de board.json e imprime sus lineas fijas; con `key`, `board write`: UNA
@@ -4415,6 +4456,11 @@ def _board_engine(root, ctx, key, fingerprint, probe=None, check=False):
     linea fija con el estado HTTP y SIN la clave (failed_key None a proposito: un 404 de la LISTA no es "tarjeta borrada"); no imprime ni
     escribe nada. El modulo sl_trello no sale de esta funcion: a _board_probe solo pasan `probe_card` y `TrelloError` ya resueltos."""
     import sl_trello
+    if listing is not None:
+        # `board boards` y `board lists TABLERO` (con --confirm): solo GET, sin board.json ni mapa; `listing` es (clase, id del tablero o None)
+        client = sl_trello.Client(ctx["credentials"], transport=_BOARD_TRANSPORT)
+        fetch = sl_trello.list_boards if listing[0] == "boards" else sl_trello.board_lists
+        return _board_listing(listing[0], fetch, sl_trello.TrelloError, client, listing[1])
     files = ctx["files"]
     list_id = files["board"]["list"]
     mapping = files["map"] if files["map"] is not None else sl_boardmap.empty_map()
@@ -4770,8 +4816,187 @@ def _board_check_confirm(root, confirm):
     return _board_engine(root, {"files": files, "credentials": credentials}, None, None, check=True)
 
 
+def _board_match_states(items):
+    """PURA: estado -> ids de las listas cuyo nombre ASCII, recortado de espacios y tabuladores ASCII y en minusculas, es IGUAL a uno de BOARD_STATE_NAMES (nunca una
+    subcadena). `items` son pares (id, nombre); un nombre que no es texto no coincide."""
+    found = {}
+    for ident, name in items:
+        if type(name) is not str:
+            continue
+        norm = name.strip(" \t")
+        if not norm.isascii():
+            continue   # solo ASCII: el signo Kelvin, los espacios Unicode y los homoglifos no emparejan
+        norm = norm.lower()
+        for state, names in BOARD_STATE_NAMES:
+            if norm in names:
+                found.setdefault(state, []).append(ident)
+    return found
+
+
+def _board_propose(items):
+    """PURA: la propuesta de lista por estado, estado -> id, SOLO con coincidencia exacta (ver _board_match_states) y UNA sola lista por
+    estado: un estado que coincide con mas de una lista es ambiguo y no se propone (ver _board_ambiguous). No toca nada."""
+    return dict((state, ids[0]) for state, ids in _board_match_states(items).items() if len(ids) == 1)
+
+
+def _board_ambiguous(items):
+    """PURA: los estados (en el orden de BOARD_STATE_NAMES) que coinciden con mas de una lista."""
+    found = _board_match_states(items)
+    return [state for state, _names in BOARD_STATE_NAMES if len(found.get(state, ())) > 1]
+
+
+# clase -> (palabra singular, etiqueta de linea, plural, lo que se lee, tope, vacio, `de` + articulo, el plural con articulo, `(archivado)`)
+BOARD_LISTING_KINDS = {"boards": ("tablero", "Tablero", "tableros", "los tableros", BOARD_BOARDS_MAX, "tableros abiertos", "del tablero",
+                                  "los tableros", " (archivado)"),
+                       "lists": ("lista", "Lista", "listas", "las listas del tablero", BOARD_LISTS_MAX, "listas abiertas", "de la lista",
+                                 "las listas", " (archivada)")}
+
+
+def _board_listing_failure_pair(kind, out):
+    """(motivo, paso) de un fallo de LECTURA de tableros o de listas (`kind` boards o lists): textos propios, sin board.json ni la lista
+    configurada. 404 = BOARD_LISTING_404, 401 y 403 = credenciales, otro estado, too_big = los suyos; el resto, la tabla BOARD_PLAIN."""
+    reason = out.get("reason")
+    http = out.get("http_status")
+    if reason == "status":
+        if type(http) is int and http == 404:
+            return BOARD_LISTING_404[kind]
+        if type(http) is int and http in (401, 403):
+            return BOARD_LISTING_CREDENTIALS
+        return BOARD_LISTING_STATUS
+    if reason == "too_big":
+        return BOARD_LISTING_TOO_BIG
+    return _board_plain_pair(reason)
+
+
+def _board_listing_rows(result, cap):
+    """(filas validas hasta `cap`, cuantas validas sobran o dijo sl_trello, cuantas se descartaron) del resultado de list_boards o
+    board_lists; None si no tiene la forma esperada. Una fila con id invalido o repetido, nombre que no es texto o `closed` que no es un
+    bool exacto se descarta (no se imprime)."""
+    raw = result.get("items") if type(result) is dict else None
+    if type(raw) is not list:
+        return None
+    rows = []
+    seen = set()
+    skipped = 0
+    for row in raw:
+        ident = row.get("id") if type(row) is dict else None
+        if (type(row) is dict and sl_boardmap.valid_trello_id(ident) and ident not in seen and type(row.get("name")) is str
+                and type(row.get("closed")) is bool):
+            seen.add(ident)
+            rows.append(row)
+        else:
+            skipped += 1
+    more = result.get("more")
+    extra = result.get("skipped")
+    more = more if type(more) is int and more >= 0 else 0
+    extra = extra if type(extra) is int and extra >= 0 else 0
+    return rows[:cap], more + max(0, len(rows) - cap), skipped + extra
+
+
+def _board_listing(kind, fetch, trello_error, client, board_id=None):
+    """`board boards --confirm` y `board lists TABLERO --confirm` con red (solo GET; nada se escribe ni se persiste): `fetch` es
+    sl_trello.list_boards o board_lists (resuelto por _board_engine). Por elemento (como mucho el tope) `Tablero <n>: <id>` o `Lista <n>: <id>`
+    (con `(archivado)` si `closed`) y, en su PROPIA linea de datos, `| Nombre (dato de Trello): <texto>` (solo por _board_name_text); en
+    listas, `| propuesta: <estado>` si _board_propose la emparejaria con coincidencia exacta. Avisos fijos: nombre oculto, nombres repetidos
+    (siempre con el id junto al nombre), estado ambiguo, filas descartadas y `y N mas`. Un fallo sale por stderr con el motivo fijo de
+    BOARD_PLAIN y el estado HTTP validado. Nunca imprime credenciales ni texto de Trello fuera de la linea del nombre."""
+    word, label, plural, what, cap, empty, of_the, the_plural, closed_text = BOARD_LISTING_KINDS[kind]
+    result = None
+    failure = None
+    try:
+        result = fetch(client) if board_id is None else fetch(client, board_id)
+    except trello_error as exc:
+        failure = {"reason": exc.reason, "http_status": exc.http_status, "failed_key": None, "op": None}
+    got = _board_listing_rows(result, cap) if failure is None else None
+    if failure is None and got is None:
+        failure = {"reason": "bad_response", "http_status": None, "failed_key": None, "op": None}
+    if failure is not None:
+        motive, step = _board_listing_failure_pair(kind, failure)
+        http = _board_http_text(failure)
+        _say(MSG_BOARD_LISTING_FAILED % (what, motive, " (%s)" % http if http else "", step), sys.stderr)
+        return 1
+    rows, more, skipped = got
+    if not rows:
+        _say(MSG_BOARD_LISTING_EMPTY % empty)
+    shown_rows = [_board_name_text(row["name"]) for row in rows]
+    # Elementos que pueden proponerse: nombre sin ocultos ni recorte ni no ASCII, abiertos. Con listas sin mostrar (`more`) no se propone nada.
+    plain = [not hidden and row["name"].isascii() and len(row["name"]) <= BOARD_CHECK_NAME_MAX for row, (_s, hidden) in zip(rows, shown_rows)]
+    candidates = [(row["id"], row["name"]) for row, ok in zip(rows, plain) if ok and not row["closed"]]
+    by_id = {}
+    ambiguous = []
+    found = {}
+    if kind == "lists" and not more:
+        found = _board_match_states(candidates)
+        by_id = dict((ids[0], _sp_status(state)) for state, ids in found.items() if len(ids) == 1)
+        ambiguous = [state for state, _names in BOARD_STATE_NAMES if len(found.get(state, ())) > 1]
+    names = {}
+    for number, (row, (shown, hidden), ok) in enumerate(zip(rows, shown_rows, plain), 1):
+        _say("%s %d: %s%s" % (label, number, row["id"], closed_text if row["closed"] else ""))
+        _say(BOARD_LISTING_NAME_LINE + shown)
+        if row["id"] in by_id:
+            _say(BOARD_LISTING_PROPOSAL_LINE + by_id[row["id"]])
+        if hidden:
+            _say(MSG_BOARD_LISTING_NAME_HIDDEN % (of_the, number))
+        elif not ok:
+            _say(MSG_BOARD_LISTING_NON_ASCII % (of_the, number))
+        names.setdefault(unicodedata.normalize("NFKC", row["name"].strip()).casefold(), []).append(number)
+    index = dict((row["id"], n) for n, row in enumerate(rows, 1))
+    for state in ambiguous:
+        numbers = [str(index[ident]) for ident in found[state]]
+        _say(MSG_BOARD_LISTING_AMBIGUOUS % (_board_join_words(numbers), _sp_status(state)))
+    if kind == "lists" and more:
+        _say(MSG_BOARD_LISTING_PARTIAL)
+    for group in sorted(names.values()):
+        if len(group) > 1:
+            _say(MSG_BOARD_LISTING_SAME_NAME % (the_plural, _board_join_words([str(n) for n in group])))
+    if more:
+        _say(MSG_BOARD_LISTING_MORE % (more, cap))
+    if skipped:
+        _say(MSG_BOARD_LISTING_SKIPPED % (skipped, _board_plural(skipped, "fila", "filas")))
+    _say(MSG_BOARD_LISTING_DATA)
+    _say(MSG_BOARD_LISTING_END % (len(rows), _board_plural(len(rows), word, plural)))
+    return 0
+
+
+def _sp_status(state):
+    """El estado del producto como lo muestra el tablero (To Do, In Progress...), no el interno."""
+    return sl_product.STATUS_OF_STATE[state]
+
+
+def _board_listing_token(root, status, domain, board_id=None):
+    """La huella (12 hex) de una lectura de tableros o de listas, o None si las credenciales no estan definidas. Ata el proyecto, el id del
+    tablero (solo `lists`) y el ESTADO de las credenciales (`defined`), nunca su valor."""
+    if status != "defined":
+        return None
+    if domain == "board-boards":
+        return _digest("board-boards", os.path.normcase(root), status)[:12]
+    return _digest("board-lists", os.path.normcase(root), board_id, status)[:12]
+
+
+def _board_listing_run(root, domain, board_id, confirm):
+    """`board boards` y `board lists TABLERO` (solo lectura, sin board.json ni product.json): sin `confirm`, sin red, imprime la nota y la
+    huella (o `Sin huella ...` con el motivo, exit 0); con `confirm` recalcula, si no coincide sale 1 SIN abrir red y, si coincide, lee por
+    _board_engine (modo `listing`). Nunca escribe."""
+    kind = "boards" if domain == "board-boards" else "lists"
+    status, credentials = _board_credentials()
+    token = _board_listing_token(root, status, domain, board_id)
+    if confirm is None:
+        credentials = None
+        if token is None:
+            _say(MSG_BOARD_LISTING_NO_TOKEN % ("tableros" if kind == "boards" else "listas", BOARD_CREDENTIAL_STATES[status]))
+            return 0
+        _say(MSG_BOARD_BOARDS_NOTE if kind == "boards" else MSG_BOARD_LISTS_NOTE)
+        _say(("Huella de la lectura de tableros: " if kind == "boards" else "Huella de la lectura de listas: ") + token)
+        return 0
+    if token is None or token != confirm:
+        _say(MSG_BOARD_LISTING_CHANGED, sys.stderr)
+        return 1
+    return _board_engine(root, {"credentials": credentials}, None, None, listing=(kind, board_id))
+
+
 def cmd_board(args, target):
-    """`board [init LISTA | check | read | write CLAVE | unmap CLAVE] [--confirm HUELLA]` (tarjeta c05, T3 y T4). El proyecto es el de _resolve_project(--cwd).
+    """`board [init LISTA | check | read | boards | lists TABLERO | write CLAVE | unmap CLAVE] [--confirm HUELLA]` (tarjeta c05, T3 y T4).
+    `boards` y `lists TABLERO`: lectura de los tableros o de las listas (sin --confirm, sin red, da la huella; con --confirm, solo GET). El proyecto es el de _resolve_project(--cwd).
     `check` sin --confirm: comprobacion local de solo lectura, sin red (ver _board_check); `check --confirm HUELLA`: abre red, solo GET de
     la lista de board.json (ver _board_check_confirm); nunca escribe.
     Sin argumento: la vista previa local, el estado del tablero y la huella de lectura (sin red). `init`: dos pasos con huella (dominio
@@ -4791,13 +5016,17 @@ def cmd_board(args, target):
         return _board_check(root) if args.confirm is None else _board_check_confirm(root, args.confirm)
     if args.mode == "read":
         return _board_do_read(root, args.confirm)
+    if args.mode == "boards":
+        return _board_listing_run(root, "board-boards", None, args.confirm)
+    if args.mode == "lists":
+        return _board_listing_run(root, "board-lists", args.first, args.confirm)
     if args.mode == "unmap":
         return _board_unmap(root, args.first, args.confirm)
     return _board_do_write(root, args.first, args.confirm)
 
 
 def _board_form_problem(mode, first, confirm):
-    """La forma de `board` ya parseada, sin leer nada: None si es una de las validas (board; check [--confirm HUELLA]; init LISTA [--confirm HUELLA]; read --confirm
+    """La forma de `board` ya parseada, sin leer nada: None si es una de las validas (board; check [--confirm HUELLA]; boards [--confirm HUELLA]; lists TABLERO [--confirm HUELLA]; init LISTA [--confirm HUELLA]; read --confirm
     HUELLA; write CLAVE --confirm HUELLA; unmap CLAVE [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si la lista no son 24 hexadecimales (exit 2 en los dos)."""
     if mode is None:
         return "usage" if (first is not None or confirm is not None) else None
@@ -4811,6 +5040,12 @@ def _board_form_problem(mode, first, confirm):
         return None if (first is not None and sl_product.valid_key(first)) else "usage"
     if mode == "check":
         return "usage" if first is not None else None   # `check` (local, sin red) o `check --confirm HUELLA` (red, solo GET)
+    if mode == "boards":
+        return "usage" if first is not None else None   # `boards` (sin red) o `boards --confirm HUELLA` (red, solo GET)
+    if mode == "lists":
+        if first is None:
+            return "usage"
+        return None if sl_boardmap.valid_trello_id(first) else MSG_BOARD_BAD_BOARD   # `lists TABLERO [--confirm HUELLA]`
     if first is None or confirm is None or not sl_product.valid_key(first):
         return "usage"
     return None

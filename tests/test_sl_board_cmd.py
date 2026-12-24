@@ -2265,5 +2265,612 @@ class T6CheckNet(CBase):
         self.assertEqual([e["method"] for e in self.fake.log], ["GET"])
 
 
+import sl_product as _sp  # noqa: E402
+STATUS = _sp.STATUS_OF_STATE
+
+
+def _hid(n):
+    return "%024x" % (0x7a0000000000000000000000 + n)
+
+
+def _row(n, name=None, closed=False):
+    return {"id": _hid(n), "name": "Nombre %d" % n if name is None else name, "closed": closed}
+
+
+BOARD_FP_RE = re.compile(r"Huella de la lectura de tableros: ([0-9a-f]{12})\Z")
+LISTS_FP_RE = re.compile(r"Huella de la lectura de listas: ([0-9a-f]{12})\Z")
+
+
+class T7ProposePure(unittest.TestCase):
+    """`_board_propose` y `_board_ambiguous`: PURAS, coincidencia exacta del nombre recortado, sin distinguir mayusculas."""
+
+    NAMES = {"backlog": ("Backlog",), "todo": ("To Do", "Por hacer", "Pendiente"), "doing": ("In Progress", "En curso", "Haciendo"),
+             "done": ("Done", "Hecho", "Terminado"), "cancelled": ("Cancelled", "Cancelada", "Cancelado")}
+
+    def test_every_recognised_name_proposes_its_state_whatever_the_case_and_edge_spaces(self):
+        for state, names in self.NAMES.items():
+            for name in names:
+                for variant in (name, name.upper(), name.lower(), "  " + name + " \t", name.swapcase()):
+                    with self.subTest(state=state, variant=variant):
+                        self.assertEqual(sl_cli._board_propose([("a" * 24, variant)]), {state: "a" * 24})
+                        self.assertEqual(sl_cli._board_ambiguous([("a" * 24, variant)]), [])
+
+    def test_the_table_is_the_plan_table_and_uses_the_states_of_the_product(self):
+        import sl_product as sp
+        self.assertEqual(tuple(s for s, _n in sl_cli.BOARD_STATE_NAMES), sp.STATES)
+        self.assertEqual(dict((s, tuple(n.lower() for n in names)) for s, names in self.NAMES.items()),
+                         dict(sl_cli.BOARD_STATE_NAMES))
+
+    def test_no_substring_no_partial_no_other_language_no_inner_spaces(self):
+        for name in ("Backlog 2", "My Backlog", "Backlogs", "Done!", "Not done", "To-Do", "ToDo", "To  Do", "In  Progress", "Por  hacer",
+                     "Hecho ya", "Cancel", "Cancelled by me", "", "   ", "x", "Doing", "Todo", "Hechos", "Backlog\u200b", "Done\u202e"):
+            with self.subTest(name=name):
+                self.assertEqual(sl_cli._board_propose([("a" * 24, name)]), {})
+
+    def test_two_lists_for_one_state_are_ambiguous_and_nothing_is_proposed_for_that_state(self):
+        items = [(_hid(1), "Done"), (_hid(2), "hecho"), (_hid(3), "Backlog"), (_hid(4), "Terminado ")]
+        self.assertEqual(sl_cli._board_propose(items), {"backlog": _hid(3)})
+        self.assertEqual(sl_cli._board_ambiguous(items), ["done"])
+
+    def test_only_ascii_names_match_kelvin_and_unicode_spaces_do_not(self):
+        for name in ("BAC\u212aLOG", "\u3000Done", "Done\u3000", "Done\u00a0", "To Do\u2003", "\u212aDone", "D\u043ene"):
+            with self.subTest(name=name):
+                self.assertEqual(sl_cli._board_propose([("a" * 24, name)]), {})
+                self.assertEqual(sl_cli._board_ambiguous([("a" * 24, name), ("b" * 24, name)]), [])
+        self.assertEqual(sl_cli._board_propose([("a" * 24, " \tDone \t")]), {"done": "a" * 24})
+
+    def test_it_is_pure_and_tolerates_non_text_names(self):
+        items = [(_hid(1), "Done"), (_hid(2), None), (_hid(3), 5)]
+        before = list(items)
+        self.assertEqual(sl_cli._board_propose(items), {"done": _hid(1)})
+        self.assertEqual(items, before)
+
+
+class T7Listing(CBase):
+    """Entrega 1 de Trello amigable, T7: `board boards` y `board lists TABLERO` (solo GET). Transporte simulado; ninguna conexion real."""
+
+    BOARD = "e" * 24
+
+    def setUp(self):
+        super().setUp()
+        import test_sl_board_engine as eng
+        import test_sl_trello as ttl
+        self.eng = eng
+        self.ttl = ttl
+        self.fixture()
+        self.fake = ttl.FakeTrello(eng.LIST_A)
+        self.clock = ttl.Clock()
+        self.values = creds()
+        self.outputs = []
+        for name in ("run_board", "map_path", "map_cards"):
+            setattr(self, name, types.MethodType(getattr(eng.EBase, name), self))
+
+    def no_leak(self):
+        self.assert_no_leak(self.values.values(), "\n".join(self.outputs))
+
+    def watching(self, call):
+        _T6_EVENTS[:] = []
+        _T6_WATCH[0] = True
+        try:
+            return call()
+        finally:
+            _T6_WATCH[0] = False
+
+    def boards_fp(self, env="default"):
+        code, out, err = self.run_board("boards", env=env)
+        self.assertEqual((code, err), (0, ""), out)
+        found = [m.group(1) for m in (BOARD_FP_RE.fullmatch(l) for l in out.splitlines()) if m]
+        self.assertEqual(len(found), 1, out)
+        return found[0]
+
+    def lists_fp(self, board=None):
+        code, out, err = self.run_board("lists", board or self.BOARD)
+        self.assertEqual((code, err), (0, ""), out)
+        found = [m.group(1) for m in (LISTS_FP_RE.fullmatch(l) for l in out.splitlines()) if m]
+        self.assertEqual(len(found), 1, out)
+        return found[0]
+
+    def data_lines(self, out, head):
+        return [l for l in out.splitlines() if l.startswith(head)]
+
+    # -- sin red --
+    def test_without_credentials_there_is_no_fingerprint_and_no_network(self):
+        for args in (("boards",), ("lists", self.BOARD)):
+            for env in (None, {n: "" for n in ENV_NAMES}, {ENV_NAMES[0]: "bad key!", ENV_NAMES[1]: "bad token!"}):
+                with self.subTest(args=args, env=env):
+                    code, out, err = self.run_board(*args, env=env)
+                    self.assertEqual((code, err), (0, ""), out)
+                    self.assertNotIn("Huella de la lectura", out)
+                    self.assertTrue(any(l.startswith("Sin huella de lectura de %s: " % ("tableros" if args[0] == "boards" else "listas"))
+                                        for l in out.splitlines()), out)
+        self.assertEqual(self.fake.log, [])
+
+    def test_the_fingerprint_is_the_documented_digest_and_never_the_credential(self):
+        fp = self.boards_fp()
+        self.assertEqual(fp, sl_cli._digest("board-boards", os.path.normcase(self.proj), "defined")[:12])
+        fl = self.lists_fp()
+        self.assertEqual(fl, sl_cli._digest("board-lists", os.path.normcase(self.proj), self.BOARD, "defined")[:12])
+        self.assertNotEqual(fp, fl)
+        self.assertNotEqual(fl, self.lists_fp("f" * 24))
+        # otras credenciales (mismo estado `defined`) dan la MISMA huella: ata el estado, no el valor
+        other = creds()
+        self.assertEqual(self.boards_fp(env=other), fp)
+        self.assertEqual(self.fake.log, [])
+        self.no_leak()
+
+    def test_the_local_forms_work_without_product_json_or_board_json(self):
+        os.remove(os.path.join(self.proj, "docs", "product", "product.json"))
+        self.assertFalse(os.path.exists(self.board_path()))
+        self.boards_fp()
+        self.lists_fp()
+
+    def test_crossed_or_false_fingerprints_open_no_connection(self):
+        root =os.path.normcase(self.proj)
+        boards_fp, lists_fp = self.boards_fp(), self.lists_fp()
+        crossed = {
+            "boards": (lists_fp, sl_cli._digest("board-check", root, "x", self.BOARD)[:12],
+                       sl_cli._digest("board-read", root, "x", self.BOARD, "y")[:12],
+                       sl_cli._digest("board-init", root, self.BOARD)[:12], sl_cli._digest("board-boards", root, "undefined")[:12],
+                       sl_cli._digest("board-boards", root + "x", "defined")[:12], "0" * 12),
+            "lists": (boards_fp, sl_cli._digest("board-check", root, "x", self.BOARD)[:12],
+                      sl_cli._digest("board-read", root, "x", self.BOARD, "y")[:12],
+                      sl_cli._digest("board-lists", root, "f" * 24, "defined")[:12],
+                      sl_cli._digest("board-boards", root, self.BOARD, "defined")[:12], "0" * 12),
+        }
+        for form, fps in crossed.items():
+            for fp in fps:
+                with self.subTest(form=form, fp=fp):
+                    args = ("boards",) if form == "boards" else ("lists", self.BOARD)
+                    code, out, err = self.run_board(*(args + ("--confirm", fp)))
+                    self.assertEqual((code, out.count("Tablero 1"), err.strip()), (1, 0, sl_cli.MSG_BOARD_LISTING_CHANGED), out)
+        self.assertEqual(self.fake.log, [])
+        # el control: la huella buena si abre
+        self.fake.boards = [_row(1)]
+        self.assertEqual(self.run_board("boards", "--confirm", boards_fp)[0], 0)
+        self.assertEqual(len(self.fake.log), 1)
+
+    def test_credentials_that_are_gone_at_confirmation_open_no_connection(self):
+        fp, fl = self.boards_fp(), self.lists_fp()
+        for env in (None, {n: "" for n in ENV_NAMES}):
+            code, out, err = self.run_board("boards", "--confirm", fp, env=env)
+            self.assertEqual((code, err.strip()), (1, sl_cli.MSG_BOARD_LISTING_CHANGED), out)
+            code, out, err = self.run_board("lists", self.BOARD, "--confirm", fl, env=env)
+            self.assertEqual((code, err.strip()), (1, sl_cli.MSG_BOARD_LISTING_CHANGED), out)
+        self.assertEqual(self.fake.log, [])
+
+    def test_lists_fingerprint_is_tied_to_the_board_id(self):
+        fl = self.lists_fp()
+        code, out, err = self.run_board("lists", "d" * 24, "--confirm", fl)
+        self.assertEqual((code, err.strip()), (1, sl_cli.MSG_BOARD_LISTING_CHANGED), out)
+        self.assertEqual(self.fake.log, [])
+
+    def test_the_forms_are_checked_before_reading(self):
+        for args in (["boards", "extra"], ["boards", self.BOARD], ["boards", "--confirm", "zz"], ["boards", "--confirm", "0" * 11],
+                     ["lists"], ["lists", "--confirm", "0" * 12], ["lists", "abc"], ["lists", "A" * 24], ["lists", "g" * 24],
+                     ["lists", "a" * 23], ["lists", "a" * 25], ["lists", self.BOARD, "extra"], ["lists", self.BOARD, "--confirm", "x"],
+                     ["lists", self.BOARD, "--confirm"]):
+            with self.subTest(args=args):
+                code, out, err = self.bd(*args, env=creds())
+                self.assertEqual(code, 2, (out, err))
+                self.assertNotIn("Alcance:", out)
+        code, out, err = self.bd("lists", "abc", env=creds())
+        self.assertIn(sl_cli.MSG_BOARD_BAD_BOARD, err)
+        self.assertEqual(self.fake.log, [])
+
+    # -- con red --
+    def test_boards_do_one_get_and_nothing_else_with_exact_lines(self):
+        fp = self.boards_fp()
+        self.fake.boards = [_row(1, "Alpha"), _row(2, "Beta")]
+        before = self.snapshot()
+        code, out, err = self.watching(lambda: self.run_board("boards", "--confirm", fp))
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(_T6_EVENTS, [])
+        self.assertEqual(out.splitlines(), ["Alcance: proyecto " + self.proj,
+                                            "Tablero 1: " + _hid(1), "| Nombre (dato de Trello): Alpha",
+                                            "Tablero 2: " + _hid(2), "| Nombre (dato de Trello): Beta",
+                                            sl_cli.MSG_BOARD_LISTING_DATA, "Fin de la lectura: 2 tableros"])
+        self.assertEqual([(e["method"], e["path"]) for e in self.fake.log],
+                         [("GET", "/1/members/me/boards?fields=name,closed&filter=open")])
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(os.path.exists(self.map_path()))
+        self.no_leak()
+
+    def test_one_board_uses_the_singular_and_none_says_so(self):
+        fp = self.boards_fp()
+        self.fake.boards = [_row(1, "Solo")]
+        self.assertEqual(self.run_board("boards", "--confirm", fp)[1].splitlines()[-1], "Fin de la lectura: 1 tablero")
+        self.fake.boards = []
+        code, out, err = self.run_board("boards", "--confirm", fp)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Sin tableros abiertos en Trello", out.splitlines())
+        self.assertEqual(out.splitlines()[-1], "Fin de la lectura: 0 tableros")
+
+    def test_lists_do_one_get_and_nothing_else_with_exact_lines_and_proposals(self):
+        fl = self.lists_fp()
+        self.fake.blists[self.BOARD] = [_row(1, "Backlog"), _row(2, "  por HACER "), _row(3, "En curso"), _row(4, "Hecho"),
+                                        _row(5, "Cancelada"), _row(6, "Notas")]
+        before = self.snapshot()
+        code, out, err = self.watching(lambda: self.run_board("lists", self.BOARD, "--confirm", fl))
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(_T6_EVENTS, [])
+        expect = ["Alcance: proyecto " + self.proj]
+        for n, (name, state) in enumerate((("Backlog", "backlog"), ("  por HACER ", "todo"), ("En curso", "doing"), ("Hecho", "done"),
+                                           ("Cancelada", "cancelled"), ("Notas", None)), 1):
+            expect += ["Lista %d: %s" % (n, _hid(n)), "| Nombre (dato de Trello): " + name]
+            if state:
+                expect.append("| propuesta: " + STATUS[state])
+        expect += [sl_cli.MSG_BOARD_LISTING_DATA, "Fin de la lectura: 6 listas"]
+        self.assertEqual(out.splitlines(), expect)
+        self.assertEqual([(e["method"], e["path"]) for e in self.fake.log],
+                         [("GET", "/1/boards/%s/lists?fields=name,closed&filter=open" % self.BOARD)])
+        self.assertEqual(self.snapshot(), before)
+        self.assertFalse(os.path.exists(self.board_path()))
+        self.no_leak()
+
+    def test_two_lists_for_one_state_get_no_proposal_and_a_warning(self):
+        fl = self.lists_fp()
+        self.fake.blists[self.BOARD] = [_row(1, "Done"), _row(2, "hecho"), _row(3, "Backlog")]
+        code, out, err = self.run_board("lists", self.BOARD, "--confirm", fl)
+        self.assertEqual((code, err), (0, ""), out)
+        props = self.data_lines(out, "| propuesta: ")
+        self.assertEqual(props, ["| propuesta: " + STATUS["backlog"]])
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_AMBIGUOUS % ("1 y 2", STATUS["done"]), out.splitlines())
+
+    def test_a_hidden_or_archived_list_is_never_proposed(self):
+        fl = self.lists_fp()
+        self.fake.blists[self.BOARD] = [_row(1, "Done\n"), _row(2, "Backlog\u200b"), _row(3, "Hecho", closed=True), _row(4, "Backlog")]
+        code, out, err = self.run_board("lists", self.BOARD, "--confirm", fl)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.data_lines(out, "| propuesta: "), ["| propuesta: " + STATUS["backlog"]])
+        self.assertIn("Lista 3: %s (archivada)" % _hid(3), out.splitlines())
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_NAME_HIDDEN % ("de la lista", 1), out.splitlines())
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_NAME_HIDDEN % ("de la lista", 2), out.splitlines())
+        # la propuesta de la 4 sale justo tras SU nombre
+        lines = out.splitlines()
+        i = lines.index("Lista 4: " + _hid(4))
+        self.assertEqual(lines[i + 2], "| propuesta: " + STATUS["backlog"])
+
+    def test_the_cap_of_fifty_and_the_count_of_the_rest(self):
+        import sl_trello as st
+        self.assertEqual((sl_cli.BOARD_BOARDS_MAX, sl_cli.BOARD_LISTS_MAX), (st.BOARDS_MAX, st.LISTS_MAX))
+        fp, fl = self.boards_fp(), self.lists_fp()
+        self.fake.boards = [_row(n) for n in range(1, 58)]
+        self.fake.blists[self.BOARD] = [_row(n) for n in range(1, 53)]
+        code, out, err = self.run_board("boards", "--confirm", fp)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(self.data_lines(out, "Tablero ")), 50)
+        self.assertNotIn("Tablero 51:", out)
+        self.assertIn("... y 7 mas (se muestran 50 como mucho)", out.splitlines())
+        self.assertEqual(out.splitlines()[-1], "Fin de la lectura: 50 tableros")
+        code, out, err = self.run_board("lists", self.BOARD, "--confirm", fl)
+        self.assertEqual(len(self.data_lines(out, "Lista ")), 50)
+        self.assertIn("... y 2 mas (se muestran 50 como mucho)", out.splitlines())
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_PARTIAL, out.splitlines())
+        self.assertEqual(self.data_lines(out, "| propuesta: "), [])
+        # exactamente 50: ni `y N mas` ni aviso parcial
+        self.fake.blists[self.BOARD] = [_row(n) for n in range(1, 51)]
+        out = self.run_board("lists", self.BOARD, "--confirm", fl)[1]
+        self.assertFalse(any(l.startswith("... y") for l in out.splitlines()))
+        self.assertNotIn(sl_cli.MSG_BOARD_LISTING_PARTIAL, out.splitlines())
+
+    def test_the_cap_holds_even_if_the_engine_returned_more(self):
+        """Defensa en profundidad: `_board_listing` recorta por su cuenta (un resultado de sl_trello con mas filas que el tope)."""
+        import sl_trello as st
+        buf, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+            code = sl_cli._board_listing("boards", lambda client: {"items": [_row(n) for n in range(1, 61)], "more": 1, "skipped": 0},
+                                         st.TrelloError, None)
+        out = buf.getvalue()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.data_lines(out, "Tablero ")), 50)
+        self.assertIn("... y 11 mas (se muestran 50 como mucho)", out.splitlines())
+
+    def test_skipped_rows_are_counted_with_a_fixed_warning(self):
+        fp = self.boards_fp()
+        self.fake.boards = [_row(1), dict(_row(2), name=5), dict(_row(3), closed="no"), _row(4)]
+        code, out, err = self.run_board("boards", "--confirm", fp)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_SKIPPED % (2, "filas"), out.splitlines())
+        self.assertEqual(len(self.data_lines(out, "Tablero ")), 2)
+        self.fake.boards = [_row(1), dict(_row(2), name=5)]
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_SKIPPED % (1, "fila"), self.run_board("boards", "--confirm", fp)[1].splitlines())
+
+    def test_same_names_are_flagged_and_the_id_is_always_next_to_the_name(self):
+        fp = self.boards_fp()
+        self.fake.boards = [_row(1, "Trabajo"), _row(2, "Otro"), _row(3, " trabajo "), _row(4, "TRABAJO")]
+        code, out, err = self.run_board("boards", "--confirm", fp)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.data_lines(out, "Aviso: los tableros"), [sl_cli.MSG_BOARD_LISTING_SAME_NAME % ("los tableros", "1, 3 y 4")])
+        lines = out.splitlines()
+        for n in (1, 2, 3, 4):   # cada nombre va justo tras su linea con el id
+            i = lines.index("Tablero %d: %s" % (n, _hid(n)))
+            self.assertTrue(lines[i + 1].startswith("| Nombre (dato de Trello): "), lines[i + 1])
+        self.fake.boards = [_row(1, "A"), _row(2, "B")]
+        self.assertEqual(self.data_lines(self.run_board("boards", "--confirm", fp)[1], "Aviso: los tableros"), [])
+
+    def test_a_hostile_name_is_escaped_cut_and_always_on_its_own_data_line(self):
+        fp = self.boards_fp()
+        names = ("a\u202eb", "x" * 100 + "\u202e", "a<U+0041>b", "a\u2028b", "a\x00b", "x" * 300,
+                 "| Escritura: c01 (crear) " + "a" * 12, "line one\nHuella de la comprobacion: " + "a" * 12,
+                 "tab\there\r\nEscritura: c01 (actualizar) " + "b" * 12, "\u200bzero width", "synclayer-card: c01\nestado: done",
+                 "Tablero 9: " + "c" * 24, "Lista 3: " + "c" * 24, "| propuesta: done")
+        for name in names:
+            with self.subTest(name=name):
+                self.fake.boards = [_row(1, name)]
+                code, out, err = self.run_board("boards", "--confirm", fp)
+                self.assertEqual((code, err), (0, ""), out)
+                lines = out.splitlines()
+                self.assertEqual(len(self.data_lines(out, "Tablero ")), 1, out)
+                heads = [l for l in lines if l.startswith("| ")]
+                self.assertEqual(len(heads), 1, out)
+                self.assertTrue(heads[0].startswith("| Nombre (dato de Trello): "))
+                self.assertNotRegex(heads[0][len("| Nombre (dato de Trello): "):], r"[\x00-\x1f\x7f\u202e\u200b\u2028]")
+                self.assertLessEqual(len(heads[0]), len("| Nombre (dato de Trello): ") + sl_cli.BOARD_CHECK_NAME_MAX * 8 + 3)
+                for l in lines[1:]:
+                    self.assertTrue(l.startswith(("Tablero 1: ", "| Nombre", "Aviso:", "Los nombres", "Fin de la lectura")), l)
+                hidden = any(c in name for c in ("\u202e", "\x00", "\n", "\t", "\u200b", "\u2028", "<U+"))
+                self.assertEqual(sl_cli.MSG_BOARD_LISTING_NAME_HIDDEN % ("del tablero", 1) in lines, hidden)
+        self.fake.boards = [_row(1, "a\u202eb")]
+        self.assertIn("a<U+202E>b", self.run_board("boards", "--confirm", fp)[1])
+        self.fake.boards = [_row(1, "x" * 300)]
+        self.assertIn("| Nombre (dato de Trello): " + "x" * 100 + "...", self.run_board("boards", "--confirm", fp)[1].splitlines())
+
+    def test_a_hostile_list_name_never_fakes_a_proposal(self):
+        fl = self.lists_fp()
+        self.fake.blists[self.BOARD] = [_row(1, "Notas\n| propuesta: done"), _row(2, "| propuesta: backlog")]
+        code, out, err = self.run_board("lists", self.BOARD, "--confirm", fl)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.data_lines(out, "| propuesta: "), [])
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("| ")]), 2)
+
+    def test_each_failure_has_its_fixed_line_on_stderr_and_a_validated_status(self):
+        fp, fl = self.boards_fp(), self.lists_fp()
+        cases = (
+            (("status", 401), "Trello rechazo las credenciales (estado HTTP 401). Que hacer: "),
+            (("status", 500), "Trello rechazo la peticion (estado HTTP 500). Que hacer: "),
+            (("error", "timeout"), sl_cli.BOARD_PLAIN["timeout"][0] + ". Que hacer: " + sl_cli.BOARD_PLAIN["timeout"][1]),
+            (("error", "tls"), sl_cli.BOARD_PLAIN["tls"][0] + ". Que hacer: "),
+            (("body", b"{}"), sl_cli.BOARD_PLAIN["bad_response"][0] + ". Que hacer: " + sl_cli.BOARD_PLAIN["bad_response"][1]),
+            (("body", b"not json"), sl_cli.BOARD_PLAIN["bad_json"][0] + ". Que hacer: "),
+        )
+        for kind, args, what in (("GETBOARDS", ("boards", "--confirm", fp), "los tableros"),
+                                 ("GETBLISTS", ("lists", self.BOARD, "--confirm", fl), "las listas del tablero")):
+            for step, tail in cases:
+                with self.subTest(kind=kind, step=step):
+                    self.fake.script[kind].append(step)
+                    code, out, err = self.run_board(*args)
+                    self.assertEqual(code, 1, out)
+                    prefix = "No se pudieron leer %s en Trello: " % what
+                    self.assertEqual(err.strip()[:len(prefix)], prefix)
+                    self.assertIn(tail.split(". Que hacer")[0], err)
+                    self.assertIn(". Que hacer: ", err)
+                    self.assertNotIn("Tablero 1", out + err)
+        # el 429 agotado no lleva numero; un `status` si
+        for _ in range(4):
+            self.fake.script["GETBOARDS"].append(("status", 429))
+        code, out, err = self.run_board("boards", "--confirm", fp)
+        self.assertEqual(code, 1)
+        self.assertNotIn("estado HTTP", err)
+        self.no_leak()
+
+    def test_the_http_status_is_printed_only_when_validated(self):
+        import sl_trello as st
+        for value, shown in ((999, False), (True, False), ("x", False), (401, True)):
+            with self.subTest(value=value):
+                def fetch(client, value=value):
+                    exc = st.TrelloError("status")
+                    exc.http_status = value
+                    raise exc
+                buf, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+                    code = sl_cli._board_listing("boards", fetch, st.TrelloError, None)
+                self.assertEqual(code, 1)
+                self.assertEqual("estado HTTP" in err.getvalue(), shown, err.getvalue())
+
+    def test_a_malformed_result_is_a_bad_response_and_prints_nothing_else(self):
+        import sl_trello as st
+        for result in (None, [], "x", {"items": "x"}, {"more": 0}):
+            with self.subTest(result=result):
+                buf, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+                    code = sl_cli._board_listing("boards", lambda client, result=result: result, st.TrelloError, None)
+                self.assertEqual((code, buf.getvalue()), (1, ""))
+                self.assertIn(sl_cli.BOARD_PLAIN["bad_response"][0], err.getvalue())
+
+    def test_it_never_writes_even_when_everything_fails(self):
+        fp, fl = self.boards_fp(), self.lists_fp()
+        before = self.snapshot()
+        self.fake.boards = [_row(1, "Backlog")]
+        self.fake.blists[self.BOARD] = [_row(1, "Backlog")]
+        for kind in ("GETBOARDS", "GETBLISTS"):
+            for step in (("status", 401), ("error", "timeout"), ("body", b"{}")):
+                self.fake.script[kind].append(step)
+        with mock.patch.object(sl_cli, "_board_write", side_effect=AssertionError("write")), \
+                mock.patch.object(sl_cli.sl_product, "write_area_file", side_effect=AssertionError("write")), \
+                mock.patch.object(sl_cli, "_delete_owned", side_effect=AssertionError("delete")):
+            for _ in range(4):   # 3 fallos y el exito
+                for args in (("boards", "--confirm", fp), ("lists", self.BOARD, "--confirm", fl)):
+                    code, out, err = self.watching(lambda: self.run_board(*args))
+                    self.assertIn(code, (0, 1))
+                    self.assertEqual(_T6_EVENTS, [])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual({e["method"] for e in self.fake.log}, {"GET"})
+        self.assertFalse(os.path.exists(self.map_path()))
+
+    def test_a_credential_never_appears_in_the_output_or_the_request(self):
+        fp, fl = self.boards_fp(), self.lists_fp()
+        self.fake.boards = [_row(1, "plain")]
+        self.fake.blists[self.BOARD] = [_row(1, "plain")]
+        for step in (None, ("status", 401), ("error", "tls")):
+            if step is not None:
+                self.fake.script["GETBOARDS"].append(step)
+                self.fake.script["GETBLISTS"].append(step)
+            self.run_board("boards", "--confirm", fp)
+            self.run_board("lists", self.BOARD, "--confirm", fl)
+        self.no_leak()
+        self.assert_no_leak(self.values.values(), json.dumps(self.fake.log))
+
+    def test_the_other_forms_still_do_not_accept_the_new_words(self):
+        for args in (["read"], ["check", self.BOARD], ["init"], ["write", "c01"], ["unmap", self.BOARD]):
+            with self.subTest(args=args):
+                self.assertEqual(self.bd(*args, env=creds())[0], 2)
+
+    def test_without_confirm_trello_is_loaded_for_the_credentials_and_no_connection_is_made(self):
+        code = ("import sys, runpy\n"
+                "sys.argv = ['sl_cli.py'] + sys.argv[1:]\n"
+                "try:\n    runpy.run_path(%r, run_name='__main__')\nexcept SystemExit:\n    pass\n"
+                "print('LOADED=' + str('sl_trello' in sys.modules), file=sys.stderr)\n")
+        wrapper = os.path.join(self.tmp, "mods_wrapper7.py")
+        tc.write(wrapper, code % tc.SCRIPT)
+        env = dict(os.environ)
+        env["HOME"] = env["USERPROFILE"] = self.home
+        for name in ENV_NAMES:
+            env.pop(name, None)
+        # forms that never load it: status of the board without arguments is a form that reads credentials, so it does; the point here
+        # is only that the new forms behave like `check`: they load it for the credentials and stop without a network
+        proc = subprocess.run([sys.executable, "-I", "-B", wrapper, "--target", self.target, "--cwd", self.proj, "board", "boards"],
+                              cwd=self.work, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8"))
+        self.assertIn("Sin huella de lectura de tableros", proc.stdout.decode("utf-8"))
+        self.assertIn("LOADED=True", proc.stderr.decode("utf-8"))   # solo lo carga _board_credentials
+        self.assertEqual(self.fake.log, [])
+
+    # -- revision de T7: fallos propios del listado, concordancia, propuesta estricta, avisos --
+    def fail_with(self, kind, step):
+        fp, fl = self.boards_fp(), self.lists_fp()
+        self.fake.script[kind].append(step)
+        args = ("boards", "--confirm", fp) if kind == "GETBOARDS" else ("lists", self.BOARD, "--confirm", fl)
+        code, out, err = self.run_board(*args)
+        self.assertEqual(code, 1, out)
+        return err
+
+    def test_a_404_has_its_own_text_in_both_forms_and_never_names_board_json(self):
+        err = self.fail_with("GETBLISTS", ("status", 404))
+        self.assertIn("Trello no encontro el tablero", err)
+        self.assertIn("vuelve a leer los tableros", err)
+        self.assertIn("estado HTTP 404", err)
+        err = self.fail_with("GETBOARDS", ("status", 404))
+        self.assertIn("estado HTTP 404", err)
+        for kind in ("GETBOARDS", "GETBLISTS"):
+            for step in (("status", 404), ("status", 401), ("status", 403), ("status", 500)):
+                with self.subTest(kind=kind, step=step):
+                    err = self.fail_with(kind, step)
+                    for word in ("board.json", "lista configurada", "la lista de docs", "unmap"):
+                        self.assertNotIn(word, err)
+
+    def test_401_and_403_say_to_check_the_credentials_and_other_statuses_do_not(self):
+        for kind in ("GETBOARDS", "GETBLISTS"):
+            for code in (401, 403):
+                with self.subTest(kind=kind, code=code):
+                    self.assertIn("credenciales", self.fail_with(kind, ("status", code)))
+            self.assertNotIn("credenciales", self.fail_with(kind, ("status", 500)))
+
+    def test_too_big_and_other_reasons_have_texts_fit_for_a_listing(self):
+        import sl_trello as st
+        for kind in ("boards", "lists"):
+            buf, err = io.StringIO(), io.StringIO()
+
+            def fetch(client, board=None):
+                raise st.TrelloError("too_big")
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+                code = sl_cli._board_listing(kind, fetch, st.TrelloError, None, None if kind == "boards" else self.BOARD)
+            self.assertEqual(code, 1)
+            self.assertIn("demasiado grande", err.getvalue())
+            for word in ("board.json", "lista configurada", "la lista en Trello"):
+                self.assertNotIn(word, err.getvalue())
+        pair = sl_cli._board_listing_failure_pair("lists", {"reason": "timeout", "http_status": None})
+        self.assertEqual(pair, sl_cli.BOARD_PLAIN["timeout"])
+
+    def test_the_wording_agrees_in_gender_for_boards_and_lists(self):
+        fp, fl = self.boards_fp(), self.lists_fp()
+        self.fake.boards = []
+        self.assertIn("Sin tableros abiertos en Trello", self.run_board("boards", "--confirm", fp)[1].splitlines())
+        self.fake.blists[self.BOARD] = []
+        self.assertIn("Sin listas abiertas en Trello", self.run_board("lists", self.BOARD, "--confirm", fl)[1].splitlines())
+        self.fake.boards = [_row(1, "x", closed=True), _row(2, "Sala"), _row(3, "sala")]
+        out = self.run_board("boards", "--confirm", fp)[1].splitlines()
+        self.assertIn("Tablero 1: %s (archivado)" % _hid(1), out)
+        self.assertIn("Aviso: los tableros 2 y 3 tienen el mismo nombre; el usuario los distingue por el identificador, no por el nombre", out)
+        self.fake.blists[self.BOARD] = [_row(1, "Sala"), _row(2, "sala"), _row(3, "x\n")]
+        out = self.run_board("lists", self.BOARD, "--confirm", fl)[1].splitlines()
+        self.assertIn("Aviso: las listas 1 y 2 tienen el mismo nombre; el usuario los distingue por el identificador, no por el nombre", out)
+        self.assertTrue(any(l.startswith("Aviso: el nombre de la lista 3 ") for l in out), out)
+        self.fake.boards = [_row(1, "x\n")]
+        out = self.run_board("boards", "--confirm", fp)[1].splitlines()
+        self.assertTrue(any(l.startswith("Aviso: el nombre del tablero 1 ") for l in out), out)
+
+    def test_with_more_lists_than_shown_nothing_is_proposed(self):
+        fl = self.lists_fp()
+        self.fake.blists[self.BOARD] = [_row(1, "Backlog"), _row(2, "Done"), _row(3, "Hecho")] + [_row(n) for n in range(4, 56)]
+        code, out, err = self.run_board("lists", self.BOARD, "--confirm", fl)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.data_lines(out, "| propuesta: "), [])
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_PARTIAL, out.splitlines())
+        self.assertFalse(any(l.startswith("Aviso: las listas") and "coinciden" in l for l in out.splitlines()))
+        self.assertIn("no se propone ninguna", sl_cli.MSG_BOARD_LISTING_PARTIAL)
+
+    def test_unicode_lookalikes_never_match_a_state_and_get_a_fixed_warning(self):
+        fl = self.lists_fp()
+        self.fake.blists[self.BOARD] = [_row(1, "BAC\u212aLOG"), _row(2, "\u3000Done\u3000"), _row(3, "To Do\u00a0"),
+                                        _row(4, "D\u043ene"), _row(5, "Backlog")]
+        code, out, err = self.run_board("lists", self.BOARD, "--confirm", fl)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.data_lines(out, "| propuesta: "), ["| propuesta: " + STATUS["backlog"]])
+        lines = out.splitlines()
+        for n in (1, 2, 3, 4):
+            self.assertIn(sl_cli.MSG_BOARD_LISTING_NON_ASCII % ("de la lista", n), lines)
+        self.assertNotIn(sl_cli.MSG_BOARD_LISTING_NON_ASCII % ("de la lista", 5), lines)
+        i = lines.index("Lista 5: " + _hid(5))
+        self.assertEqual(lines[i + 2], "| propuesta: " + STATUS["backlog"])
+
+    def test_a_truncated_name_gets_the_fixed_warning_and_ascii_names_do_not(self):
+        fp = self.boards_fp()
+        self.fake.boards = [_row(1, "x" * 101), _row(2, "x" * 100), _row(3, "plain")]
+        out = self.run_board("boards", "--confirm", fp)[1].splitlines()
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_NON_ASCII % ("del tablero", 1), out)
+        self.assertNotIn(sl_cli.MSG_BOARD_LISTING_NON_ASCII % ("del tablero", 2), out)
+        self.assertNotIn(sl_cli.MSG_BOARD_LISTING_NON_ASCII % ("del tablero", 3), out)
+
+    def test_namesakes_are_grouped_with_casefold_and_nfkc(self):
+        fp = self.boards_fp()
+        self.fake.boards = [_row(1, "Stra\u00dfe"), _row(2, "STRASSE"), _row(3, "\uff21lfa"), _row(4, "alfa"), _row(5, "Otro")]
+        out = self.run_board("boards", "--confirm", fp)[1].splitlines()
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_SAME_NAME % ("los tableros", "1 y 2"), out)
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_SAME_NAME % ("los tableros", "3 y 4"), out)
+
+    def test_the_changed_text_does_not_promise_that_the_credentials_changed(self):
+        self.assertNotIn("las credenciales cambiaron", sl_cli.MSG_BOARD_LISTING_CHANGED)
+        self.assertIn("lo local o el estado de las credenciales cambio", sl_cli.MSG_BOARD_LISTING_CHANGED)
+
+    def test_the_two_no_token_texts_are_one_template(self):
+        self.assertFalse(hasattr(sl_cli, "MSG_BOARD_BOARDS_NO_TOKEN"))
+        self.assertFalse(hasattr(sl_cli, "MSG_BOARD_LISTS_NO_TOKEN"))
+        self.assertEqual(sl_cli.MSG_BOARD_LISTING_NO_TOKEN % ("tableros", sl_cli.BOARD_CREDENTIAL_STATES["absent"]), self.run_board("boards", env=None)[1].splitlines()[-1])
+
+    def test_the_metavar_and_the_docstrings_name_boards_and_lists(self):
+        import io as _io
+        buf = _io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            try:
+                sl_cli.build_parser().parse_args(["board", "-h"])
+            except SystemExit:
+                pass
+        self.assertIn("LISTA|CLAVE|TABLERO", buf.getvalue())
+        for fn in (sl_cli.cmd_board, sl_cli._board_form_problem):
+            self.assertIn("boards", fn.__doc__)
+            self.assertIn("lists", fn.__doc__)
+
+    def test_the_event_hook_sees_a_write_control(self):
+        path = os.path.join(self.tmp, "control7.txt")
+
+        def write():
+            with open(path, "wb") as f:
+                f.write(b"x")
+            os.remove(path)
+        self.watching(write)
+        self.assertIn("open", _T6_EVENTS)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1585,7 +1585,7 @@ def os_problems(text):
 # los nombres de la interfaz que fijo c04 (Client, read_credentials, TrelloError, preview_step, sync_step, describe_write, WriteInfo, probe_card).
 BOARD_NET_FUNCTIONS = ("_board_credentials", "_board_engine")
 SL_TRELLO_ALLOWED = ("Client", "read_credentials", "TrelloError", "preview_step", "sync_step", "describe_write", "WriteInfo", "probe_card",
-                      "list_info")
+                      "list_info", "list_boards", "board_lists")
 
 
 def board_net_problems(text):
@@ -2600,7 +2600,7 @@ class BoardNetVerifier(unittest.TestCase):
             "module-as-argument": base + "\ndef _board_engine():\n    import sl_trello\n    return _board_probe(sl_trello, 1)\n",
             "alias-assignment": base + "\ndef _board_engine():\n    import sl_trello\n    _t = sl_trello\n    return _t.Client\n",
             "no-import-in-credentials": base.replace("        import sl_trello\n", "        pass\n", 1),
-            "no-import-in-engine": base.replace("    import sl_trello\n    files = ctx[\"files\"]\n", "    files = ctx[\"files\"]\n", 1),
+            "no-import-in-engine": base.replace("    import sl_trello\n    if listing is not None:\n", "    if listing is not None:\n", 1),
             "transport-read-elsewhere": base + "\ndef _other():\n    return _BOARD_TRANSPORT\n",
             "transport-read-in-credentials": base.replace("    env = {}\n    for name in BOARD_ENV_NAMES:",
                                                           "    env = {}\n    _t = _BOARD_TRANSPORT\n    for name in BOARD_ENV_NAMES:", 1),
