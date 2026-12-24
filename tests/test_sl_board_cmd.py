@@ -1756,6 +1756,21 @@ class T2Check(CBase):
         self.assertIn("Como arreglarlo: " + sl_cli.BOARD_CHECK_FIX_CREDS_UNAVAILABLE, lines)
         self.assertFalse([l for l in lines if l.startswith("Huella")])
 
+    def test_the_board_json_line_carries_the_validated_list_id(self):
+        """T8 (revision): la pregunta de `check` toma el id de la lista de esta linea; es el de board.json, 24 hex validado."""
+        self.ready()
+        code, lines, err = self.check()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Comprobacion: board.json: bien (lista configurada, id %s)" % LIST_ID, lines)
+        self.assertRegex(LIST_ID, r"\A[0-9a-f]{24}\Z")
+
+    def test_the_boards_cut_line_is_a_fixed_warning(self):
+        """T8 (revision): la linea de recorte de tableros y de listas empieza por `Aviso:` (la skill la muestra)."""
+        for text in (sl_cli.MSG_BOARD_LISTING_MORE % (7, "tableros", 50), sl_cli.MSG_BOARD_LISTING_MORE % (2, "listas", 50)):
+            self.assertTrue(text.startswith("Aviso: hay "), text)
+            self.assertIn("que no se muestran", text)
+            self.assertIn("los nombres repetidos solo se comparan entre los mostrados", text)
+
     def test_no_board_json_points_to_init(self):
         state = self.ready()
         os.remove(self.board_path())
@@ -1874,7 +1889,8 @@ class T2Check(CBase):
         text = "\n".join(lines)
         for title in ("Title one", "Title two", "Title three"):
             self.assertNotIn(title, text)
-        self.assertNotIn(LIST_ID, text)
+        self.assertEqual(text.count(LIST_ID), 1)   # T8: solo el id de la lista, en su linea de board.json
+        self.assertIn("board.json: bien (lista configurada, id %s)" % LIST_ID, text)
         self.assertNotIn("c" * 24, text)
 
     def test_the_form_problem_table(self):
@@ -2540,17 +2556,17 @@ class T7Listing(CBase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(len(self.data_lines(out, "Tablero ")), 50)
         self.assertNotIn("Tablero 51:", out)
-        self.assertIn("... y 7 mas (se muestran 50 como mucho)", out.splitlines())
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_MORE % (7, "tableros", 50), out.splitlines())
         self.assertEqual(out.splitlines()[-1], "Fin de la lectura: 50 tableros")
         code, out, err = self.run_board("lists", self.BOARD, "--confirm", fl)
         self.assertEqual(len(self.data_lines(out, "Lista ")), 50)
-        self.assertIn("... y 2 mas (se muestran 50 como mucho)", out.splitlines())
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_MORE % (2, "listas", 50), out.splitlines())
         self.assertIn(sl_cli.MSG_BOARD_LISTING_PARTIAL, out.splitlines())
         self.assertEqual(self.data_lines(out, "| propuesta: "), [])
         # exactamente 50: ni `y N mas` ni aviso parcial
         self.fake.blists[self.BOARD] = [_row(n) for n in range(1, 51)]
         out = self.run_board("lists", self.BOARD, "--confirm", fl)[1]
-        self.assertFalse(any(l.startswith("... y") for l in out.splitlines()))
+        self.assertFalse(any(l.startswith("Aviso: hay ") for l in out.splitlines()))
         self.assertNotIn(sl_cli.MSG_BOARD_LISTING_PARTIAL, out.splitlines())
 
     def test_the_cap_holds_even_if_the_engine_returned_more(self):
@@ -2563,7 +2579,7 @@ class T7Listing(CBase):
         out = buf.getvalue()
         self.assertEqual(code, 0)
         self.assertEqual(len(self.data_lines(out, "Tablero ")), 50)
-        self.assertIn("... y 11 mas (se muestran 50 como mucho)", out.splitlines())
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_MORE % (11, "tableros", 50), out.splitlines())
 
     def test_skipped_rows_are_counted_with_a_fixed_warning(self):
         fp = self.boards_fp()

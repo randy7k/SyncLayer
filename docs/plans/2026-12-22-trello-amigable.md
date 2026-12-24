@@ -206,8 +206,8 @@ Formas nuevas, de sólo lectura, cada una tras su pregunta:
 booleano, `idBoard` validado y el nombre como `str` sin sustitutos sueltos, hasta `NAME_MAX` 512 unidades; si no, `bad_response`.
 `sl_cli` lo escapa y lo recorta; ningún nombre llega a un archivo.
 
-En la skill la elección se hace con `AskUserQuestion` sobre las filas impresas: hasta 4 opciones por pregunta (nombre escapado y
-número) más «Ninguno de estos», por tandas de 4. El id sale de la línea `Tablero <n>:` o `Lista <n>:`, nunca del nombre ni del
+En la skill la elección se hace con `AskUserQuestion` sobre las filas impresas: hasta 3 opciones por pregunta (etiqueta fija «Tablero <n>»/«Lista <n>»,
+nombre escapado e id en la descripción) más «Ninguno de estos» (máximo 4, límite de `AskUserQuestion`), por tandas de 3. El id sale de la línea `Tablero <n>:` o `Lista <n>:`, nunca del nombre ni del
 usuario. Elegir un tablero o una lista NO es confirmación de ninguna escritura.
 
 ### 3.5 Una lista por estado (A9 a A14)
@@ -455,7 +455,7 @@ Reglas para todas:
 **T8. Skill: configuración guiada y `check` con red (gestionado).**
 - Archivos: `tools/commands_src/board.md`, skills, manifiesto, `tests/test_commands.py`.
 - Pasos: forma `setup` hasta la elección de la lista (con esquema 1: la lista elegida va a `board init <lista>`); pregunta antes de
-  leer tableros (dice que lee los nombres de TODOS los tableros del token y que son texto de terceros); elección por tandas de 4;
+  leer tableros (dice que lee los nombres de TODOS los tableros del token y que son texto de terceros); elección por tandas de 3 más «Ninguno de estos»;
   id sólo de la línea del lanzador; pregunta y bloque de `check --confirm` (`No comprobar en Trello` primero, ninguna recomendada,
   `timeout: 600000`).
 - Pruebas: presencia con mutantes: cada pregunta con su opción de no hacerlo primero y ninguna recomendada; cada bloque `--confirm`

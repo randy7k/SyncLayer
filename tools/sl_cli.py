@@ -409,7 +409,8 @@ MSG_BOARD_LISTING_CHANGED = ("lo local o el estado de las credenciales cambio de
                              "esta lectura): no se abrio ninguna conexion. El usuario vuelve a ejecutar el comando sin --confirm")
 MSG_BOARD_LISTING_FAILED = "No se pudieron leer %s en Trello: %s%s. Que hacer: %s"
 MSG_BOARD_LISTING_EMPTY = "Sin %s en Trello"
-MSG_BOARD_LISTING_MORE = "... y %d mas (se muestran %d como mucho)"
+MSG_BOARD_LISTING_MORE = ("Aviso: hay %d %s mas que no se muestran (se muestran %d como mucho); los nombres repetidos solo se "
+                          "comparan entre los mostrados")
 MSG_BOARD_LISTING_SKIPPED = "Aviso: %d %s de Trello se descartaron por no tener la forma esperada"
 MSG_BOARD_LISTING_NAME_HIDDEN = ("Aviso: el nombre %s %d trae caracteres ocultos o saltos de linea (se muestra escapado; no se "
                                  "propone ningun estado para ese elemento). Que hacer: el usuario comprueba en Trello que es el que espera")
@@ -4700,7 +4701,7 @@ def _board_check_run(root, say):
         fix = {"absent": BOARD_CHECK_FIX_CREDS_ABSENT, "bad_form": BOARD_CHECK_FIX_CREDS_BAD}.get(cred_status, BOARD_CHECK_FIX_CREDS_UNAVAILABLE)
         point("credenciales de Trello", False, BOARD_CREDENTIAL_STATES[cred_status].split(" (")[0], fix)
     if board_status == "ok":
-        point("board.json", True, "lista configurada")
+        point("board.json", True, "lista configurada, id %s" % board["list"])
     else:
         ready = False
         if board_status == "unreadable":
@@ -4950,7 +4951,7 @@ def _board_listing(kind, fetch, trello_error, client, board_id=None):
         if len(group) > 1:
             _say(MSG_BOARD_LISTING_SAME_NAME % (the_plural, _board_join_words([str(n) for n in group])))
     if more:
-        _say(MSG_BOARD_LISTING_MORE % (more, cap))
+        _say(MSG_BOARD_LISTING_MORE % (more, plural, cap))
     if skipped:
         _say(MSG_BOARD_LISTING_SKIPPED % (skipped, _board_plural(skipped, "fila", "filas")))
     _say(MSG_BOARD_LISTING_DATA)
