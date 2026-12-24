@@ -7,7 +7,7 @@ priority: 104
 estimate: 5
 dependencies: c18
 sprint: s2
-status: In Progress
+status: Done
 branch: card/s2-c19-dashboard-pagina-escapada
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
