@@ -516,6 +516,9 @@ def step_s12(ctx):
     ambiguous = sl_cli._board_ambiguous(pairs)
     states = [state for state, _names in sl_cli.BOARD_STATE_NAMES]
     lines = ["listas leidas: %d" % len(pairs)]
+    if lists["more"]:
+        # como `board lists`: con listas sin mostrar no se propone nada (inconcluso)
+        return "SKIPPED", lines + ["hay listas fuera del tope de lectura: no se propone ninguna (inconcluso)"]
     for state in states:
         if state in proposal:
             lines.append("estado %s -> lista %s" % (state, proposal[state]))

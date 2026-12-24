@@ -1226,6 +1226,21 @@ class T1SummaryPure(unittest.TestCase):
         self.assertEqual(self.lines(out, total=3)[1:], ["- Se saltan 2: c01 (archivada en Trello), c02 (archivada en Trello).",
                                                        "- Sin cambios: 1 tarjeta."])
 
+    def test_an_archived_orphan_without_a_row_is_neither_skipped_nor_subtracted(self):
+        out = t1_out(plan=t1_plan(), warnings=[("archived", "c09")])
+        lines = sl_cli._board_summary_lines(out, 2, ["c01", "c02"])
+        self.assertEqual(lines, ["Resumen:", "- Sin cambios: 2 tarjetas."])
+        self.assertFalse(any("Se salta" in l for l in lines))
+        out = t1_out(plan=t1_plan(), warnings=[("archived", "c09"), ("archived", "c01")])
+        self.assertEqual(sl_cli._board_summary_lines(out, 2, ["c01", "c02"])[1:],
+                         ["- Se salta 1: c01 (archivada en Trello).", "- Sin cambios: 1 tarjeta."])
+
+    def test_a_failure_with_an_invalid_failed_key_shows_no_key(self):
+        for bad in (HOSTILE, "c9; rm", "", 5):
+            out = t1_out(code=1, reason="timeout", failed_key=bad)
+            motive, step = sl_cli.BOARD_PLAIN["timeout"]
+            self.assertEqual(self.lines(out), ["Resumen:", "- No se escribira nada: %s. Que hacer: %s." % (motive, step)])
+
     def test_numeric_order_not_text_order(self):
         actions = [t1_create("c10"), t1_create("c02"), t1_create("c100")]
         out = t1_out(plan=t1_plan(actions))
@@ -1768,7 +1783,7 @@ class T2Check(CBase):
         """T8 (revision): la linea de recorte de tableros y de listas empieza por `Aviso:` (la skill la muestra)."""
         for text in (sl_cli.MSG_BOARD_LISTING_MORE % (7, "tableros", 50), sl_cli.MSG_BOARD_LISTING_MORE % (2, "listas", 50)):
             self.assertTrue(text.startswith("Aviso: hay "), text)
-            self.assertIn("que no se muestran", text)
+            self.assertIn("sin mostrar", text)
             self.assertIn("los nombres repetidos solo se comparan entre los mostrados", text)
 
     def test_no_board_json_points_to_init(self):
@@ -2568,6 +2583,27 @@ class T7Listing(CBase):
         out = self.run_board("lists", self.BOARD, "--confirm", fl)[1]
         self.assertFalse(any(l.startswith("Aviso: hay ") for l in out.splitlines()))
         self.assertNotIn(sl_cli.MSG_BOARD_LISTING_PARTIAL, out.splitlines())
+
+    def test_one_extra_element_uses_the_singular_and_texts_are_neutral(self):
+        fp, fl = self.boards_fp(), self.lists_fp()
+        self.fake.boards = [_row(n) for n in range(1, 52)]
+        self.fake.blists[self.BOARD] = [_row(n) for n in range(1, 52)]
+        out = self.run_board("boards", "--confirm", fp)[1].splitlines()
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_MORE % (1, "tablero", 50), out)
+        self.assertFalse(any("1 tableros" in l for l in out))
+        out = self.run_board("lists", self.BOARD, "--confirm", fl)[1].splitlines()
+        self.assertIn(sl_cli.MSG_BOARD_LISTING_MORE % (1, "lista", 50), out)
+        for text in (sl_cli.MSG_BOARD_LISTING_NON_ASCII, sl_cli.MSG_BOARD_LISTING_NAME_HIDDEN):
+            self.assertNotIn("no se propone", text)
+
+    def test_texts_do_not_send_the_user_to_init_when_board_json_exists(self):
+        self.assertNotIn("otra con", sl_cli.MSG_BOARD_CHECK_LIST_CLOSED)
+        self.assertIn("board.json", sl_cli.MSG_BOARD_CHECK_LIST_CLOSED)
+        self.assertIn("board-map.json", sl_cli.MSG_BOARD_CHECK_LIST_CLOSED)
+        self.assertNotIn("usa otra lista", sl_cli.BOARD_PLAIN["list_suspect"][1])
+        self.assertIn("board.json", sl_cli.BOARD_PLAIN["list_suspect"][1])
+        self.assertIn("/sl-board setup", sl_cli.BOARD_CHECK_FIX_BOARD_ABSENT)
+        self.assertIn("/sl-board init LISTA", sl_cli.BOARD_CHECK_FIX_BOARD_ABSENT)
 
     def test_the_cap_holds_even_if_the_engine_returned_more(self):
         """Defensa en profundidad: `_board_listing` recorta por su cuenta (un resultado de sl_trello con mas filas que el tope)."""

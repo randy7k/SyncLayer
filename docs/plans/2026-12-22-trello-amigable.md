@@ -770,3 +770,8 @@ y PowerShell 7; la suite completa (sólo por módulos).
 5. A6 a A14 sin respuesta expresa: el plan aplica las recomendadas (resumen sin huellas, `check`, tres rutas GET, esquema 2 con
    cinco listas, `idList`, tope por destino, salto de listas ajenas, `setup` sin crear listas, Done y Cancelled archivadas a mano).
 6. T3 (aviso de tablero desfasado en `/sl-sprint`): hacerlo (recomendado) o no.
+
+## Desviaciones registradas en la revision final (T11)
+
+- La firma implementada es `_board_summary_lines(out, total=None, row_keys=None)` y no `(out, explain)`: `total` cuenta las tarjetas de la vista previa y `row_keys` limita los `Se salta` a las claves con fila.
+- La linea del nombre sale como `| Nombre de la lista (dato de Trello): ...` (`check`) y `| Nombre (dato de Trello): ...` (`boards` y `lists`), no como `| nombre: ...`.

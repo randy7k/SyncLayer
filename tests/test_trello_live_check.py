@@ -825,6 +825,15 @@ class ReadOnlySteps(Base):
         self.assertIn("[SKIPPED] S12", text)
         self.assertIn("fuera del tope", text)
 
+    def test_s12_with_more_lists_than_the_cap_is_skipped_even_if_all_states_are_listed(self):
+        names = STATE_NAMES + tuple("x%d" % i for i in range(st.LISTS_MAX - len(STATE_NAMES) + 1))
+        configure_board(self.fake, names=names)
+        code, text = self.run_main(steps="S12")
+        self.assertEqual(code, 0, text)
+        self.assertIn("[SKIPPED] S12", text)
+        self.assertNotIn("[PASS] S12", text)
+        self.assertIn("fuera del tope", text)
+
     def test_s11_without_s10_does_not_claim_the_board_matches(self):
         ctx = self.ctx()
         self.assertIsNone(ctx.board_id)

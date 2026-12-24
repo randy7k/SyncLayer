@@ -360,7 +360,8 @@ BOARD_CHECK_FIX_CREDS_ABSENT = ("define las variables de entorno SYNCLAYER_TRELL
 BOARD_CHECK_FIX_CREDS_BAD = ("al menos una de las dos variables SYNCLAYER_TRELLO_KEY y SYNCLAYER_TRELLO_TOKEN no tiene la forma esperada; "
                              "vuelve a definirlas antes de abrir Claude Code, nunca en el chat ni en el repositorio")
 BOARD_CHECK_FIX_CREDS_UNAVAILABLE = "no se pudo cargar el modulo de Trello del clon de SyncLayer; reinstala o actualiza el clon"
-BOARD_CHECK_FIX_BOARD_ABSENT = "configura la lista de Trello con `board init LISTA` (la lista son 24 hexadecimales)"
+BOARD_CHECK_FIX_BOARD_ABSENT = ("configura la lista de Trello con /sl-board setup (guiado) o /sl-board init LISTA (la lista son 24 "
+                                "hexadecimales)")
 BOARD_CHECK_FIX_BOARD_BAD = ("docs/product/board.json no se puede leer o su esquema no es el que esta version entiende (el 1); "
                              "corrigelo o borralo a mano y vuelve a configurarlo con `board init LISTA`")
 BOARD_CHECK_FIX_MAP_BAD = ("docs/product/board-map.json no se puede leer o su formato o esquema no es el esperado "
@@ -378,8 +379,9 @@ BOARD_CHECK_LIST_LABEL = "Lista del tablero"
 BOARD_CHECK_NAME_MAX = 100
 MSG_BOARD_CHECK_CHANGED = ("la comprobacion local cambio desde que se mostro la huella (o ya no esta lista): no se abrio ninguna "
                            "conexion. El usuario vuelve a ejecutar /sl-board check")
-MSG_BOARD_CHECK_LIST_CLOSED = ("Aviso: la lista esta archivada en Trello. Que hacer: el usuario la desarchiva en Trello o configura "
-                               "otra con `board init`")
+MSG_BOARD_CHECK_LIST_CLOSED = ("Aviso: la lista esta archivada en Trello. Que hacer: el usuario la desarchiva en Trello o cambia de "
+                               "lista a mano (borra docs/product/board.json, vacia docs/product/board-map.json y luego usa /sl-board "
+                               "setup o /sl-board init LISTA)")
 MSG_BOARD_CHECK_NAME_HIDDEN = ("Aviso: el nombre de la lista trae caracteres ocultos o saltos de linea (se muestran escapados). Que "
                                "hacer: el usuario comprueba en Trello que es la lista que espera")
 MSG_BOARD_CHECK_VERIFY_BOARD = "Aviso: el usuario comprueba en Trello que ese tablero es el suyo antes de sincronizar"
@@ -409,13 +411,13 @@ MSG_BOARD_LISTING_CHANGED = ("lo local o el estado de las credenciales cambio de
                              "esta lectura): no se abrio ninguna conexion. El usuario vuelve a ejecutar el comando sin --confirm")
 MSG_BOARD_LISTING_FAILED = "No se pudieron leer %s en Trello: %s%s. Que hacer: %s"
 MSG_BOARD_LISTING_EMPTY = "Sin %s en Trello"
-MSG_BOARD_LISTING_MORE = ("Aviso: hay %d %s mas que no se muestran (se muestran %d como mucho); los nombres repetidos solo se "
+MSG_BOARD_LISTING_MORE = ("Aviso: hay %d %s mas sin mostrar (se muestran %d como mucho); los nombres repetidos solo se "
                           "comparan entre los mostrados")
 MSG_BOARD_LISTING_SKIPPED = "Aviso: %d %s de Trello se descartaron por no tener la forma esperada"
-MSG_BOARD_LISTING_NAME_HIDDEN = ("Aviso: el nombre %s %d trae caracteres ocultos o saltos de linea (se muestra escapado; no se "
-                                 "propone ningun estado para ese elemento). Que hacer: el usuario comprueba en Trello que es el que espera")
+MSG_BOARD_LISTING_NAME_HIDDEN = ("Aviso: el nombre %s %d trae caracteres ocultos o saltos de linea (se muestra escapado). Que "
+                                 "hacer: el usuario comprueba en Trello que es el que espera")
 MSG_BOARD_LISTING_NON_ASCII = ("Aviso: el nombre %s %d tiene caracteres no ASCII o esta recortado: el usuario lo elige por el "
-                               "identificador, no por el nombre (no se propone ningun estado para ese elemento)")
+                               "identificador, no por el nombre")
 MSG_BOARD_LISTING_SAME_NAME = ("Aviso: %s %s tienen el mismo nombre; el usuario los distingue por el identificador, no por el nombre")
 MSG_BOARD_LISTING_AMBIGUOUS = ("Aviso: las listas %s coinciden con el estado %s: no se propone ninguna para ese estado. Que hacer: el "
                                "usuario renombra en Trello las que sobran")
@@ -476,7 +478,8 @@ BOARD_PLAIN = {
     "confirm_failed": ("no se pudo confirmar la escritura", "el usuario vuelve a leer con /sl-board"),
     "blocked": ("hay un problema en el tablero o en el mapa", "el usuario lo resuelve y vuelve a leer con /sl-board"),
     "list_suspect": ("la lista de Trello tiene %d tarjetas o mas y podria estar incompleta" % BOARD_LIST_SUSPECT,
-                     "el usuario archiva tarjetas que ya no necesita o usa otra lista"),
+                     "el usuario archiva tarjetas que ya no necesita o cambia de lista a mano (borra docs/product/board.json, "
+                     "vacia docs/product/board-map.json y luego usa /sl-board setup o /sl-board init LISTA)"),
     "desc_too_big": ("la descripcion de una tarjeta supera el maximo de Trello", "el usuario acorta las notas de la release"),
     "bad_input": ("los datos de la tarjeta no tienen la forma esperada", "el usuario revisa las tarjetas del repositorio"),
     "declined": ("la escritura cambio desde la lectura", "el usuario vuelve a leer con /sl-board"),
@@ -4081,16 +4084,18 @@ def _board_skip_line(keys):
                              _board_items(["%s (archivada en Trello)" % k for k in keys]))
 
 
-def _board_summary_lines(out, total=None):
+def _board_summary_lines(out, total=None, row_keys=None):
     """PURA: el bloque `Resumen:` de `board read` en espanol llano, a partir del resultado de preview_step (`out`). Usa SOLO claves cNN
     validadas, los nombres de campos de BOARD_FIELD_PLAIN, motivos de la tabla cerrada BOARD_PLAIN y numeros: nunca texto de Trello,
     titulos, identificadores, huellas ni credenciales (los titulos salen en las lineas `| ` de siempre). Un grupo por frase, en orden de
     clave y con tope de BOARD_SUMMARY_CAP claves (`y N mas`). `total` (cuantas tarjetas tiene la vista previa) permite contar las que no
-    cambian. Con un fallo o un bloqueo solo dice que no se escribira nada, el motivo y que hacer."""
+    cambian; `row_keys` (las claves de esas tarjetas), si se da, limita las `Se salta` a las que tienen fila (un aviso `archived` de una
+    clave huerfana del mapa no cuenta). Con un fallo o un bloqueo solo dice que no se escribira nada, el motivo y que hacer."""
     lines = ["Resumen:"]
     if out["code"] != 0:
         key = out.get("failed_key")
-        lines.append(_board_stop_line(out.get("reason"), [key] if type(key) is str else [], "No se escribira nada",
+        valid = [key] if type(key) is str and sl_product.valid_key(key) else []
+        lines.append(_board_stop_line(out.get("reason"), valid, "No se escribira nada",
                                       _board_failure_pair(out)))
         return lines
     problems = [(r, k) for r, k in out["view_problems"] if type(k) is str and sl_product.valid_key(k)]
@@ -4119,6 +4124,9 @@ def _board_summary_lines(out, total=None):
             updates[action["key"]] = [word for name, word in BOARD_FIELD_PLAIN if name in action["fields"]]
     creates = _board_valid_keys(creates)
     skipped = _board_valid_keys(k for r, k in out["warnings"] if r == "archived")
+    if row_keys is not None:
+        have = set(k for k in row_keys if type(k) is str)
+        skipped = [k for k in skipped if k in have]
     if creates:
         lines.append("- %s %d %s: %s." % (_board_plural(len(creates), "Se creara", "Se crearan"), len(creates),
                                           _board_plural(len(creates), "tarjeta", "tarjetas"), _board_items(creates)))
@@ -4373,12 +4381,12 @@ def _board_saved_lines(cur, ok):
             _say(MSG_BOARD_MAP_CHANGED, sys.stderr)
 
 
-def _board_show_read(out, explain, describe, total=None):
+def _board_show_read(out, explain, describe, total=None, row_keys=None):
     """La salida de `board read` a partir del resultado de preview_step. Solo lineas fijas, claves cNN validadas, la huella y las lineas
     de describe_write con el prefijo `| `; nunca texto del tablero. Exit 1 si no se pudo leer o el plan esta bloqueado."""
     if out["listed"] is not None:
         _say(MSG_BOARD_LISTED % (out["listed"], BOARD_LIST_SUSPECT))
-    for line in _board_summary_lines(out, total):
+    for line in _board_summary_lines(out, total, row_keys):
         _say(line)
     if out["code"] != 0:
         _say(_board_failure_line(explain, out), sys.stderr)
@@ -4474,7 +4482,7 @@ def _board_engine(root, ctx, key, fingerprint, probe=None, check=False, listing=
         return _board_probe(sl_trello.probe_card, sl_trello.TrelloError, client, list_id, probe, explain)
     if key is None:
         return _board_show_read(sl_trello.preview_step(client, list_id, ctx["rows"], mapping), explain, sl_trello.describe_write,
-                                len(ctx["rows"]))
+                                len(ctx["rows"]), [row["key"] for row in ctx["rows"]])
     cur = {"cards": dict(mapping["cards"]), "etag": files["map_etag"], "saved": False, "writing": False}
     result = None
     try:
@@ -4928,8 +4936,8 @@ def _board_listing(kind, fetch, trello_error, client, board_id=None):
     found = {}
     if kind == "lists" and not more:
         found = _board_match_states(candidates)
-        by_id = dict((ids[0], _sp_status(state)) for state, ids in found.items() if len(ids) == 1)
-        ambiguous = [state for state, _names in BOARD_STATE_NAMES if len(found.get(state, ())) > 1]
+        by_id = dict((ident, _sp_status(state)) for state, ident in _board_propose(candidates).items())
+        ambiguous = _board_ambiguous(candidates)
     names = {}
     for number, (row, (shown, hidden), ok) in enumerate(zip(rows, shown_rows, plain), 1):
         _say("%s %d: %s%s" % (label, number, row["id"], closed_text if row["closed"] else ""))
@@ -4951,7 +4959,7 @@ def _board_listing(kind, fetch, trello_error, client, board_id=None):
         if len(group) > 1:
             _say(MSG_BOARD_LISTING_SAME_NAME % (the_plural, _board_join_words([str(n) for n in group])))
     if more:
-        _say(MSG_BOARD_LISTING_MORE % (more, plural, cap))
+        _say(MSG_BOARD_LISTING_MORE % (more, _board_plural(more, word, plural), cap))
     if skipped:
         _say(MSG_BOARD_LISTING_SKIPPED % (skipped, _board_plural(skipped, "fila", "filas")))
     _say(MSG_BOARD_LISTING_DATA)

@@ -986,7 +986,7 @@ CLAUDE_FRIENDLY_REQUIRED = (
     ("listar tableros revela los nombres de todos", r"nombres de TODOS los tableros abiertos"),
     ("el 404 de la lectura de listas", r"404 de la lectura de listas"),
     ("sin propuesta con more mayor que 0", r"Con `more` mayor que 0 no hay propuesta"),
-    ("deuda Minor: plural y frase sin fijar", r"DEUDA Minor abierta.{0,300}1 tableros mas.{0,200}show it in Spanish and stop"),
+    ("deuda Minor: frase sin fijar", r"DEUDA Minor abierta.{0,300}show it in Spanish and stop"),
     ("mejora anotada: mover las funciones puras a sl_boardmap", r"mover las funciones puras a `sl_boardmap`"),
     ("correcciones sin re-revisar salvo T4 y T8", r"NO fueron re-revisadas, salvo T4 y T8"),
     ("por modulo, sin tests.test_sl_cli entero", r"no corras `tests\.test_sl_cli` entero"),
