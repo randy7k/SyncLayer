@@ -6,8 +6,8 @@ requirement: FR-11
 priority: 60
 estimate: 5
 dependencies: -
-sprint: s2
-status: To Do
+sprint: -
+status: Backlog
 branch: -
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
