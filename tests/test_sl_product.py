@@ -3742,5 +3742,67 @@ class B13Remote(unittest.TestCase):
                 self.assertTrue(any(expected in item for item in found), (name, expected, found[:5]))
 
 
+class C18PointsDone(unittest.TestCase):
+    """c18, T1: `points_done` es la fuente unica de los puntos terminados de un sprint."""
+
+    def mixed(self):
+        """Sprint 1 abierto con c01 done (2), c02 doing (2) y c03 todo (2)."""
+        state, deps = open_state(("c01", "c02", "c03"))
+        state = move_doing(state, "c01", deps)
+        state = sp.next_state(state, "move", key="c01", to="done", now=NOW2, deps=deps)
+        state = move_doing(state, "c02", deps, now=NOW2)
+        return state, deps
+
+    def test_counts_only_done_cards_of_the_sprint(self):
+        state, _ = self.mixed()
+        self.assertEqual(sp.points_done(state, 1), 2)
+
+    def test_other_sprints_and_empty_sprints_count_zero(self):
+        state, _ = self.mixed()
+        self.assertEqual(sp.points_done(state, 2), 0)
+        self.assertEqual(sp.points_done(sp.initial_state(), 1), 0)
+
+    def test_points_none_counts_zero(self):
+        state, _ = self.mixed()
+        state["cards"]["c01"]["points"] = None
+        self.assertEqual(sp.points_done(state, 1), 0)
+
+    def test_a_done_card_of_another_sprint_is_not_counted(self):
+        state, _ = self.mixed()
+        state["cards"]["c01"]["sprint"] = 2
+        self.assertEqual(sp.points_done(state, 1), 0)
+        self.assertEqual(sp.points_done(state, 2), 2)
+
+    def test_it_does_not_modify_the_state(self):
+        import copy
+        state, _ = self.mixed()
+        before = copy.deepcopy(state)
+        sp.points_done(state, 1)
+        self.assertEqual(state, before)
+
+    def test_close_leaves_the_same_points_done_and_the_same_bytes(self):
+        import copy
+        state, _ = self.mixed()
+        closed = sp.next_state(state, "close", now="2026-12-12T10:00:00Z")
+        expected = copy.deepcopy(state)
+        for key in ("c02", "c03"):
+            entry = expected["cards"][key]
+            entry["intervals"] = closed["cards"][key]["intervals"]
+            entry["state"], entry["sprint"], entry["points"] = "backlog", None, None
+        live = expected["sprints"][0]
+        live["state"], live["closed"], live["points_done"] = "closed", "2026-12-12T10:00:00Z", 2
+        self.assertEqual(closed["sprints"][0]["points_done"], sp.points_done(state, 1))
+        self.assertEqual(sp.serialize_state(closed), sp.serialize_state(expected))
+
+    def test_a_mutant_counting_doing_too_is_detected(self):
+        state, _ = self.mixed()
+        mutant = load_mutant([('entry["state"] == "done" and entry["sprint"] == n',
+                               'entry["state"] in ("done", "doing") and entry["sprint"] == n')])
+        self.assertEqual(mutant.points_done(state, 1), 4)
+        self.assertNotEqual(mutant.points_done(state, 1), sp.points_done(state, 1))
+        closed = mutant.next_state(state, "close", now="2026-12-12T10:00:00Z")
+        self.assertNotEqual(closed["sprints"][0]["points_done"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

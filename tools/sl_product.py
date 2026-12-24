@@ -1297,19 +1297,27 @@ def _measure(state, measures, sprint_tokens):
     live["measured_tokens"] = sprint_tokens if live["measured_tokens"] is None else max(live["measured_tokens"], sprint_tokens)
 
 
+def points_done(state, n):
+    """Puntos terminados del sprint `n`: suma de `points` (None cuenta 0) de las tarjetas `done` con `sprint == n`. Pura: no
+    modifica `state`, que debe ser un estado ya validado. Fuente unica del cierre y del tablero."""
+    total = 0
+    for entry in state["cards"].values():
+        if entry["state"] == "done" and entry["sprint"] == n:
+            total += entry["points"] or 0
+    return total
+
+
 def _close(state, now):
     _require_timestamp(now)
     live = _live_sprint(state)
     if live is None or live["state"] != "open":
         _fail("bad_transition")
     _require_not_before_last(state, now)
-    done_points = 0
+    done_points = points_done(state, live["n"])
     for entry in state["cards"].values():
         if entry["sprint"] != live["n"]:
             continue
-        if entry["state"] == "done":
-            done_points += entry["points"] or 0
-        elif entry["state"] in ("todo", "doing"):
+        if entry["state"] in ("todo", "doing"):
             _close_interval(entry, now)
             entry["state"] = "backlog"
             entry["sprint"] = None

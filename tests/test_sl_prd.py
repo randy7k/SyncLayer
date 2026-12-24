@@ -948,7 +948,9 @@ SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MEASURE_MAX", "MESSAGES", "read_ar
               # Fase 13B, T2 (`release`): salto de version, remoto efectivo y valido, version y remoto por defecto
               "next_version", "BUMPS", "VERSION_RE", "valid_remote", "effective_remote", "DEFAULT_REMOTE",
               # tarjeta c02 (`backlog preview`): comprobacion pura de caracteres ocultos del cuerpo de las notas
-              "has_hidden_chars")
+              "has_hidden_chars",
+              # tarjeta c18 (T4): puntos terminados de un sprint, la misma funcion que usa el cierre
+              "points_done")
 # Las funciones que llaman a la escritura del area y los nombres de sus cuatro argumentos (T3: `_prd_write`; T4: `_backlog_write`; T5: `_sprint_write`).
 WRITERS = {"_prd_write": ["root", "STATE_REL", "text", "etag"], "_backlog_write": ["root", "rel", "text", "etag"],
            "_sprint_write": ["root", "rel", "text", "etag"],
