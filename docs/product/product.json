@@ -17,8 +17,8 @@
   "c15": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "listas-configurables", "sprint": null, "state": "backlog"},
   "c16": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "crear-listas-faltantes", "sprint": null, "state": "backlog"},
   "c17": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "comando-crear-listas", "sprint": null, "state": "backlog"},
-  "c18": {"id": "s2-c18-dashboard-datos-proyecto", "intervals": [["2026-12-24T19:29:26Z", "2026-12-24T21:55:52Z"]], "measure": {"agent_seconds": 75436, "cache_creation_tokens": 5632624, "cache_read_tokens": 95420849, "calls": 22, "doubtful": 0, "input_tokens": 844, "output_tokens": 465460, "requests": 421, "wall_seconds": 8786}, "points": 8, "release": null, "slug": "dashboard-datos-proyecto", "sprint": 2, "state": "done"},
-  "c19": {"id": "s2-c19-dashboard-pagina-escapada", "intervals": [["2026-12-24T21:56:54Z", "2026-12-24T23:17:24Z"]], "measure": null, "points": 5, "release": null, "slug": "dashboard-pagina-escapada", "sprint": 2, "state": "done"},
+  "c18": {"id": "s2-c18-dashboard-datos-proyecto", "intervals": [["2026-12-24T19:29:26Z", "2026-12-24T21:55:52Z"]], "measure": {"agent_seconds": 93940, "cache_creation_tokens": 6166737, "cache_read_tokens": 99366818, "calls": 24, "doubtful": 0, "input_tokens": 882, "output_tokens": 514457, "requests": 440, "wall_seconds": 8786}, "points": 8, "release": null, "slug": "dashboard-datos-proyecto", "sprint": 2, "state": "done"},
+  "c19": {"id": "s2-c19-dashboard-pagina-escapada", "intervals": [["2026-12-24T21:56:54Z", "2026-12-24T23:17:24Z"]], "measure": {"agent_seconds": 26121, "cache_creation_tokens": 3088016, "cache_read_tokens": 36510749, "calls": 12, "doubtful": 0, "input_tokens": 328, "output_tokens": 224182, "requests": 164, "wall_seconds": 4830}, "points": 5, "release": null, "slug": "dashboard-pagina-escapada", "sprint": 2, "state": "done"},
   "c20": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "dashboard-refresco-una-accion", "sprint": 2, "state": "todo"},
   "c21": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "referencia-semanal-tokens", "sprint": null, "state": "backlog"},
   "c22": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "presupuesto-sprint-porcentaje", "sprint": null, "state": "backlog"},
@@ -38,7 +38,7 @@
  "schema": 1,
  "sprints": [
   {"added": [], "budget_tokens": 250000000, "cap_days": 14, "closed": "2026-12-24T17:05:24Z", "committed": ["c01", "c02", "c03", "c04", "c05"], "dropped": [], "measured_tokens": 391790595, "n": 1, "points_committed": 24, "points_done": 24, "started": "2026-12-19T05:26:44Z", "state": "closed"},
-  {"added": ["c18", "c19", "c20"], "budget_tokens": 350000000, "cap_days": 14, "closed": null, "committed": ["c10", "c11", "c12", "c13", "c14"], "dropped": ["c10", "c11", "c12", "c13", "c14"], "measured_tokens": 101519777, "n": 2, "points_committed": 28, "points_done": null, "started": "2026-12-24T17:09:03Z", "state": "open"}
+  {"added": ["c18", "c19", "c20"], "budget_tokens": 350000000, "cap_days": 14, "closed": null, "committed": ["c10", "c11", "c12", "c13", "c14"], "dropped": ["c10", "c11", "c12", "c13", "c14"], "measured_tokens": 145872169, "n": 2, "points_committed": 28, "points_done": null, "started": "2026-12-24T17:09:03Z", "state": "open"}
  ],
  "version": "1.0.0"
 }
