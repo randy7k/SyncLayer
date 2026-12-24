@@ -11,7 +11,7 @@
   "c09": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "verificaciones-en-real", "sprint": null, "state": "backlog"}
  },
  "config": {"budget_tokens": 250000000, "cap_days": 14, "integration_branch": "main"},
- "prd": {"approved": "2026-12-19T04:55:27Z", "sha256": "61ab6fb8e2c4f6ba854a7671858a1d5c22ca4fe94837bf056c8e11929a137749"},
+ "prd": {"approved": "2026-12-24T16:54:43Z", "sha256": "ef2d9c06fa1be626c9fa28c5b79603793fde5803e44a3023cccc5be786f68426"},
  "releases": [],
  "schema": 1,
  "sprints": [
