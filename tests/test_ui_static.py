@@ -1709,6 +1709,7 @@ class NoHiddenChars(unittest.TestCase):
                   os.path.join(HERE, "test_phase13b_verif.py"),
                   os.path.join(ROOT, "tools", "sl_board.py"), os.path.join(HERE, "test_sl_board.py"),
                   os.path.join(ROOT, "tools", "sl_dash.py"), os.path.join(HERE, "test_sl_dash.py"), os.path.join(HERE, "test_sl_dash_data.py"),
+                  os.path.join(ROOT, "tools", "sl_dashpage.py"), os.path.join(HERE, "test_sl_dashpage.py"),
                   os.path.join(HERE, "test_sl_board_cli.py"),
                   os.path.join(HERE, "test_sl_board_cmd.py"),
                   os.path.join(HERE, "test_sl_board_engine.py"),

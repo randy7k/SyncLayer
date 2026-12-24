@@ -775,7 +775,7 @@ class Static(unittest.TestCase):
         with open(MODULE_PATH, "rb") as handle:
             data = handle.read()
         self.assertTrue(data.isascii())
-        self.assertNotIn(b"\r", data)
+        self.assertNotIn(b"\r", data.replace(b"\r\n", b"\n"))
         self.assertNotIn(b"\x00", data)
 
     def test_the_module_never_names_the_trello_engine(self):

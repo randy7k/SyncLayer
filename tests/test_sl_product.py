@@ -3804,5 +3804,41 @@ class C18PointsDone(unittest.TestCase):
         self.assertNotEqual(closed["sprints"][0]["points_done"], 2)
 
 
+class C19Lookalikes(unittest.TestCase):
+    def test_every_space_but_the_plain_one_is_flagged(self):
+        for n in [0x00A0, 0x1680] + list(range(0x2000, 0x200B)) + [0x202F, 0x205F, 0x3000]:
+            self.assertEqual(sp.lookalike_indexes("a" + chr(n) + "b"), {1}, hex(n))
+        self.assertEqual(sp.lookalike_indexes("a b"), set())
+
+    def test_only_a_mark_that_follows_another_mark_is_flagged(self):
+        mark = "\u030d"
+        self.assertEqual(sp.lookalike_indexes("a" + mark), set())
+        self.assertEqual(sp.lookalike_indexes("a" + mark * 4), {2, 3, 4})
+        self.assertEqual(sp.lookalike_indexes("a" + mark + "b" + mark), set())
+        self.assertEqual(sp.lookalike_indexes("a\u0488" + mark), {2})
+        self.assertEqual(sp.lookalike_indexes("a\u0903" + mark), {2})
+        self.assertEqual(sp.lookalike_indexes(mark + mark), {0, 1})
+
+    def test_a_mark_at_index_zero_has_no_base_and_is_flagged(self):
+        self.assertEqual(sp.lookalike_indexes("\u0301Login"), {0})
+        self.assertEqual(sp.lookalike_indexes("\u0301"), {0})
+        self.assertEqual(sp.lookalike_indexes("\u0488x"), {0})
+        self.assertEqual(sp.lookalike_indexes("\u0903x"), set())
+        mutant = load_mutant([("    out = set()\n    prev_mark = True", "    out = set()\n    prev_mark = False")])
+        self.assertEqual(mutant.lookalike_indexes("\u0301Login"), set())
+
+    def test_a_mark_after_each_hidden_char_is_not_stacked(self):
+        text = "a" + ("\u0301\u200d") * 50
+        self.assertEqual(sp.lookalike_indexes(text), set())
+
+    def test_empty_and_plain_text(self):
+        self.assertEqual(sp.lookalike_indexes(""), set())
+        self.assertEqual(sp.lookalike_indexes("Hola, mundo 123"), set())
+
+    def test_has_hidden_chars_does_not_change(self):
+        for c in ("\u00a0", "\u3000", "\u030d"):
+            self.assertFalse(sp.has_hidden_chars("a" + c + c))
+
+
 if __name__ == "__main__":
     unittest.main()

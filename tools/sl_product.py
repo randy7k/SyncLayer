@@ -214,6 +214,23 @@ def has_hidden_chars(text):
     return False
 
 
+def lookalike_indexes(text):
+    """Indices de los caracteres de `text` que pueden imitar vacio o apilarse sobre otro: todo espacio Zs distinto de
+    U+0020 y toda marca Mn o Me que sigue a otra marca (Mn, Mc o Me; se permite una por caracter base) o que abre el
+    texto (sin base propia, se apoyaria en el espacio vecino). Aparte de has_hidden_chars, que no cambia: lo usa quien
+    muestra texto ajeno y quiere verlos escritos."""
+    out = set()
+    prev_mark = True
+    for i, c in enumerate(text):
+        cat = unicodedata.category(c)
+        if cat == "Zs" and c != " ":
+            out.add(i)
+        if cat in ("Mn", "Me") and prev_mark:
+            out.add(i)
+        prev_mark = cat in ("Mn", "Mc", "Me")
+    return out
+
+
 def canonical_sha256(text):
     """SHA-256 del texto UTF-8 con CRLF convertido a LF (el hash canonico del producto)."""
     if type(text) is not str:
