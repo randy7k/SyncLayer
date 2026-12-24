@@ -1134,6 +1134,24 @@ class TracebackHygiene(unittest.TestCase):
         err = self.raised(lambda: transport.send("GET", "/otra", None, headers, 15, 10, self.clock() + 30))
         self.assertEqual(secret_in_frames(err, self.secrets), [])
 
+    def test_the_configuration_reads_leave_no_secret_in_any_frame(self):
+        bid = "6a" + "00" * 10 + "01"
+        lid = "a1" * 12
+        calls = (lambda c: st.list_boards(c), lambda c: st.board_lists(c, bid), lambda c: st.list_info(c, lid))
+        makers = (lambda: Resp(500), lambda: Resp(302), lambda: Resp(404), lambda: Resp(200, b"{rota"),
+                  lambda: Resp(200, b"{}"), lambda: Resp(200, b'[{"id": 5}]'), lambda: Resp(200, b"x" * (st.RESPONSE_MAX + 1)))
+        for call in calls:
+            for make in makers:
+                err = self.raised(lambda: call(self.client(make())))
+                self.assertEqual(secret_in_frames(err, self.secrets), [])
+            for stage in ("connect", "request", "response"):
+                err = self.raised(lambda: call(self.client((stage, OSError("x")))))
+                self.assertEqual(secret_in_frames(err, self.secrets), [])
+        err = self.raised(lambda: st.board_lists(self.client(), "mal"))
+        self.assertEqual(secret_in_frames(err, self.secrets), [])
+        err = self.raised(lambda: st.list_info(self.client(), "mal"))
+        self.assertEqual(secret_in_frames(err, self.secrets), [])
+
     def test_the_credential_errors_leave_no_secret_in_any_frame(self):
         for call in (lambda: st.Credentials(self.key, "mal valor"), lambda: st.Credentials("mal valor", self.token),
                      lambda: st.read_credentials(env("mal valor", self.token)),
@@ -1273,8 +1291,13 @@ class FakeTrello:
         self.cards = {}
         self.n = 0
         self.log = []
-        self.script = {"POST": [], "PUT": [], "GETCARD": [], "GETLIST": []}
+        self.script = {"POST": [], "PUT": [], "GETCARD": [], "GETLIST": [], "GETBOARDS": [], "GETBLISTS": [],
+                       "GETLINFO": []}
         self.hide_closed = False  # como Trello: la lista no devuelve las archivadas
+        # configuracion guiada (T5): tableros del miembro, listas por tablero e informacion por lista
+        self.boards = []
+        self.blists = {}
+        self.linfos = {}
 
     def add(self, name, desc, closed=False, list_id=None):
         self.n += 1
@@ -1299,7 +1322,14 @@ class FakeTrello:
         if method in ("POST", "PUT"):
             kind = method
         else:
-            kind = "GETLIST" if "/lists/" in path else "GETCARD"
+            if path.startswith("/1/members/me/boards"):
+                kind = "GETBOARDS"
+            elif path.startswith("/1/boards/"):
+                kind = "GETBLISTS"
+            elif path.startswith("/1/lists/") and not path.endswith("/cards"):
+                kind = "GETLINFO"
+            else:
+                kind = "GETLIST" if "/lists/" in path else "GETCARD"
         step = self.script[kind].pop(0) if self.script[kind] else None
         if step is not None and step[0] == "error":
             raise st.TrelloError(step[1])
@@ -1322,6 +1352,16 @@ class FakeTrello:
         return tid
 
     def _normal(self, kind, path, parsed):
+        if kind == "GETBOARDS":
+            return 200, json.dumps(self.boards).encode("ascii")
+        if kind == "GETBLISTS":
+            ident = path[len("/1/boards/"):-len("/lists?fields=name,closed&filter=open")]
+            return 200, json.dumps(self.blists.get(ident, [])).encode("ascii")
+        if kind == "GETLINFO":
+            ident = path[len("/1/lists/"):-len("?fields=name,closed,idBoard")]
+            if ident not in self.linfos:
+                return 404, b"{}"
+            return 200, json.dumps(self.linfos[ident]).encode("ascii")
         if kind == "GETLIST":
             ident = path[len("/1/lists/"):-len("/cards")]
             out = []
@@ -2825,3 +2865,466 @@ class EngineStatic(unittest.TestCase):
                     and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value in ("POST", "PUT"):
                 sites.append(node.args[0].value)
         self.assertEqual(sorted(sites), ["POST", "PUT"])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# T5 (Trello amigable): rutas GET de configuracion guiada (tableros, listas de un tablero, informacion de una lista)
+
+def hid(n):
+    return "%024x" % (0x6a0000000000000000000000 + n)
+
+
+BOARD_ID = hid(1)
+BOARDS_PATH = "/1/members/me/boards?fields=name,closed&filter=open"
+BLISTS_PATH = "/1/boards/%s/lists?fields=name,closed&filter=open" % BOARD_ID
+LINFO_PATH = "/1/lists/%s?fields=name,closed,idBoard" % ID
+NEW_PATHS = (BOARDS_PATH, BLISTS_PATH, LINFO_PATH)
+
+TEMPLATE_STARTS = ("/1/", "/lists?", "?fields=")
+EXPECTED_TEMPLATES = {"/1/cards", "/1/cards/", "/1/cards/%s", "/1/lists/", "/1/lists/%s/cards", "/1/lists/%s%s",
+                      "/1/boards/", "/1/boards/%s%s", "/1/members/me/boards?fields=name,closed&filter=open",
+                      "?fields=name,desc,closed,idList", "/lists?fields=name,closed&filter=open",
+                      "?fields=name,closed,idBoard"}
+CONFIG_FUNCS = ("list_boards", "board_lists", "list_info")
+
+
+def _config_route_templates(text):
+    """Conjunto de las cadenas de ruta y de query del modulo, sin docstrings: la lista cerrada de plantillas."""
+    tree = ast.parse(text)
+    docs = _docstrings(tree)
+    return set(node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
+               and id(node) not in docs and node.value.startswith(TEMPLATE_STARTS))
+
+
+def _config_get_only_problems(text):
+    """Cada funcion de configuracion hace UNA llamada `request` y con el literal "GET"."""
+    problems = []
+    tree = ast.parse(text)
+    for func in tree.body:
+        if isinstance(func, ast.FunctionDef) and func.name in CONFIG_FUNCS:
+            calls = [n for n in ast.walk(func) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                     and n.func.attr == "request"]
+            if len(calls) != 1 or not (calls[0].args and isinstance(calls[0].args[0], ast.Constant)
+                                       and calls[0].args[0].value == "GET"):
+                problems.append(func.name)
+    return problems
+
+
+class ConfigRoutes(ClientCase):
+    """Las tres plantillas nuevas: solo GET, ids de 24 hex, ninguna otra query, la credencial nunca en la URL."""
+
+    def send(self, method, path, items=None):
+        f = Factory(*(items or [Resp(200, b"[]")]))
+        clock = Clock()
+        tr = st.HttpsTransport(f, clock=clock)
+        out = tr.send(method, path, None, {"Accept": "application/json"}, 15, st.RESPONSE_MAX, clock() + 30)
+        return out, f
+
+    def refused(self, method, path, body=None):
+        f = Factory(Resp(200, b"[]"))
+        tr = st.HttpsTransport(f, clock=Clock())
+        with self.assertRaises(st.TrelloError) as ctx:
+            tr.send(method, path, body, {}, 15, 100, 2000.0)
+        self.assertIn(ctx.exception.reason, ("bad_response", "bad_list_id"), (method, path))
+        self.assertEqual(f.log, [], (method, path))
+        self.assertEqual(f.conns, [], (method, path))
+
+    def test_the_three_templates_are_accepted_for_get(self):
+        for path in NEW_PATHS:
+            out, f = self.send("GET", path)
+            self.assertEqual(out, (200, b"[]"))
+            self.assertEqual(f.log[0]["url"], path)
+        self.assertEqual(st._classify("GET", BOARDS_PATH), "boards")
+        self.assertEqual(st._classify("GET", BLISTS_PATH), "blists")
+        self.assertEqual(st._classify("GET", LINFO_PATH), "linfo")
+        self.assertEqual(st._classify("GET", LIST_PATH), "list")
+        self.assertEqual(st._classify("GET", CARD_GET), "card")
+
+    def test_the_template_layer_uses_bad_response_for_the_config_routes(self):
+        for ident in ("x", ID.upper(), ID[:23], ID + "a"):
+            for path in ("/1/boards/%s/lists?fields=name,closed&filter=open" % ident,
+                         "/1/lists/%s?fields=name,closed,idBoard" % ident):
+                with self.assertRaises(st.TrelloError) as ctx:
+                    st._classify("GET", path)
+                self.assertEqual(ctx.exception.reason, "bad_response", path)
+        with self.assertRaises(st.TrelloError) as ctx:
+            st._classify("POST", LINFO_PATH)
+        self.assertEqual(ctx.exception.reason, "bad_response")
+
+    def test_post_put_and_other_methods_are_refused_without_a_connection(self):
+        for path in NEW_PATHS:
+            for method in ("POST", "PUT", "DELETE", "PATCH", "HEAD", None, 5):
+                self.refused(method, path, b"{}" if method == "POST" else None)
+
+    def test_an_invalid_id_is_refused(self):
+        bad_ids = ["", "x", ID.upper(), ID[:23], ID + "a", "g" * 24, ID[:12] + "/" + ID[13:], ID[:12] + "?" + ID[13:],
+                   "..", "../" + ID[:21], ID + "/..", ID[:20] + "\r\nX: y"]
+        for ident in bad_ids:
+            self.refused("GET", "/1/boards/%s/lists?fields=name,closed&filter=open" % ident)
+            self.refused("GET", "/1/lists/%s?fields=name,closed,idBoard" % ident)
+
+    def test_another_query_or_path_is_refused(self):
+        others = [BOARDS_PATH + "&key=x", BOARDS_PATH + "&fields=id", BOARDS_PATH.replace("filter=open", "filter=all"),
+                  BOARDS_PATH.replace("name,closed", "name,closed,id"), BOARDS_PATH.replace("filter=open", "filter=open,closed"),
+                  "/1/members/me/boards", "/1/members/me/boards?filter=open", "/1/members/me/boards?fields=name,closed",
+                  "/1/members/me?fields=name,closed", "/1/members/other/boards?fields=name,closed&filter=open",
+                  BLISTS_PATH + "&token=x", BLISTS_PATH.replace("filter=open", "filter=all"),
+                  BLISTS_PATH.replace("name,closed", "name,closed,idBoard"), "/1/boards/%s/lists" % BOARD_ID,
+                  "/1/boards/%s?fields=name,closed&filter=open" % BOARD_ID,
+                  "/1/boards/%s/cards?fields=name,closed&filter=open" % BOARD_ID,
+                  "/1/boards/%s/lists/x?fields=name,closed&filter=open" % BOARD_ID,
+                  "/1/boards//lists?fields=name,closed&filter=open", "/1/boards/lists?fields=name,closed&filter=open",
+                  LINFO_PATH + "&key=x", LINFO_PATH.replace("closed,idBoard", "closed"),
+                  LINFO_PATH.replace("name,closed,idBoard", "name,closed,idBoard,desc"), "/1/lists/%s" % ID,
+                  "/1/lists/%s?fields=name,closed,idBoard&filter=open" % ID,
+                  "/1/lists/%s/cards?fields=name,closed,idBoard" % ID, "/1/lists/%s/actions?fields=name,closed,idBoard" % ID,
+                  "/1/cards/%s?fields=name,closed,idBoard" % ID, "https://evil.example" + BOARDS_PATH, " " + BOARDS_PATH,
+                  BOARDS_PATH + " ", BOARDS_PATH + "\r\nX: y", "/" + BOARDS_PATH]
+        for path in others:
+            self.refused("GET", path)
+
+    def test_the_old_templates_still_work(self):
+        self.send("GET", LIST_PATH)
+        self.send("GET", CARD_GET)
+        self.send("PUT", CARD_PUT, [Resp(200, b"{}")])
+        self.send("POST", CARD_POST, [Resp(200, b"{}")])
+
+    def test_the_credentials_never_travel_in_the_url_of_the_new_routes(self):
+        c = self.make(Resp(200, b"[]"), Resp(200, b"[]"), Resp(200, b"{}"))
+        for path in NEW_PATHS:
+            c.request("GET", path)
+        self.assertEqual([e["url"] for e in self.factory.log], list(NEW_PATHS))
+        for entry in self.factory.log:
+            for secret in (self.key, self.token):
+                self.assertNotIn(secret, entry["url"])
+                self.assertNotIn(secret.lower(), entry["url"].lower())
+            self.assertEqual(entry["method"], "GET")
+            self.assertIsNone(entry["body"])
+            self.assertTrue(entry["headers"]["Authorization"].startswith("OAuth oauth_consumer_key="))
+
+    def test_the_new_routes_use_the_small_response_cap(self):
+        seen = []
+
+        class Spy(st.HttpsTransport):
+            def send(self, method, path, body, headers, timeout, max_bytes, deadline):
+                seen.append((path, max_bytes))
+                return st.HttpsTransport.send(self, method, path, body, headers, timeout, max_bytes, deadline)
+
+        clock = Clock()
+        key, token = fresh()
+        c = st.Client(st.read_credentials(env(key, token)), clock=clock, sleep=clock.sleep,
+                      transport=Spy(Factory(Resp(200, b"[]"), Resp(200, b"[]"), Resp(200, b"{}")), clock=clock))
+        for path in NEW_PATHS:
+            c.request("GET", path)
+        self.assertEqual(seen, [(path, st.RESPONSE_MAX) for path in NEW_PATHS])
+
+    def test_an_answer_over_the_cap_fails_closed_on_every_new_route(self):
+        for path in NEW_PATHS:
+            for declared in (None, "auto"):
+                c = self.make(Resp(200, b"x" * (st.RESPONSE_MAX + 1), length=declared))
+                assert_trello(self, lambda: c.request("GET", path), "too_big")
+
+    def test_a_write_through_the_client_on_a_new_route_is_refused_before_any_request(self):
+        c = self.make(Resp(200, b"{}"))
+        for path in NEW_PATHS:
+            for method in ("POST", "PUT"):
+                assert_trello(self, lambda: c.request(method, path, {"name": "x"}), "bad_response")
+        self.assertEqual(self.factory.log, [])
+
+
+def bm_board_row(n):
+    return {"id": hid(n), "name": "Nombre %d" % n, "closed": False}
+
+
+def _good_row(n, **over):
+    out = {"id": hid(n), "name": "Nombre %d" % n, "closed": False}
+    out.update(over)
+    return out
+
+
+class ConfigReads(EngineCase):
+    """list_boards, board_lists y list_info sobre el servicio simulado: datos validados y fallo cerrado."""
+
+    def body(self, kind, value):
+        self.fake.script[kind].append(("body", json.dumps(value).encode("ascii")))
+
+    def raw(self, kind, data):
+        self.fake.script[kind].append(("body", data))
+
+    def reader(self, which):
+        client = self.client()
+        if which == "boards":
+            return "GETBOARDS", lambda: st.list_boards(client)
+        return "GETBLISTS", lambda: st.board_lists(client, BOARD_ID)
+
+    def test_a_good_boards_answer_keeps_only_three_fields(self):
+        self.fake.boards = [dict(_good_row(1), extra="x", desc="d"), _good_row(2, closed=True)]
+        out = st.list_boards(self.client())
+        self.assertEqual(out, {"items": [{"id": hid(1), "name": "Nombre 1", "closed": False},
+                                         {"id": hid(2), "name": "Nombre 2", "closed": True}], "more": 0, "skipped": 0})
+        self.assertEqual([(e["method"], e["path"]) for e in self.fake.log], [("GET", BOARDS_PATH)])
+
+    def test_a_good_lists_answer_uses_the_board_path(self):
+        self.fake.blists[BOARD_ID] = [_good_row(3), _good_row(4)]
+        out = st.board_lists(self.client(), BOARD_ID)
+        self.assertEqual([item["id"] for item in out["items"]], [hid(3), hid(4)])
+        self.assertEqual(out["more"], 0)
+        self.assertEqual([(e["method"], e["path"]) for e in self.fake.log], [("GET", BLISTS_PATH)])
+
+    def test_an_empty_answer_is_valid(self):
+        self.assertEqual(st.list_boards(self.client()), {"items": [], "more": 0, "skipped": 0})
+        self.assertEqual(st.board_lists(self.client(), hid(9)), {"items": [], "more": 0, "skipped": 0})
+
+    def test_the_caps_return_the_first_rows_and_how_many_are_left(self):
+        self.assertEqual((st.BOARDS_MAX, st.LISTS_MAX, st.NAME_MAX), (50, 50, 512))
+        for total, more in ((49, 0), (50, 0), (51, 1), (53, 3), (120, 70)):
+            rows = [_good_row(n) for n in range(1, total + 1)]
+            self.fake.boards = rows
+            self.fake.blists[BOARD_ID] = rows
+            for out in (st.list_boards(self.client()), st.board_lists(self.client(), BOARD_ID)):
+                self.assertEqual(len(out["items"]), min(total, 50), total)
+                self.assertEqual(out["more"], more, total)
+                self.assertEqual([i["id"] for i in out["items"]], [r["id"] for r in rows[:50]])
+
+    def test_a_bad_row_past_the_cap_is_skipped_not_fatal(self):
+        rows = [_good_row(n) for n in range(1, 52)]
+        rows[50] = _good_row(51, closed="no")
+        self.fake.boards = rows
+        out = st.list_boards(self.client())
+        self.assertEqual((len(out["items"]), out["more"], out["skipped"]), (50, 0, 1))
+        rows[50] = _good_row(1)  # id repetido con la primera fila: sigue siendo fatal
+        assert_trello(self, lambda: st.list_boards(self.client()), "bad_response")
+
+    def test_a_bad_first_row_is_skipped_and_counted_and_more_counts_valid_ones(self):
+        rows = [_good_row(0, name=None)] + [_good_row(n) for n in range(1, 54)]
+        self.fake.boards = rows
+        self.fake.blists[BOARD_ID] = rows
+        for out in (st.list_boards(self.client()), st.board_lists(self.client(), BOARD_ID)):
+            self.assertEqual(out["skipped"], 1)
+            self.assertEqual(len(out["items"]), 50)
+            self.assertEqual(out["more"], 3)
+            self.assertEqual(out["items"][0]["id"], hid(1))
+
+    def test_a_skipped_row_still_counts_for_repeated_ids(self):
+        for which in ("boards", "lists"):
+            self.reset()
+            kind, call = self.reader(which)
+            self.body(kind, [_good_row(1, name=None), _good_row(1)])
+            assert_trello(self, call, "bad_response")
+
+    def test_a_row_with_a_bad_name_or_closed_is_skipped_in_both_collections(self):
+        astral = "\U0001F600"
+        cases = {
+            "closed 0": _good_row(1, closed=0),
+            "closed 1": _good_row(1, closed=1),
+            "closed texto": _good_row(1, closed="true"),
+            "closed None": _good_row(1, closed=None),
+            "name None": _good_row(1, name=None),
+            "name numero": _good_row(1, name=7),
+            "name lista": _good_row(1, name=["a"]),
+            "name 513": _good_row(1, name="a" * 513),
+            "name astral 257": _good_row(1, name=astral * 257),
+            "sin closed": {k: v for k, v in _good_row(1).items() if k != "closed"},
+            "sin name": {k: v for k, v in _good_row(1).items() if k != "name"},
+        }
+        for label, bad in cases.items():
+            for which in ("boards", "lists"):
+                self.reset()
+                kind, call = self.reader(which)
+                self.body(kind, [_good_row(2), bad, _good_row(3)])
+                out = call()
+                self.assertEqual([i["id"] for i in out["items"]], [hid(2), hid(3)], label)
+                self.assertEqual((out["more"], out["skipped"]), (0, 1), label)
+
+    def test_a_bad_id_is_bad_response_in_both_collections(self):
+        cases = {
+            "id mayusculas": _good_row(1, id=hid(1).upper()),
+            "id 23": _good_row(1, id=hid(1)[:23]),
+            "id 25": _good_row(1, id=hid(1) + "a"),
+            "id no hex": _good_row(1, id="g" * 24),
+            "id numero": _good_row(1, id=5),
+            "id None": _good_row(1, id=None),
+        }
+        cases["sin id"] = {k: v for k, v in _good_row(1).items() if k != "id"}
+        for label, bad in cases.items():
+            for which in ("boards", "lists"):
+                self.reset()
+                kind, call = self.reader(which)
+                self.body(kind, [_good_row(2), bad])
+                assert_trello(self, call, "bad_response")
+
+    def test_an_item_that_is_not_an_object_is_skipped(self):
+        for which in ("boards", "lists"):
+            for item in (None, 5, "x", [1], [], True):
+                self.reset()
+                kind, call = self.reader(which)
+                self.body(kind, [item, _good_row(1)])
+                out = call()
+                self.assertEqual(([i["id"] for i in out["items"]], out["skipped"]), ([hid(1)], 1))
+
+    def test_a_lone_surrogate_in_a_name_is_skipped(self):
+        for which in ("boards", "lists"):
+            self.reset()
+            kind, call = self.reader(which)
+            self.raw(kind, b'[{"id": "%s", "name": "a\\ud800b", "closed": false}]' % hid(1).encode())
+            out = call()
+            self.assertEqual((out["items"], out["skipped"]), ([], 1))
+
+    def test_the_name_limit_is_512_utf16_units(self):
+        astral = "\U0001F600"
+        self.fake.boards = [_good_row(1, name="a" * 512), _good_row(2, name=astral * 256), _good_row(3, name="")]
+        out = st.list_boards(self.client())
+        self.assertEqual([len(i["name"]) for i in out["items"]], [512, 256, 0])
+
+    def test_a_non_list_answer_is_bad_response(self):
+        for which in ("boards", "lists"):
+            for value in ({}, {"id": hid(1)}, None, "x", 5, True):
+                self.reset()
+                kind, call = self.reader(which)
+                self.body(kind, value)
+                assert_trello(self, call, "bad_response")
+
+    def test_repeated_ids_are_bad_response(self):
+        for which in ("boards", "lists"):
+            self.reset()
+            kind, call = self.reader(which)
+            self.body(kind, [_good_row(1), _good_row(2), _good_row(1, name="otro")])
+            assert_trello(self, call, "bad_response")
+
+    def test_the_arguments_are_checked_before_any_request(self):
+        for bad in ("", "x", BOARD_ID.upper(), BOARD_ID + "a", BOARD_ID[:23], None, 5, "a/b", "..", BOARD_ID + "/x"):
+            assert_trello(self, lambda: st.board_lists(self.client(), bad), "bad_input")
+        for bad in ("", "x", ID.upper(), ID + "a", ID[:23], None, 5, "a/b", "..", ID + "?x"):
+            assert_trello(self, lambda: st.list_info(self.client(), bad), "bad_list_id")
+        self.assertEqual(self.fake.log, [])
+
+    def test_a_good_list_info(self):
+        self.fake.linfos[ID] = {"id": ID, "name": "Backlog", "closed": False, "idBoard": BOARD_ID, "pos": 3}
+        out = st.list_info(self.client(), ID)
+        self.assertEqual(out, {"id": ID, "name": "Backlog", "closed": False, "idBoard": BOARD_ID})
+        self.assertEqual([(e["method"], e["path"]) for e in self.fake.log], [("GET", LINFO_PATH)])
+        self.fake.linfos[ID]["closed"] = True
+        self.assertIs(st.list_info(self.client(), ID)["closed"], True)
+
+    def test_a_bad_list_info_is_bad_response(self):
+        good = {"id": ID, "name": "L", "closed": False, "idBoard": BOARD_ID}
+        astral = "\U0001F600"
+
+        def without(name):
+            return dict((k, v) for k, v in good.items() if k != name)
+
+        variants = {"id otro": dict(good, id=hid(7)), "id invalido": dict(good, id=ID.upper()), "sin id": without("id"),
+                    "sin idBoard": without("idBoard"), "idBoard None": dict(good, idBoard=None),
+                    "idBoard mayusculas": dict(good, idBoard=BOARD_ID.upper()),
+                    "idBoard 23": dict(good, idBoard=BOARD_ID[:23]), "idBoard 25": dict(good, idBoard=BOARD_ID + "0"),
+                    "idBoard con barra": dict(good, idBoard=BOARD_ID[:12] + "/" + BOARD_ID[13:]),
+                    "idBoard numero": dict(good, idBoard=5), "closed 0": dict(good, closed=0),
+                    "closed texto": dict(good, closed="true"), "closed None": dict(good, closed=None),
+                    "sin closed": without("closed"), "name None": dict(good, name=None),
+                    "name 513": dict(good, name="a" * 513), "name astral": dict(good, name=astral * 257),
+                    "sin name": without("name")}
+        for label, value in variants.items():
+            self.reset()
+            self.body("GETLINFO", value)
+            assert_trello(self, lambda: st.list_info(self.client(), ID), "bad_response")
+        for value in ([], [good], None, "x", 5):
+            self.reset()
+            self.body("GETLINFO", value)
+            assert_trello(self, lambda: st.list_info(self.client(), ID), "bad_response")
+        self.reset()
+        self.raw("GETLINFO", b'{"id": "%s", "name": "\\udc00", "closed": false, "idBoard": "%s"}'
+                 % (ID.encode(), BOARD_ID.encode()))
+        assert_trello(self, lambda: st.list_info(self.client(), ID), "bad_response")
+
+    def test_http_errors_carry_the_status_and_no_text(self):
+        calls = (lambda: st.list_boards(self.client()), lambda: st.board_lists(self.client(), BOARD_ID),
+                 lambda: st.list_info(self.client(), ID))
+        kinds = ("GETBOARDS", "GETBLISTS", "GETLINFO")
+        for kind, call in zip(kinds, calls):
+            for code in (401, 403, 404, 500):
+                self.fake.script[kind].append(("status", code))
+                err = assert_trello(self, call, "status")
+                self.assertEqual(err.http_status, code)
+            self.fake.script[kind].append(("body", b"{rota"))
+            assert_trello(self, call, "bad_json")
+            self.fake.script[kind].append(("status", 302))
+            assert_trello(self, call, "redirect")
+        # una lista que no existe: el servicio simulado da 404
+        err = assert_trello(self, lambda: st.list_info(self.client(), hid(99)), "status")
+        self.assertEqual(err.http_status, 404)
+
+    def test_the_error_message_never_carries_text_from_trello(self):
+        marker = "PLANTADO-" + secrets.token_hex(4)
+        for which in ("boards", "lists"):
+            self.reset()
+            kind, call = self.reader(which)
+            self.body(kind, [{"id": marker, "name": marker, "closed": marker}])
+            err = assert_trello(self, call, "bad_response")
+            self.assertNotIn(marker, str(err) + repr(err) + repr(err.args))
+        self.body("GETLINFO", {"id": ID, "name": marker, "closed": marker, "idBoard": marker})
+        err = assert_trello(self, lambda: st.list_info(self.client(), ID), "bad_response")
+        self.assertNotIn(marker, str(err) + repr(err))
+
+    def test_only_get_requests_are_ever_made_and_nothing_is_persisted(self):
+        self.fake.boards = [_good_row(1)]
+        self.fake.blists[BOARD_ID] = [_good_row(2)]
+        self.fake.linfos[ID] = {"id": ID, "name": "L", "closed": False, "idBoard": BOARD_ID}
+        st.list_boards(self.client())
+        st.board_lists(self.client(), BOARD_ID)
+        st.list_info(self.client(), ID)
+        self.assertEqual([e["method"] for e in self.fake.log], ["GET"] * 3)
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(self.persisted, [])
+        for entry in self.fake.log:
+            for secret in (self.key, self.token):
+                self.assertNotIn(secret, entry["path"])
+            self.assertIsNone(entry["body"])
+
+    def test_the_results_are_plain_data_without_credentials(self):
+        self.fake.boards = [_good_row(1)]
+        out = st.list_boards(self.client())
+        self.assertEqual(sorted(out), ["items", "more", "skipped"])
+        self.assertIs(type(out["items"]), list)
+        for item in out["items"]:
+            self.assertEqual(sorted(item), ["closed", "id", "name"])
+        text = repr(out) + json.dumps(out)
+        for secret in (self.key, self.token):
+            self.assertNotIn(secret, text)
+
+
+class ConfigStatic(unittest.TestCase):
+    """Verificador AST de la lista cerrada de plantillas y de que las funciones nuevas solo hacen GET (con mutantes)."""
+
+    def test_the_closed_list_of_templates(self):
+        self.assertEqual(_config_route_templates(_module_text()), EXPECTED_TEMPLATES)
+
+    def test_a_template_or_query_more_makes_the_check_fail(self):
+        base = _module_text()
+        for extra in ('\nX = "/1/members/me"\n', '\nX = "/1/boards/%s/cards"\n', '\nX = "/1/lists/%s/actions"\n',
+                      '\nX = "/1/members/me/boards?fields=name,closed&filter=all"\n', '\nX = "?fields=name,desc"\n',
+                      '\nX = "/lists?fields=name"\n'):
+            self.assertNotEqual(_config_route_templates(base + extra), EXPECTED_TEMPLATES, extra)
+        for old, new in (('"/1/members/me/boards?fields=name,closed&filter=open"',
+                          '"/1/members/me/boards?fields=name,closed&filter=all"'),
+                         ('"/lists?fields=name,closed&filter=open"', '"/lists?fields=name,closed&filter=all"'),
+                         ('"?fields=name,closed,idBoard"', '"?fields=name,closed,idBoard,desc"'),
+                         ('"/1/boards/%s%s"', '"/1/boards/%s%s/x"'), ('"/1/members/me/boards', '"/1/members/you/boards')):
+            self.assertEqual(base.count(old), 1, old)
+            self.assertNotEqual(_config_route_templates(base.replace(old, new)), EXPECTED_TEMPLATES, old)
+
+    def test_the_new_functions_only_make_one_get(self):
+        base = _module_text()
+        self.assertEqual(_config_get_only_problems(base), [])
+        for name in CONFIG_FUNCS:
+            start = base.index("def %s(" % name)
+            end = base.index("\n\n\n", start)
+            body = base[start:end]
+            self.assertIn('client.request("GET"', body)
+            for new in (body.replace('client.request("GET"', 'client.request("POST"', 1),
+                        body.replace('client.request("GET"', 'client.request("PUT"', 1),
+                        body + '\n    client.request("GET", "/1/cards")\n'):
+                self.assertEqual(_config_get_only_problems(base[:start] + new + base[end:]), [name])
+
+    def test_the_module_stays_clean_with_the_new_code(self):
+        self.assertEqual(trello_problems(_module_text()), [])
+        self.assertTrue(trello_problems(_module_text() + "\nimport os\n"))

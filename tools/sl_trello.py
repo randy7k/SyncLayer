@@ -4,8 +4,9 @@
 Solo biblioteca estandar y `sl_boardmap`. El modulo NO importa `os`: las credenciales las recibe de quien lo llame, como un
 Mapping (`read_credentials(environ)`). Nunca imprime ni registra nada.
 
-Cliente (T4): una sola puerta de red, `HttpsTransport.send`, con tres plantillas de ruta cerradas (`/1/cards`,
-`/1/cards/{id}` y `/1/lists/{id}/cards`), TLS con verificacion de certificado y nombre (minimo TLS 1.2), plazo por operacion y
+Cliente (T4): una sola puerta de red, `HttpsTransport.send`, con plantillas de ruta cerradas (`/1/cards`,
+`/1/cards/{id}` y `/1/lists/{id}/cards`, mas tres GET de configuracion guiada: tableros del miembro, listas de un tablero
+e informacion de una lista, con su query fija), TLS con verificacion de certificado y nombre (minimo TLS 1.2), plazo por operacion y
 plazo total por peticion, tope de bytes y lectura en trozos. Solo se acepta el estado 200; una redireccion no se sigue.
 `Client.request` marca el ritmo, reintenta SOLO ante 429 (3 reintentos, esperas 2, 4 y 8 s) y cuenta las peticiones. Ningun POST
 se repite salvo tras un 429 (el servidor lo rechazo): ante un resultado desconocido el motor de T5 decide `create_unknown`.
@@ -14,6 +15,12 @@ Credenciales (FR-06): el valor vive en un objeto `Credentials` que no se puede i
 solo lo lee `_auth_header`, la unica funcion que arma la cabecera `Authorization`. Nunca van en la URL, la query ni el
 cuerpo. Los errores (`TrelloError`) llevan un mensaje FIJO sin datos y se lanzan fuera de todo `except`, asi que no
 arrastran texto del socket, de TLS ni del JSON.
+
+Motivos por capa (configuracion guiada, coherentes con `probe_card`): las FUNCIONES validan su argumento antes de pedir nada
+(`list_info`: `bad_list_id` para un list_id invalido; `board_lists`: `bad_input` para un board_id invalido); la capa de
+PLANTILLAS (`_classify`) rechaza con `bad_response` toda ruta de configuracion invalida (como las tarjetas; solo la plantilla
+de la lista de tarjetas usa `bad_list_id`); la RESPUESTA mal formada es `bad_response`. `list_boards` y `board_lists` descartan
+las filas con nombre o `closed` invalidos (campo `skipped`); ver `_rows`.
 """
 
 import hashlib
@@ -168,6 +175,13 @@ def read_credentials(environ):
 _CHUNK = 64 * 1024
 _METHODS = ("GET", "POST", "PUT")
 _FIELDS_QUERY = "?fields=name,desc,closed,idList"
+# Plantillas de configuracion guiada (solo GET, cadenas fijas, sin otra query).
+_BOARDS_PATH = "/1/members/me/boards?fields=name,closed&filter=open"
+_BOARD_LISTS_QUERY = "/lists?fields=name,closed&filter=open"
+_LIST_INFO_QUERY = "?fields=name,closed,idBoard"
+BOARDS_MAX = 50
+LISTS_MAX = 50
+NAME_MAX = 512
 
 
 def _tls_context():
@@ -183,14 +197,29 @@ def _default_connection(timeout):
 
 
 def _classify(method, path):
-    """Valida metodo y ruta contra las tres plantillas cerradas. Devuelve 'list' o 'card'; lanza bad_list_id o
-    bad_response."""
+    """Valida metodo y ruta contra las plantillas cerradas (tres de tarjetas y tres de configuracion, estas solo GET).
+    Devuelve 'list', 'card', 'boards', 'blists' o 'linfo'; lanza bad_list_id (solo la plantilla de la lista de tarjetas) o
+    bad_response (el resto, tambien las tres de configuracion)."""
     if type(method) is not str or type(path) is not str or method not in _METHODS:
         raise TrelloError("bad_response")
     if path == "/1/cards":
         if method != "POST":
             raise TrelloError("bad_response")
         return "card"
+    if path == _BOARDS_PATH:
+        if method != "GET":
+            raise TrelloError("bad_response")
+        return "boards"
+    if path.startswith("/1/boards/") and path.endswith(_BOARD_LISTS_QUERY):
+        ident = path[len("/1/boards/"):-len(_BOARD_LISTS_QUERY)]
+        if method != "GET" or "/" in ident or "?" in ident or not sl_boardmap.valid_trello_id(ident):
+            raise TrelloError("bad_response")
+        return "blists"
+    if path.startswith("/1/lists/") and path.endswith(_LIST_INFO_QUERY):
+        ident = path[len("/1/lists/"):-len(_LIST_INFO_QUERY)]
+        if method != "GET" or "/" in ident or "?" in ident or not sl_boardmap.valid_trello_id(ident):
+            raise TrelloError("bad_response")
+        return "linfo"
     if path.startswith("/1/lists/") and path.endswith("/cards"):
         ident = path[len("/1/lists/"):-len("/cards")]
         if method != "GET":
@@ -732,6 +761,89 @@ def preview_step(client, list_id, rows, mapping):
     else:
         out["writes"] = [info for info, _body in _infos(list_id, data)]
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Configuracion guiada: tableros y listas (solo GET, plantillas cerradas)
+
+def _fields_ok(name, closed):
+    """True si `name` es un str sin sustitutos sueltos de hasta NAME_MAX unidades UTF-16 y `closed` un bool exacto."""
+    if type(closed) is not bool or type(name) is not str:
+        return False
+    size = sl_boardmap.u16len(name)
+    return size is not None and size <= NAME_MAX
+
+
+def _named(item, wanted=None):
+    """(id, name, closed) validados de un dict de Trello; otra forma: bad_response. Ningun otro campo sale."""
+    if type(item) is not dict:
+        raise TrelloError("bad_response")
+    ident = item.get("id")
+    name = item.get("name")
+    closed = item.get("closed")
+    if (not sl_boardmap.valid_trello_id(ident) or (wanted is not None and ident != wanted)
+            or not _fields_ok(name, closed)):
+        raise TrelloError("bad_response")
+    return ident, name, closed
+
+
+def _rows(raw, cap):
+    """Respuesta de una coleccion -> {"items": [{id, name, closed}] hasta `cap`, "more": validas que sobran, "skipped":
+    filas descartadas}.
+
+    DECISION: una fila mala no tumba la lista. Se DESCARTAN (y se cuentan en `skipped`) las filas que no son un objeto o cuyo
+    nombre es invalido (no str, sustituto suelto o mas de NAME_MAX unidades UTF-16) o cuyo `closed` no es bool exacto. El id
+    de todo objeto SI es obligatorio: un id invalido, ausente o repetido (tambien frente a una fila descartada) es
+    bad_response de TODA la respuesta, igual que una respuesta que no es lista. Despues de descartar se limita a `cap` y
+    `more` cuenta las validas sobrantes."""
+    if type(raw) is not list:
+        raise TrelloError("bad_response")
+    seen = set()
+    items = []
+    skipped = 0
+    for item in raw:
+        if type(item) is not dict:
+            skipped += 1
+            continue
+        ident = item.get("id")
+        if not sl_boardmap.valid_trello_id(ident) or ident in seen:
+            raise TrelloError("bad_response")
+        seen.add(ident)
+        name = item.get("name")
+        closed = item.get("closed")
+        if not _fields_ok(name, closed):
+            skipped += 1
+            continue
+        items.append({"id": ident, "name": name, "closed": closed})
+    return {"items": items[:cap], "more": max(0, len(items) - cap), "skipped": skipped}
+
+
+def list_boards(client):
+    """Solo GET. Tableros abiertos del miembro: {"items": [{id, name, closed}], "more": N, "skipped": S}: hasta BOARDS_MAX
+    filas, `more` = cuantas validas sobraron (sl_cli dice "y N mas") y `skipped` = filas descartadas por nombre o `closed`
+    invalidos (ver `_rows`). Ids de 24 hex sin repetir (si no, bad_response). El texto es del tablero de un tercero."""
+    return _rows(client.request("GET", _BOARDS_PATH), BOARDS_MAX)
+
+
+def board_lists(client, board_id):
+    """Solo GET. Listas abiertas de un tablero, con la misma forma y reglas que list_boards (tope LISTS_MAX y `more`).
+    Un board_id invalido es bad_input antes de pedir nada."""
+    if not sl_boardmap.valid_trello_id(board_id):
+        raise TrelloError("bad_input")
+    return _rows(client.request("GET", "/1/boards/%s%s" % (board_id, _BOARD_LISTS_QUERY)), LISTS_MAX)
+
+
+def list_info(client, list_id):
+    """Solo GET. Una lista por id: {"id", "name", "closed", "idBoard"} validados (el id debe ser el pedido, `idBoard` de 24 hex).
+    Un list_id invalido es bad_list_id antes de pedir nada."""
+    if not sl_boardmap.valid_trello_id(list_id):
+        raise TrelloError("bad_list_id")
+    raw = client.request("GET", "/1/lists/%s%s" % (list_id, _LIST_INFO_QUERY))
+    ident, name, closed = _named(raw, list_id)
+    board = raw.get("idBoard")
+    if not sl_boardmap.valid_trello_id(board):
+        raise TrelloError("bad_response")
+    return {"id": ident, "name": name, "closed": closed, "idBoard": board}
 
 
 UNMAP_ABSENT_STATUS = 404

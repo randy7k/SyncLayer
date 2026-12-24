@@ -257,6 +257,39 @@ class C7Probe(Case):
             self.assertNotIn(self.token, entry["path"])
 
 
+class C8ConfigReads(Case):
+    """T5 (Trello amigable): las tres lecturas de configuracion solo hacen GET por las plantillas nuevas, con plazo y tope
+    de respuesta, nunca escriben ni persisten y no exponen la credencial."""
+
+    def test_only_get_on_the_three_new_templates_with_limits_and_no_secret(self):
+        self.fake.boards = [tt.bm_board_row(1)]
+        self.fake.blists[tt.BOARD_ID] = [tt.bm_board_row(2)]
+        self.fake.linfos[tt.ID] = {"id": tt.ID, "name": "L", "closed": False, "idBoard": tt.BOARD_ID}
+        out = [st.list_boards(self.client()), st.board_lists(self.client(), tt.BOARD_ID), st.list_info(self.client(), tt.ID)]
+        self.assertEqual([(e["method"], e["path"]) for e in self.fake.log],
+                         [("GET", tt.BOARDS_PATH), ("GET", tt.BLISTS_PATH), ("GET", tt.LINFO_PATH)])
+        self.assertEqual(self.fake.writes(), [])
+        self.assertEqual(self.persisted, [])
+        self.assertEqual(len(self.fake.left), len(self.fake.log))
+        for entry, left in zip(self.fake.log, self.fake.left):
+            self.assertTrue(0 < entry["timeout"] <= st.CONNECT_READ_TIMEOUT, entry)
+            self.assertEqual(entry["max_bytes"], st.RESPONSE_MAX)
+            self.assertTrue(0 < left <= st.REQUEST_DEADLINE, left)
+            self.assertNotIn(self.token, entry["path"])
+            self.assertNotIn(self.key, entry["path"])
+        self.assertEqual(secrets_in([repr(out), json.dumps(out)], (self.key, self.token)), [])
+
+    def test_an_unexpected_answer_fails_closed_with_a_fixed_message(self):
+        self.fake.script["GETBOARDS"].append(("status", 401))
+        self.fake.script["GETBLISTS"].append(("body", b"{}"))
+        self.fake.script["GETLINFO"].append(("body", b"[]"))
+        for call, reason in ((lambda: st.list_boards(self.client()), "status"),
+                             (lambda: st.board_lists(self.client(), tt.BOARD_ID), "bad_response"),
+                             (lambda: st.list_info(self.client(), tt.ID), "bad_response")):
+            tt.assert_trello(self, call, reason)
+        self.assertEqual(self.fake.writes(), [])
+
+
 def secret_strings(secrets):
     """Formas de texto de cada credencial: cruda, en minusculas, en mayusculas y porcentaje-codificada, y las mismas sin el
     primer caracter (la parte hexadecimal sin el prefijo de la credencial de prueba)."""
@@ -692,6 +725,17 @@ if mode == "sync":
     again = [tt.row(title="Otro"), tt.row(key="c02", title="Segunda cambiada")]
     out.append(st.sync_step(client, tt.LIST_A, again, mapping, "c02", lambda info: False, persist)["status"])
     print(json.dumps([out, len(fake.log), len(fake.writes())]))
+elif mode == "config":
+    clock = tt.Clock()
+    fake = tt.FakeTrello()
+    key, token = tt.fresh()
+    client = st.Client(st.read_credentials(tt.env(key, token)), transport=fake, clock=clock, sleep=clock.sleep)
+    fake.boards = [tt.bm_board_row(1), tt.bm_board_row(2)]
+    fake.blists[tt.BOARD_ID] = [tt.bm_board_row(3)]
+    fake.linfos[tt.ID] = {"id": tt.ID, "name": "L", "closed": False, "idBoard": tt.BOARD_ID}
+    out = [len(st.list_boards(client)["items"]), len(st.board_lists(client, tt.BOARD_ID)["items"]),
+           st.list_info(client, tt.ID)["idBoard"] == tt.BOARD_ID]
+    print(json.dumps([out, len(fake.log), len(fake.writes())]))
 elif mode == "module":
     # La corrida entera de tests.test_sl_trello: con -I la carpeta actual no esta en sys.path, se agrega la raiz.
     import unittest
@@ -763,6 +807,12 @@ class NoNetwork(unittest.TestCase):
         result = json.loads(out)
         self.assertEqual(result[0], [0, "created", "created", "updated", "declined"])
         self.assertEqual(result[2], 3)  # dos POST y un PUT: la respuesta No no escribio
+
+    def test_the_configuration_reads_produce_no_network_event(self):
+        code, out, events, _lines = self.run_child("config")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(events, [])
+        self.assertEqual(json.loads(out), [[2, 1, True], 3, 0])
 
     def test_the_whole_module_run_produces_no_network_event(self):
         code, out, events, lines = self.run_child("module", ROOT, timeout=300)
