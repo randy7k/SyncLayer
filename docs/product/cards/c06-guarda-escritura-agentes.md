@@ -7,8 +7,8 @@ priority: 110
 estimate: 8
 dependencies: -
 sprint: s3
-status: To Do
-branch: -
+status: In Progress
+branch: card/s3-c06-guarda-escritura-agentes
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
