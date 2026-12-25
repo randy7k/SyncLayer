@@ -7,7 +7,7 @@ priority: 106
 estimate: 5
 dependencies: c18, c19
 sprint: s2
-status: In Progress
+status: Done
 branch: card/s2-c20-dashboard-refresco-una-accion
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
