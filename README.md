@@ -1460,7 +1460,7 @@ una lista conocida. En concreto:
   antes de compartirlo.
 
 **Cómo leer los números.** Una llamada es un archivo `agent-<id>.jsonl`; pertenece a la ventana
-por su primera marca de tiempo. Los tokens se deduplican por `message.id`. Las métricas de
+por su primera línea `user` o `assistant`. Los tokens se deduplican por `message.id`. Las métricas de
 tokens se desglosan por rango de versión de Claude Code (anterior a 2.1.310, de 2.1.310 a
 2.1.327, desde 2.1.328): entre 2.1.310 y 2.1.327 los tokens pueden estar inflados por
 reintentos, y comparar entre rangos es sólo indicativo. Con menos de 10 llamadas, la mediana y

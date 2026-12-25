@@ -1227,6 +1227,56 @@ class ReaderTokens(ReaderBase):
         self.assertEqual(c.start.isoformat(), "2026-03-01T10:00:05+00:00")
         self.assertEqual(c.end.isoformat(), "2026-03-01T10:00:09+00:00")
 
+    def test_start_ignores_inherited_queued_command_attachments(self):
+        # Claude Code copia al principio lineas `attachment` de la sesion principal con su hora original
+        tree = us.Tree(self.base)
+        tree.subagent("c--p", "s1", "a1", [
+            {"type": "system", "timestamp": "2026-03-01T05:00:00Z"},   # otro tipo: tampoco marca el inicio
+            {"type": "attachment", "timestamp": "2026-03-01T06:00:00Z",
+             "attachment": {"type": "queued_command"}},
+            {"type": "attachment", "timestamp": "2026-03-01T06:30:00Z",
+             "attachment": {"type": "queued_command"}},
+            us.user("2026-03-01T10:00:05Z"),
+            us.assistant("m1", "2026-03-01T10:00:09Z"),
+        ])
+        c = self.one(tree)
+        self.assertEqual(c.start.isoformat(), "2026-03-01T10:00:05+00:00")
+        self.assertEqual(c.end.isoformat(), "2026-03-01T10:00:09+00:00")
+
+    def test_inherited_attachments_do_not_move_start_before_first_real_line(self):
+        tree = us.Tree(self.base)
+        tree.subagent("c--p", "s1", "a1", [
+            {"type": "attachment", "timestamp": "2026-03-01T06:00:00Z", "attachment": {"type": "queued_command"}},
+            us.assistant("m1", "2026-03-01T10:00:09Z"),
+        ])
+        c = self.one(tree)
+        self.assertEqual(c.start.isoformat(), "2026-03-01T10:00:09+00:00")
+        self.assertEqual(c.end.isoformat(), "2026-03-01T10:00:09+00:00")
+
+    def test_a_file_with_only_attachments_has_no_start_and_is_approximate(self):
+        tree = us.Tree(self.base)
+        tree.subagent("c--p", "s1", "a1", [
+            {"type": "attachment", "timestamp": "2026-03-01T06:00:00Z", "attachment": {"type": "queued_command"}},
+            {"type": "attachment", "timestamp": "2026-03-01T06:30:00Z", "attachment": {"type": "queued_command"}},
+        ])
+        c = self.one(tree)
+        self.assertIsNone(c.start)
+        self.assertEqual(c.end.isoformat(), "2026-03-01T06:30:00+00:00")
+        self.assertEqual(c.status, "sin_usage")
+        self.assertTrue(ur._call_moment(c)[1])
+
+    def test_end_still_takes_the_latest_time_of_any_line(self):
+        # asimetria a proposito: `end` (acc.last) mira cualquier linea con hora; solo `start` se limita a user y assistant
+        tree = us.Tree(self.base)
+        tree.subagent("c--p", "s1", "a1", [
+            us.user("2026-03-01T10:00:05Z"),
+            us.assistant("m1", "2026-03-01T10:00:09Z"),
+            {"type": "attachment", "timestamp": "2026-03-01T10:30:00Z", "attachment": {"type": "queued_command"}},
+        ])
+        c = self.one(tree)
+        self.assertEqual(c.start.isoformat(), "2026-03-01T10:00:05+00:00")
+        self.assertEqual(c.end.isoformat(), "2026-03-01T10:30:00+00:00")
+
     def test_background_is_unknown_in_subagent_files(self):
         tree = us.Tree(self.base)
         tree.subagent("c--p", "s1", "a1", [us.assistant("m1", T0 + "1Z")])
