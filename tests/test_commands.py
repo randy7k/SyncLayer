@@ -135,8 +135,10 @@ SP_BLOCKS = (LAUNCH + " sprint", "git status --porcelain=v1 --untracked-files=al
     "git switch --no-guess card/<ID>", "git switch -c card/<ID>", "git switch --no-guess <rama-de-integracion>",
     "git diff --name-only refs/heads/<rama-de-integracion>...refs/heads/card/<ID> -- docs/product",
     "git diff --name-only refs/heads/<rama-de-integracion>...refs/heads/card/<ID>",
-    "git merge --no-ff --no-edit refs/heads/card/<ID>", "git merge --abort")
-SP_NEXT_GIT = SP_BLOCKS[-9:]
+    "git merge --no-ff --no-edit refs/heads/card/<ID>", "git merge --abort") + (
+    # Sprint s2, c20, T4: la forma `dashboard` (un paso, sin git): una sola linea del lanzador, al final de la plantilla
+    LAUNCH + " sprint dashboard",)
+SP_NEXT_GIT = SP_BLOCKS[-10:-1]
 SP_ADD = len(SP_COMMITS) + 4   # indice del bloque de `sprint add`: el primero de las formas (tras las comunes y los siete commits)
 SP_LAUNCHER_LINES = tuple(b for b in SP_BLOCKS if "launcher.py" in b)
 SP_GIT_LINES = tuple(b for b in SP_BLOCKS if b.startswith("git "))
@@ -4061,11 +4063,11 @@ class A21WrittenPaths(tb.Base):
 # plazos. Reutilizan P_COMMON, P_OWN, P_RUN y P_ALCANCE tal cual. Decisiones de T13: `next` aqui es de solo lectura (T14 le agrega la rama
 # por tarjeta y A23); `set` se niega sin sprint (el mensaje del commit lleva `s<N>`); todas las formas que escriben exigen arbol limpio antes
 # y solo las rutas de las lineas `Guardado:` despues; `measure` corre antes de `close` con su propio commit.
-S_HINT = '"[add CLAVE | drop CLAVE | set budget N | set days N | set days - | set branch NOMBRE | move CLAVE ESTADO | measure | start | close | next]"'
+S_HINT = '"[add CLAVE | drop CLAVE | set budget N | set days N | set days - | set branch NOMBRE | move CLAVE ESTADO | measure | start | close | next | dashboard]"'
 S_FORMS = ("Valid forms, and nothing else: no arguments (nothing between `<<<` and `>>>`; shows the state of the sprint); `add` "
            "followed by one key; `drop` followed by one key; `set budget` followed by a number; `set days` followed by a number or "
            "by `-`; `set branch` followed by a branch name; `move` followed by one key and one of `todo`, `doing` or `done`; "
-           "`measure`; `start`; `close`; `next`. The text may only hold the characters a-z, 0-9, `_`, `/` and `-`, and single "
+           "`measure`; `start`; `close`; `next`; `dashboard`, with nothing after it. The text may only hold the characters a-z, 0-9, `_`, `/` and `-`, and single "
            "spaces. A key is the letter `c` followed by a number from `01` to `09` or from `10` to `2000`, without other leading "
            "zeros (for example `c07` or `c150`). If it does not match one of the "
            "forms exactly, run nothing and explain the usage in Spanish. The user never writes `--confirm`: if the text holds it, "
@@ -4381,11 +4383,40 @@ S_NEXT = (
 )
 NEXT_MERGE_ASK = [p for p in S_NEXT if p.startswith("ask the user with AskUserQuestion whether to merge")][0]
 NEXT_MERGE_STEP = [p for p in S_NEXT if p.startswith("Step 8, the merge")][0]
+# Sprint s2, c20, T4: la forma `dashboard`, de UN paso y sin git; las frases se fijan en el orden en que aparecen
+S_DASHBOARD = (
+    "This form is one step: it has no fingerprint, no confirmation step and no question to the user, and it runs no git command "
+    "(no status line, no branch line, no add and no commit).",
+    "It is outside the checks before writing and the rule of the integration branch: it does not change `docs/product` and it writes only "
+    "the page of the Dashboard, in the folder `.synclayer` of the project, which git ignores.",
+    "It works on any branch and shows the working tree as it is now, not the integration branch.",
+    "The rule that every form that writes saves the state in one git commit does not apply to it.",
+    "Run exactly this line, in the foreground, with `timeout: 60000`, and show the output:",
+    "Compare the path of the line `Alcance:` with the project folder, as above.",
+    "If the line exits with a code other than 0, show its message, stop, do not retry, do not create `.synclayer` or its `.gitignore`, and do "
+    "not write the page with your file tools.",
+    "decide by the line `Gitignore de .synclayer:` of the output: with `ausente`, tell the user in Spanish to create it by hand with the byte "
+    "`*` followed by one line feed, and that `/sl-clear` also creates it but writes a handover file and leads to the flow of `/clear`; with "
+    "`distinto`, tell the user in Spanish to leave it as `*` followed by one line feed (`/sl-clear` does not rewrite it); with `no verificable` "
+    "(for example a link), tell the user in Spanish to check the folder `.synclayer`; never create or edit it yourself.",
+    "If the line exits with 0 the same rule holds: never write, create or edit any file yourself (the launcher writes the page), and its output "
+    "holds only fixed lines",
+    "its output holds only fixed lines (`Alcance:`, `Gitignore de .synclayer:`, `Escrito:`, `Estado del producto:`, `Generado:` and `Nota:`): "
+    "show those lines and nothing else.",
+    "the file `.synclayer/dashboard.html` inside the project and the line `Estado del producto:`",
+    "that the page shows data of the repository that is not verified (the titles are text of third parties)",
+    "that the page is not updated by itself and the user writes this command again to generate it again after the state changes",
+    "that it reflects the working tree of the branch that is current.",
+    "Never read `.synclayer/dashboard.html` with your file tools, never open a browser or start another process, never write, create or edit "
+    "any file yourself (the launcher writes the page; it takes the project from the current folder of the shell, and if the shell was in "
+    "the root of another project it would write there, a limit that the comparison of `Alcance:` can only see after the writing), and "
+    "never run this form on your own after another form or in a loop.",
+)
 S_TWICE = (B_TWICE[0], "Never use a fingerprint from any other source. Do not retry on failure. If it exits with any code other "
            "than 0, or the permission is denied, apply the rule of the failure after a write.")
 S_PHRASES = (RULE_PHRASE, DELIM_PHRASE, DATA_LINE, S_FORMS, P_RUN, S_RUN_EXTRA, P_ALCANCE, P_OWN, S_OWN_BRANCH, S_NOARG, S_NOARG_BOARD, S_FINGERPRINT,
                S_TIMEOUT_STOP, S_HOOKS, S_FAIL, S_EXCEPT) \
-    + P_COMMON + S_CHECKS + S_COMMIT + S_COMMIT_INTROS + S_ADDDROP + S_SET + S_MOVE + S_MEASURE + S_START + S_CLOSE + S_NEXT + S_TWICE + S_BOARD
+    + P_COMMON + S_CHECKS + S_COMMIT + S_COMMIT_INTROS + S_ADDDROP + S_SET + S_MOVE + S_MEASURE + S_START + S_CLOSE + S_NEXT + S_TWICE + S_BOARD + S_DASHBOARD
 S_ORDER = (P_COMMON[0], P_COMMON[6], S_EXCEPT, P_COMMON[7], S_OWN_BRANCH, P_OWN, P_RUN, S_RUN_EXTRA, S_TIMEOUT_STOP, P_ALCANCE, "With no arguments: run exactly this line",
            S_NOARG, S_NOARG_BOARD, "The git status line, used by every form that writes", "The branch line, used by every form that writes",
            S_CHECKS[0], S_CHECKS[1], S_CHECKS[2], S_HOOKS, S_CHECKS[3], S_COMMIT[0], S_COMMIT[1], S_COMMIT[2], S_COMMIT_INTROS[0],
@@ -4394,7 +4425,7 @@ S_ORDER = (P_COMMON[0], P_COMMON[6], S_EXCEPT, P_COMMON[7], S_OWN_BRANCH, P_OWN,
            S_START[2], S_START[5], S_START[6], "With `close`:", S_CLOSE[0], S_CLOSE[3], S_CLOSE[1], S_CLOSE[4], S_CLOSE[2], S_CLOSE[7], S_CLOSE[8], *S_CLOSE_RELEASE,
            "With `next`:", S_NEXT[0], "Step 1, the card:", "Step 2, the branch and the tree:", "Step 3, the branch of the card:",
            S_NEXT[17], S_NEXT[20], S_NEXT[21], "Step 6, the work:", "Step 7, the question of the merge:", NEXT_MERGE_ASK, NEXT_MERGE_STEP,
-           "Step 9, the next card:", S_NEXT[48])
+           "Step 9, the next card:", S_NEXT[48], "With `dashboard`:", S_DASHBOARD[0], S_DASHBOARD[4], S_DASHBOARD[-1])
 S_FENCE_AFTER = {
     # cada bloque va tras la frase que lo introduce
     SP_BLOCKS[0]: "With no arguments: run exactly this line",
@@ -4426,8 +4457,9 @@ S_FENCE_AFTER = {
     SP_BLOCKS[29]: "(every path that the card branch changes)",
     SP_BLOCKS[30]: "Step 8, the merge: only if the user chose the merge option",
     SP_BLOCKS[31]: "run exactly this line once, show both outputs",
+    SP_BLOCKS[32]: "Run exactly this line, in the foreground, with `timeout: 60000`, and show the output:",
 }
-S_SECTIONS = ("add` or `drop", "set", "move", "measure", "start", "close", "next")
+S_SECTIONS = ("add` or `drop", "set", "move", "measure", "start", "close", "next", "dashboard")
 
 
 def sprint_problems(text):
@@ -4456,7 +4488,7 @@ def sprint_problems(text):
     if -1 not in positions and positions != sorted(positions):
         out.append("el orden cambio")
     out += prd_block_problems(text, SP_BLOCKS)
-    if re.findall(r"timeout: ?(\d+)", text) != ["60000", "600000", "600000", "600000"] or "in the foreground" not in text:
+    if re.findall(r"timeout: ?(\d+)", text) != ["60000", "600000", "600000", "600000", "60000"] or "in the foreground" not in text:
         out.append("plazo: timeout: 60000 en general y 600000 solo para measure, y en primer plano")
     if "run_in_background" in text or "in the background" in flat_text.replace("(never in the background)", ""):
         out.append("segundo plano")
@@ -4470,7 +4502,7 @@ def sprint_problems(text):
             out.append("una linea del lanzador debe aparecer una sola vez: " + block[-40:])
     at = [flat_text.find("With `%s`:" % w) for w in S_SECTIONS]
     if -1 in at or at != sorted(at):
-        out.append("las secciones deben ir en el orden add o drop, set, move, measure, start, close, next")
+        out.append("las secciones deben ir en el orden add o drop, set, move, measure, start, close, next, dashboard")
         return out
     ends = at[1:] + [len(flat_text)]
     sections = dict((w, flat_text[a:e]) for w, a, e in zip(S_SECTIONS, at, ends))
@@ -4567,6 +4599,16 @@ def sprint_problems(text):
     nxt = sections["next"]
     if "--confirm" in nxt or "git add --" in nxt or "commit of the state" in nxt:
         out.append("next no confirma ni commitea el estado por su cuenta: lo hacen move y measure")
+    # c20: dashboard es de UN paso sin git: una sola orden, la del lanzador, sin pregunta, huella ni confirmacion
+    dash = sections["dashboard"]
+    if dash.count("``` ") != 2 or "``` " + SP_BLOCKS[32] + " ```" not in dash:
+        out.append("dashboard: un solo bloque, la linea del lanzador")
+    if re.search(r"\bgit (add|commit|status|branch|switch|merge|log|diff|push|tag)\b", dash.replace(S_DASHBOARD[3], " ")):
+        out.append("dashboard: ninguna orden de git")
+    if "--confirm" in dash or "AskUserQuestion" in dash or "recommended" in dash or "fingerprint is" in dash:
+        out.append("dashboard: sin --confirm, huella ni pregunta")
+    if "`dashboard`" in nxt or "sprint dashboard" in nxt:
+        out.append("dashboard no va dentro de next")
     if nxt.count("ask the user with AskUserQuestion") != 3 or nxt.count("mark neither option as recommended") != 3:
         out.append("next lleva tres preguntas (usar la rama, merge y seguir) sin opcion recomendada")
     marks = [nxt.find("Step %d," % n) for n in range(1, 10)]
@@ -4608,8 +4650,10 @@ def sprint_problems(text):
     if len(re.findall(r"mark neither option as recommended", flat_text)) != 6:
         out.append("las seis preguntas no marcan ninguna opcion como recomendada")
 
+    # `.synclayer` solo lo nombra la seccion `dashboard` (la pagina vive ahi); en el resto sigue prohibido
+    outside_dash = flat_text.replace(sections["dashboard"], " ")
     for banned in ("sl_cli", "install.ps1", "docs/plans", ".synclayer"):
-        if banned in flat_text:
+        if banned in outside_dash:
             out.append("no debe nombrar: " + banned)
     if "the planning agent" in flat_text:
         out.append("sprint no delega en el agente de planes")
@@ -4642,7 +4686,7 @@ class A22Sprint(unittest.TestCase):
                                        "git diff --name-only refs/heads/<rama-de-integracion>...refs/heads/card/<ID>",
                                        "git merge --no-ff --no-edit refs/heads/card/<ID>", "git merge --abort"))
         self.assertEqual(len(SP_LAUNCHER_LINES) + len(SP_GIT_LINES), len(SP_BLOCKS))
-        self.assertEqual(len(SP_BLOCKS), 32)
+        self.assertEqual(len(SP_BLOCKS), 33)
         for message in ("product: sprint s<N> plan", "product: sprint s<N> start", "product: <ID> doing", "product: <ID> todo",
                         "product: <ID> done", "product: sprint s<N> measure", "product: sprint s<N> close"):
             self.assertIn(message, EXPECTED_GIT_MESSAGES)
@@ -4651,7 +4695,7 @@ class A22Sprint(unittest.TestCase):
             LAUNCH + " sprint set budget <valor>", LAUNCH + " sprint set days <valor>", LAUNCH + " sprint set branch <valor>",
             LAUNCH + " sprint move <clave> <estado>", LAUNCH + " sprint measure", LAUNCH + " sprint start",
             LAUNCH + " sprint start --confirm <huella>", LAUNCH + " sprint close", LAUNCH + " sprint close --confirm <huella>",
-            LAUNCH + " sprint next"))
+            LAUNCH + " sprint next", LAUNCH + " sprint dashboard"))
 
     def test_the_two_skills_meet_the_contract_and_the_pinned_phrases(self):
         for name, command, text in sprint_skills():
@@ -4920,7 +4964,7 @@ class A22Sprint(unittest.TestCase):
                 ("measure con pregunta", mutate(base, "Step 3, the commit: run the commit of the state with the line for `measure`.",
                                                 "Step 3, the commit: ask with AskUserQuestion, then run the commit of the state with the line for `measure`.")),
                 ("measure sin el commit", mutate(base, "Step 3, the commit: run the commit of the state with the line for `measure`.", "Step 3, nothing.")),
-                ("next con commit", base + "\nThen run the commit of the state.\n")):
+                ("next con commit", mutate(base, "\nWith `dashboard`:", "\nThen run the commit of the state.\n\nWith `dashboard`:"))):
             with self.subTest(label=label):
                 self.assertNotEqual(sprint_problems(mutant), [])
 
@@ -4941,7 +4985,7 @@ class A22Sprint(unittest.TestCase):
     def test_the_timeouts_are_tied_to_the_code(self):
         # el plazo de measure se EXTRAE de la skill: debe ser mayor que el plazo del lanzador (como apply), el general es el de las demas
         found = re.findall(r"timeout: ?(\d+)", real_text(SPRINT))
-        self.assertEqual(found.count(P_TIMEOUT), 1)
+        self.assertEqual(found.count(P_TIMEOUT), 2)   # la regla general y la linea de `dashboard`
         long_ones = [v for v in found if v != P_TIMEOUT]
         self.assertEqual(len(long_ones), 3)
         self.assertEqual(len(set(long_ones)), 1)
@@ -5048,7 +5092,7 @@ class A22Sprint(unittest.TestCase):
 
     def test_next_has_the_nine_branch_lines_each_once_and_no_state_commit_of_its_own(self):
         flat_text = flat(real_text(SPRINT))
-        sec = flat_text[flat_text.find("With `next`:"):]
+        sec = flat_text[flat_text.find("With `next`:"):flat_text.find("With `dashboard`:")]
         self.assertEqual(sec.count("```"), 2 * 10)
         for block in (SP_BLOCKS[22],) + SP_NEXT_GIT:
             self.assertEqual(sec.count("``` " + block + " ```"), 1, block)
@@ -5207,6 +5251,105 @@ class A22Sprint(unittest.TestCase):
                      ["sprint", "close", "--confirm", "0123456789ab"]):
             with self.subTest(args=args):
                 self.assertTrue(L.args_valid(args), args)
+
+
+class C20Dashboard(unittest.TestCase):
+    """Sprint s2, c20, T4: `sprint dashboard` es una forma de UN paso, sin git, sin huella y sin pregunta (presencia de frases con
+    mutantes ejecutados: cada uno debe fallar en sprint_problems)."""
+
+    def test_the_two_skills_carry_the_form_and_only_its_one_launcher_line(self):
+        for name, _command, text in sprint_skills():
+            with self.subTest(name=name):
+                flat_text = flat(text)
+                for phrase in S_DASHBOARD:
+                    self.assertIn(phrase, flat_text)
+                self.assertEqual(text.split("\n").count(SP_BLOCKS[32]), 1)
+                self.assertEqual(sprint_problems(text), [])
+        self.assertEqual(len(SP_LAUNCHER_LINES) + len(SP_GIT_LINES), len(SP_BLOCKS))
+        self.assertEqual(len(bc.GIT_LINES), 22)
+        self.assertEqual(bc.GIT_LINES, EXPECTED_GIT_LINES)
+
+    def test_the_file_name_and_the_texts_are_tied_to_the_code(self):
+        import sl_dashpage
+        self.assertEqual(sl_dashpage.PAGE_FILE, "dashboard.html")
+        self.assertEqual(sl_cli.DASH_PAGE_FILE, sl_dashpage.PAGE_FILE)
+        text = real_text(SPRINT)
+        self.assertIn(".synclayer/" + sl_dashpage.PAGE_FILE, text)
+        for label in ("Alcance:", "Gitignore de .synclayer:", "Escrito:", "Estado del producto:", "Generado:", "Nota:"):
+            self.assertIn("`" + label + "`", text)
+        self.assertEqual(sl_cli.GITIGNORE_LINE % "exacto", "Gitignore de .synclayer: exacto")
+        self.assertEqual(sl_cli.HANDOFF_DIR + "/" + sl_cli.DASH_PAGE_FILE, ".synclayer/dashboard.html")
+        with open(os.path.join(ROOT, "tools", "sl_cli.py"), encoding="utf-8") as fh:
+            src = fh.read()
+        body = src[src.index("def _sprint_dashboard("):]
+        body = body[:body.index("\ndef ", 10)]
+        for fixed in ('"Escrito: %s/%s"', '"Estado del producto: %s"', '"Generado: %s %s UTC"', '"Nota: " + MSG_DASH_NOTE'):
+            self.assertIn(fixed, body)
+
+    def test_the_verifier_catches_every_dashboard_mutant(self):
+        base = real_text(SPRINT)
+        block = "```\n" + SP_BLOCKS[32] + "\n```"
+        self.assertIn(block, base)
+        mutants = (
+            ("bloque de git", mutate(base, block, block + "\n\n```\ngit status --porcelain=v1 --untracked-files=all\n```")),
+            ("bloque del lanzador duplicado", mutate(base, block, block + "\n\n" + block)),
+            ("--confirm", mutate(base, block, "```\n" + SP_BLOCKS[32] + " --confirm <huella>\n```")),
+            ("pregunta", mutate(base, S_DASHBOARD[0], S_DASHBOARD[0] + " Ask the user with AskUserQuestion first.")),
+            ("recomendada", mutate(base, S_DASHBOARD[0], S_DASHBOARD[0] + " Mark the first option as recommended.")),
+            ("orden de git en prosa", mutate(base, S_DASHBOARD[0], S_DASHBOARD[0] + " Then run git add on the page.")),
+            ("sin plazo", mutate(base, S_DASHBOARD[4], "Run exactly this line and show the output:")),
+            ("sin primer plano", mutate(base, S_DASHBOARD[4], "Run exactly this line, with `timeout: 60000`, and show the output:")),
+            ("pagina leida", mutate(base, S_DASHBOARD[-1], "Read `.synclayer/dashboard.html` with your file tools.")),
+            ("no se actualiza sola quitada", mutate(base, S_DASHBOARD[-3], "that the page is current")),
+            ("sin verificar quitada", mutate(base, S_DASHBOARD[-4], "that the page is safe")),
+            ("regla del commit sin excepcion", mutate(base, S_DASHBOARD[3], "")),
+            ("gitignore creado por la skill", mutate(base, S_DASHBOARD[7], "create it with your file tools.")),
+            ("gitignore: remite solo a sl-clear", mutate(base, S_DASHBOARD[7], "tell the user in Spanish that `/sl-clear` creates it.")),
+            ("exit 0 sin la regla de no escribir", mutate(base, S_DASHBOARD[8], "its output holds only fixed lines")),
+            ("escribir dentro de .synclayer", mutate(base, S_DASHBOARD[-1], "Never write anything outside the folder `.synclayer`.")),
+            ("limite de la carpeta de la sesion quitado", mutate(base, "it takes the project from the current folder of the shell", "x")),
+            ("seccion movida antes de next", mutate(mutate(base, "\nWith `dashboard`:", "\nWith `dashboard-x`:"), "\nWith `next`:",
+                                                    "\nWith `dashboard`:\n\nx\n\nWith `next`:")),
+            (".synclayer fuera de la seccion", mutate(base, "Step 1, the card:", "Step 1, the card (see .synclayer):")),
+            ("dashboard dentro de next", mutate(base, "Step 9, the next card:", "Step 9, the next card (run sprint dashboard):")),
+            ("sin hint", mutate(base, " | next | dashboard]", " | next]")),
+        )
+        self.assertEqual(sprint_problems(base), [])
+        for label, mutant in mutants:
+            with self.subTest(label=label):
+                self.assertNotEqual(sprint_problems(mutant), [])
+
+    def test_the_gitignore_advice_of_the_skill_matches_MSG_DASH_GITIGNORE(self):
+        # el texto en espanol de sl_cli y la parafrasis inglesa de la skill dicen lo mismo, y los dos distinguen los casos
+        msg = sl_cli.MSG_DASH_GITIGNORE
+        for key in ("a mano con un asterisco y un salto de linea", "/sl-clear tambien lo crea", "ademas escribe un traspaso",
+                    "lleva al flujo de /clear", "si es distinto", "si no se pudo verificar", "comprueba la carpeta .synclayer"):
+            self.assertIn(key, msg)
+        for name, _command, text in sprint_skills():
+            with self.subTest(name=name):
+                f = flat(text)
+                for key in ("create it by hand with the byte `*` followed by one line feed", "also creates it but writes a handover file",
+                            "leads to the flow of `/clear`", "`distinto`", "leave it as `*` followed by one line feed",
+                            "`no verificable`", "check the folder `.synclayer`"):
+                    self.assertIn(key, f)
+                self.assertNotIn("`/sl-clear` creates it", f)
+
+    def test_sprint_still_rejects_release_and_board_lines_and_keeps_the_closed_lists(self):
+        base = real_text(SPRINT)
+        template = read_ascii(os.path.join(SRC, SPRINT + ".md"))
+        common = read_ascii(os.path.join(SRC, "_common.md"))
+        for line in bc.RELEASE_LINES + bc.BOARD_ALLOWED:
+            if line in bc.GIT_LINES:
+                continue
+            with self.subTest(render=line):
+                with self.assertRaises(bc.BuildError):
+                    bc.render(template + "\n\n```\n" + line + "\n```\n", "sl-sprint", SPRINT, common)
+        for line in bc.RELEASE_LINES + bc.BOARD_ALLOWED:
+            if line in bc.GIT_LINES:
+                continue
+            with self.subTest(line=line):
+                self.assertNotEqual(prd_block_problems(mutate(base, "```\n" + SP_BLOCKS[32] + "\n```",
+                                                              "```\n" + SP_BLOCKS[32] + "\n```\n\n```\n" + line + "\n```"), SP_BLOCKS), [])
 
 
 class A22WrittenPaths(ts.Base):

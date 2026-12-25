@@ -416,8 +416,9 @@ class Static(unittest.TestCase):
         for word in ("<form", "<input", "<button", "<a ", "href"):
             self.assertNotIn(word, text)
 
-    def test_the_data_layer_and_the_cli_do_not_name_the_page_module(self):
-        for rel in ("sl_dash.py", "sl_cli.py", "sl_product.py"):
+    def test_the_data_layer_does_not_name_the_page_module(self):
+        # c20 (T1): sl_cli ya importa sl_dashpage (el escritor del Dashboard); la capa de datos y el estado siguen sin nombrarlo
+        for rel in ("sl_dash.py", "sl_product.py"):
             with open(os.path.join(ROOT, "tools", rel), encoding="utf-8") as handle:
                 self.assertNotIn("sl_dashpage", handle.read(), rel)
 

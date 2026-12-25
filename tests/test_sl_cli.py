@@ -1919,9 +1919,9 @@ class ModuleContract(unittest.TestCase):
                 for n in ast.walk(fn):
                     if isinstance(n, ast.Name) and n.id in ("GITIGNORE_LINE", "GITIGNORE_NAME", "GUARD_LINE") and isinstance(n.ctx, ast.Load):
                         users.setdefault(n.id, set()).add(fn.name)
-        # Fase 13B, T3: `release notes` imprime la misma linea del estado del .gitignore (solo texto, no ejecuta nada)
+        # Fase 13B, T3: `release notes` imprime la misma linea del estado del .gitignore (solo texto, no ejecuta nada); c20: `sprint dashboard` tambien
         self.assertEqual({k: v for k, v in users.items() if k != "GUARD_LINE"},
-                         {"GITIGNORE_LINE": {"cmd_clear", "_release_notes"}, "GITIGNORE_NAME": {"_gitignore_state"}})
+                         {"GITIGNORE_LINE": {"cmd_clear", "_release_notes", "_sprint_dashboard"}, "GITIGNORE_NAME": {"_gitignore_state"}})
         git_consts = [n for n in git_consts if id(n) not in gi_exempt]
         # Fase 13B: las cadenas de las funciones de la guarda de .git (nombres de archivo de git) las fija GUARD_CONSTANTS en git_guard_problems
         guard_ids = set()
@@ -2647,7 +2647,7 @@ class MainRobustness(Base):
         os.makedirs(os.path.join(repo, "tools"))
         shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
         shutil.copy(SCRIPT, os.path.join(repo, "tools"))
-        for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py", "sl_boardmap.py", "sl_dash.py"):
+        for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py", "sl_boardmap.py", "sl_dash.py", "sl_dashpage.py"):
             shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
         write(os.path.join(repo, "tools", "ui_config.py"), ui_config_text)
         return os.path.join(repo, "tools", "sl_cli.py")
@@ -2665,7 +2665,7 @@ class MainRobustness(Base):
             os.makedirs(os.path.join(repo, "tools"))
             shutil.copy(os.path.join(ROOT, "install-manifest.json"), repo)
             write(os.path.join(repo, "tools", "ui_config.py"), real_ui_config)
-            for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py", "sl_boardmap.py", "sl_dash.py"):
+            for name in ("ui_jobs.py", "ui_server.py", "sl_product.py", "sl_board.py", "sl_boardmap.py", "sl_dash.py", "sl_dashpage.py"):
                 shutil.copy(os.path.join(TOOLS, name), os.path.join(repo, "tools"))
             write(os.path.join(repo, "tools", "sl_cli.py"), body)
             results[label] = run(["--target", self.target, "status"], cwd=self.other, home=self.home,

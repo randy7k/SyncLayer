@@ -1733,7 +1733,7 @@ SPRINT_FUNCS = ("_sprint_live", "_sprint_velocity", "_sprint_velocity_text", "_s
                 "_sprint_start_plan", "_sprint_write", "_sprint_commit", "_sprint_finish", "_sprint_one_step", "_sprint_two_step",
                 "_sprint_form_problem", "cmd_sprint", "_sprint_mode_arg", "_sprint_word_arg", "_say_rows",
                 "_sprint_move_plan", "_sprint_next", "_sprint_budget_used", "_sprint_cap_expired", "_sprint_pick",
-                "_board_configured", "_dash_load", "_dash_collect", "_sprint_measure_plan", "_measure_read", "_measure_compute", "_measure_stamp", "_measure_utc", "_sprint_close_plan")
+                "_board_configured", "_dash_load", "_dash_collect", "_sprint_dashboard", "_sprint_measure_plan", "_measure_read", "_measure_compute", "_measure_stamp", "_measure_utc", "_sprint_close_plan")
 SPRINT_CONST = r"(SPRINT_|MSG_SPRINT_|_SPRINT_)"
 
 
@@ -1853,12 +1853,17 @@ class StaticGuarantees(unittest.TestCase):
         mutants = {
             "git-in-start": base.replace("    state = info[\"state\"]\n    if state is None:\n        return _plan_result(False, 1, err=[MSG_SPRINT_NO_STATE])\n    live = _sprint_live(state)\n    if live is None:\n        return _plan_result(False, 1, err=[MSG_SPRINT_NO_PLAN])",
                                          "    _g = \"git\"\n    state = info[\"state\"]\n    if state is None:\n        return _plan_result(False, 1, err=[MSG_SPRINT_NO_STATE])\n    live = _sprint_live(state)\n    if live is None:\n        return _plan_result(False, 1, err=[MSG_SPRINT_NO_PLAN])"),
-            "subprocess-in-cmd": base.replace('    _say("Alcance: proyecto %s" % visible_escapes(root))\n    info = _backlog_load(root)\n    if info is None:\n        return 1\n    an = _backlog_analyze(info)\n    if args.mode is None:\n        return _sprint_status',
-                                              '    subprocess.run(["x"])\n    _say("Alcance: proyecto %s" % visible_escapes(root))\n    info = _backlog_load(root)\n    if info is None:\n        return 1\n    an = _backlog_analyze(info)\n    if args.mode is None:\n        return _sprint_status'),
+            "subprocess-in-cmd": base.replace('    _say("Alcance: proyecto %s" % visible_escapes(root))\n    if args.mode == "dashboard":',
+                                              '    subprocess.run(["x"])\n    _say("Alcance: proyecto %s" % visible_escapes(root))\n    if args.mode == "dashboard":'),
             "git-in-constant": base + "\nMSG_SPRINT_GIT = \"corre git add\"\n",
             "git-in-private-constant": base + "\n_SPRINT_TOOL = \"git\"\n",
             "os-call": base.replace("def _sprint_live(state):\n", "def _sprint_live(state):\n    os.remove(state)\n"),
             "open-call": base.replace("def _sprint_velocity(state):\n", "def _sprint_velocity(state):\n    open(state)\n"),
+            # c20: `_sprint_dashboard` es codigo de `sprint` (SPRINT_FUNCS): sin git, sin procesos, sin os.* ni open
+            "git-in-dashboard": base.replace("def _sprint_dashboard(root):\n", "def _sprint_dashboard(root):\n    _g = \"git\"\n"),
+            "subprocess-in-dashboard": base.replace("def _sprint_dashboard(root):\n", "def _sprint_dashboard(root):\n    subprocess.run([\"x\"])\n"),
+            "os-call-in-dashboard": base.replace("def _sprint_dashboard(root):\n", "def _sprint_dashboard(root):\n    os.remove(root)\n"),
+            "open-in-dashboard": base.replace("def _sprint_dashboard(root):\n", "def _sprint_dashboard(root):\n    open(root)\n"),
         }
         for name, body in mutants.items():
             with self.subTest(mutant=name):
