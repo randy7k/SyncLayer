@@ -1191,7 +1191,10 @@ def _acc_head(obj: dict, acc: _CallAcc):
         if kind in ("user", "assistant"):
             acc.schema.add(CHK_TS)
     else:
-        if acc.first is None or ts < acc.first:
+        # el inicio solo lo marcan lineas user o assistant: Claude Code copia al principio de cada
+        # transcripcion de subagente lineas `attachment` heredadas de la sesion principal, con su hora original
+        # (asimetria a proposito: `last` mira cualquier linea con hora, el fin real no se ve afectado por esa copia)
+        if kind in ("user", "assistant") and (acc.first is None or ts < acc.first):
             acc.first = ts
         if acc.last is None or ts > acc.last:
             acc.last = ts
@@ -1822,7 +1825,7 @@ def render_inspect(st: _Stats) -> str:
 #
 # Definiciones (3.5 del plan, con las notas de T2 a T3):
 #   - Ventana: fechas UTC con ambos extremos inclusivos. Una llamada pertenece a la ventana por su
-#     primera marca de tiempo (`start`); sin `start` se usa `fallback_time` (mtime, APROXIMADA);
+#     primera linea user o assistant con hora (`start`); sin `start` se usa `fallback_time` (mtime, APROXIMADA);
 #     sin ninguna de las dos solo entra con la ventana "todo" (`--all`). Un instante cuenta por su
 #     fecha UTC: 00:00:00 de `since` entra; 23:59:59.999999 de `until` entra; el instante siguiente
 #     no. Una hora con zona se lleva a UTC antes; una hora sin zona se toma como UTC.
@@ -1834,7 +1837,7 @@ def render_inspect(st: _Stats) -> str:
 #   - Mediana: con n par, media de los dos centrales redondeada al entero, medio hacia arriba.
 #   - p90: rango mas cercano, el valor en la posicion ceil(0,9 n) (de 1 a n) de la lista ordenada;
 #     determinista, sin interpolar. `small` marca n < 10 ("n pequeno").
-#   - Duracion: ultima menos primera marca de tiempo, en segundos enteros (medio hacia arriba).
+#   - Duracion: ultima marca de tiempo menos primera linea user o assistant, en segundos enteros (medio hacia arriba).
 #   - Repeticiones consecutivas (INFERIDO, no es un reintento confirmado): dentro de una sesion se
 #     ordenan TODAS las llamadas con inicio y fin por (inicio, fin, seq); una llamada cuenta si la
 #     anterior en ese orden es del mismo agente (`agent_key`) y termino ESTRICTAMENTE antes de que

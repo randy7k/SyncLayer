@@ -255,6 +255,27 @@ class A13EndToEnd(Base):
         self.assertNotIn("Guardado: docs/product/cards", out)      # solo product.json: ninguna linea espejo cambia
         self.assertEqual(self.problems(self.board()), [])
 
+    def test_a_call_with_an_inherited_prefix_counts_for_the_card_of_its_real_start(self):
+        # c01 en doing 01:00-02:00; c02 en doing 03:00-04:00. La llamada empieza a las 03:10 pero su
+        # transcripcion trae lineas `attachment` heredadas de las 01:30 (ventana de c01).
+        self.opened()
+        self.assertEqual(self.mv("c01", "doing", at(1))[0], 0)
+        self.assertEqual(self.mv("c01", "done", at(2))[0], 0)
+        self.assertEqual(self.mv("c02", "doing", at(3))[0], 0)
+        self.assertEqual(self.mv("c02", "done", at(4))[0], 0)
+        self.calls_written += 1
+        n = self.calls_written
+        items = [{"type": "attachment", "timestamp": at(1, 30), "attachment": {"type": "queued_command"}},
+                 {"type": "attachment", "timestamp": at(1, 31), "attachment": {"type": "queued_command"}},
+                 us.user(at(3, 10)),
+                 us.assistant("msg-%d" % n, at(3, 20), usage_value=us.usage(inp=10, out=5, cache_w=2, cache_r=3))]
+        self.tree.subagent(self.folder, "sess", "a%d" % n, items)
+        code, out, err = self.run_measure(at(5))
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual(self.card_measure("c02")["calls"], 1)
+        self.assertEqual(self.card_measure("c02")["agent_seconds"], 600)
+        self.assertEqual(self.card_measure("c01")["calls"], 0)
+
     def test_an_open_interval_counts_until_now(self):
         self.opened()
         self.assertEqual(self.mv("c01", "doing", at(1))[0], 0)
