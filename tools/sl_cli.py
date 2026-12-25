@@ -197,6 +197,7 @@ try:
     import sl_board  # noqa: E402
     import sl_boardmap  # noqa: E402
     import sl_dash  # noqa: E402
+    import sl_dashpage  # noqa: E402
 
     _ALIAS_RE = re.compile(ui_config.ALIAS_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
     _PLANS_RE = re.compile(ui_config.PLANS_DIR_PATTERN.replace(chr(92) + "z", chr(92) + "Z"))
@@ -597,7 +598,7 @@ SPRINT_BUDGET_MAX = 10 ** 12
 SPRINT_DAYS_MAX = 3650
 _SPRINT_NUMBER_RE = re.compile("[1-9][0-9]{0,12}")
 _SPRINT_WORD_RE = re.compile("-|[a-z0-9_/][a-z0-9_/-]{0,63}")
-SPRINT_MODES = ("add", "drop", "set", "start", "move", "next", "measure", "close")
+SPRINT_MODES = ("add", "drop", "set", "start", "move", "next", "measure", "close", "dashboard")
 _SPRINT_REL_RE = re.compile("sprints/s[1-9][0-9]{0,2}\\.md\\Z")
 SPRINT_MOVE_STATES = ("todo", "doing", "done")
 # Los campos de `measure` que cuentan contra el presupuesto de tokens (los cuatro de tokens; requests, calls, segundos y doubtful no).
@@ -1121,8 +1122,8 @@ def build_parser():
     # `sprint` (Fase 13A, T5): sin argumento el estado; add CLAVE, drop CLAVE, set budget N, set days N|-, set branch NOMBRE y start
     # (--confirm solo vale con start y se acepta sin salir en el uso). La forma exacta la valida main antes de leer nada.
     p = sub.add_parser("sprint", allow_abbrev=False, parents=[common], help="planificacion del sprint")
-    p.add_argument("mode", nargs="?", default=None, type=_sprint_mode_arg, metavar="add|drop|set|start|move|next|measure|close",
-                   help="add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start y close (en dos pasos, con huella) | move CLAVE todo|doing|done | next | measure")
+    p.add_argument("mode", nargs="?", default=None, type=_sprint_mode_arg, metavar="add|drop|set|start|move|next|measure|close|dashboard",
+                   help="add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start y close (en dos pasos, con huella) | move CLAVE todo|doing|done | next | measure | dashboard")
     p.add_argument("first", nargs="?", default=None, type=_sprint_word_arg, metavar="CLAVE|budget|days|branch")
     p.add_argument("second", nargs="?", default=None, type=_sprint_word_arg, metavar="VALOR")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
@@ -5900,13 +5901,13 @@ def _sprint_two_step(root, build, confirm, again_command, info, an):
 
 def _sprint_form_problem(mode, first, second, confirm):
     """La forma de `sprint` ya parseada, sin leer nada: None si es una de las validas (sprint; add CLAVE; drop CLAVE; set budget N; set
-    days N|-; set branch NOMBRE; start [--confirm HUELLA]; close [--confirm HUELLA]; move CLAVE todo|doing|done; next; measure), "usage" si no lo es y un mensaje fijo si el valor de `set` no es valido (el
+    days N|-; set branch NOMBRE; start [--confirm HUELLA]; close [--confirm HUELLA]; move CLAVE todo|doing|done; next; measure; dashboard), "usage" si no lo es y un mensaje fijo si el valor de `set` no es valido (el
     llamador sale con 2 en los dos casos)."""
     if mode is None:
         return "usage" if (first is not None or second is not None or confirm is not None) else None
     if confirm is not None and mode not in ("start", "close"):
         return "usage"
-    if mode in ("next", "measure"):
+    if mode in ("next", "measure", "dashboard"):
         return None if (first is None and second is None) else "usage"
     if mode == "move":
         return None if (sl_product.valid_key(first) and second in SPRINT_MOVE_STATES) else "usage"
@@ -5929,7 +5930,7 @@ def _sprint_form_problem(mode, first, second, confirm):
 
 def cmd_sprint(args, target):
     """`sprint [add CLAVE | drop CLAVE | set budget N | set days N|- | set branch NOMBRE | start [--confirm HUELLA] | close [--confirm HUELLA] | move CLAVE ESTADO |
-    next | measure]` (Fase 13A, T5 a T8). El proyecto es el de _resolve_project(--cwd). Sin argumento: el estado del sprint, solo lectura. `next`:
+    next | measure | dashboard]` (Fase 13A, T5 a T8; `dashboard`, sprint s2 c20). El proyecto es el de _resolve_project(--cwd). Sin argumento: el estado del sprint, solo lectura. `next`:
     que tarjeta toca, solo lectura. `add`, `drop`, `set`, `move` (T6) y `measure` (T7): un paso (reversible). `start` y `close` (T8): dos pasos con huella (dominios `sprint-start` y `sprint-close`). Todo estado sale de sl_product.next_state y se escribe SOLO por
     _sprint_write (la UNICA llamada a la escritura del area en este comando). No lanza procesos, no crea carpetas por su cuenta y nunca
     imprime el cuerpo de una tarjeta."""
@@ -5938,6 +5939,11 @@ def cmd_sprint(args, target):
         _say(PROJECT_MESSAGES[reason], sys.stderr)
         return 1
     _say("Alcance: proyecto %s" % visible_escapes(root))
+    if args.mode == "dashboard":   # ANTES de _backlog_load: con product.json ausente o invalido sale 0 (NFR-09), no 1
+        if not _cwd_is_root(args.cwd, root):
+            _say(MSG_DASH_CWD, sys.stderr)
+            return 1
+        return _sprint_dashboard(root)
     info = _backlog_load(root)
     if info is None:
         return 1
@@ -6346,6 +6352,92 @@ def _release_notes_write(root, body):
             _say(MSG_RELEASE_NOTES_FAILED, sys.stderr)
         return False
     return True
+
+
+# Sprint s2, tarjeta c20 (T1 y T2): escritura del Dashboard (`sprint dashboard`). El escritor y su comprobacion de destino; solo _sprint_dashboard los llama.
+# Decision del propietario F3 = pisar: una dashboard.html que no empieza por el marcador SI se reemplaza; el destino no puede ser un
+# enlace, una carpeta, un archivo con mas de un enlace duro ni un reanalisis.
+DASH_PAGE_FILE = sl_dashpage.PAGE_FILE   # "dashboard.html"
+MSG_DASH_GITIGNORE = ("el archivo de exclusion de la carpeta .synclayer no es el esperado: no se escribio nada, porque la pagina podria "
+                      "versionarse. Si falta, lo mas simple es crearlo a mano con un asterisco y un salto de linea (/sl-clear tambien lo crea, "
+                      "pero ademas escribe un traspaso y lleva al flujo de /clear); si es distinto, el usuario lo deja como un asterisco mas un "
+                      "salto de linea; si no se pudo verificar (por ejemplo, un enlace), comprueba la carpeta .synclayer. Despues vuelve a generar "
+                      "la pagina")
+MSG_DASH_CWD = ("la pagina se escribe en la raiz del proyecto: el usuario debe iniciar la sesion en la raiz del proyecto; no se escribio nada")
+MSG_DASH_TARGET = ("dashboard.html existe y no es un archivo normal con un solo enlace duro (es un enlace, una carpeta, un reanalisis, "
+                   "tiene mas de un enlace duro o no se pudo comprobar): no se toco")
+MSG_DASH_CHANGED = "el destino o el archivo de exclusion de la carpeta .synclayer cambio mientras se escribia: no se cambio la pagina"
+MSG_DASH_FAILED = "no se pudo escribir dashboard.html: no se cambio la pagina"
+MSG_DASH_NOTE = ("la pagina muestra datos del repositorio sin verificar, no se actualiza sola y se vuelve a generar con la misma orden; "
+                 "refleja el arbol de trabajo de la rama actual")
+DASH_STATE_TEXTS = {
+    "ok": "valido",
+    "absent": "ausente (no hay product.json)",
+    "invalid": "invalido (product.json no se pudo leer o no es valido)",
+    "internal": "no se pudo leer por un fallo de la herramienta",
+}
+
+
+def _dash_target_ok(dest):
+    """Verdadero si `dest` no existe o es un archivo regular, sin reanalisis y con UN enlace duro (el contenido no se mira: un archivo
+    ajeno se reemplaza, decision F3). Un fallo de lstat que no es ausencia es falso. Solo lectura."""
+    st, kind = _lstat_status(dest)
+    if kind == "absent":
+        return True
+    return st is not None and not _reparse(st) and stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+
+
+def _dash_write(root, page):
+    """La UNICA escritura del Dashboard: <root>/.synclayer/dashboard.html = `page` (bytes de sl_dashpage.render, que empiezan por
+    PAGE_PREFIX). Solo si _gitignore_state(root) es `exacto` y el destino es ausente o un archivo normal (_dash_target_ok); las dos
+    cosas se comprueban antes y vuelven a comprobarse justo antes de publicar (callback `check` de ui_config.write_data_file). No crea
+    `.synclayer` ni su `.gitignore`. True si escribio; si no, mensaje fijo por stderr y False sin tocar el destino. Sin procesos."""
+    folder = os.path.join(root, HANDOFF_DIR)
+    dest = os.path.join(folder, DASH_PAGE_FILE)
+    if type(page) is not bytes or not page.startswith(sl_dashpage.PAGE_PREFIX):
+        _say(MSG_DASH_FAILED, sys.stderr)
+        return False
+    if _gitignore_state(root) != "exacto":
+        _say(MSG_DASH_GITIGNORE, sys.stderr)
+        return False
+    if not _dash_target_ok(dest):
+        _say(MSG_DASH_TARGET, sys.stderr)
+        return False
+    check = lambda: _gitignore_state(root) == "exacto" and _dash_target_ok(dest)
+    try:
+        ui_config.write_data_file(folder, DASH_PAGE_FILE, page, check)
+    except ui_config.ConfigError as exc:
+        if exc.reason in ("changed", "target", "link"):   # `link` puede ser la carpeta .synclayer o el destino y `target` la carpeta: ambos ya se comprobaron, asi que algo cambio durante la escritura
+            _say(MSG_DASH_CHANGED, sys.stderr)
+        elif exc.reason in ("not_file", "hardlink", "unreadable"):
+            _say(MSG_DASH_TARGET, sys.stderr)
+        else:
+            _say(MSG_DASH_FAILED, sys.stderr)
+        return False
+    return True
+
+
+def _sprint_dashboard(root):
+    """`sprint dashboard` (sprint s2, c20, T2): de un paso. Comprueba el archivo de exclusion de .synclayer ANTES de leer el producto, reune los datos
+    con _dash_collect (solo lee), los convierte con sl_dashpage.render y escribe SOLO por _dash_write. Con product.json ausente o invalido
+    escribe la pagina de estado y sale 0 (NFR-09). Nunca imprime un dato del producto: solo textos fijos y la hora UTC validada. 0 o 1."""
+    ignore = _gitignore_state(root)
+    _say(GITIGNORE_LINE % ignore)
+    if ignore != "exacto":
+        _say(MSG_DASH_GITIGNORE, sys.stderr)
+        return 1
+    data = _dash_collect(root)
+    page = sl_dashpage.render(data)
+    if not _dash_write(root, page):
+        return 1
+    status = data.get("state_status")
+    _say("Escrito: %s/%s" % (HANDOFF_DIR, DASH_PAGE_FILE))
+    _say("Estado del producto: %s" % (DASH_STATE_TEXTS[status] if type(status) is str and status in DASH_STATE_TEXTS else DASH_STATE_TEXTS["internal"]))
+    when = data.get("generated")
+    if type(when) is str and sl_dash.valid_instant(when):
+        _say("Generado: %s %s UTC" % (when[:10], when[11:19]))
+    _say("Nota: " + MSG_DASH_NOTE)
+    return 0
 
 
 def _guard_bytes(path):

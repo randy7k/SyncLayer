@@ -2221,6 +2221,7 @@ def release_problems(text):
 
 
 WRITER = "_release_notes_write"
+WRITERS = ("_release_notes_write", "_dash_write")   # c20: la lista cerrada de funciones que llaman a ui_config.write_data_file
 UI_WRITE_ORDER = ["_folder_state", "_check_destination", "_open_temporary", "_fill_temporary", "_same_identity", "_folder_state",
                   "_check_destination", "check", "_replace", "_unlink_temporary"]
 
@@ -2238,7 +2239,9 @@ def release_notes_problems(text):
     ANTES de esa llamada. El escritor solo lo llama `_release_notes`, con (root, body), y `_release_notes` exige `exacto` y revisa el
     cuerpo (visible_escapes) ANTES de llamarlo. Nada del modulo llama a write_data_file fuera del escritor. Defensa en profundidad:
     comprueba el ORDEN de las llamadas por posicion en el texto, no por flujo de control; la garantia es la prueba de comportamiento con
-    el hook de eventos. Cada problema es (clase, detalle, linea)."""
+    el hook de eventos. Cada problema es (clase, detalle, linea). Desde c20 hay un segundo escritor cerrado (`_dash_write`, el Dashboard):
+    con la decision F3 = pisar, su impacto incluye REEMPLAZAR un archivo ajeno llamado dashboard.html en la carpeta ignorada .synclayer
+    (el de las notas, en cambio, exige su marcador); lo revisa `dash_write_problems` de tests/test_sl_dashcmd.py."""
     problems = []
     tree = ast.parse(text)
     parents = {}
@@ -2248,9 +2251,13 @@ def release_notes_problems(text):
     writer = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == WRITER]
     if len(writer) != 1:
         return [("writer-count", len(writer), None)]
-    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and tc._dotted(n.func) == "ui_config.write_data_file"]
-    if len(calls) != 1 or tc._enclosing_function(calls[0], parents) != WRITER:
-        problems.append(("write-data-file-count", len(calls), None))
+    all_calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and tc._dotted(n.func) == "ui_config.write_data_file"]
+    # c20: lista CERRADA de escritores (uno por archivo de datos); este verificador revisa a fondo el de las notas y deja el del Dashboard a
+    # `dash_write_problems` (tests/test_sl_dashcmd.py). Cada escritor hace UNA llamada y ninguna otra funcion llama a write_data_file.
+    owners = sorted(str(tc._enclosing_function(c, parents)) for c in all_calls)
+    if owners != sorted(WRITERS):
+        problems.append(("write-data-file-count", owners, None))
+    calls = [c for c in all_calls if tc._enclosing_function(c, parents) == WRITER]
     for call in calls:
         names = [a.id if isinstance(a, ast.Name) else None for a in call.args]
         if names != ["folder", "RELEASE_NOTES_FILE", "data", "check"] or call.keywords:
@@ -2378,9 +2385,13 @@ class StaticGuarantees(unittest.TestCase):
             "os-in-the-writer": swap("    data = (RELEASE_NOTES_MARKER", "    os.replace('a', 'b')\n    data = (RELEASE_NOTES_MARKER"),
             "product-in-the-writer": swap("    data = (RELEASE_NOTES_MARKER", "    sl_product.ETAG_ABSENT\n    data = (RELEASE_NOTES_MARKER"),
             "no-first-check": swap(guard, "    if not _release_notes_target_ok(dest):"),
+            "dash-call-elsewhere": base + "\ndef _sneaky2(folder, page, check):\n    return ui_config.write_data_file(folder, DASH_PAGE_FILE, page, check)\n",
+            "dash-second-call": swap("ui_config.write_data_file(folder, DASH_PAGE_FILE, page, check)",
+                                     "ui_config.write_data_file(folder, DASH_PAGE_FILE, page, check)\n        ui_config.write_data_file(folder, DASH_PAGE_FILE, page, check)"),
+            "dash-no-call": swap("ui_config.write_data_file(folder, DASH_PAGE_FILE, page, check)", "None"),
             "other-caller": base + "\ndef _sneaky(root, body):\n    return _release_notes_write(root, body)\n",
             "other-args": swap("if not _release_notes_write(root, body):", "if not _release_notes_write(root, text):"),
-            "no-exact-check": swap('    if ignore != "exacto":', "    if False:"),
+            "no-exact-check": swap('    if ignore != "exacto":\n        _say(MSG_RELEASE_NOTES_GITIGNORE, sys.stderr)', '    if False:\n        _say(MSG_RELEASE_NOTES_GITIGNORE, sys.stderr)'),
             "no-body-check": swap("any(visible_escapes(line) != line for line in body.split(chr(10)))", "False"),
         }
         for name, body in mutants.items():
