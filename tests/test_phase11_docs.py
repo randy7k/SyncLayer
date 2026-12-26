@@ -25,6 +25,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
+import history_ref  # noqa: E402
 import names as nm  # noqa: E402,F401  (los nombres de agente salen de aqui; este archivo no escribe ninguno)
 import test_phase8_docs as p8  # noqa: E402
 import test_phase9_docs as p9  # noqa: E402
@@ -84,12 +85,12 @@ claude_frags.expected = 1
 
 def history_frags(md):
     """Los cuerpos de las entradas `### Anadido (Fase 11 ...)` de la seccion [Sin publicar]."""
-    m = re.search(r"^## \[Sin publicar\]\s*$(.*?)(?=^## |\Z)", md, re.S | re.M)
-    if not m:
+    head_rx = r"^### A.adido \(Fase 11[^)]*\)[^\n]*$"
+    unreleased = history_ref.section_with(md, head_rx)
+    if unreleased is None:
         return []
-    unreleased = m.group(1)
     out = []
-    for head in re.finditer(r"^### A.adido \(Fase 11[^)]*\)[^\n]*$", unreleased, re.M):
+    for head in re.finditer(head_rx, unreleased, re.M):
         rest = unreleased[head.end():]
         nxt = re.search(r"^### ", rest, re.M)
         out.append(head.group(0) + (rest[:nxt.start()] if nxt else rest))

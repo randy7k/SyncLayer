@@ -39,6 +39,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import build_commands as bc  # noqa: E402
+import history_ref  # noqa: E402
 import names as nm  # noqa: E402  (los nombres de agente salen de aqui; este archivo no escribe ninguno)
 import sl_cli  # noqa: E402
 import test_phase8_readme as p8r  # noqa: E402
@@ -88,12 +89,12 @@ claude_t10_frags = claude_bullets(r"Fase 13B, T10\b", 1)
 
 def history_frags(md):
     """El cuerpo de la entrada `### <verbo> (Fase 13B, T10 ...)` de la seccion [Sin publicar]."""
-    m = re.search(r"^## \[Sin publicar\]\s*$(.*?)(?=^## |\Z)", md, re.S | re.M)
-    if not m:
+    head_rx = r"^### \S+ \(Fase 13B, T10[^)]*\)[^\n]*$"
+    unreleased = history_ref.section_with(md, head_rx)
+    if unreleased is None:
         return []
-    unreleased = m.group(1)
     out = []
-    for head in re.finditer(r"^### \S+ \(Fase 13B, T10[^)]*\)[^\n]*$", unreleased, re.M):
+    for head in re.finditer(head_rx, unreleased, re.M):
         rest = unreleased[head.end():]
         nxt = re.search(r"^### ", rest, re.M)
         out.append(head.group(0) + (rest[:nxt.start()] if nxt else rest))

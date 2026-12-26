@@ -21,6 +21,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
+import history_ref  # noqa: E402
 import managed_ref as mr  # noqa: E402
 import names as nm  # noqa: E402
 import rename_ref as rr  # noqa: E402
@@ -210,13 +211,16 @@ def claude_problems(md):
     return problems
 
 
+HISTORY_ENTRY_RX = r"^### [^\n]*Fase 7, T10[^\n]*\n"
+
+
 def unreleased(md):
-    m = re.search(r"^## \[Sin publicar\]\n(.*?)(?=^## )", md, re.S | re.M)
-    return m.group(1) if m else None
+    """El cuerpo de la seccion valida de HISTORY.md (Sin publicar o versionada) con la entrada de T10; None si falta."""
+    return history_ref.section_with(md, HISTORY_ENTRY_RX)
 
 
 def history_entry(md):
-    """El texto de la entrada 'Fase 7, T10' de [Sin publicar] (del encabezado `###` al siguiente); None si falta."""
+    """El texto de la entrada 'Fase 7, T10' de [Sin publicar] o de una seccion versionada (del encabezado `###` al siguiente); None si falta."""
     body = unreleased(md)
     if body is None:
         return None
@@ -225,12 +229,10 @@ def history_entry(md):
 
 
 def history_problems(md):
-    """Problemas de HISTORY.md para el caso 43: la entrada de T10 en [Sin publicar]."""
-    if unreleased(md) is None:
-        return ["falta la seccion [Sin publicar]"]
+    """Problemas de HISTORY.md para el caso 43: la entrada de T10 en [Sin publicar] o en una seccion versionada."""
     entry = history_entry(md)
     if entry is None:
-        return ["falta la entrada 'Fase 7, T10' en [Sin publicar]"]
+        return ["falta la entrada 'Fase 7, T10' en [Sin publicar] o en una seccion versionada"]
     problems = ["HISTORY: " + p for p in missing(HISTORY_REQUIRED, entry)]
     problems += ["HISTORY: " + p for p in claim_problems(entry)]
     if PERSONAL.search(entry):
@@ -387,7 +389,7 @@ class Case43ClaudeAndHistory(unittest.TestCase):
         self.assertTrue(any("UI local" in p for p in history_problems(entry.replace("UI local", "x"))))
         self.assertTrue(any("promesas" in p for p in history_problems(entry.replace("T10.", "T10. Ahorra tokens."))))
         self.assertTrue(any("personal" in p for p in history_problems(entry.replace("T10.", "T10. C:\\Users\\x\\y"))))
-        # la entrada debe estar dentro de [Sin publicar], no en una version publicada
+        # la entrada debe estar dentro de una seccion valida ([Sin publicar] o `## [X.Y.Z] - AAAA-MM-DD`), no bajo un encabezado que no lo es
         moved = "## [Sin publicar]\n\nx\n\n## 2026-11-19\n\n### A (Fase 7, T10)\n\nUI local T10\n"
         self.assertTrue(history_problems(moved))
 

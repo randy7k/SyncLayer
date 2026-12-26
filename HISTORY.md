@@ -2,6 +2,14 @@
 
 ## [Sin publicar]
 
+### Añadido (Sprint s3, tarjeta c08, HISTORY.md con secciones versionadas)
+
+- 2026-12-25: c08, `HISTORY.md` puede tener secciones `## [X.Y.Z] - AAAA-MM-DD` además de `## [Sin publicar]` sin romper las pruebas de documentación (FR-10). Trabajo de sprint, no de un plan por fases.
+- Nuevo ayudante `tests/history_ref.py` (no es un `test_*.py`): define qué es una sección válida (`## [Sin publicar]` o `## [X.Y.Z] - AAAA-MM-DD`; un `## [Otra]`, un `## [1.0] - x` o un `## 2026-...` cierran la sección anterior pero no cuentan), tolera BOM y CRLF y lee el encabezado sin cruzar saltos de línea. `section_with(md, patrón)` da el cuerpo de la primera sección válida donde la entrada casa (primero `[Sin publicar]`, luego las versionadas) o `None`.
+- Las 14 verificaciones de documentación que leían sólo `[Sin publicar]` (en `tests/test_c05_docs.py` (3), `test_c06_docs.py`, `test_c20_docs.py`, `test_phase5_docs.py`, `test_phase7_docs.py`, `test_phase8_readme.py`, `test_phase9_docs.py`, `test_phase10_docs.py`, `test_phase11_docs.py`, `test_phase12_docs.py`, `test_phase13a_docs.py` y `test_phase13b_docs.py`) usan ese ayudante en lugar de una expresión regular propia, con las mismas frases fijadas. Siguen exigiendo la entrada dentro de alguna sección válida, no en cualquier parte del archivo.
+- Nuevo `tests/test_history_sections.py`: pruebas del ayudante y de las 14 verificaciones sobre el `HISTORY.md` real con su contenido movido a una sección versionada (en memoria; el archivo no cambia de forma), también con CRLF y BOM, con un mutante por verificación que quita la entrada y otro que la deja fuera de toda sección válida. La clase `WholeModulesOnVersionedHistory` apunta la constante `HISTORY` de los 12 módulos a un archivo temporal con ese texto movido y corre sus pruebas que leen `HISTORY.md`.
+- Son pruebas sobre texto con mutantes ejecutados; no impiden añadir texto que contradiga una entrada. Sin verificar: la suite completa (sólo por módulos).
+
 ### Añadido (Sprint s3, tarjeta c06, guarda de escritura de los agentes)
 
 - 2026-12-25: c06, guarda de escritura real para los agentes de planes y de documentación (FR-10; plan `docs/plans/2026-12-25-c06-guarda-escritura-agentes.md`, rama `card/s3-c06-guarda-escritura-agentes`). Trabajo de sprint, no de un plan por fases.

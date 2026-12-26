@@ -28,6 +28,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
+import history_ref  # noqa: E402
 import names as nm  # noqa: E402,F401  (los nombres de agente salen de aqui; este archivo no escribe ninguno)
 import build_commands  # noqa: E402
 import test_phase8_docs as p8  # noqa: E402
@@ -541,10 +542,10 @@ HISTORY_REQUIRED = (
 
 
 def history_problems(md):
-    m = re.search(r"^## \[Sin publicar\]\s*$(.*?)(?=^## |\Z)", md, re.S | re.M)
-    if not m:
-        return ["HISTORY.md: falta la seccion [Sin publicar]"]
-    return missing(HISTORY_REQUIRED, m.group(1), "HISTORY.md: ")
+    # la seccion es la valida (Sin publicar o versionada) que lleva la pieza identificativa (la entrada de T4); las demas piezas
+    # se exigen EN ESA seccion. Sin esa seccion todas las piezas faltan (el mensaje de cada una sale igual).
+    body = history_ref.section_with(md, HISTORY_REQUIRED[0][1], re.I | re.S) or ""
+    return missing(HISTORY_REQUIRED, body, "HISTORY.md: ")
 
 
 class ReadmeSection(unittest.TestCase):
@@ -1006,7 +1007,7 @@ class ClaudeAndHistory(unittest.TestCase):
                 mutated = drop(self.history, rx)
                 self.assertNotEqual(mutated, self.history)
                 self.assertIn("HISTORY.md: falta: " + label, history_problems(mutated))
-        self.assertNotEqual(history_problems(self.history.replace("## [Sin publicar]", "## [Otra]", 1)), [])
+        self.assertNotEqual(history_problems(history_ref.break_headings(self.history)), [])
 
 
 if __name__ == "__main__":

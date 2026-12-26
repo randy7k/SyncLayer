@@ -34,6 +34,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, TOOLS)
 
 import build_commands as bc  # noqa: E402
+import history_ref  # noqa: E402
 import managed_ref as mr  # noqa: E402
 import rename_ref as rr  # noqa: E402
 import sl_cli  # noqa: E402
@@ -721,8 +722,8 @@ HISTORY_REQUIRED = (
 
 
 def unreleased(md):
-    m = re.search(r"^## \[Sin publicar\]\n(.*?)(?=^## )", md, re.S | re.M)
-    return m.group(1) if m else None
+    """El cuerpo de la seccion valida de HISTORY.md (Sin publicar o versionada) con la entrada de T12; None si falta."""
+    return history_ref.section_with(md, r"^### [^\n]*Fase 8, T12[^\n]*\n")
 
 
 def history_entry(md):
@@ -734,11 +735,9 @@ def history_entry(md):
 
 
 def history_problems(md):
-    if unreleased(md) is None:
-        return ["falta la seccion [Sin publicar]"]
     entry = history_entry(md)
     if entry is None:
-        return ["falta la entrada 'Fase 8, T12' en [Sin publicar]"]
+        return ["falta la entrada 'Fase 8, T12' en [Sin publicar] o en una seccion versionada"]
     problems = ["HISTORY: falta: " + l for l, rx in HISTORY_REQUIRED if not re.search(rx, flat(entry), re.I)]
     problems += hygiene_problems("HISTORY", entry)
     return problems
