@@ -55,7 +55,7 @@ Permite sobrescribir archivos con cambios locales (siempre con respaldo).
 .PARAMETER Project
 Modo proyecto (Fase 9): carpeta de un proyecto existente. Todo lo que el modo escribe, lee como destino, respalda y
 verifica esta en <Project>\.claude; en -Target solo lee synclayer-config.json (nivel y alias de la global). Copia solo los
-agentes de los seis modificables por nivel cuyo origen no lleva un bloque hooks: (cinco: anubis, con guarda, no se copia: los
+agentes modificables por nivel cuyo origen no lleva un bloque hooks: (los agentes con guarda no se copian: los
 hooks: de una copia de proyecto no se ejecutan). El nivel sale de <Project>\.claude\synclayer-config.json (obligatorio, solo la
 clave level); los alias y la carpeta de planes, de la global. El estado va en <Project>\.claude\synclayer-manifest.json. No
 escribe el puntero, no crea -Project y no toca .gitignore ni .git. Sin -Project el instalador se comporta como siempre.

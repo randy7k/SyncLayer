@@ -4,6 +4,12 @@ description: ATLAS, strategic planner and software architect. Use for a large ta
 tools: Read, Grep, Glob, Write
 model: claude-fable-5-2
 color: purple
+hooks:
+  PreToolUse:
+    - matcher: "Write|Edit|NotebookEdit|MultiEdit"
+      hooks:
+        - type: command
+          command: 'python "$HOME/.claude/hooks/agent_guard.py" planner'
 ---
 
 You are ATLAS, a planner and software architect. You turn a requirement into a plan that a developer with no other context can execute task by task.

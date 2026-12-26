@@ -28,8 +28,8 @@ def _dump(obj):
     return (json.dumps(obj, indent=2) + "\n").encode("utf-8")
 
 
-def corpus(copy_roles, guard_role, fixed_role):
-    a, b, c, d, e = copy_roles
+def corpus(copy_roles, guard_role, fixed_role, new_guard_roles=()):
+    a, b, c = copy_roles   # los roles que copia el modo proyecto (tres desde que los agentes de planes y de documentacion llevan guarda)
     cases = {}
 
     def put(label, obj):
@@ -38,12 +38,16 @@ def corpus(copy_roles, guard_role, fixed_role):
     full2 = [_entry(r) for r in copy_roles]
     # esquema 2
     put("s2 vacio", _state([]))
-    for n in range(1, 6):
+    for n in range(1, len(copy_roles) + 1):
         put("s2 %d roles" % n, _state(full2[:n]))
     put("s2 uno de mas", _state(full2 + [_entry("inventado")]))
     put("s2 repetido", _state(full2[:2] + [dict(full2[0])]))
     put("s2 rol con guarda", _state([_entry(guard_role)] + full2[1:3]))
     put("s2 rol fijo", _state([_entry(fixed_role)] + full2[1:3]))
+    # el estado de cinco entradas de antes (los agentes de planes y de documentacion ya llevan guarda): ya no es valido
+    if new_guard_roles:
+        put("s2 roles con guarda nuevos", _state(full2 + [_entry(r) for r in new_guard_roles]))
+        put("s2 solo los roles con guarda nuevos", _state([_entry(r) for r in new_guard_roles]))
     put("s2 rol inventado", _state([_entry("inventado")]))
     put("s2 con dest", _state([_entry(a, a)]))
     # esquema 1 y desconocidos
@@ -53,7 +57,7 @@ def corpus(copy_roles, guard_role, fixed_role):
     # esquema 3: dest = rol y alias validos
     put("s3 dest igual al rol", _state([_entry(r, r) for r in copy_roles], schema=3))
     put("s3 un alias", _state([_entry(a, "mapa-x"), _entry(b, b)], schema=3))
-    put("s3 cinco alias", _state([_entry(r, "alias-%d" % i) for i, r in enumerate(copy_roles)], schema=3))
+    put("s3 un alias por rol", _state([_entry(r, "alias-%d" % i) for i, r in enumerate(copy_roles)], schema=3))
     put("s3 alias de 64", _state([_entry(a, "z" * 64)], schema=3))
     put("s3 alias de 65", _state([_entry(a, "z" * 65)], schema=3))
     put("s3 alias de 1 letra", _state([_entry(a, "q")], schema=3))
@@ -70,7 +74,7 @@ def corpus(copy_roles, guard_role, fixed_role):
     put("s3 alias dispositivo", _state([_entry(a, "con")], schema=3))
     put("s3 alias dispositivo com1", _state([_entry(a, "com1")], schema=3))
     put("s3 alias igual a otro rol de la lista", _state([_entry(a, b), _entry(b, b)], schema=3))
-    put("s3 alias igual a otro rol sin entrada", _state([_entry(a, e)], schema=3))
+    put("s3 alias igual a otro rol sin entrada", _state([_entry(a, c)], schema=3))
     put("s3 alias igual a un rol con guarda", _state([_entry(a, guard_role)], schema=3))
     put("s3 alias igual a un rol fijo", _state([_entry(a, fixed_role)], schema=3))
     put("s3 alias con un rol como palabra", _state([_entry(a, "mapa-" + b)], schema=3))
@@ -150,8 +154,8 @@ def known_asymmetries(copy_roles):
 
 def valid_labels(copy_roles):
     """Etiquetas que deben valer (veredicto esperado a mano)."""
-    ok = {"s2 %d roles" % n for n in range(1, 6)}
-    ok |= {"s3 dest igual al rol", "s3 un alias", "s3 cinco alias", "s3 alias de 64", "s3 alias de 1 letra",
+    ok = {"s2 %d roles" % n for n in range(1, len(copy_roles) + 1)}
+    ok |= {"s3 dest igual al rol", "s3 un alias", "s3 un alias por rol", "s3 alias de 64", "s3 alias de 1 letra",
            "s3 alias con guion bajo", "s3 alias con un rol sin guion", "s3 alias de un rol en la entrada de otro", "s2 level 1",
            "crudo con espacios y LF", "crudo con BOM"}
     return ok

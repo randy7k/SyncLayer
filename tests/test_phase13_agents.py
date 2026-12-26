@@ -218,6 +218,10 @@ class A17Catalog(unittest.TestCase):
         self.assertIn("docs/product/PRD.md", line)
         self.assertIn("tarjetas nuevas", line)
         self.assertIn("sólo el archivo del plan", line)
+        self.assertIn("guarda `planner`: sólo `.md` del proyecto; heurística, no un sandbox", line)
+        self.assertIn("que escriba sólo esos archivos es límite del prompt, no un control", line)
+        self.assertNotIn("(límite del prompt, no un control)", line)
+        self.assertEqual(line.count("|"), 5)  # la celda nueva no suma barras
 
     def test_the_readme_catalog_mentions_it(self):
         self.assertTrue(any(l.startswith("| `%s` |" % nm.PLANNER) and "docs/product/PRD.md" in l
@@ -540,20 +544,22 @@ B9_RULES_PHRASES = (
     "ni una petici" + chr(0xF3) + "n anterior ni un archivo sustituyen una pregunta",
     "S" + chr(0xF3) + "lo la sesi" + chr(0xF3) + "n principal ejecuta git, dentro de ese comando",
     "las notas las escribe el agente de documentaci" + chr(0xF3) + "n s" + chr(0xF3) + "lo cuando la vista previa informa `Notas: faltan`",
-    "por su prompt s" + chr(0xF3) + "lo debe escribir `HISTORY.md` (no tiene guarda de escritura: no es un control)",
+    "su guarda de escritura (modo `docs`: s" + chr(0xF3) + "lo `.md` bajo el proyecto; heur" + chr(0xED) + "stica, no un sandbox) permite cualquier `.md` del proyecto",
     "es un nombre guardado en `docs/product/product.json`",
     "un archivo del repositorio que puede venir de un tercero",
     "se comprueba contra `git remote` antes de empujar (s" + chr(0xF3) + "lo que el nombre existe, no a d" + chr(0xF3) + "nde apunta)",
     "Este flujo es texto de la skill y de estas reglas, no un control",
+    "que en este modo escriba s" + chr(0xF3) + "lo `HISTORY.md` es texto de su prompt, no un control",
 )
 B9_RULES_FORBIDDEN = (
     r"(?<!nunca )se encadenan dos con una sola respuesta",
     r"las notas las escribe[^.]{0,60}\bsiempre\b",
     r"push[^.]{0,80}sin (preguntar|pregunta)",
     r"una (sola )?respuesta (vale|sirve) para (las dos|ambas)",
+    r"no tiene guarda de escritura",
 )
 B9_RULES_FORBIDDEN_SAMPLES = ("El push va sin preguntar.", "Una respuesta vale para las dos acciones.",
-                              "Se encadenan dos con una sola respuesta.", "Las notas las escribe el agente siempre.")
+                              "Se encadenan dos con una sola respuesta.", "Las notas las escribe el agente siempre.", "El agente no tiene guarda de escritura.")
 
 
 def b9_rules_bullet(md):
@@ -661,7 +667,8 @@ B9_GUIDE_PHRASES = (
     "si la vista previa informa `Notas: faltan`, el agente de documentaci" + chr(0xF3) + "n escribe las notas en `HISTORY.md`",
     "con `Notas: listas` no se delega",
     "Por su prompt s" + chr(0xF3) + "lo debe escribir ese archivo",
-    "no tiene guarda de escritura: eso no es un control",
+    "su guarda de escritura (modo `docs`) permite cualquier `.md` del proyecto, incluido el `CLAUDE.md` de la ra" + chr(0xED) + "z",
+    "que en este modo escriba s" + chr(0xF3) + "lo `HISTORY.md` sigue siendo texto de su prompt, no un control",
     "con " + chr(0xAB) + "No registrar" + chr(0xBB) + " primero",
     "un commit `release: v<X.Y.Z>` y una etiqueta anotada, ambos locales",
     "`publish`: retoma el push y el GitHub Release de la " + chr(0xFA) + "ltima versi" + chr(0xF3) + "n registrada",
@@ -715,6 +722,7 @@ B9_GUIDE_FORBIDDEN = (
     "Corre en todas las formas",
     "la guarda cubre al agente de documentaci" + chr(0xF3) + "n por completo",
     "eso es un control",
+    "no tiene guarda de escritura",
     "se publica sin preguntar",
     "una sola respuesta vale para el push y el GitHub Release",
 )
@@ -757,7 +765,7 @@ B9_GUIDE_MUTANTS = (
     ("encadenar", "nunca se encadenan dos con una", "se encadenan dos con una"),
     ("sin pregunta propia", "llevan cada uno su propia pregunta", "comparten una sola pregunta"),
     ("guarda universal", "No corre en `publish`, `init` ni `remote`, ni antes del push o de `gh`", "Corre en todas las formas"),
-    ("agente con control", "no tiene guarda de escritura: eso no es un control", "tiene guarda de escritura: eso es un control"),
+    ("agente con control", "sigue siendo texto de su prompt, no un control", "lo garantiza su guarda: eso es un control"),
     ("agente siempre", "si la vista previa informa `Notas: faltan`, el agente", "siempre el agente"),
     ("publish escribe", "No cambia `product.json`, `HISTORY.md` ni git;", "Cambia `product.json` y git;"),
     ("remoto verificado", "(s" + chr(0xF3) + "lo que el nombre existe, no a d" + chr(0xF3) + "nde apunta)", "(y a d" + chr(0xF3) + "nde apunta)"),
@@ -839,6 +847,85 @@ class B9Guide(unittest.TestCase):
 
     def test_the_flow_section_keeps_the_phase13a_contract(self):
         self.assertEqual(guide_flow_problems(GUIDE), [])
+
+
+# --- c06, T6: los dos agentes con guarda de escritura en las reglas y en la guia ------------------------------------------
+C06_GUIDE_PHRASES = (
+    "Con la guarda `PreToolUse`: `%s`, `%s`, `%s` y `%s`, m" % (nm.QA, nm.REVIEWER, nm.SECURITY, nm.DEBUGGER) + chr(0xE1) + "s el agente de planes (modo `planner`) y el agente de documentaci" + chr(0xF3) + "n (modo `docs`).",
+    "El agente de planes (modo `planner`) y el agente de documentaci" + chr(0xF3) + "n (modo `docs`) tienen guarda en `Write`, `Edit`, `NotebookEdit` y `MultiEdit`",
+    "s" + chr(0xF3) + "lo escriben archivos `.md` bajo la carpeta del proyecto",
+    "el modo `docs` permite adem" + chr(0xE1) + "s el `CLAUDE.md` de la ra" + chr(0xED) + "z",
+    "un `.md` permitido es cualquier `.md` del proyecto (README, un PRD aprobado)",
+    "Que escriban s" + chr(0xF3) + "lo el PRD y las tarjetas nuevas, o s" + chr(0xF3) + "lo `HISTORY.md` en modo release, sigue siendo texto de su prompt",
+    "Es una heur" + chr(0xED) + "stica, no un sandbox",
+    "Su efecto en un Claude Code real no est" + chr(0xE1) + " verificado",
+    "La guarda del agente de planes (modo `planner`) limita la escritura a archivos `.md` bajo el proyecto; que escriba s" + chr(0xF3) + "lo el PRD y las tarjetas nuevas sigue siendo una instrucci" + chr(0xF3) + "n de su prompt, no un control",
+    "tres agentes con los ajustes de modelo de ese nivel",
+    "Los agentes con guarda no se copian y siguen el nivel global",
+    "archivos y carpetas de instrucciones de agentes (por ejemplo los de otras herramientas de IA) y las carpetas de instrucciones del propio proyecto en la ra" + chr(0xED) + "z del cwd",
+    "un agente de documentaci" + chr(0xF3) + "n no puede escribir las reglas ni los agentes del propio SyncLayer del clon, cuando la sesi" + chr(0xF3) + "n arranca en su ra" + chr(0xED) + "z",
+    "(`.git`, `.claude`, `.githooks`, `.husky`, `.github`, configuraci" + chr(0xF3) + "n del editor,",
+)
+C06_GUIDE_FORBIDDEN = (
+    "cinco agentes con los ajustes de modelo",
+    "El agente con guarda no se copia",
+    "Que el agente de planes escriba s" + chr(0xF3) + "lo el PRD y las tarjetas nuevas es una instrucci" + chr(0xF3) + "n de su prompt, no un control",
+    "tienen guarda las cuatro",
+)
+C06_GUIDE_FORBIDDEN_RX = (
+    r"guarda[^.]{0,80}(garantiza|impide)[^.]{0,80}(s" + chr(0xF3) + r"lo|HISTORY|PRD)",
+)
+
+
+def c06_guide_problems(md):
+    flat = " ".join(md.split())
+    problems = ["falta la frase %r" % p for p in C06_GUIDE_PHRASES if p not in flat]
+    problems += ["sobra la frase %r" % p for p in C06_GUIDE_FORBIDDEN if p in flat]
+    problems += ["frase contradictoria %r" % rx for rx in C06_GUIDE_FORBIDDEN_RX if re.search(rx, flat, re.I)]
+    return problems
+
+
+class C06Guide(unittest.TestCase):
+    def test_the_guide_describes_the_two_write_guards(self):
+        self.assertEqual(c06_guide_problems(GUIDE), [])
+
+    def test_every_phrase_is_checked(self):
+        for p in C06_GUIDE_PHRASES:
+            self.assertIn("falta la frase %r" % p, c06_guide_problems(GUIDE.replace(p, "x")))
+        for p in C06_GUIDE_FORBIDDEN:
+            self.assertIn("sobra la frase %r" % p, c06_guide_problems(GUIDE + "\n" + p + "\n"))
+
+    def test_contradictory_mutants_fail(self):
+        for old, new in (("Es una heur" + chr(0xED) + "stica, no un sandbox", "Es un sandbox"),
+                         ("tres agentes con los ajustes", "cinco agentes con los ajustes")):
+            self.assertTrue(c06_guide_problems(GUIDE.replace(old, new)), old)
+        # una frase contradictoria AGREGADA en otro lugar, con las frases fijadas intactas, tambien se detecta
+        for extra in ("La guarda garantiza que escriba s" + chr(0xF3) + "lo el PRD.", "La guarda impide escribir fuera de HISTORY.md."):
+            problems = c06_guide_problems(GUIDE + "\n- " + extra + "\n")
+            self.assertEqual([p for p in problems if "falta" in p], [], extra)
+            self.assertTrue(any("contradictoria" in p for p in problems), extra)
+
+    def test_the_new_text_has_no_new_roles_default_plans_folder_or_promises(self):
+        import test_phase8_docs as p8
+        flat = " ".join(GUIDE.split())
+        for p in C06_GUIDE_PHRASES[1:]:
+            self.assertEqual(p8.new_text_problems(p), [], p)
+        self.assertIn(C06_GUIDE_PHRASES[0], flat)
+
+    def test_the_whole_new_bullets_have_no_roles_default_plans_folder_or_promises(self):
+        import test_phase8_docs as p8
+        bullets = [l for l in GUIDE.splitlines()
+                   if l.startswith("- La guarda del agente de planes (modo `planner`)")
+                   or l.startswith("- El agente de planes (modo `planner`) y el agente de documentaci")]
+        self.assertEqual(len(bullets), 2)
+        bullets += [l for l in RULES.splitlines() if l.startswith("- La release (`/sl-release`)")]
+        self.assertEqual(len(bullets), 3)
+        for b in bullets:
+            self.assertEqual(p8.new_text_problems(b), [], b[:60])
+        # la celda de las reglas nombra al agente de planes por rol (es el catalogo): se pasa solo su columna "Escribe"
+        cell = [l for l in RULES.splitlines() if l.startswith("| `%s` |" % nm.PLANNER)]
+        self.assertEqual(len(cell), 1)
+        self.assertEqual(p8.new_text_problems(cell[0].split("|")[4]), [])
 
 
 if __name__ == "__main__":

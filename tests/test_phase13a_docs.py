@@ -314,7 +314,7 @@ PLAN_TIMELINE_REQUIRED = (
 )
 BACKLOG_PENDING_REQUIRED = (
     ("el plan de la fase", PLAN_PATH),
-    ("la guarda del agente de planes sin cablear", nm.PLANNER + r".{0,600}(guarda|planner).{0,400}(sin cablear|no est. cablead)|planner.{0,300}sin cablear"),
+    ("la guarda del agente de planes, resuelta por la tarjeta c06", nm.PLANNER + r".{0,900}RESUELTO por la tarjeta c06"),
     ("sprint set sin huella y reglas ask opcionales", r"sprint set.{0,400}(huella|ask)"),
     ("la barrera tardia de docs/product con card/<ID> preexistente, resuelta", r"barrera de .docs/product.{0,400}RESUELTO"),
     ("el modo planner no protege otros .md de instrucciones", r"planner.{0,400}lista blanca"),
@@ -442,7 +442,7 @@ FIX_BACKLOG = """## Pendientes de la Fase 13A (2026-12-15)
 
 Plan `docs/plans/2026-12-10-fase13-prd-y-flujo-del-producto.md`.
 
-- La guarda `planner` de """ + nm.PLANNER + """ sigue sin cablear: su restriccion es texto del prompt (hallazgo abierto de la revision).
+- Guarda del agente de planes (""" + nm.PLANNER + """): RESUELTO por la tarjeta c06 (guarda `planner` cableada; la restriccion a PRD y tarjetas sigue siendo texto del prompt).
 - `sprint set` no lleva huella: reglas `ask` opcionales. Reglas `ask` para `git merge` y `git switch`.
 - `/sl-prd new` y `/sl-backlog generate` no comprueban la rama actual. `set branch` con la rama de integracion ya fijada.
 - La medicion: `measured_tokens` y dos proyectos con el mismo nombre de carpeta. La procedencia de la rama: sin merge-base.

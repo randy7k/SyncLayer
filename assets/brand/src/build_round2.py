@@ -48,7 +48,11 @@ def status_color(pal, writes):
 
 
 def status_label(writes, guarded):
+    if guarded == "write" and not writes:
+        return "no Edit/Write · guarded"
     if writes:
+        if guarded == "write":
+            return f"writes: {writes} · guarded"
         return "writes tests · guarded Bash" if guarded else f"writes: {writes}"
     return "no Edit/Write · guarded Bash" if guarded else "no Edit/Write"
 

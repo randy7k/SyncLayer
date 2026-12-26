@@ -26,6 +26,14 @@ def field(fm, key):
     return m.group(1).strip() if m else None
 
 
+def guard_is_write(matcher):
+    """True si el matcher del hook cubre Write y no Bash: el hook de escritura (`planner` o `docs`) frente al de Bash (`tests-only`)."""
+    if matcher is None:
+        return False
+    tools = matcher.split("|")
+    return "Write" in tools and "Bash" not in tools
+
+
 class BrandAgentsSync(unittest.TestCase):
     def test_nine_agents_match_files(self):
         files = sorted(f[:-3] for f in os.listdir(os.path.join(ROOT, "agents")) if f.endswith(".md"))
@@ -40,11 +48,53 @@ class BrandAgentsSync(unittest.TestCase):
                 self.assertEqual(field(fm, "name"), name, f"{name}: name{hint}")
                 self.assertEqual(field(fm, "model"), model, f"{name}: model{hint}")
                 self.assertEqual(field(fm, "tools"), tools, f"{name}: tools{hint}")
-                self.assertEqual(re.search(r"^hooks:", fm, re.M) is not None, guarded,
+                self.assertEqual(re.search(r"^hooks:", fm, re.M) is not None, bool(guarded),
                                  f"{name}: guarded vs 'hooks:'{hint}")
+                self.assertIn(guarded, (None, "bash", "write"), f"{name}: guard value{hint}")
+                matcher = re.search(r'^\s*- matcher: "([^"]*)"', fm, re.M)
+                self.assertEqual(guarded == "bash", bool(matcher) and "Bash" in matcher.group(1).split("|"),
+                                 f"{name}: guard 'bash' iff the matcher has Bash{hint}")
+                self.assertEqual(guarded == "write", guard_is_write(matcher.group(1) if matcher else None),
+                                 f"{name}: guard 'write' iff the matcher has Write and not Bash{hint}")
                 has_write = any(t in tools.split(", ") for t in ("Edit", "Write"))
                 self.assertEqual(bool(writes), has_write,
                                  f"{name}: writes vs Edit/Write en tools{hint}")
+
+
+class GuardKindHelper(unittest.TestCase):
+    """Control de mutacion sobre datos sinteticos: la regla `write` si y solo si el matcher tiene Write y no Bash."""
+
+    def test_write_iff_the_matcher_has_write_and_not_bash(self):
+        self.assertTrue(guard_is_write("Write|Edit|NotebookEdit|MultiEdit"))
+        self.assertFalse(guard_is_write("Write|Edit|NotebookEdit|Bash"))   # el de pruebas: Bash manda (`bash`)
+        self.assertFalse(guard_is_write("Bash"))
+        self.assertFalse(guard_is_write("Edit|NotebookEdit"))
+        self.assertFalse(guard_is_write(None))
+
+
+
+class StatusLabel(unittest.TestCase):
+    """Parte T4 de la tarjeta c06: `status_label` no debe rotular un agente `write` sin escritura como `guarded Bash`."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import build_round2
+        except ImportError as exc:   # los generadores necesitan fontTools y uharfbuzz (herramienta de build)
+            raise unittest.SkipTest("build_round2 no importa: %s" % type(exc).__name__)
+        cls.label = staticmethod(build_round2.status_label)
+
+    def test_write_guard_without_writes_is_not_labelled_guarded_bash(self):
+        text = self.label("", "write")
+        self.assertNotIn("Bash", text)
+        self.assertIn("no Edit/Write", text)
+
+    def test_the_other_labels_do_not_change(self):
+        self.assertEqual(self.label("tests", "bash"), "writes tests \u00b7 guarded Bash")
+        self.assertEqual(self.label("", "bash"), "no Edit/Write \u00b7 guarded Bash")
+        self.assertEqual(self.label("", None), "no Edit/Write")
+        self.assertEqual(self.label("plans", None), "writes: plans")
+        self.assertEqual(self.label("plans", "write"), "writes: plans \u00b7 guarded")
 
 
 BRAND_DIR = os.path.join(ROOT, "assets", "brand")

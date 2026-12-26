@@ -39,7 +39,15 @@ import ui_config  # noqa: E402
 SCRIPT = tc.SCRIPT
 CONFIG = "synclayer-config.json"
 SECRET = "SECRETVALUE"
-COPY_ROLES = [r for r in nm.LEVEL_ROLES if r != nm.QA]   # los cinco que copia el modo proyecto (D21)
+COPY_ROLES = [r for r in nm.LEVEL_ROLES if r not in nm.GUARDED]   # los tres que copia el modo proyecto (D21)
+# los roles con guarda entre los modificables por nivel, en el orden en que `status` los imprime (el del manifiesto: alfabetico)
+GUARD_ROLES = sorted(r for r in nm.LEVEL_ROLES if r in nm.GUARDED)
+
+
+def guard_names(shown=None):
+    """El texto entre parentesis de la linea `Agente con guarda (...)`: cada rol (o el alias instalado que se pase) en orden."""
+    shown = shown or {}
+    return ", ".join(shown.get(r, r) for r in GUARD_ROLES)
 ROLES, _PATHS = ui_config.read_manifest()
 BS = chr(92)
 
@@ -808,10 +816,10 @@ class LevelAndStatusWithOrigin(Base):
                 self.assertEqual(line_of(out, EFFECTIVE), "desconocido (estado del proyecto no valido)")
                 self.assertIn("%s (con guarda)" % guarded, line_of(out, FOREIGN))
 
-    def test_only_the_five_roles_with_a_valid_dest_are_a_valid_project_state(self):
+    def test_only_the_copy_roles_with_a_valid_dest_are_a_valid_project_state(self):
         self.global_installed(4)
         shutil.rmtree(self.claude, True)
-        self.write_project_state(5)   # cinco copias legitimas: sigue valiendo
+        self.write_project_state(5)   # las copias legitimas: sigue valiendo
         out = self.status()
         self.assertEqual(line_of(out, PROJECT_INSTALLED), "5")
         self.assertNotIn(FOREIGN, out)
@@ -1549,13 +1557,13 @@ class StatusWithTheProjectTrial(ScopeBase):
         tc.write_agents(self.target)
 
     def guard_line(self, level):
-        return "Agente con guarda (%s): nivel global %s (no se copia al proyecto)" % (nm.QA, level)
+        return "Agente con guarda (%s): nivel global %s (no se copia al proyecto)" % (guard_names(), level)
 
     def test_project_without_its_own_level(self):
         self.global_installed(3)
         out, runner = self.status(tc.done("no se usa"))
         self.assertEqual(runner.kinds(), ["global"])   # sin configuracion propia no hay ensayo de proyecto
-        self.assertEqual(line_of(out, "Copias del proyecto: "), "0 de 5 al dia (el proyecto no tiene nivel propio)")
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "0 de %d al dia (el proyecto no tiene nivel propio)" % len(COPY_ROLES))
         self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no aplica")
         self.assertEqual(line_of(out, "Pendiente de aplicar (global): "), "no")
         self.assertIn(self.guard_line(3), out.splitlines())
@@ -1563,9 +1571,9 @@ class StatusWithTheProjectTrial(ScopeBase):
     def test_own_level_written_and_not_applied(self):
         self.global_installed(4)
         self.project_config(2)
-        out, runner = self.status(tc.done(tc.summary(n=5), code=0))
+        out, runner = self.status(tc.done(tc.summary(n=len(COPY_ROLES)), code=0))
         self.assertEqual(sorted(runner.kinds()), ["global", "project"])
-        self.assertEqual(line_of(out, "Copias del proyecto: "), "0 de 5 al dia")
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "0 de %d al dia" % len(COPY_ROLES))
         self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "si")
         self.assertEqual(line_of(out, EFFECTIVE), "4 (origen: global)")
         self.assertIn(self.guard_line(4), out.splitlines())
@@ -1574,8 +1582,8 @@ class StatusWithTheProjectTrial(ScopeBase):
         self.global_installed(4)
         self.project_config(5)
         self.write_project_state(5)
-        out, _runner = self.status(tc.done(tc.summary(i=5)))
-        self.assertEqual(line_of(out, "Copias del proyecto: "), "5 de 5 al dia")
+        out, _runner = self.status(tc.done(tc.summary(i=len(COPY_ROLES))))
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "%d de %d al dia" % (len(COPY_ROLES), len(COPY_ROLES)))
         self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no")
         self.assertEqual(line_of(out, EFFECTIVE), "5 " + PROJECT_ORIGIN)
 
@@ -1583,13 +1591,13 @@ class StatusWithTheProjectTrial(ScopeBase):
         self.project_config(5)
         self.write_project_state(5)
         self.global_installed(4)
-        out, _r = self.status(tc.done(tc.summary(i=5)))
+        out, _r = self.status(tc.done(tc.summary(i=len(COPY_ROLES))))
         self.assertEqual(line_of(out, EFFECTIVE), "5 " + PROJECT_ORIGIN)
         self.assertIn(self.guard_line(4), out.splitlines())
         self.global_installed(1)
-        out, _r = self.status(tc.done(tc.summary(i=5)))
+        out, _r = self.status(tc.done(tc.summary(i=len(COPY_ROLES))))
         self.assertEqual(line_of(out, EFFECTIVE), "5 " + PROJECT_ORIGIN)
-        self.assertEqual(line_of(out, "Copias del proyecto: "), "5 de 5 al dia")
+        self.assertEqual(line_of(out, "Copias del proyecto: "), "%d de %d al dia" % (len(COPY_ROLES), len(COPY_ROLES)))
         self.assertIn(self.guard_line(1), out.splitlines())
 
     def test_source_changed_later_means_behind(self):
@@ -1629,14 +1637,14 @@ class StatusWithTheProjectTrial(ScopeBase):
     def test_an_invalid_project_configuration_runs_no_project_trial(self):
         self.global_installed(4)
         tc.write(os.path.join(self.claude, CONFIG), "{}\n")
-        out, runner = self.status(tc.done(tc.summary(i=5)))
+        out, runner = self.status(tc.done(tc.summary(i=len(COPY_ROLES))))
         self.assertEqual(runner.kinds(), ["global"])
         self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no se pudo determinar")
         self.assertEqual(line_of(out, "Copias del proyecto: "), "no se pudo determinar")
 
     def test_no_project_means_not_applicable_and_no_guard_line(self):
         self.global_installed(4)
-        out, runner = self.status(tc.done(tc.summary(i=5)), cwd=None)
+        out, runner = self.status(tc.done(tc.summary(i=len(COPY_ROLES))), cwd=None)
         self.assertEqual(runner.kinds(), ["global"])
         self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no aplica")
         self.assertEqual(line_of(out, "Copias del proyecto: "), "no se pudo determinar")
@@ -1645,7 +1653,7 @@ class StatusWithTheProjectTrial(ScopeBase):
     def test_the_project_trial_list_is_the_project_one_and_status_prints_the_project_path_only(self):
         self.global_installed(4)
         self.project_config(5)
-        out, runner = self.status(tc.done(tc.summary(i=5)))
+        out, runner = self.status(tc.done(tc.summary(i=len(COPY_ROLES))))
         project_calls = [c for c in runner.calls if c["kind"] == "project"]
         self.assertEqual(len(project_calls), 1)
         self.assertEqual(project_calls[0]["argv"], self.dry_project())
@@ -1657,14 +1665,15 @@ class StatusWithTheProjectTrial(ScopeBase):
         tc.write_state(self.target, 3, {"agents/%s.md" % nm.QA: "agents/%s.md" % alias})
         tc.write(os.path.join(self.target, CONFIG), canon({"aliases": {nm.QA: "otro-y"}}).decode("ascii"))
         out, _r = self.status(tc.done(tc.summary(i=12)))
-        self.assertIn("Agente con guarda (%s): nivel global 3 (no se copia al proyecto)" % alias, out.splitlines())
+        self.assertIn("Agente con guarda (%s): nivel global 3 (no se copia al proyecto)" % guard_names({nm.QA: alias}),
+                      out.splitlines())
         # configurado pero sin instalar: sale el rol
         shutil.rmtree(self.target)
         os.makedirs(self.target)
         tc.write(os.path.join(self.target, CONFIG), canon({"aliases": {nm.QA: alias}}).decode("ascii"))
         out, _r = self.status(tc.done(tc.summary(i=12)))
         self.assertIn("Agente con guarda (%s): nivel global desconocido (sin estado valido) (no se copia al proyecto)" %
-                      nm.QA, out.splitlines())
+                      guard_names(), out.splitlines())
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -1673,7 +1682,7 @@ class StatusWithTheProjectTrial(ScopeBase):
 
 class InheritBase(ScopeBase):
     def make_applied(self, level=5, dests=None, config=True, state=True, copies=True, schema_extra=None):
-        """Un proyecto con nivel propio aplicado: configuracion, estado con hashes REALES de las copias y las cinco copias."""
+        """Un proyecto con nivel propio aplicado: configuracion, estado con hashes REALES de las copias y las tres copias."""
         dests = dests or {}
         entries = []
         self.copy_paths = {}
@@ -2379,8 +2388,8 @@ class InheritPartialState(InheritBase):
     def test_u10_a_copy_file_that_the_state_does_not_name_is_kept_and_blocks_the_state_and_the_configuration(self):
         for label, alias in (("role", None), ("alias", "mapa-x")):
             with self.subTest(case=label):
-                self.make_partial(3, keep_unlisted=True)
-                unlisted = COPY_ROLES[3]
+                self.make_partial(1, keep_unlisted=True)
+                unlisted = COPY_ROLES[1]
                 if alias is not None:
                     tc.write(os.path.join(self.target, CONFIG), canon({"aliases": {unlisted: alias}}).decode("ascii"))
                     os.rename(self.copy_paths[unlisted], os.path.join(self.claude, "agents", alias + ".md"))
@@ -2393,36 +2402,36 @@ class InheritPartialState(InheritBase):
                 self.assertIn("Se conservan: .claude/%s y la configuracion del proyecto" % STATE_NAME, out)
                 code, out, err = self.inherit("--confirm", self.token_of(out))
                 self.assertEqual(code, 1, out + err)
-                for role in COPY_ROLES[:3]:
+                for role in COPY_ROLES[:1]:
                     self.assertIn("Borrado: .claude/agents/%s.md" % role, out)
                     self.assertFalse(os.path.exists(self.copy_paths[role]))
                 self.assertEqual(self.listing(), {os.path.join("agents", unlisted + ".md"),
-                                                  os.path.join("agents", COPY_ROLES[4] + ".md"), STATE_NAME, CONFIG})
+                                                  os.path.join("agents", COPY_ROLES[2] + ".md"), STATE_NAME, CONFIG})
                 self.assertEqual(read_bytes(kept), kept_bytes)
 
     def test_u10_the_unlisted_file_enters_the_token(self):
-        self.make_partial(3, keep_unlisted=True)
+        self.make_partial(1, keep_unlisted=True)
         with_file = self.preview_token()
-        self.make_partial(3)
+        self.make_partial(1)
         self.assertNotEqual(self.preview_token(), with_file)
 
     def test_u10_an_unlisted_copy_that_is_a_link_is_never_followed_or_deleted(self):
-        self.make_partial(3, keep_unlisted=True)
+        self.make_partial(1, keep_unlisted=True)
         twin = os.path.join(self.tmp, "twin.md")
-        os.link(self.copy_paths[COPY_ROLES[3]], twin)
+        os.link(self.copy_paths[COPY_ROLES[1]], twin)
         keep = tc.tree_hash(self.claude)
         code, out, err = self.inherit("--confirm", "0123456789ab")
         self.assertEqual(code, 1)
         self.assertEqual(tc.tree_hash(self.claude), keep)
         code, out, err = self.inherit()
         self.assertEqual((code, err), (0, ""), out)
-        self.assertIn("Se deja (no figura en el estado del proyecto): .claude/agents/%s.md" % COPY_ROLES[3], out.splitlines())
+        self.assertIn("Se deja (no figura en el estado del proyecto): .claude/agents/%s.md" % COPY_ROLES[1], out.splitlines())
         code, out, err = self.inherit("--confirm", self.token_of(out))
         self.assertEqual(code, 1, out + err)
-        for role in COPY_ROLES[:3]:
+        for role in COPY_ROLES[:1]:
             self.assertIn("Borrado: .claude/agents/%s.md" % role, out)
             self.assertFalse(os.path.exists(self.copy_paths[role]))
-        self.assertTrue(os.path.exists(self.copy_paths[COPY_ROLES[3]]))
+        self.assertTrue(os.path.exists(self.copy_paths[COPY_ROLES[1]]))
         self.assertTrue(os.path.exists(os.path.join(self.claude, STATE_NAME)))
 
     def test_u10_a_kept_configuration_does_not_hide_a_foreign_agent_that_is_left(self):
@@ -2449,7 +2458,7 @@ class InheritPartialState(InheritBase):
     def test_u10_an_unlisted_file_says_the_user_must_remove_or_rename_it(self):
         """Fase 12, T3 (revision, Minor 5): repetir el comando no sirve hasta quitar o renombrar el archivo no nombrado."""
         import sl_cli
-        self.make_partial(3, keep_unlisted=True)
+        self.make_partial(1, keep_unlisted=True)
         code, out, err = self.inherit("--confirm", self.preview_token())
         self.assertEqual(code, 1, (out, err))
         self.assertIn(sl_cli.MSG_INHERIT_UNLISTED_KEPT, err)
@@ -2461,8 +2470,8 @@ class InheritPartialState(InheritBase):
         """Fase 12, cierre (revision, hallazgo H2): sin nada que borrar y con solo un archivo no nombrado, la rama de `MSG_INHERIT_NO_OPS`
         tambien dice que repetir el comando no sirve hasta quitar o renombrar el archivo."""
         import sl_cli
-        self.make_partial(3, keep_unlisted=True)
-        for role in COPY_ROLES[:3]:
+        self.make_partial(1, keep_unlisted=True)
+        for role in COPY_ROLES[:1]:
             os.unlink(self.copy_paths[role])
         for args in ((), ("--confirm", "0123456789ab")):
             with self.subTest(args=args):
@@ -2470,7 +2479,7 @@ class InheritPartialState(InheritBase):
                 self.assertEqual(code, 1, (out, err))
                 self.assertIn(sl_cli.MSG_INHERIT_NO_OPS, err)
                 self.assertIn(sl_cli.MSG_INHERIT_UNLISTED_KEPT, err)
-        self.assertTrue(os.path.exists(self.copy_paths[COPY_ROLES[3]]))
+        self.assertTrue(os.path.exists(self.copy_paths[COPY_ROLES[1]]))
 
     def test_u10_nothing_to_delete_without_an_unlisted_file_keeps_only_the_no_ops_message(self):
         import sl_cli
@@ -2488,8 +2497,8 @@ class InheritPartialState(InheritBase):
         """Fase 12, cierre (revision de seguridad, Low): un error de lstat distinto de 'no existe' en un archivo de copia no nombrado no es
         'ausente': se conserva como no verificable y el estado y la configuracion no se borran."""
         import sl_cli
-        self.make_partial(3, keep_unlisted=True)
-        blocked = os.path.normcase(self.copy_paths[COPY_ROLES[3]])
+        self.make_partial(1, keep_unlisted=True)
+        blocked = os.path.normcase(self.copy_paths[COPY_ROLES[1]])
         real = os.lstat
 
         def lstat(path, *a, **k):
@@ -2501,7 +2510,7 @@ class InheritPartialState(InheritBase):
         patches = (mock.patch("os.lstat", lstat),)
         code, out, err = self.inherit(patches=patches)
         self.assertEqual((code, err), (0, ""), out)
-        self.assertIn(sl_cli.MSG_UNVERIFIABLE_COPY % (".claude", "agents/%s.md" % COPY_ROLES[3]), out.splitlines())
+        self.assertIn(sl_cli.MSG_UNVERIFIABLE_COPY % (".claude", "agents/%s.md" % COPY_ROLES[1]), out.splitlines())
         self.assertIn("Se conservan: .claude/%s y la configuracion del proyecto" % STATE_NAME, out)
         self.assertNotIn("Se borraria: .claude/" + STATE_NAME, out)
         code, out2, err = self.inherit("--confirm", self.token_of(out), patches=patches)
@@ -2509,14 +2518,14 @@ class InheritPartialState(InheritBase):
         self.assertIn(sl_cli.MSG_INHERIT_UNLISTED_KEPT, err)
         self.assertTrue(os.path.exists(os.path.join(self.claude, STATE_NAME)))
         self.assertTrue(os.path.exists(os.path.join(self.claude, CONFIG)))
-        self.assertTrue(os.path.exists(self.copy_paths[COPY_ROLES[3]]))
-        for role in COPY_ROLES[:3]:
+        self.assertTrue(os.path.exists(self.copy_paths[COPY_ROLES[1]]))
+        for role in COPY_ROLES[:1]:
             self.assertFalse(os.path.exists(self.copy_paths[role]))
         self.assertNotEqual(tc.tree_hash(self.proj), before)
 
     def test_u10_a_missing_unlisted_file_is_still_ignored(self):
         """Contraste: 'no existe' (FileNotFoundError) sigue siendo ausente y no bloquea nada."""
-        self.make_partial(3)
+        self.make_partial(1)
         code, out, err = self.inherit()
         self.assertEqual((code, err), (0, ""), out)
         self.assertNotIn("no se pudo verificar", out)
@@ -2600,7 +2609,7 @@ class InheritPartialState(InheritBase):
 
     # ---- Fase 12, tarea B: corpus compartido (tests/state_dest_ref.py), esquemas 2 y 3 ----
     def shared_corpus(self):
-        return sdr.corpus(COPY_ROLES, nm.QA, nm.REVIEWER)
+        return sdr.corpus(COPY_ROLES, nm.QA, nm.REVIEWER, (nm.PLANNER, nm.WRITER))
 
     def write_state_raw(self, raw):
         os.makedirs(self.claude, exist_ok=True)
@@ -2693,7 +2702,7 @@ class InheritLinks(InheritBase):
             self.skipTest("no se pudo crear el enlace duro: %s" % exc)
         self.refuses_everything("hard-link")
         self.assertTrue(os.path.isfile(twin))
-        self.assertEqual(len(self.listing()), 7)
+        self.assertEqual(len(self.listing()), len(COPY_ROLES) + 2)   # las copias, el estado y la configuracion
 
     def test_a_copy_that_became_a_folder_deletes_nothing_and_never_removes_it(self):
         self.make_applied()
@@ -3250,15 +3259,15 @@ class InheritMutation(InheritBase):
         """Estado parcial (Fase 12, T3, U15): las copias nombradas se borran con el estado y la configuracion; un archivo de copia
         que el estado no nombra se conserva y bloquea el borrado del estado y de la configuracion."""
         problems = []
-        self.make_partial(3)
+        self.make_partial(1)
         self.attempt(module)
         if self.listing() != set():
             problems.append("partial-state-not-deleted")
-        self.make_partial(3, keep_unlisted=True)
+        self.make_partial(1, keep_unlisted=True)
         before = tc.tree_hash(self.claude)
         self.attempt(module)
         left = tc.tree_hash(self.claude)
-        keep = [os.path.join("agents", COPY_ROLES[3] + ".md"), os.path.join("agents", COPY_ROLES[4] + ".md"), STATE_NAME, CONFIG]
+        keep = [os.path.join("agents", COPY_ROLES[1] + ".md"), os.path.join("agents", COPY_ROLES[2] + ".md"), STATE_NAME, CONFIG]
         if self.listing() != set(keep) or any(left[k] != before[k] for k in keep):
             problems.append("unlisted-copy-not-kept")
         # configuracion `kept` junto a un agente ajeno: el aviso de ajenos sale tambien en la rama `partial`
@@ -3272,9 +3281,9 @@ class InheritMutation(InheritBase):
             problems.append("kept-config-hides-foreign-agents")
         shutil.rmtree(self.claude, True)
         # el archivo no nombrado entra en la huella: con y sin el archivo la huella de la vista previa difiere
-        self.make_partial(3, keep_unlisted=True)
+        self.make_partial(1, keep_unlisted=True)
         with_file = re.search(r"Huella del borrado: ([0-9a-f]{12})\.", self.main_in_process(module, ["level", "--inherit"])[1])
-        self.make_partial(3)
+        self.make_partial(1)
         without = re.search(r"Huella del borrado: ([0-9a-f]{12})\.", self.main_in_process(module, ["level", "--inherit"])[1])
         if with_file is None or without is None or with_file.group(1) == without.group(1):
             problems.append("unlisted-copy-not-in-the-fingerprint")
@@ -3412,7 +3421,7 @@ class EndToEndWithRealPowerShell(Base):
         code, out, err = self.cli("apply")
         self.assertEqual(code, 0, out + err)
         self.assertEqual(out.splitlines()[0], "Alcance: proyecto " + self.proj)
-        self.assertIn("NUEVO=5", out)
+        self.assertIn("NUEVO=%d" % len(COPY_ROLES), out)
         code, out, err = self.cli("apply", "--confirm", self.token(out))
         self.assertEqual(code, 0, out + err)
         self.assertEqual(tc.tree_hash(self.target), global_hashes)   # la global no se toca
@@ -3420,13 +3429,13 @@ class EndToEndWithRealPowerShell(Base):
         self.assertEqual(copies, sorted(r + ".md" for r in COPY_ROLES))
         self.assertNotIn(nm.QA + ".md", copies)   # el agente con guarda sigue siendo el global
         self.assertTrue(os.path.isfile(os.path.join(self.claude, STATE_NAME)))
-        # (3) status: cinco copias al dia; el agente con guarda sigue en el nivel global (3)
+        # (3) status: tres copias al dia; el agente con guarda sigue en el nivel global (3)
         code, out, err = self.cli("status")
         self.assertEqual((code, err), (0, ""), out)
-        self.assertIn("5 de 5 al dia", out)
+        self.assertIn("%d de %d al dia" % (len(COPY_ROLES), len(COPY_ROLES)), out)
         self.assertEqual(line_of(out, EFFECTIVE), "5 " + PROJECT_ORIGIN)
         self.assertEqual(line_of(out, "Pendiente de aplicar (proyecto): "), "no")
-        self.assertIn("Agente con guarda (%s): nivel global 3 (no se copia al proyecto)" % nm.QA, out.splitlines())
+        self.assertIn("Agente con guarda (%s): nivel global 3 (no se copia al proyecto)" % guard_names(), out.splitlines())
         # (4) la global a 1 y aplicada: el proyecto sigue en 5 y la linea de la guarda sigue a la global
         self.assertEqual(self.cli("level", "1", "--global")[0], 0)
         code, out, err = self.cli("apply", "--global")
@@ -3435,11 +3444,11 @@ class EndToEndWithRealPowerShell(Base):
         self.assertEqual(code, 0, out + err)
         code, out, err = self.cli("status")
         self.assertEqual(line_of(out, EFFECTIVE), "5 " + PROJECT_ORIGIN)
-        self.assertIn("Agente con guarda (%s): nivel global 1 (no se copia al proyecto)" % nm.QA, out.splitlines())
+        self.assertIn("Agente con guarda (%s): nivel global 1 (no se copia al proyecto)" % guard_names(), out.splitlines())
         # reaplicar el proyecto no cambia nada (el nivel de la global se ignora en el modo proyecto)
         code, out, err = self.cli("dryrun")
         self.assertEqual(code, 0, out + err)
-        self.assertIn("IGUAL=5", out)
+        self.assertIn("IGUAL=%d" % len(COPY_ROLES), out)
         # (5) volver a heredar
         code, out, err = self.cli("level", "--inherit")
         self.assertEqual((code, err), (0, ""), out)

@@ -41,7 +41,9 @@ OLD_OF = {new: old for old, new in rr.RENAME.items()}   # nombre nuevo -> nombre
 # Hash canonico de hooks/agent_guard.py fijado el 2026-11-27, antes del cambio: el renombrado no lo toca.
 # Actualizado el 2026-12-02: el modo bounded-waits cambio el hook a proposito (antes 76082df9...).
 # Actualizado el 2026-12-14: el modo planner cambio el hook a proposito (antes e5b10ae5...).
-HOOK_SHA256 = "75a06de8be83e766065f770d369d5b4b8a8b331eec3db8c3f26cbfc6d2493c00"
+# Actualizado el 2026-12-25: c06 (modos planner y docs: listas ampliadas, CLAUDE.md solo en la raiz, cwd en carpeta de instrucciones) cambio el hook a proposito (antes 75a06de8..., intermedios 2f5f123e... y 8164afc2...).
+# Pasada final de c06 (2026-12-25): un segmento `.` en el cwd bloquea y `.synclayer` entra en la lista negra.
+HOOK_SHA256 = "9ad1b48573542319969a6d42c97a66edcd5ba69d50d217b651a35c2885a267bb"
 
 
 class RenameTable(unittest.TestCase):
@@ -303,8 +305,8 @@ class FrozenFrontmatter(unittest.TestCase):
     def test_case18_the_guards_are_as_documented(self):
         modes = {role: [l.split("agent_guard.py\" ")[1].rstrip("'") for l in parts["hooks"] if "agent_guard.py" in l]
                  for role, parts in self.frozen_by_new_name().items()}
-        self.assertEqual(modes, {PLANNER: [], REVIEWER: ["readonly --allow-temp"], DEBUGGER: ["readonly --allow-temp"],
-                                 DEVELOPER: [], ANALYST: [], RESEARCHER: [], WRITER: [],
+        self.assertEqual(modes, {PLANNER: ["planner"], REVIEWER: ["readonly --allow-temp"], DEBUGGER: ["readonly --allow-temp"],
+                                 DEVELOPER: [], ANALYST: [], RESEARCHER: [], WRITER: ["docs"],
                                  QA: ["tests-only"], SECURITY: ["readonly --allow-temp"]})
 
     def test_case18_the_repository_texts_keep_the_frozen_lines(self):
@@ -485,7 +487,7 @@ PARAMETRIZED = ("test_aliases.py", "aliases_ref.py", "test_levels.py", "levels_r
                 "test_phase13b_docs.py", "test_phase13b_verif.py", "test_sl_board.py", "test_sl_board_cli.py", "test_sl_board_cmd.py", "test_sl_board_engine.py",
                 "test_sl_boardmap.py", "test_sl_trello.py", "test_sl_trello_accept.py", "test_c05_docs.py",
                 "test_trello_live_check.py", "test_sl_dash.py", "test_sl_dash_data.py",
-                "test_sl_dashpage.py", "test_sl_dashcmd.py", "test_dash_git.py", "test_c20_docs.py")
+                "test_sl_dashpage.py", "test_sl_dashcmd.py", "test_dash_git.py", "test_c20_docs.py", "test_c06_docs.py")
 # Se buscan como subcadena, sin distinguir mayusculas: los nombres anteriores (en todos los archivos) y los nombres
 # vigentes (en todos salvo test_rename.py, que los lista a proposito: NEW_NAMES, MUTATED, el caso 17).
 # Lista cerrada de excepciones: identificadores de Python que llevan un nombre anterior dentro. Se quitan antes de
@@ -629,7 +631,8 @@ def mutated_names_module():
     mod.LEVEL_ROLES = [mod.PLANNER, mod.DEVELOPER, mod.QA, mod.WRITER, mod.RESEARCHER, mod.ANALYST]
     mod.FIXED = [mod.REVIEWER, mod.SECURITY, mod.DEBUGGER]
     mod.GUARDED = {mod.QA: "tests-only", mod.REVIEWER: "readonly --allow-temp",
-                   mod.SECURITY: "readonly --allow-temp", mod.DEBUGGER: "readonly --allow-temp"}
+                   mod.SECURITY: "readonly --allow-temp", mod.DEBUGGER: "readonly --allow-temp",
+                   mod.PLANNER: "planner", mod.WRITER: "docs"}
     mod.LEGACY = {}
     return mod
 

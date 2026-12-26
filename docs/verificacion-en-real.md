@@ -1384,7 +1384,7 @@ Cada comprobación es un bloque con su identificador, sus pasos, su resultado es
 
 1. Haz la copia de seguridad de «Antes de empezar».
 2. Instala en un destino de prueba nuevo (sin `synclayer-config.json`, aunque exista uno de G1-F5-1) con el comando de instalación de G1-F5-1.
-3. Elige dos roles sin guarda (por ejemplo `atlas` y `sindri`; los de guarda son `anubis`, `salomon`, `hector` y `sherlock`) y copia sus archivos de `agents/` del destino al proyecto de prueba.
+3. Elige dos roles sin guarda (por ejemplo `sindri` y `hermes`; los de guarda son `anubis`, `salomon`, `hector`, `sherlock`, `atlas` y `shakespeare`) y copia sus archivos de `agents/` del destino al proyecto de prueba.
 4. Abre la sesión, mira `/agents` y delega por el nombre vigente de cada uno.
 
 **Resultado esperado (a observar):** que Claude Code cargue los nombres vigentes sin tilde como identificadores y se pueda delegar por ellos. El efecto con los nombres nuevos sigue sin verificar.
@@ -1532,7 +1532,7 @@ Cada comprobación es un bloque con su identificador, sus pasos, su resultado es
 
 3. Quita ese hook y borra `zz-hook.log`. Copia al proyecto de prueba un agente con guarda cuyo frontmatter lleve el mismo hook testigo en su bloque `hooks:` (`command: echo zz-verif-hook >> zz-hook.log`) y pide a ese agente la acción inocua de G1-GUARDA-1: `git add .` dentro del proyecto de prueba, en modo por defecto. Anota si `zz-hook.log` gana una línea.
 
-**Resultado esperado (a observar):** en modo `-p` los `hooks:` del frontmatter de la copia no se ejecutaron (la guarda no bloqueó) y un hook de ajustes sí; por eso la decisión D21 deja al agente con guarda en el nivel global. Falta repetirlo en una sesión interactiva.
+**Resultado esperado (a observar):** en modo `-p` los `hooks:` del frontmatter de la copia no se ejecutaron (la guarda no bloqueó) y un hook de ajustes sí; por eso la decisión D21 deja a los agentes con guarda en el nivel global. Falta repetirlo en una sesión interactiva.
 
 **Deshacer:** quita el hook testigo del `.claude/settings.json` del proyecto de prueba (o restaura la copia del paso 1) y borra `zz-hook.log` y la copia del agente del proyecto de prueba.
 
@@ -1543,10 +1543,10 @@ Cada comprobación es un bloque con su identificador, sus pasos, su resultado es
 1. Haz la copia de seguridad de «Antes de empezar» y completa la reinstalación de V7. Anota el nivel global actual (lo muestra `/sl-status`).
 2. En el proyecto de prueba corre `/sl-status` y exige `Proyecto: <ruta del proyecto de prueba>`; si apunta a otra carpeta, detente. No anotes esa ruta en el Registro: rige la regla de rutas de sus Notas.
 3. Repite el bloque de copia de seguridad de la sección «Reglas permissions.ask», con su comando exacto (con `$proy` del proyecto donde corres este paso y otra marca de fecha y hora), y vuelve a poner las doce reglas `ask` (las seis exactas y las seis opcionales para `launcher.py` con `level`, `alias` y `plans`) en el `.claude/settings.json` de ese proyecto de prueba: las reglas del primer proyecto de prueba no rigen en el segundo. Mira en `/permissions` que ninguna regla `allow` cubra `python`, `py`, `powershell`, `pwsh` ni `launcher.py`. Con las doce reglas `ask` activas y en modo por defecto, en el proyecto de prueba: corre `/sl-level 5` y exige en su salida `Alcance: proyecto <ruta del proyecto de prueba>`; corre `/sl-dryrun` y `/sl-apply` (la misma línea `Alcance: proyecto` en cada salida; si dice `Alcance: global`, detente), aprobando el aviso de `--confirm` sólo si la huella coincide con «Huella del plan». Reinicia la sesión, mira `/agents` y delega comprobando el modelo.
-4. Usa el segundo proyecto de prueba, que no tiene nivel propio: `/sl-level 3 --global`, `/sl-dryrun --global`, `/sl-apply --global`. Mira que el primer proyecto no cambia, salvo el agente con guarda, que sigue a la global, y que el segundo sí sigue a la global.
+4. Usa el segundo proyecto de prueba, que no tiene nivel propio: `/sl-level 3 --global`, `/sl-dryrun --global`, `/sl-apply --global`. Mira que el primer proyecto no cambia, salvo los agentes con guarda, que siguen a la global, y que el segundo sí sigue a la global.
 5. En el primer proyecto escribe `/sl-level --inherit`, responde a la pregunta y aprueba el aviso sólo si la huella coincide con «Huella del borrado». Mira que vuelve a seguir a la global y que no queda ningún archivo de SyncLayer en él.
 
-**Resultado esperado (a observar):** que el proyecto conserve su nivel, que `--inherit` quite lo que SyncLayer escribió y que el agente con guarda siga a la global; el efecto en Claude Code real sigue sin verificar.
+**Resultado esperado (a observar):** que el proyecto conserve su nivel, que `--inherit` quite lo que SyncLayer escribió y que los agentes con guarda sigan a la global; el efecto en Claude Code real sigue sin verificar.
 
 **Deshacer:** vuelve el nivel global al anterior con la misma secuencia, en este orden: `/sl-level <N-anterior> --global`, `/sl-dryrun --global`, `/sl-apply --global`. Si antes no había nivel global configurado, usa `/sl-level - --global` en lugar de `/sl-level <N-anterior> --global` (o borra `~/.claude/synclayer-config.json`) y sigue con las otras dos. Borra sólo lo que escribió SyncLayer: si quedó `.claude/synclayer-config.json` o alguna copia de SyncLayer en el primer proyecto, bórralos a mano. Retira las reglas como indica la sección «Reglas permissions.ask» (también borra su carpeta de copias). Deja los dos proyectos de prueba: G1-GUARDA-1 los usa y se borran al final de ella. Si algo no cuadra, restaura `~/.claude` desde la copia de seguridad.
 

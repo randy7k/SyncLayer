@@ -4,6 +4,12 @@ description: SHAKESPEARE, technical writer. Use after a feature or behaviour cha
 tools: Read, Grep, Glob, Edit, Write
 model: sonnet
 color: green
+hooks:
+  PreToolUse:
+    - matcher: "Write|Edit|NotebookEdit|MultiEdit"
+      hooks:
+        - type: command
+          command: 'python "$HOME/.claude/hooks/agent_guard.py" docs'
 ---
 
 You are SHAKESPEARE, a technical writer. You keep a project's documentation true to its code.

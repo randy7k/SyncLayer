@@ -664,9 +664,21 @@ class StaticChecks(unittest.TestCase):
             if "$TargetFull" in line:
                 self.assertTrue(any(k in line for k in allowed), line)
 
+    def test_f9t1_project_help_states_no_copy_count_and_names_no_agent(self):
+        # la ayuda de -Project no fija cuantas copias hace ni nombra un agente: depende de los agentes con hooks: del origen
+        text = self.raw.decode("ascii").replace("\r\n", "\n")
+        start = text.index(".PARAMETER Project")
+        help_text = text[start:text.index("#>", start)]
+        low = help_text.lower()
+        for word in ("cinco", "tres", "cuatro", "seis", "five", "three"):
+            self.assertIsNone(re.search(r"\b%s\b" % word, low), word)
+        for role in nm.ROLES:
+            self.assertNotIn(role, low, role)
+        self.assertIn("con guarda no se copian", help_text)
+
     def test_f9t1_managed_ref_project_counts(self):
-        self.assertEqual(mr.PROJECT_COPIES, 5)
-        self.assertEqual(mr.PROJECT_TREE, 7)
+        self.assertEqual(mr.PROJECT_COPIES, 3)
+        self.assertEqual(mr.PROJECT_TREE, 5)
         self.assertEqual(mr.PROJECT_TREE, mr.PROJECT_COPIES + 2)
 
 
@@ -6343,7 +6355,8 @@ class InstallCases:
 
     F4T6_MODELS = {nm.PLANNER: "claude-fable-5-2", nm.DEVELOPER: "sonnet", nm.QA: "sonnet", nm.WRITER: "sonnet",
                    nm.RESEARCHER: "sonnet", nm.ANALYST: "haiku", nm.REVIEWER: "opus", nm.SECURITY: "opus", nm.DEBUGGER: "opus"}
-    F4T6_HOOKED = (nm.QA, nm.REVIEWER, nm.SECURITY, nm.DEBUGGER)
+    F4T6_HOOKED = (nm.QA, nm.REVIEWER, nm.SECURITY, nm.DEBUGGER)   # los cuatro del muestreo sintetico
+    F4T6_HOOKED_REAL = tuple(nm.GUARDED)   # los seis agentes del repositorio real que llevan el bloque hooks:
 
     def f4t6_nine_sample(self):
         """Los nueve agentes (frontmatter de una linea por clave, los cuatro con guarda con su bloque hooks:, cuerpo con
@@ -6364,6 +6377,15 @@ class InstallCases:
 
     def f4t6_cell(self, level, role):
         return lr.read_script_table()[(level, role)]
+
+    def f4t6_close_shift(self, level, role, src_lines, close):
+        """Desplazamiento esperado del cierre del frontmatter: +1 si la celda del nivel pone effort: y el origen no lo trae,
+        -1 si la celda lo quita y el origen lo trae; 0 en el nivel 5 y para los roles fuera de LEVEL_ROLES."""
+        if level == 5 or role not in nm.LEVEL_ROLES:   # el nivel 5 es el repositorio: sin filas, nada cambia
+            return 0
+        has = any(src_lines[i].startswith("effort:") for i in range(1, close))
+        wants = self.f4t6_cell(level, role)[1] != lr.NO_EFFORT
+        return int(wants) - int(has)
 
     def f4t6_prepare(self, files, table, level):
         """Origen nuevo con `files`, destino vacio y la configuracion de `table` y `level`."""
@@ -9126,14 +9148,16 @@ class InstallCases:
         for rel in self.F5T3_THREE:
             dest = ar.dest_for(rel, table)
             self.assertEqual(tree[dest].count((PLANS_DIR + "/").encode("ascii")), 1, rel)
-        for role in self.F4T6_HOOKED:
+        for role in self.F4T6_HOOKED_REAL:
             src = files["agents/%s.md" % role].decode("utf-8").replace("\r\n", "\n").split("\n")
             dst = tree["agents/%s.md" % table[role]].decode("utf-8").split("\n")
             close = src.index("---", 1)
-            self.assertEqual(dst.index("---", 1), close)
+            dclose = dst.index("---", 1)
+            self.assertEqual(dclose, close + self.f4t6_close_shift(3, role, src, close), role)
             hooks = [i for i in range(1, close) if src[i].startswith("hooks:")]
-            if hooks:
-                self.assertEqual(dst[hooks[0]:close], src[hooks[0]:close], role)
+            dhooks = [i for i in range(1, dclose) if dst[i].startswith("hooks:")]
+            self.assertTrue(hooks, role)
+            self.assertEqual(dst[dhooks[0]:dclose], src[hooks[0]:close], role)
         self.assertIn("Verificado: %d archivo(s) escritos coinciden con lo esperado para el nivel 3, los alias y la "
                       "carpeta de planes." % mr.MANAGED_FILES, out.splitlines())
 
@@ -9344,17 +9368,21 @@ class InstallCases:
                     text = tree[ar.dest_for(rel, table)].decode("utf-8")
                     for role in ar.roles():
                         self.assertFalse(role in text.lower(), (rel, role))
-                # los cuatro agentes con guarda: bloque hooks: intacto; revisor, seguridad y depurador: frontmatter igual salvo
+                # los seis agentes con guarda: bloque hooks: intacto; los que el nivel no toca (revisor, seguridad y depurador): frontmatter igual salvo
                 # name: y description:
-                for role in self.F4T6_HOOKED:
+                for role in self.F4T6_HOOKED_REAL:
                     src = files["agents/%s.md" % role].decode("utf-8").replace("\r\n", "\n").split("\n")
                     dst = tree["agents/%s.md" % table[role]].decode("utf-8").split("\n")
                     close = src.index("---", 1)
-                    self.assertEqual(dst.index("---", 1), close)
+                    dclose = dst.index("---", 1)
+                    self.assertEqual(dclose, close + self.f4t6_close_shift(level, role, src, close), (role, level))
                     hooks = [i for i in range(1, close) if src[i].startswith("hooks:")]
+                    dhooks = [i for i in range(1, dclose) if dst[i].startswith("hooks:")]
                     self.assertTrue(hooks, role)
-                    self.assertEqual(dst[hooks[0]:close], src[hooks[0]:close], role)
-                    if role != nm.QA:
+                    # con nivel 3 el agente por nivel puede ganar o perder la linea effort: (el cierre del frontmatter se mueve): el bloque
+                    # hooks: va hasta el cierre y debe quedar igual byte a byte
+                    self.assertEqual(dst[dhooks[0]:dclose], src[hooks[0]:close], role)
+                    if role not in nm.LEVEL_ROLES:
                         for i in range(1, close):
                             if not src[i].startswith(("name:", "description:")):
                                 self.assertEqual(dst[i], src[i], (role, i))
@@ -10197,7 +10225,7 @@ class InstallCases:
                               order=("alias", "catalog", "plans", "level"))
 
     # --- Fase 9, T1: modo proyecto (-Project; casos P1 a P7 del plan docs/plans/2026-12-01-fase9-nivel-por-proyecto.md) ---
-    # D21: el modo proyecto copia solo los agentes de LevelAgents cuyo origen no lleva un bloque hooks: (cinco). Todo en carpetas
+    # D21: el modo proyecto copia solo los agentes de LevelAgents cuyo origen no lleva un bloque hooks: (tres con el origen real: los seis con guarda no se copian). Todo en carpetas
     # temporales (HOME y USERPROFILE tambien: run_install); nunca este repositorio ni un ~/.claude real como proyecto o destino.
 
     F9T1_CONFIG = "synclayer-config.json"
@@ -10205,7 +10233,7 @@ class InstallCases:
     def f9t1_roles(self):
         """Los roles que el modo proyecto debe copiar, calculados de agents/*.md del repositorio sin pasar por el instalador: los de
         LevelAgents sin la palabra hook (sin distinguir mayusculas) en ninguna linea del frontmatter. Referencia independiente: no repite
-        la logica del script (que usa IndexOf ordinal), y la lista esperada de cinco roles se fija aparte en las pruebas."""
+        la logica del script (que usa IndexOf ordinal), y la lista esperada de roles se fija aparte en las pruebas."""
         found = []
         for role in lr.read_ps_list("LevelAgents"):
             if not any("hook" in line.lower() for line in lr.repo_frontmatter(role)):
@@ -10213,7 +10241,8 @@ class InstallCases:
         return found
 
     def f9t1_guard_line(self, names=None):
-        names = [nm.QA] if names is None else names
+        # los roles con guarda entre los modificables por nivel, en el orden del manifiesto (alfabetico), que es el que imprime el instalador
+        names = sorted(r for r in nm.LEVEL_ROLES if r in nm.GUARDED) if names is None else names
         return ("Agente con guarda (%s): usa el nivel global (no se copia al proyecto: los hooks: de una copia de proyecto no se ejecutan)."
                 % ", ".join(names))
 
@@ -10273,7 +10302,7 @@ class InstallCases:
 
     def test_f9t1_p2_global_3_project_5_and_global_5_project_1_copy_only_the_five_agents(self):
         roles = self.f9t1_roles()
-        self.assertEqual(sorted(roles), sorted([nm.PLANNER, nm.DEVELOPER, nm.WRITER, nm.RESEARCHER, nm.ANALYST]))
+        self.assertEqual(sorted(roles), sorted([nm.DEVELOPER, nm.RESEARCHER, nm.ANALYST]))
         self.assertEqual(len(roles), mr.PROJECT_COPIES)
         for glevel, plevel in ((3, 5), (5, 1)):
             with self.subTest(global_level=glevel, project_level=plevel):
@@ -10292,7 +10321,8 @@ class InstallCases:
                 tree = self.f4_tree(project)
                 for rel in tree:
                     self.assertFalse(rel.startswith((".claude/rules", ".claude/hooks", ".claude/docs", ".claude/skills", ".claude/synclayer/")), rel)
-                    self.assertNotEqual(rel, ".claude/agents/%s.md" % nm.QA)
+                    for guarded in nm.GUARDED:
+                        self.assertNotEqual(rel, ".claude/agents/%s.md" % guarded)
                     self.assertNotIn("synclayer-source", rel)
                 lines = out.splitlines()
                 self.assertIn("Destino: " + os.path.join(project, ".claude"), lines)
@@ -10300,7 +10330,7 @@ class InstallCases:
                 self.assertFalse([l for l in lines if l.startswith("Nivel:") or l.startswith("Origen:")])
                 self.assertIn(self.f9t1_guard_line(), lines)
                 self.assertEqual(self.states(out), {"agents/%s.md" % r: "NUEVO" for r in roles})
-                self.assertIn("Resumen: NUEVO=5 IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0", lines)
+                self.assertIn("Resumen: NUEVO=%d IGUAL=0 ACTUALIZAR=0 MODIFICADO=0 HUERFANO=0" % mr.PROJECT_COPIES, lines)
                 self.assertEqual(len([l for l in lines if l.startswith("Ajuste:")]), 0 if plevel == 5 else mr.PROJECT_COPIES)
                 self.assertEqual(self.leftover_temps(), [])
                 self.assertEqual([p for dirpath, _d, names in os.walk(project) for p in names if p.endswith(".tmp")], [])
@@ -10510,13 +10540,15 @@ class InstallCases:
 
     def test_f9t1_p5_the_copied_set_is_computed_from_the_real_agents_frontmatter(self):
         roles = self.f9t1_roles()
-        self.assertEqual(sorted(roles), sorted([nm.PLANNER, nm.DEVELOPER, nm.WRITER, nm.RESEARCHER, nm.ANALYST]))
-        self.assertNotIn(nm.QA, roles)
+        self.assertEqual(sorted(roles), sorted([nm.DEVELOPER, nm.RESEARCHER, nm.ANALYST]))
+        for guarded in (nm.QA, nm.PLANNER, nm.WRITER):
+            self.assertNotIn(guarded, roles)
         self.assertEqual(len(roles), mr.PROJECT_COPIES)
-        # el agente excluido es, justamente, el unico de LevelAgents con bloque hooks:
+        # los agentes excluidos son, justamente, los de LevelAgents con bloque hooks: (los que names.GUARDED nombra)
         excluded = [r for r in lr.read_ps_list("LevelAgents") if r not in roles]
-        self.assertEqual(excluded, [nm.QA])
-        self.assertTrue([l for l in lr.repo_frontmatter(nm.QA) if l.startswith("hooks:")])
+        self.assertEqual(sorted(excluded), sorted(r for r in nm.LEVEL_ROLES if r in nm.GUARDED))
+        for guarded in excluded:
+            self.assertTrue([l for l in lr.repo_frontmatter(guarded) if l.startswith("hooks:")], guarded)
         self.assertEqual(mr.PROJECT_TREE, mr.PROJECT_COPIES + 2)
 
     def test_f9t1_p5_no_copy_carries_hooks_at_the_five_levels_with_and_without_aliases(self):
@@ -10579,16 +10611,52 @@ class InstallCases:
             self.assertEqual(front.count("\nname: %s\n" % table[role]), 1, role)
             self.assertNotIn("\nname: %s\n" % role, front)
             self.assertFalse(os.path.exists(os.path.join(project, ".claude", "agents", role + ".md")), role)
-        planner_body = read(os.path.join(project, ".claude"), "agents/%s.md" % table[nm.PLANNER]).decode("utf-8")
-        self.assertIn(PLANS_DIR + "/", planner_body)
+        # los agentes de planes y de documentacion llevan guarda: no se copian, ni con su rol ni con su alias
+        for guarded in (nm.PLANNER, nm.WRITER):
+            for name in (guarded, table[guarded]):
+                self.assertFalse(os.path.exists(os.path.join(project, ".claude", "agents", name + ".md")), name)
         lines = out.splitlines()
         for line in alias_lines(table):
             self.assertIn(line, lines)
         self.assertIn("Planes: " + PLANS_DIR, lines)
         # el nivel 1 de la global no cuenta: el proyecto esta en 3 (Ajuste: lleva la ruta de destino y la celda del ROL)
-        model, effort = self.f4t6_cell(3, nm.PLANNER)
-        self.assertIn("Ajuste: agents/%s.md  model: %s  effort: %s" % (table[nm.PLANNER], model, effort), lines)
+        model, effort = self.f4t6_cell(3, nm.DEVELOPER)
+        self.assertIn("Ajuste: agents/%s.md  model: %s  effort: %s" % (table[nm.DEVELOPER], model, effort), lines)
         self.assertIn("lo esperado para el nivel 3, los alias y la carpeta de planes", out)
+
+    # P6b: la carpeta de planes se aplica al cuerpo de una copia (fixture sintetico: ninguna copia real trae docs/plans/)
+
+    F9T1_PLANS_BODY = b"Planes en `docs/plans/AAAA-MM-DD-<tema>.md`.\n"
+
+    def f9t1_plans_files(self):
+        files = dict(LEVEL_SAMPLE)
+        rel = "agents/%s.md" % nm.DEVELOPER
+        files[rel] = files[rel] + self.F9T1_PLANS_BODY
+        return files, rel
+
+    def test_f9t1_p6b_the_plans_folder_is_applied_to_the_body_of_a_project_copy(self):
+        files, rel = self.f9t1_plans_files()
+        self.f9t1_synthetic(files)
+        self.f5t3_config(PLANS_DIR, level=1)
+        project = self.f9t1_project(5)
+        out, err = self.install_ok("-Project", project)
+        body = read(os.path.join(project, ".claude"), rel).decode("utf-8")
+        self.assertIn(PLANS_DIR + "/AAAA-MM-DD-<tema>.md", body)
+        self.assertNotIn("docs/plans/", body)
+        self.assertIn("Planes: " + PLANS_DIR, out.splitlines())
+        self.f9t1_check_copies(files, project, 5, self.f9t1_roles_synthetic(), plans=PLANS_DIR)
+
+    def test_f9t1_p6b_mutant_without_the_planes_block_makes_the_case_fail(self):
+        files, rel = self.f9t1_plans_files()
+        self.f9t1_synthetic(files)
+        # mutante: sin carpeta efectiva el bloque # Planes: no transforma nada
+        self.patch_script("# Planes:", "$plansEffective = $null")
+        self.f5t3_config(PLANS_DIR, level=1)
+        project = self.f9t1_project(5)
+        out, err = self.install_ok("-Project", project)
+        body = read(os.path.join(project, ".claude"), rel).decode("utf-8")
+        self.assertNotIn(PLANS_DIR + "/AAAA-MM-DD-<tema>.md", body)
+        self.assertIn("docs/plans/", body)
 
     # P7: clasificacion y respaldo
 
@@ -10603,8 +10671,8 @@ class InstallCases:
         parent = sorted(os.listdir(self.tmp))
         out, err = self.install_ok("-Project", project)
         self.assertEqual(set(self.states(out).values()), {"IGUAL"})
-        self.assertEqual(len(self.states(out)), mr.PROJECT_COPIES)
-        self.assertIn("Instalacion terminada: escritos=0 IGUAL=5.", out.splitlines())
+        self.assertEqual(len(self.states(out)), len(self.f9t1_roles_synthetic()))
+        self.assertIn("Instalacion terminada: escritos=0 IGUAL=%d." % len(self.f9t1_roles_synthetic()), out.splitlines())
         self.assertNotIn("Recordatorio", out)
         self.assertEqual(snapshot(project), before)
         self.assertEqual(sorted(os.listdir(self.tmp)), parent)
@@ -10954,7 +11022,7 @@ class InstallCases:
         project = self.f9t1_project(5)
         out, err = self.install_ok("-Project", project)
         self.assertEqual(self.states(out)["agents/%s.md" % nm.DEVELOPER], "NUEVO")
-        self.assertEqual(len(self.states(out)), mr.PROJECT_COPIES)
+        self.assertEqual(len(self.states(out)), len(self.f9t1_roles_synthetic()))
 
     def test_f9t1_p5_the_output_bytes_of_every_copy_are_checked_for_hook_before_writing(self):
         # el origen no lleva hook, pero un alias con esa palabra la mete en name: de la copia: exit 1 antes de escribir, en los dos modos
@@ -11026,6 +11094,12 @@ class InstallCases:
 
     F11T3_REASON = "no se pudo leer o no es valido (motivo no mostrado en modo proyecto)"
 
+    def f11t3_entry(self, data, role=nm.DEVELOPER):
+        """La entrada del estado por `path` (la del rol con alias vigente en estos casos), no por posicion: el orden es el del manifiesto."""
+        found = [e for e in data["files"] if e["path"] == "agents/%s.md" % role]
+        self.assertEqual(len(found), 1, role)
+        return found[0]
+
     def test_f11t3_r9_a_project_state_with_an_entry_that_is_not_a_copy_role_is_absent(self):
         marker = "zzmarker"
         guarded = "agents/%s.md" % nm.QA
@@ -11055,8 +11129,8 @@ class InstallCases:
 
     def test_f11t3_r9_with_aliases_a_not_copy_entry_is_absent_too(self):
         guarded = "agents/%s.md" % nm.QA
-        project, code, out, err = self.f11t3_state_case(lambda d: d["files"][0].update(path=guarded, dest="agents/" + "zz" + ".md"),
-                                                        aliases={nm.PLANNER: "mapa"})
+        project, code, out, err = self.f11t3_state_case(lambda d: self.f11t3_entry(d).update(path=guarded, dest="agents/" + "zz" + ".md"),
+                                                        aliases={nm.DEVELOPER: "mapa"})
         self.assertEqual(code, 0, out + err)
         self.assertIn(self.F11T3_REASON, err)
 
@@ -11075,7 +11149,7 @@ class InstallCases:
         for label, dest in cases:
             with self.subTest(case=label):
                 shutil.rmtree(self.target, ignore_errors=True)
-                project, code, out, err = self.f11t3_state_case(lambda d: d["files"][0].update(dest=dest), aliases={nm.PLANNER: "mapa"})
+                project, code, out, err = self.f11t3_state_case(lambda d: self.f11t3_entry(d).update(dest=dest), aliases={nm.DEVELOPER: "mapa"})
                 self.assertEqual(code, 0, out + err)
                 self.assertIn(self.F11T3_REASON, err)
                 self.assertNotIn(marker, out + err)
@@ -11084,7 +11158,7 @@ class InstallCases:
 
     def test_f11t3_r9_a_valid_alias_of_the_state_is_tolerated_even_if_it_is_not_the_current_one(self):
         """Tolerancia mantenida (igual que el estado global): un dest que es un alias valido, aunque ya no sea el vigente, no invalida el estado."""
-        project, code, out, err = self.f11t3_state_case(lambda d: d["files"][0].update(dest="agents/forja.md"), aliases={nm.PLANNER: "mapa"})
+        project, code, out, err = self.f11t3_state_case(lambda d: self.f11t3_entry(d).update(dest="agents/forja.md"), aliases={nm.DEVELOPER: "mapa"})
         self.assertEqual(code, 0, out + err)
         self.assertNotIn(self.F11T3_REASON, err)
 
@@ -11102,7 +11176,7 @@ class InstallCases:
 
     def test_f11t3_r10_a_valid_state_of_the_five_copy_roles_behaves_as_before_with_and_without_alias(self):
         """Regresion (no prueba del codigo nuevo): un estado intacto de las cinco copias sigue dando todo IGUAL, con y sin alias."""
-        for aliases in (None, {nm.PLANNER: "mapa", nm.DEVELOPER: "forja"}):
+        for aliases in (None, {nm.RESEARCHER: "mapa", nm.DEVELOPER: "forja"}):
             with self.subTest(aliases=bool(aliases)):
                 shutil.rmtree(self.target, ignore_errors=True)
                 project, code, out, err = self.f11t3_state_case(lambda d: None, aliases=aliases)
@@ -11122,14 +11196,15 @@ class InstallCases:
         self.assertEqual(set(self.states(out).values()), {"IGUAL"})
 
     def test_f9t1_p4_the_project_state_schema_3_with_a_dest_outside_agents_is_absent_too(self):
-        table = {nm.PLANNER: "mapa"}
+        table = {nm.DEVELOPER: "forja"}   # un rol que SI se copia: el esquema 3 solo aparece con un alias efectivo en una copia
         self.f9t1_real(aliases=table)
         project = self.f9t1_project(3)
         self.install_ok("-Project", project)
         claude = os.path.join(project, ".claude")
         data = json.loads(read(claude, "synclayer-manifest.json"))
         self.assertEqual(data["schema"], 3)
-        data["files"][0]["dest"] = "agents/" + "b" * 70 + ".md"
+        self.assertEqual(self.f11t3_entry(data)["dest"], "agents/forja.md")
+        self.f11t3_entry(data)["dest"] = "agents/" + "b" * 70 + ".md"
         write(claude, "synclayer-manifest.json", (json.dumps(data, indent=2) + "\n").encode("ascii"))
         code, out, err = self.run_install("-Project", project, "-DryRun")
         self.assertEqual(code, 0, out + err)
@@ -11160,7 +11235,7 @@ class InstallCases:
                 shutil.rmtree(self.target, ignore_errors=True)
                 self.f9t1_real(aliases=aliases)
                 project = self.f9t1_project(5, name="proyecto guarda %s" % bool(aliases))
-                guarded = [nm.QA, nm.REVIEWER, nm.SECURITY, nm.DEBUGGER]
+                guarded = sorted(nm.GUARDED)
                 names = [(aliases or {}).get(r, r) for r in guarded]
                 for name in names:
                     write(os.path.join(project, ".claude"), "agents/%s.md" % name, b"mi agente propio\n")
@@ -11199,7 +11274,7 @@ class InstallCases:
         self.f9t1_real(aliases=table)
         project = self.f9t1_project(5)
         out, err = self.install_ok("-Project", project, "-DryRun")
-        self.assertIn(self.f9t1_guard_line([table[nm.QA]]), out.splitlines())
+        self.assertIn(self.f9t1_guard_line([table[r] for r in sorted(r for r in nm.LEVEL_ROLES if r in nm.GUARDED)]), out.splitlines())
         self.assertNotIn("(%s)" % nm.QA, out)
 
     def test_f9t1_p7_the_exit3_text_in_project_mode_has_its_own_wording(self):
