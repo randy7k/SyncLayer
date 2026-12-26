@@ -7,7 +7,7 @@ priority: 130
 estimate: 5
 dependencies: -
 sprint: s3
-status: In Progress
+status: Done
 branch: card/s3-c08-history-secciones-versionadas
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
