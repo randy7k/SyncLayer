@@ -2,6 +2,7 @@
 
 import ast
 import copy
+import inspect
 import json
 import os
 import subprocess
@@ -372,6 +373,30 @@ class View(unittest.TestCase):
     def test_keys_filter_ignores_candidates_without_a_row(self):
         result = self.view({}, [view_task(ID_B, "c05"), view_task(ID_C, "c05")], keys={"c01"})
         self.assertEqual(result, {"board": {}, "matches": {}, "problems": [], "warnings": []})
+
+    def test_a_candidate_with_a_foreign_nonempty_description_is_not_matched(self):
+        # revision de seguridad, M1: una tarea ajena con un titulo parecido y descripcion propia no se empareja (no se le pisa la descripcion)
+        def check(view):
+            foreign = view_task(ID_B, "c05", desc="notas de otra persona")
+            out = view(good_map({}), [foreign], ["c05"])
+            self.assertEqual(out, {"board": {}, "matches": {}, "problems": [], "warnings": []})
+            for free in ("", None):  # vacia o aun sin leer: sigue siendo candidata
+                out = view(good_map({}), [view_task(ID_B, "c05", desc=free)], ["c05"])
+                self.assertEqual(out["matches"], {"c05": ID_B}, free)
+            out = view(good_map({}), [view_task(ID_B, "c05", desc=desc_of("c05"))], ["c05"])
+            self.assertEqual(out["matches"], {"c05": ID_B})
+            # una ajena no hace ambigua a la verdadera
+            out = view(good_map({}), [foreign, view_task(ID_C, "c05", desc=desc_of("c05"))], ["c05"])
+            self.assertEqual((out["matches"], out["problems"]), ({"c05": ID_C}, []))
+
+        check(pm.planner_view)
+        guard = 'state == "none" and task["description"]'
+        source = inspect.getsource(pm.planner_view)
+        self.assertEqual(source.count(guard), 1)
+        space = dict(vars(pm))
+        exec(source.replace(guard, "False"), space)  # mutante: sin la guarda
+        with self.assertRaises(AssertionError):
+            check(space["planner_view"])
 
     def test_two_candidates_are_ambiguous_and_match_nothing(self):
         result = self.view({}, [view_task(ID_B, "c05"), view_task(ID_C, "c05")])
