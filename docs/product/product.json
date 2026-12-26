@@ -30,7 +30,13 @@
   "c28": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "formas-sprint-sin-pregunta", "sprint": null, "state": "backlog"},
   "c29": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "preguntas-vigentes-modo-sprint", "sprint": null, "state": "backlog"},
   "c30": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "commit-trabajo-tarjeta", "sprint": null, "state": "backlog"},
-  "c31": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "documentacion-modo-sprint", "sprint": null, "state": "backlog"}
+  "c31": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "documentacion-modo-sprint", "sprint": null, "state": "backlog"},
+  "c32": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "codec-mapa-planner", "sprint": null, "state": "backlog"},
+  "c33": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "autenticacion-graph-planner", "sprint": null, "state": "backlog"},
+  "c34": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "skill-inicio-sesion-graph", "sprint": null, "state": "backlog"},
+  "c35": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "cliente-graph-planner", "sprint": null, "state": "backlog"},
+  "c36": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "prueba-real-planner", "sprint": null, "state": "backlog"},
+  "c37": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "comando-planner", "sprint": null, "state": "backlog"}
  },
  "config": {"budget_tokens": 350000000, "cap_days": 14, "integration_branch": "main"},
  "prd": {"approved": "2026-12-26T05:07:14Z", "sha256": "73ee88bcd3d9074379a9aebac568e86b42db75d5cd1040b34133c4e197d90697"},
