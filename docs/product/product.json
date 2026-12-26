@@ -31,7 +31,7 @@
   "c29": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "preguntas-vigentes-modo-sprint", "sprint": null, "state": "backlog"},
   "c30": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "commit-trabajo-tarjeta", "sprint": null, "state": "backlog"},
   "c31": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "documentacion-modo-sprint", "sprint": null, "state": "backlog"},
-  "c32": {"id": "s5-c32-codec-mapa-planner", "intervals": [["2026-12-26T05:23:29Z", null]], "measure": null, "points": 5, "release": null, "slug": "codec-mapa-planner", "sprint": 5, "state": "doing"},
+  "c32": {"id": "s5-c32-codec-mapa-planner", "intervals": [["2026-12-26T05:23:29Z", "2026-12-26T05:35:20Z"]], "measure": null, "points": 5, "release": null, "slug": "codec-mapa-planner", "sprint": 5, "state": "done"},
   "c33": {"id": null, "intervals": [], "measure": null, "points": 8, "release": null, "slug": "autenticacion-graph-planner", "sprint": 5, "state": "todo"},
   "c34": {"id": null, "intervals": [], "measure": null, "points": 5, "release": null, "slug": "skill-inicio-sesion-graph", "sprint": 5, "state": "todo"},
   "c35": {"id": null, "intervals": [], "measure": null, "points": 8, "release": null, "slug": "cliente-graph-planner", "sprint": 5, "state": "todo"},

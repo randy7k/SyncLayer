@@ -7,7 +7,7 @@ priority: 180
 estimate: 5
 dependencies: -
 sprint: s5
-status: In Progress
+status: Done
 branch: card/s5-c32-codec-mapa-planner
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
