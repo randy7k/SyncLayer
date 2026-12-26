@@ -7,7 +7,7 @@ priority: 186
 estimate: 8
 dependencies: c32, c33
 sprint: s5
-status: In Progress
+status: Done
 branch: card/s5-c35-cliente-graph-planner
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
