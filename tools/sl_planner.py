@@ -485,6 +485,9 @@ def _shown(text):
                    for index, char in enumerate(text))
 
 
+shown_text = _shown  # nombre publico para quien muestre texto de una fila (tools/planner_live_check.py)
+
+
 def _u16(text):
     """Unidades UTF-16 de un texto; None si tiene un sustituto suelto."""
     if type(text) is not str:
