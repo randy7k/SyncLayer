@@ -179,9 +179,9 @@ SECTION_REQUIRED = (
     ("status: copias del proyecto", r"Copias del proyecto: K de N al dia"),
     ("lo configurado no cuenta como en vigor", r"configurado y todav.a no aplicado nunca cuenta como en vigor"),
     ("plan de la fase", r"2026-12-01-fase9-nivel-por-proyecto"),
-    ("copia cinco agentes", r"Copia cinco agentes"),
+    ("copia tres agentes", r"Copia tres agentes"),
     ("el criterio es el frontmatter, no una lista de nombres", r"no es una lista de nombres.{0,200}no lleva `hooks:`"),
-    ("el agente con guarda no se copia", r"No copia `[a-z]+`: su guarda \(`hooks:`\).{0,200}no se ejecut"),
+    ("los agentes con guarda no se copian", r"No copia `[a-z]+`, `[a-z]+` ni `[a-z]+`: su guarda \(`hooks:`\).{0,200}no se ejecut"),
     ("los tres que no cambian con el nivel tampoco", r"no cambian con el nivel y tampoco se copian"),
     ("alias y planes salen de la global", r"alias y la carpeta de planes salen de la configuraci.n global.{0,200}s.lo admite `level`"),
     ("el estado va en el proyecto", r"<proyecto>/\.claude/synclayer-manifest\.json"),
@@ -483,9 +483,9 @@ GUIDE_REQUIRED = (
     ("la linea Alcance", r"`Alcance: global` o `Alcance: proyecto <ruta>`"),
     ("dryrun: --global opcional", r"`/sl-dryrun`.{0,200}`--global` es opcional.{0,200}proyecto actual si .{0,40}propio"),
     ("apply: mismo alcance", r"`/sl-apply`.{0,60}mismo alcance que `/sl-dryrun`"),
-    ("cinco agentes en el proyecto", r"cinco agentes con el modelo y el esfuerzo de ese nivel|"
-                                     r"cinco agentes con los ajustes de modelo de ese nivel"),
-    ("el agente con guarda no se copia", r"agente con guarda no se copia y sigue el nivel global"),
+    ("tres agentes en el proyecto", r"tres agentes con el modelo y el esfuerzo de ese nivel|"
+                                    r"tres agentes con los ajustes de modelo de ese nivel"),
+    ("los agentes con guarda no se copian", r"agentes con guarda no se copian y siguen el nivel global"),
 )
 
 

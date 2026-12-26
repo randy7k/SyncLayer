@@ -11,7 +11,7 @@ ROLES = sorted([PLANNER, ANALYST, RESEARCHER, DEVELOPER, QA, REVIEWER, SECURITY,
 LEVEL_ROLES = [PLANNER, DEVELOPER, QA, WRITER, RESEARCHER, ANALYST]
 FIXED = [REVIEWER, SECURITY, DEBUGGER]
 GUARDED = {QA: "tests-only", REVIEWER: "readonly --allow-temp", SECURITY: "readonly --allow-temp",
-           DEBUGGER: "readonly --allow-temp"}
+           DEBUGGER: "readonly --allow-temp", PLANNER: "planner", WRITER: "docs"}
 # nombre anterior -> nombre actual (copia escrita a mano de $LegacyRoles; la prueba la compara con install.ps1)
 LEGACY = {"oracle": ANALYST, "scout": RESEARCHER, "forge": DEVELOPER, "sentinel": QA, "auditor": REVIEWER,
           "shield": SECURITY, "debugger": DEBUGGER, "scribe": WRITER}

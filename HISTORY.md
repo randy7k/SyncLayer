@@ -2,6 +2,16 @@
 
 ## [Sin publicar]
 
+### Añadido (Sprint s3, tarjeta c06, guarda de escritura de los agentes)
+
+- 2026-12-25: c06, guarda de escritura real para los agentes de planes y de documentación (FR-10; plan `docs/plans/2026-12-25-c06-guarda-escritura-agentes.md`, rama `card/s3-c06-guarda-escritura-agentes`). Trabajo de sprint, no de un plan por fases.
+- Nuevo modo `docs` del hook `hooks/agent_guard.py` y lista negra ampliada del modo `planner` (más carpetas de configuración y de editor, carpetas de instrucciones de otras herramientas de IA, `agents`, `rules`, `skills` y `commands` sólo como primer segmento bajo el cwd, y más archivos de instrucciones). `docs` permite sólo el `CLAUDE.md` de la raíz del cwd; un cwd cuyo último segmento es una de esas carpetas bloquea todo.
+- Cableados en `agents/atlas.md` (`planner`) y `agents/shakespeare.md` (`docs`), con el matcher `Write|Edit|NotebookEdit|MultiEdit` y sin Bash.
+- Los dos agentes dejan de copiarse al proyecto: tres copias y un árbol de cinco (antes cinco y siete); siguen el nivel global. Las copias de proyecto viejas quedan huérfanas: limpieza manual, sin migración por código (borrar a mano las copias del proyecto y `.claude/synclayer-manifest.json`, y después `/sl-level N` y `/sl-apply`; `/sl-level --inherit` borra también el nivel del proyecto y ya no sirve con un estado de cinco entradas).
+- Los SVG `agent-catalog-dark`, `agent-catalog-light` y `slide-3-roster` van al backlog con el rótulo anterior.
+- Es una heurística, no un sandbox. Sin verificar: Claude Code real (G1), la rama POSIX, PowerShell 7 y la suite completa.
+- Verificado por módulos, sin suite completa.
+
 ### Corregido (medición por tarjeta, inicio de llamada)
 
 `tools/usage_report.py` (`_acc_head`): el inicio de una llamada de subagente (`start`) ya no toma la hora mínima de cualquier línea, sino sólo la de líneas `user` o `assistant`. Claude Code copia al principio de cada transcripción líneas `attachment` de tipo `queued_command` heredadas de la sesión principal, con su hora original (horas antes), lo que asignaba la llamada a la tarjeta equivocada en `sprint measure` e inflaba `agent_seconds`. `end` no cambia. Pruebas nuevas: `test_start_ignores_inherited_queued_command_attachments` y `test_inherited_attachments_do_not_move_start_before_first_real_line` (`tests/test_usage_report.py`) y `test_a_call_with_an_inherited_prefix_counts_for_the_card_of_its_real_start` (`tests/test_sl_measure.py`). Goldens sin cambio. El reparto por tarjeta ya guardado en `product.json` no se recalcula solo. Límite: el texto del catálogo del reporte (`_ES`/`_EN`) sigue diciendo «primera marca de tiempo» a propósito (cambiarlo rompería los goldens); ya no es exacto. También se fijó por prueba que `end` sigue tomando la hora máxima de cualquier línea y que un archivo sólo con `attachment` no tiene inicio (usa `fallback_time`, aproximado).

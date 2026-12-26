@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent_guard: hook PreToolUse de Claude Code para limitar lo que puede escribir un agente.
 
-Uso: python agent_guard.py <tests-only|readonly|bounded-waits|planner> [--allow-temp]
+Uso: python agent_guard.py <tests-only|readonly|bounded-waits|planner|docs> [--allow-temp]
 
 Es una guarda HEURISTICA contra escrituras accidentales, NO un sandbox. Un
 interprete en una linea (`python -c`, `node -e`, `perl -e`, `powershell -Command`,
@@ -88,9 +88,20 @@ Modos:
               `.githooks`, `.husky`, `.vscode`, `.venv`, `venv`, `node_modules` y
               `site-packages` (sin distinguir mayusculas y sin puntos ni espacios finales) y
               los archivos `.gitattributes`, `.gitmodules`, `.lfsconfig`, `.envrc`,
-              `claude.md` y `claude.local.md`. El mensaje recorta y escapa la ruta. Es texto
+              `claude.md`, `claude.local.md`, `skill.md`, `agents.md`, `gemini.md`,
+              `agents.override.md`, `agent.md`, `crush.md`, `crush.local.md` y `qwen.md`; ademas
+              `.github`, `.cursor`, `.idea`, `commands_src` y carpetas de otras herramientas de IA
+              (`.windsurf`, `.clinerules`, `.roo`, `.continue`, `.kiro`, `.gemini`, `.codex`,
+              `.junie`, `.amazonq`, `.augment`, `.trae`, `.opencode`, `.agent`, `.claude-plugin`,
+              `.agents`, `.idx`, `.zed`) en cualquier nivel y `agents`, `rules`,
+              `skills` y `commands` como primer segmento bajo el cwd; un cwd cuyo ultimo segmento sea
+              una de esas cuatro carpetas bloquea todo. El mensaje recorta y escapa la ruta. Es texto
               puro: no resuelve enlaces ni junctions (Write los atraviesa) y no mira Bash.
               Otras herramientas pasan.
+  docs        Igual que planner (mismas listas y reglas) para el agente de documentacion,
+              salvo que permite `claude.md` SOLO en la raiz del cwd (el CLAUDE.md del repo); `claude.local.md` sigue
+              bloqueado. Ignora `--allow-temp`. En modo release, "solo HISTORY.md" sigue
+              siendo texto del prompt, no un control.
 
 Solo biblioteca estandar. No usa red ni escribe archivos.
 """
@@ -100,7 +111,7 @@ import re
 import os
 import sys
 
-MODES = ("tests-only", "readonly", "bounded-waits", "planner")
+MODES = ("tests-only", "readonly", "bounded-waits", "planner", "docs")
 
 # ---------------------------------------------------------------- tests-only
 
@@ -212,9 +223,24 @@ def _check_tests_only(payload):
 
 PLANNER_TOOLS = TESTS_TOOLS + ("MultiEdit",)
 PLANNER_DENY_DIRS = {".git", ".claude", ".githooks", ".husky", ".vscode", ".venv", "venv",
-                     "node_modules", "site-packages"}
+                     "node_modules", "site-packages", ".github", ".cursor", ".idea",
+                     "commands_src",
+                     # Traspasos de sesion que leen /sl-handoff resume y /sl-clear resume.
+                     ".synclayer",
+                     # R1 (c06, T3): instrucciones de otras herramientas de IA.
+                     ".windsurf", ".clinerules", ".roo", ".continue", ".kiro", ".gemini",
+                     ".codex", ".junie", ".amazonq", ".augment", ".trae", ".opencode", ".agent",
+                     ".claude-plugin", ".agents", ".idx", ".zed"}
+# Carpetas de instrucciones que solo se bloquean como PRIMER segmento bajo el cwd (un
+# `docs/agents/` o `docs/rules/` legitimo pasa).
+PLANNER_DENY_ROOT_DIRS = {"agents", "rules", "skills", "commands"}
 PLANNER_DENY_FILES = {".gitattributes", ".gitmodules", ".lfsconfig", ".envrc", "claude.md",
-                      "claude.local.md"}
+                      "claude.local.md", "skill.md", "agents.md", "gemini.md",
+                      "agents.override.md", "agent.md", "crush.md", "crush.local.md", "qwen.md"}
+# Modo docs (agente de documentacion): mismas listas que planner, pero se permite el CLAUDE.md
+# de la RAIZ del cwd (un solo segmento); el de cualquier subcarpeta sigue bloqueado.
+DOCS_DENY_FILES = PLANNER_DENY_FILES - {"claude.md"}
+DOCS_ROOT_ONLY_FILES = {"claude.md"}
 _PLANNER_BAD_CHARS = re.compile(r"[*?<>|\"\x00-\x1f\x7f]")
 _PLANNER_DEVICE = re.compile(r"^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)$")
 _PLANNER_MAX_SHOWN = 80
@@ -263,11 +289,13 @@ def _planner_cwd_reason(cwd):
     c = _norm_path(cwd.strip()).rstrip("/")
     if not c or re.match(r"^[a-z]:$", c):
         return "el cwd es la raiz de una unidad.", None
-    segs = [x for x in re.sub(r"^[a-z]:", "", c).split("/") if x not in ("", ".")]
+    segs = [x for x in re.sub(r"^[a-z]:", "", c).split("/") if x != ""]
     for seg in segs:
         r = _planner_segment_reason(seg)
         if r:
             return "el cwd no es un proyecto valido (una carpeta del cwd: " + r[0].lower() + r[1:], None
+    if segs and segs[-1].rstrip(". ") in PLANNER_DENY_ROOT_DIRS:
+        return "el cwd es una carpeta de instrucciones del proyecto (`%s`)." % segs[-1].rstrip(". "), None
     for var in ("HOME", "USERPROFILE"):
         v = os.environ.get(var)
         if isinstance(v, str) and v.strip():
@@ -277,8 +305,8 @@ def _planner_cwd_reason(cwd):
     return None, c
 
 
-def _planner_reason(path, cwd):
-    """Motivo (str) si la ruta no se puede escribir en modo planner; None si se permite."""
+def _planner_reason(path, cwd, deny_files=PLANNER_DENY_FILES, root_only=frozenset()):
+    """Motivo (str) si la ruta no se puede escribir en modo planner o docs; None si se permite."""
     if not path.isascii():
         return "la ruta lleva caracteres no ASCII."
     if _PLANNER_BAD_CHARS.search(path):
@@ -305,30 +333,43 @@ def _planner_reason(path, cwd):
         r = _planner_segment_reason(seg)
         if r:
             return r
+    first = segs[0].rstrip(". ")
+    if len(segs) > 1 and first in PLANNER_DENY_ROOT_DIRS:
+        return "la ruta pasa por `%s`, una carpeta de instrucciones del proyecto." % first
     last = segs[-1].rstrip(". ")
-    if last in PLANNER_DENY_FILES:
+    if last in deny_files:
         return "`%s` es un archivo de configuracion de git, del entorno o de instrucciones." % last
+    if last in root_only and len(segs) > 1:
+        return "`%s` solo se permite en la raiz del cwd." % last
     if not last.endswith(".md") or len(last) <= 3:
         return "solo se escriben archivos `.md`."
     return None
 
 
-def _check_planner(payload):
+def _check_write_scope(payload, mode, deny_files, root_only=frozenset()):
     tool = payload.get("tool_name")
     if tool not in PLANNER_TOOLS:
         return None
-    prefix = "Bloqueado por agent_guard (planner): "
+    prefix = "Bloqueado por agent_guard (%s): " % mode
     ti = payload.get("tool_input")
     if not isinstance(ti, dict):
         ti = {}
     path = ti.get("notebook_path") if tool == "NotebookEdit" else ti.get("file_path")
     if not isinstance(path, str) or not path.strip():
         return prefix + "la llamada a %s no trae ruta de archivo." % tool
-    reason = _planner_reason(path, payload.get("cwd"))
+    reason = _planner_reason(path, payload.get("cwd"), deny_files, root_only)
     if reason:
         return (prefix + "'%s': %s Este agente solo escribe documentos .md dentro del proyecto; "
                 "reporta el cambio necesario en lugar de aplicarlo." % (_planner_show(path), reason))
     return None
+
+
+def _check_planner(payload):
+    return _check_write_scope(payload, "planner", PLANNER_DENY_FILES)
+
+
+def _check_docs(payload):
+    return _check_write_scope(payload, "docs", DOCS_DENY_FILES, DOCS_ROOT_ONLY_FILES)
 
 
 # ------------------------------------------------------------------ readonly
@@ -2751,6 +2792,8 @@ def check(mode, allow_temp, payload):
         return _check_bounded_waits(payload)
     if mode == "planner":
         return _check_planner(payload)
+    if mode == "docs":
+        return _check_docs(payload)
     return "Bloqueado por agent_guard: modo desconocido '%s'." % mode
 
 
@@ -2776,10 +2819,10 @@ def _main(argv):
             mode = a
         else:
             return _fail("Bloqueado por agent_guard: argumento inesperado '%s'. "
-                         "Uso: agent_guard.py <tests-only|readonly|bounded-waits|planner> [--allow-temp]" % a)
+                         "Uso: agent_guard.py <tests-only|readonly|bounded-waits|planner|docs> [--allow-temp]" % a)
     if mode not in MODES:
         return _fail("Bloqueado por agent_guard: modo desconocido o ausente (%r). "
-                     "Uso: agent_guard.py <tests-only|readonly|bounded-waits|planner> [--allow-temp]" % mode)
+                     "Uso: agent_guard.py <tests-only|readonly|bounded-waits|planner|docs> [--allow-temp]" % mode)
     try:
         payload = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))  # quita el BOM
     except (ValueError, UnicodeDecodeError):

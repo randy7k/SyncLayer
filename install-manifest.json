@@ -9,7 +9,7 @@
     },
     {
       "path": "agents/atlas.md",
-      "sha256": "73a01e9bd77e4b67ceb903c994a06b0ee201e4d93c8b06ce9c9de07a801bbb6d"
+      "sha256": "eedce5ee418b36ecf2e556661e0906d7e959ff78d5b8d66cf6ceb85d80804f1e"
     },
     {
       "path": "agents/hector.md",
@@ -29,7 +29,7 @@
     },
     {
       "path": "agents/shakespeare.md",
-      "sha256": "c3b9ac312e1a41f0f9bb0af5f159305f75024381c9d9923f3ba48d5d6498d8ac"
+      "sha256": "5a22c7a578cb028853b321960a84c4a65c0923610205307fff6b112f62615bfc"
     },
     {
       "path": "agents/sherlock.md",
@@ -41,15 +41,15 @@
     },
     {
       "path": "docs/agentes.md",
-      "sha256": "f077649d7aadecc68403bcb139395a9372b51c6f6efa6832a605c10ad11a7b11"
+      "sha256": "ca53b7349954ec9f8d23cb95590152163b433d175b883f12e27ec43ed64f53bd"
     },
     {
       "path": "hooks/agent_guard.py",
-      "sha256": "75a06de8be83e766065f770d369d5b4b8a8b331eec3db8c3f26cbfc6d2493c00"
+      "sha256": "9ad1b48573542319969a6d42c97a66edcd5ba69d50d217b651a35c2885a267bb"
     },
     {
       "path": "rules/agentes.md",
-      "sha256": "0f2927cf33560fd61bbb2beb63609563cd5e5b63092f3f1dfbd0f2fc240ecf68"
+      "sha256": "53e5d9016c7c8c9311cfed8d598688882678d4dae0befd3feb973f9751b8f94f"
     },
     {
       "path": "skills/sl-alias/SKILL.md",

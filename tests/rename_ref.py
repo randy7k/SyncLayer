@@ -34,7 +34,7 @@ RENAME = {
 OWN_NAMES = ("rename_ref.py", "test_rename.py")
 
 # Frontmatter que el renombrado no debe tocar (caso 18), fijado el 2026-11-27 sobre agents/*.md, por nombre
-# actual: lineas tools:, model: y color: y el bloque hooks: completo (vacio si el agente no tiene guarda).
+# actual (atlas y scribe/shakespeare reciben su bloque hooks: en la tarjeta c06, 2026-12-25): lineas tools:, model: y color: y el bloque hooks: completo (vacio si el agente no tiene guarda).
 _HOOK_READONLY = [
     "hooks:",
     "  PreToolUse:",
@@ -51,14 +51,30 @@ _HOOK_TESTS_ONLY = [
     "        - type: command",
     "          command: 'python \"$HOME/.claude/hooks/agent_guard.py\" tests-only'",
 ]
+_HOOK_PLANNER = [
+    "hooks:",
+    "  PreToolUse:",
+    "    - matcher: \"Write|Edit|NotebookEdit|MultiEdit\"",
+    "      hooks:",
+    "        - type: command",
+    "          command: 'python \"$HOME/.claude/hooks/agent_guard.py\" planner'",
+]
+_HOOK_DOCS = [
+    "hooks:",
+    "  PreToolUse:",
+    "    - matcher: \"Write|Edit|NotebookEdit|MultiEdit\"",
+    "      hooks:",
+    "        - type: command",
+    "          command: 'python \"$HOME/.claude/hooks/agent_guard.py\" docs'",
+]
 _FROZEN = {
-    "atlas": ("tools: Read, Grep, Glob, Write", "model: claude-fable-5-2", "color: purple", []),
+    "atlas": ("tools: Read, Grep, Glob, Write", "model: claude-fable-5-2", "color: purple", _HOOK_PLANNER),
     "auditor": ("tools: Read, Grep, Glob, Bash", "model: opus", "color: yellow", _HOOK_READONLY),
     "debugger": ("tools: Read, Grep, Glob, Bash", "model: opus", "color: pink", _HOOK_READONLY),
     "forge": ("tools: Read, Edit, Write, Grep, Glob, Bash", "model: sonnet", "color: orange", []),
     "oracle": ("tools: Read, Grep, Glob", "model: haiku", "color: cyan", []),
     "scout": ("tools: WebSearch, WebFetch, Read, Grep, Glob", "model: sonnet", "color: blue", []),
-    "scribe": ("tools: Read, Grep, Glob, Edit, Write", "model: sonnet", "color: green", []),
+    "scribe": ("tools: Read, Grep, Glob, Edit, Write", "model: sonnet", "color: green", _HOOK_DOCS),
     "sentinel": ("tools: Read, Grep, Glob, Bash, Edit, Write", "model: sonnet", "color: green", _HOOK_TESTS_ONLY),
     "shield": ("tools: Read, Grep, Glob, Bash", "model: opus", "color: red", _HOOK_READONLY),
 }

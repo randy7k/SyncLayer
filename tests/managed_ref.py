@@ -20,9 +20,10 @@ STATE_FILES = 2         # synclayer-manifest.json y el puntero synclayer-source.
 INSTALLED_TREE = MANAGED_FILES + STATE_FILES   # arbol instalado sin synclayer-config.json
 
 # Fase 9 (T1, D21): el modo proyecto (install.ps1 -Project) copia solo los agentes de los seis modificables por nivel cuyo
-# origen no lleva un bloque hooks: (cinco: el de guarda no se copia). El arbol de un proyecto: configuracion, estado y las copias.
-PROJECT_COPIES = 5
-PROJECT_TREE = 7        # synclayer-config.json + synclayer-manifest.json + 5 copias
+# origen no lleva un bloque hooks: (tres: de los seis roles por nivel, los tres con guarda no se copian; quedan los roles por nivel sin hooks:). El arbol de un
+# proyecto: configuracion, estado y las copias.
+PROJECT_COPIES = 3
+PROJECT_TREE = 5        # synclayer-config.json + synclayer-manifest.json + 3 copias
 
 # Rutas nuevas de la Fase 8 que la lista permitida acepta (T2) y que el repositorio instala desde T11:
 # dieciseis skills (dos prefijos por ocho comandos, handoff y clear incluidos) y el lanzador. Y rutas parecidas que debe rechazar.

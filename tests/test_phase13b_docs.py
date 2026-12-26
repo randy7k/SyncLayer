@@ -203,11 +203,11 @@ README_RELEASE_LIMITS_REQUIRED = (
     ("la configuracion de gh queda fuera de la guarda", r"configuraci.n de `gh`"),
     ("con worktree o submodulos se detiene", r"worktree.{0,120}se detiene|se detiene.{0,120}worktree"),
     # otros limites
-    ("el agente de documentacion no tiene guarda de escritura", nm.WRITER + r".{0,400}(sin guarda|no es un control)"),
+    ("el agente de documentacion tiene guarda de escritura con limites: su limite a HISTORY.md es texto del prompt", nm.WRITER + r".{0,1500}texto de su prompt y no es un control"),
     ("el vector del agente de documentacion: cualquier ruta que el usuario pueda escribir", r"cualquier ruta que el usuario pueda escribir"),
     ("ni la guarda ni git status lo ven", r"ni `release guard` ni `git status` lo ven"),
     ("riesgo posible mitigado y no cerrado", r"mitigado y no cerrado"),
-    ("la guarda PreToolUse real esta pendiente", r"`PreToolUse`.{0,200}pendiente"),
+    ("la guarda PreToolUse docs esta cableada desde la tarjeta c06", r"Desde la tarjeta c06 `" + nm.WRITER + r"` tiene una guarda `PreToolUse`"),
     ("la guarda omite las rutas fuera del proyecto", r"rutas fuera del proyecto"),
     ("la guarda omite HOME distinto de USERPROFILE", r"`HOME` distinto de `USERPROFILE`"),
     ("la guarda omite nada anterior a la primera corrida", r"nada anterior a la primera corrida"),
@@ -355,9 +355,9 @@ FIX_RELEASE_LIMITS = """Plan 2026-12-10-fase13b-release-y-agentes. Lo marcado si
   url.*.pushInsteadOf), XDG_CONFIG_HOME, las rutas fuera del proyecto, un `HOME` distinto de `USERPROFILE`, nada anterior a la
   primera corrida ni la configuracion de `gh`; se detiene con un worktree o submodulos (`.git` puntero, `.git/modules`,
   `.git/config.worktree` o `.git/commondir`).
-- """ + nm.WRITER + """ no tiene guarda de escritura: sin guarda, su limite al archivo es texto del prompt. El vector es el contenido de un
-  repositorio ajeno: puede escribir cualquier ruta que el usuario pueda escribir y ni `release guard` ni `git status` lo ven; riesgo
-  mitigado y no cerrado: la guarda `PreToolUse` real esta pendiente. La v1.0.0 de SyncLayer es a mano.
+- Desde la tarjeta c06 `""" + nm.WRITER + """` tiene una guarda `PreToolUse` (modo docs), pero que escriba solo `HISTORY.md` sigue siendo texto de su prompt y no es un control.
+  Si la guarda no se ejecuta (sin verificar), el vector es el contenido de un repositorio ajeno: puede escribir cualquier ruta que el usuario pueda escribir y ni `release guard` ni
+  `git status` lo ven; riesgo mitigado y no cerrado. La v1.0.0 de SyncLayer es a mano.
 - Comprueba con `git remote -v` y `git config --get-regexp "^remote\\."` tambien con `origin`: la configuracion de git puede redirigir
   el push (pushurl, pushInsteadOf).
 - `git status`, `git add` y `git commit` ejecutan los programas de la configuracion de git existente.
