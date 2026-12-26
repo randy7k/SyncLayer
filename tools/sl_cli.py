@@ -352,6 +352,62 @@ PREVIEW_NOTES_STATES = {"absent": "ausentes", "too_big": "demasiado grandes", "h
 BOARD_ENV_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
 BOARD_FILE_REL = "board.json"
 BOARD_MAP_REL = "board-map.json"
+# Tarjeta c34: `planner login` (paso 1) y `planner login poll` (paso 2). Textos FIJOS: nunca llevan tokens, device_code ni datos de Microsoft; el
+# unico dato que sale es el codigo de usuario y la direccion de verificacion (que sl_msauth ya valido contra su lista cerrada).
+PLANNER_WORDS = ("login", "poll")
+MSG_PLANNER_SCOPE = "Alcance: cuenta de Microsoft de Planner (no depende del proyecto)"
+MSG_PLANNER_CODE = "Codigo de usuario: %s"
+MSG_PLANNER_URL = "Enlace de verificacion: %s"
+MSG_PLANNER_NOTE = ("Nota: el usuario abre el enlace en el navegador y escribe el codigo; el codigo y el enlace pasan por el contexto del "
+                    "modelo; el token de renovacion, el token de acceso y el codigo de dispositivo nunca se imprimen ni se devuelven. Antes de aprobar, "
+                    "el usuario comprueba en la pagina de Microsoft el nombre de la aplicacion registrada y que el permiso pedido sea solo tareas "
+                    "de Planner (Tasks.ReadWrite) y acceso sin conexion (offline_access), y no sigue si no coincide; SyncLayer nunca pide "
+                    "introducir un codigo que no venga de este mismo /sl-planner login; el usuario no comparte el codigo")
+MSG_PLANNER_OK = "Sesion de Planner iniciada"
+MSG_PLANNER_LOAD = "no se pudo cargar el modulo de autenticacion de Planner"
+# Paso 2 (el sondeo): ante un motivo transitorio el pending se conserva y el sondeo puede repetirse SOLO tras la pregunta de la skill (el texto
+# no nombra la orden del sondeo, para no invitar a reintentar sin pregunta). Paso 1: el pending anterior ya se descarto (start_login lo borra) y un fallo
+# de configuracion o de escritura de la cache no deja otro nuevo: nunca dice que algo siga pendiente ni que se repita.
+_PLANNER_RETRY = ("; el inicio de sesion sigue pendiente mientras el codigo siga vigente: el sondeo puede repetirse tras la pregunta de "
+                  "/sl-planner login, o /sl-planner login pide un codigo nuevo")
+_PLANNER_STEP1_NEW = "; el usuario pide un codigo nuevo con /sl-planner login"
+_PLANNER_NEW = "; el usuario pide un codigo nuevo con /sl-planner login"
+_PLANNER_TRANSIENT = {
+    "timeout": "Microsoft no respondio a tiempo",
+    "connection": "no se pudo conectar con Microsoft",
+    "tls": "la conexion segura con Microsoft fallo",
+    "status": "Microsoft respondio con un estado no aceptado",
+    "login_timeout": "se agoto el tiempo de espera del inicio de sesion",
+}
+PLANNER_MESSAGES = {
+    "bad_config": "la configuracion de Planner (inquilino o identificador de cliente) no tiene la forma esperada; el usuario define "
+                  "SYNCLAYER_PLANNER_TENANT y SYNCLAYER_PLANNER_CLIENT_ID (dos GUID) antes de abrir Claude Code, nunca en el chat",
+    "unavailable": "el inicio de sesion de Planner no esta disponible en esta plataforma; no se escribio nada",
+    "bad_cache_path": "la carpeta de la cache de Planner no es valida; no se escribio nada",
+    "cache_link": "un enlace o junction impide usar la cache de Planner; no se escribio nada",
+    "cache_unreadable": "no se pudo leer la cache de Planner",
+    "cache_write": "no se pudo guardar la cache de Planner",
+    "login_required": "hace falta iniciar sesion de nuevo con /sl-planner login",
+    "no_pending": "no hay un inicio de sesion pendiente: el usuario pide un codigo nuevo con /sl-planner login",
+    "redirect": "Microsoft respondio con una redireccion, que no se sigue" + _PLANNER_NEW,
+    "too_big": "la respuesta de Microsoft es demasiado grande" + _PLANNER_NEW,
+    "bad_json": "la respuesta de Microsoft no es JSON valido" + _PLANNER_NEW,
+    "bad_response": "la respuesta de Microsoft no tiene la forma esperada" + _PLANNER_NEW,
+    "bad_verification_uri": "la direccion de verificacion de Microsoft no esta en la lista permitida; no se muestra ni se guarda nada",
+    "declined": "el inicio de sesion fue rechazado" + _PLANNER_NEW,
+    "expired": "el codigo de dispositivo caduco: el usuario pide uno nuevo con /sl-planner login",
+    "bad_code": "el codigo de dispositivo no es valido: el usuario pide uno nuevo con /sl-planner login",
+    "oauth_error": "Microsoft rechazo la peticion de autenticacion" + _PLANNER_NEW,
+    "no_refresh_token": "Microsoft no entrego un token de renovacion" + _PLANNER_NEW,
+    "pending_mismatch": "el inicio de sesion pendiente es de otra configuracion: el usuario pide un codigo nuevo con /sl-planner login",
+}
+PLANNER_MESSAGES_STEP1 = dict(PLANNER_MESSAGES)
+for _reason, _text in _PLANNER_TRANSIENT.items():
+    PLANNER_MESSAGES[_reason] = _text + _PLANNER_RETRY
+    PLANNER_MESSAGES_STEP1[_reason] = _text + _PLANNER_STEP1_NEW
+del _reason, _text
+MSG_PLANNER_UNKNOWN = "el inicio de sesion de Planner fallo por un motivo que SyncLayer no sabe explicar"
+_PLANNER_SERVICE = None   # SOLO pruebas: un dict con las claves opcionales config, cache, transport, clock, sleep y wall (ausente = el real)
 BOARD_MODES = ("init", "read", "write", "unmap", "check", "boards", "lists")
 _BOARD_WORD_RE = re.compile("[a-z0-9]{1,24}")
 BOARD_CREDENTIAL_STATES = {"defined": "definidas", "absent": "no definidas", "bad_form": "con forma no valida",
@@ -1014,6 +1070,12 @@ def _board_word_arg(value):
     raise argparse.ArgumentTypeError(MSG_USAGE)
 
 
+def _planner_word_arg(value):
+    if value in PLANNER_WORDS:
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
 def _backlog_key_arg(value):
     if sl_product.valid_key(value):
         return value
@@ -1141,6 +1203,11 @@ def build_parser():
                    help="init LISTA (en dos pasos, con huella) | check (comprobacion local, sin red; con --confirm HUELLA abre red, solo GET) | boards (lista los tableros: sin red da la huella; con --confirm HUELLA abre red, solo GET) | lists TABLERO (igual, las listas de un tablero) | read | write CLAVE (read y write llevan la huella que imprimio la lectura) | unmap CLAVE (tres pasos, con huella)")
     p.add_argument("first", nargs="?", default=None, type=_board_word_arg, metavar="LISTA|CLAVE|TABLERO")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
+    # `planner` (tarjeta c34): SOLO el inicio de sesion de Microsoft Graph en dos pasos: `planner login` (paso 1) y `planner login poll`
+    # (paso 2). Sin --confirm ni huella: la pregunta del usuario entre los dos pasos es la barrera (la hace la skill).
+    p = sub.add_parser("planner", allow_abbrev=False, parents=[common], help="Microsoft Planner: inicio de sesion en dos pasos")
+    p.add_argument("mode", nargs="?", default=None, type=_planner_word_arg, metavar="login")
+    p.add_argument("step", nargs="?", default=None, type=_planner_word_arg, metavar="poll")
     return parser
 
 
@@ -5055,6 +5122,64 @@ def cmd_board(args, target):
     return _board_do_write(root, args.first, args.confirm)
 
 
+def _planner_run(poll):
+    """Paso 1 (poll falso) o paso 2 de `planner login`. `import sl_msauth` es DIFERIDO y solo esta funcion lo hace: ningun otro subcomando
+    carga el modulo ni abre red. La configuracion (inquilino, cliente) y LOCALAPPDATA los lee sl_msauth con su unica lectura de entorno; esta
+    funcion no lee entorno ni pasa nunca un protector: la cache es `TokenCache()` con la proteccion real (DPAPI, solo Windows). Imprime
+    solo lineas fijas y, en el paso 1, el codigo de usuario y la direccion de verificacion; nunca el codigo de dispositivo ni tokens."""
+    try:
+        import sl_msauth
+    except Exception:
+        _say(MSG_PLANNER_LOAD, sys.stderr)
+        return 1
+    svc = _PLANNER_SERVICE if type(_PLANNER_SERVICE) is dict else {}
+    extra = {}
+    for name in ("transport", "clock", "sleep", "wall"):
+        value = svc.get(name)
+        if value is not None:
+            extra[name] = value
+    if not poll:
+        extra.pop("sleep", None)
+    failure = None
+    started = None
+    try:
+        config = svc.get("config")
+        if config is None:
+            config = sl_msauth.read_config()
+        cache = svc.get("cache")
+        if cache is None:
+            cache = sl_msauth.TokenCache()
+        if poll:
+            sl_msauth.poll_login(config, cache, **extra)
+        else:
+            started = sl_msauth.start_login(config, cache, **extra)
+    except sl_msauth.MsAuthError as exc:
+        failure = exc.reason
+    config = cache = None
+    if failure is not None:
+        _say((PLANNER_MESSAGES if poll else PLANNER_MESSAGES_STEP1).get(failure, MSG_PLANNER_UNKNOWN), sys.stderr)
+        return 1
+    if poll:
+        _say(MSG_PLANNER_OK)
+        return 0
+    _say(MSG_PLANNER_SCOPE)
+    _say(MSG_PLANNER_CODE % visible_escapes(started.user_code))
+    _say(MSG_PLANNER_URL % visible_escapes(started.verification_uri))
+    _say(MSG_PLANNER_NOTE)
+    return 0
+
+
+def cmd_planner(args, target):
+    """`planner login` (paso 1: pide el codigo de dispositivo de Microsoft y muestra el codigo de usuario y el enlace) y `planner login poll`
+    (paso 2: sondea con el tope de sl_msauth y guarda solo el token de renovacion, cifrado). Sin huella ni --confirm: entre los dos pasos
+    la skill pregunta al usuario. Es la unica orden de Planner que abre red sin una lectura o escritura confirmada (NFR-02). No escribe
+    nada del proyecto y no lanza procesos; la red y la cache son de sl_msauth. Exit 0 solo con exito, 1 ante cualquier fallo."""
+    if args.mode != "login" or args.step not in (None, "poll"):
+        _say(MSG_USAGE, sys.stderr)
+        return 2
+    return _planner_run(args.step == "poll")
+
+
 def _board_form_problem(mode, first, confirm):
     """La forma de `board` ya parseada, sin leer nada: None si es una de las validas (board; check [--confirm HUELLA]; boards [--confirm HUELLA]; lists TABLERO [--confirm HUELLA]; init LISTA [--confirm HUELLA]; read --confirm
     HUELLA; write CLAVE --confirm HUELLA; unmap CLAVE [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si la lista no son 24 hexadecimales (exit 2 en los dos)."""
@@ -6734,7 +6859,7 @@ def cmd_release(args, target):
 
 COMMANDS = {"status": cmd_status, "level": cmd_level, "alias": cmd_alias, "plans": cmd_plans,
             "dryrun": cmd_dryrun, "apply": cmd_apply, "clear": cmd_clear, "prd": cmd_prd, "backlog": cmd_backlog,
-            "sprint": cmd_sprint, "release": cmd_release, "board": cmd_board}
+            "sprint": cmd_sprint, "release": cmd_release, "board": cmd_board, "planner": cmd_planner}
 
 
 def main(argv=None):

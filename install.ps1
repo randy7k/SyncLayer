@@ -74,14 +74,15 @@ $ErrorActionPreference = 'Stop'
 
 # Lista permitida: tres rutas fijas (rules/agentes.md, hooks/agent_guard.py, docs/agentes.md) y
 # cualquier agents/<nombre>.md con nombre [a-z0-9_-]+. NO es una lista cerrada de nombres:
-# hoy el repositorio instala 39 archivos, pero el patron acepta cualquier agente nuevo. Misma
+# hoy el repositorio instala 41 archivos, pero el patron acepta cualquier agente nuevo. Misma
 # regex que ALLOWED de tools/build_manifest.py, pero con \z: en .NET \Z y $ aceptan un salto de
 # linea final. El lookahead excluye los nombres reservados de Windows (con, prn, aux, nul,
-# com0-9, lpt0-9). Desde la Fase 8 (T2) suma dos alternativas cerradas: las skills de la lista cerrada (veintiseis instaladas)
-# skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply|handoff|clear|prd|backlog|sprint|release|board)/SKILL.md y synclayer/launcher.py.
+# com0-9, lpt0-9). Desde la Fase 8 (T2) suma dos alternativas cerradas: las skills de la lista cerrada (veintiocho instaladas)
+# skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply|handoff|clear|prd|backlog|sprint|release|board|planner)/SKILL.md y synclayer/launcher.py.
 # Fase 13A (T10): suma prd, backlog y sprint (seis rutas; las skills llegan en T11 a T13).
 # Fase 13B (T5): suma release (dos rutas; las dos skills llegan en la misma tarea).
 # c05 (T6): suma board (dos rutas; las dos skills llegan en la misma tarea).
+# c34: suma planner (dos rutas; las dos skills llegan en la misma tarea).
 # Las mayusculas de cada caracter estan fijas: las tablas @{} de Read-State y Get-ManifestEntries no distinguen
 # mayusculas, asi que no se admite [A-Za-z] ni IgnoreCase sin pasarlas antes a Dictionary ordinal.
 #
@@ -89,7 +90,7 @@ $ErrorActionPreference = 'Stop'
 # reanalisis hallado al clasificar o al respaldar (antes de escribir en el destino) da exit 1; uno
 # hallado al copiar, al verificar o al escribir el estado (ya se escribio algo, o se pudo escribir
 # fuera) da exit 4. Igual con un archivo bloqueado: antes de escribir es exit 1; al escribir, 4.
-$AllowedPattern = '^(agents/(?!(con|prn|aux|nul|com[0-9]|lpt[0-9])\.)[a-z0-9_-]+\.md|rules/agentes\.md|hooks/agent_guard\.py|docs/agentes\.md|skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply|handoff|clear|prd|backlog|sprint|release|board)/SKILL\.md|synclayer/launcher\.py)\z'
+$AllowedPattern = '^(agents/(?!(con|prn|aux|nul|com[0-9]|lpt[0-9])\.)[a-z0-9_-]+\.md|rules/agentes\.md|hooks/agent_guard\.py|docs/agentes\.md|skills/(sl|synclayer)-(status|level|alias|plans|dryrun|apply|handoff|clear|prd|backlog|sprint|release|board|planner)/SKILL\.md|synclayer/launcher\.py)\z'
 $StateName = 'synclayer-manifest.json'
 # Puntero al clon (Fase 8, T3): <Target>/synclayer-source.json. Lo escribe el instalador, no es un archivo gestionado.
 $SourceName = 'synclayer-source.json'

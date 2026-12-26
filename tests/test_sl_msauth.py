@@ -1230,9 +1230,37 @@ class C5Limits(Case):
 
 class C6Isolation(unittest.TestCase):
     def test_nothing_else_loads_the_module_and_the_launcher_is_untouched(self):
-        for rel in (("tools", "sl_cli.py"), ("synclayer", "launcher.py"), ("tools", "ui_server.py"), ("tools", "sl_trello.py")):
+        for rel in (("tools", "ui_server.py"), ("tools", "sl_trello.py")):
             with open(os.path.join(ROOT, *rel), encoding="utf-8") as handle:
                 self.assertNotIn("sl_msauth", handle.read(), rel)
+        # c34: `sl_cli` (importacion diferida dentro de `_planner_run`) y el lanzador (solo nombra las variables, no importa nada del clon)
+        # lo mencionan. `sl_cli` no lo importa a nivel de modulo (lo fija la unica importacion permitida de tests/test_c34_planner.py);
+        # el lanzador no lo importa en NINGUN nodo (tambien dentro de funciones: ALLOWED_IMPORTS de tests/test_sl_launcher.py lo fija igual).
+        with open(os.path.join(ROOT, "tools", "sl_cli.py"), encoding="utf-8") as handle:
+            tree = ast.parse(handle.read())
+        for node in tree.body:
+            self.assertFalse(isinstance(node, ast.Import) and any(a.name.split(".")[0] == "sl_msauth" for a in node.names))
+            self.assertFalse(isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "sl_msauth")
+        with open(os.path.join(ROOT, "synclayer", "launcher.py"), encoding="utf-8") as handle:
+            self.assertEqual(self.launcher_imports(handle.read()), [])
+
+    @staticmethod
+    def launcher_imports(source):
+        """Importaciones de sl_msauth en CUALQUIER nodo del arbol (modulo o funcion)."""
+        found = []
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import) and any(a.name.split(".")[0] == "sl_msauth" for a in node.names):
+                found.append(node.lineno)
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "sl_msauth":
+                found.append(node.lineno)
+        return found
+
+    def test_the_launcher_verifier_catches_an_import_inside_a_function(self):
+        for text in ("import sl_msauth\n", "def f():\n    import sl_msauth\n", "def f():\n    from sl_msauth import x\n",
+                     "class A:\n    def g(self):\n        import sl_msauth as m\n"):
+            with self.subTest(text=text):
+                self.assertTrue(self.launcher_imports(text))
+        self.assertEqual(self.launcher_imports("import os\ndef f():\n    import json\n"), [])
 
     def test_only_the_known_modules_import_ctypes(self):
         users = []
@@ -1710,7 +1738,7 @@ class Static(unittest.TestCase):
 
     def test_the_module_is_ascii_with_lf_and_no_hidden_characters(self):
         with open(MODULE_PATH, "rb") as handle:
-            data = handle.read()
+            data = handle.read().replace(b"\r\n", b"\n")   # core.autocrlf deja el checkout en CRLF (como en test_sl_dash)
         self.assertTrue(all(b < 128 for b in data))
         self.assertNotIn(b"\r", data)
 

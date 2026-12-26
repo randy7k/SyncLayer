@@ -84,6 +84,10 @@
       "sha256": "ffb9ae515b1b0bc02dbe7cc5bd35f401cba83d4017d92ba94a50fb0083e98767"
     },
     {
+      "path": "skills/sl-planner/SKILL.md",
+      "sha256": "51a59cc715447cbea48859adabf5a6f45372e7e8b593d922abe3da9b6ffe3763"
+    },
+    {
       "path": "skills/sl-plans/SKILL.md",
       "sha256": "17401e85107a0710114f8dbb3f0b552d568245a6b3b7783d1326a7dea51f8ae6"
     },
@@ -136,6 +140,10 @@
       "sha256": "7769b5d9f9508f72803bc963ac487e4c4998c26f13876cd576918415b561c185"
     },
     {
+      "path": "skills/synclayer-planner/SKILL.md",
+      "sha256": "903ab69bc528d9594f7e7c83aa468c68de6dc74ce96094dc379e03fcb72fc464"
+    },
+    {
       "path": "skills/synclayer-plans/SKILL.md",
       "sha256": "35eac556b9b4c9968d18df4602166d1077a150082a12803fbcc3ba4b7e603b44"
     },
@@ -157,7 +165,7 @@
     },
     {
       "path": "synclayer/launcher.py",
-      "sha256": "594b3dd90c25298f7ce23e5aa7d7bbf03950e075f0740cda6572b0dabc2831a6"
+      "sha256": "cbed75be81433b435097e8720663764d0f8df699641b17105ff1914990c997a3"
     }
   ]
 }

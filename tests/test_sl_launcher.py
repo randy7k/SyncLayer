@@ -1331,7 +1331,7 @@ class Case41InstalledEndToEnd(unittest.TestCase):
         # Fase 13A, T16 (A26): origen previo SINTETICO = el repositorio sin las seis skills de prd, backlog y sprint (desde la 13B, T5, el origen previo conserva las dos de release).
         # Se cuenta len(origen). Como en Q17, el resto de archivos del origen previo son los actuales: no cubre ACTUALIZAR.
         product_paths = [p for p in mr.NEW_PATHS if re.match(r"skills/(sl|synclayer)-(prd|backlog|sprint)/SKILL\.md\Z", p)]
-        self.assertEqual(sorted(product_paths), sorted(p for p in mr.PRODUCT_ALLOWED_PATHS if "-release/" not in p and "-board/" not in p))
+        self.assertEqual(sorted(product_paths), sorted(p for p in mr.PRODUCT_ALLOWED_PATHS if "-release/" not in p and "-board/" not in p and "-planner/" not in p))
         self.assertEqual(len(product_paths), 6, product_paths)
         old = os.path.join(self.tmp, "old-source")
         os.makedirs(old)

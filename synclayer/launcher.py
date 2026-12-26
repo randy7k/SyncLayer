@@ -25,6 +25,9 @@ Reglas:
   `board write CLAVE --confirm HUELLA`); LISTA son 24 hex en minuscula y caben en el alfabeto; `board write cNN --confirm HUELLA --show-paths` y
   `board init LISTA --confirm HUELLA --show-paths` tienen 6 elementos y MAX_ARGS los rechaza (limite conocido, como `release remote`). SOLO para `board`, child_env pasa al hijo las dos variables de BOARD_ENV_NAMES (credenciales de Trello, si existen, sin
   NUL y no vacias); a ningun otro subcomando, y nunca se imprimen ni se validan aqui (las valida sl_trello en el clon; este archivo no importa nada).
+  Sprint s5, c34: `planner` (`planner login` y `planner login poll`, el inicio de sesion de Microsoft Graph en dos pasos); caben en el alfabeto y
+  en MAX_ARGS. SOLO para `planner`, child_env pasa al hijo las dos variables de PLANNER_ENV_NAMES (inquilino e identificador de cliente, no
+  secretos; mismas reglas que las de `board`); a ningun otro subcomando.
   Con ellos `prd`, `backlog` y `sprint` quedan completos: el lanzador no decide nada de su gramatica, solo valida el alfabeto y delega.
 - Los argumentos del usuario tienen una lista cerrada y un alfabeto cerrado. `--target` y `--cwd` los fija este
   lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
@@ -79,7 +82,7 @@ import unicodedata
 if __name__ == "__main__":
     sys.tracebacklimit = 0
 
-SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", "prd", "backlog", "sprint", "release", "board")
+SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", "prd", "backlog", "sprint", "release", "board", "planner")
 OPTION_FLAGS = ("--global", "--inherit", "--show-paths")
 CONFIRM_FLAG = "--confirm"
 MAX_ARGS = 5
@@ -113,6 +116,9 @@ ENV_NAMES = ("SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "TMPDIR", "HO
 ENV_EXTRA_NAMES = ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_EFFORT_LEVEL")
 # Copia de sl_trello.ENV_KEY y ENV_TOKEN (atada por prueba): solo las recibe el hijo del subcomando `board`.
 BOARD_ENV_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
+# Copia de sl_msauth.ENV_TENANT y ENV_CLIENT_ID (atada por prueba): solo las recibe el hijo del subcomando `planner` (LOCALAPPDATA ya
+# esta en ENV_NAMES para todos los subcomandos).
+PLANNER_ENV_NAMES = ("SYNCLAYER_PLANNER_TENANT", "SYNCLAYER_PLANNER_CLIENT_ID")
 
 _REPARSE_POINT = 0x400
 _STRICT_CATEGORIES = frozenset(("Cs", "Co", "Cn", "Zl", "Zp"))
@@ -362,12 +368,13 @@ def find_clone(claude_dir):
 
 def child_env(environ=None, os_name=None, subcommand=None):
     """Entorno minimo: solo los nombres de ENV_NAMES (texto tal cual, sin NUL) y un PATH de carpetas del sistema, mas
-    las dos variables de ENV_EXTRA_NAMES si existen y, SOLO con subcommand == "board", las de BOARD_ENV_NAMES (texto no vacio y
-    sin NUL; el valor nunca se imprime ni se valida aqui). Nunca PYTHONPATH, PYTHONHOME, PSModulePath ni BROWSER."""
+    las dos variables de ENV_EXTRA_NAMES si existen y, SOLO con subcommand == "board", las de BOARD_ENV_NAMES y SOLO con "planner", las de
+    PLANNER_ENV_NAMES (texto no vacio y sin NUL; el valor nunca se imprime ni se valida aqui). Nunca PYTHONPATH, PYTHONHOME, PSModulePath ni BROWSER."""
     environ = os.environ if environ is None else environ
     os_name = os.name if os_name is None else os_name
     env = {}
-    names = ENV_NAMES + ENV_EXTRA_NAMES + (BOARD_ENV_NAMES if subcommand == "board" else ())
+    names = ENV_NAMES + ENV_EXTRA_NAMES + (BOARD_ENV_NAMES if subcommand == "board" else ()) \
+        + (PLANNER_ENV_NAMES if subcommand == "planner" else ())
     for name in names:
         value = environ.get(name)
         if type(value) is str and value != "" and chr(0) not in value:

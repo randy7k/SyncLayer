@@ -75,8 +75,9 @@ PLAN_PATH = r"2026-12-10-fase13b-release-y-agentes"
 BRANCH = r"feat/producto-release"
 # Los doce comandos y los once subcomandos: la verdad sale del codigo (el andamio RELEASE_PENDING ya no existe).
 # c05, T10a: el andamio BOARD_PENDING se retiro; los conteos vigentes (trece y doce) los fija tests/test_c05_docs.py.
-COMMANDS = tuple(bc.COMMANDS)
-SUBCOMMANDS = tuple(sl_cli.COMMANDS)
+# c34: `planner` queda fuera de los conteos documentados (andamio PLANNER_PENDING de tests/test_phase8_readme.py; lo retira la tarjeta c37).
+COMMANDS = tuple(c for c in bc.COMMANDS if c not in p8r.PLANNER_PENDING)
+SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in p8r.PLANNER_PENDING)
 
 # Las seis reglas `permissions.ask` nuevas (heuristica, sin verificar): (etiqueta, regla en comillas invertidas).
 NEW_ASK_RULES = (
@@ -472,7 +473,7 @@ def command_truth_problems():
         out.append("build_commands.COMMANDS tiene %d comandos, no trece" % len(COMMANDS))
     if len(SUBCOMMANDS) != 12:
         out.append("sl_cli.COMMANDS tiene %d subcomandos, no doce" % len(SUBCOMMANDS))
-    if sorted(SUBCOMMANDS) != sorted(p8r.launcher.SUBCOMMANDS):
+    if sorted(SUBCOMMANDS) != sorted(c for c in p8r.launcher.SUBCOMMANDS if c not in p8r.PLANNER_PENDING):
         out.append("sl_cli.COMMANDS y launcher.SUBCOMMANDS difieren")
     if set(COMMANDS) != set(SUBCOMMANDS) | {"handoff"}:
         out.append("los comandos no son los subcomandos mas handoff")

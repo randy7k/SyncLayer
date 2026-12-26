@@ -66,8 +66,9 @@ BRANCH = r"feat/producto-prd-sprints"
 # Los doce comandos y los once subcomandos (13B, T10: el andamio RELEASE_PENDING se retiro): la verdad sale del codigo.
 # Los conteos de la 13A (once y diez) quedan como historia; los fija ahora tests/test_phase13b_docs.py.
 # c05, T10a: el andamio BOARD_PENDING se retiro; los conteos vigentes (trece y doce) los fija tests/test_c05_docs.py.
-COMMANDS = tuple(bc.COMMANDS)
-SUBCOMMANDS = tuple(sl_cli.COMMANDS)
+# c34: `planner` queda fuera de los conteos documentados (andamio PLANNER_PENDING de tests/test_phase8_readme.py; lo retira la tarjeta c37).
+COMMANDS = tuple(c for c in bc.COMMANDS if c not in p8r.PLANNER_PENDING)
+SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in p8r.PLANNER_PENDING)
 PRODUCT = ("prd", "backlog", "sprint")
 # La Fase 13A cierra el 2026-12-15 con la suite completa corrida por modulos y en serie: 18 de 18 (T1 a T17 y el cierre).
 PHASE13A_CLOSED = 18
@@ -238,10 +239,10 @@ README_STRUCTURE_REQUIRED = (
     ("tests/test_phase13a_docs.py", r"test_phase13a_docs\.py"),
 )
 README_INSTALL_REQUIRED = (
-    ("39 archivos gestionados", r"\b39 archivos"),
-    ("41 archivos en el arbol instalado", r"\b41 archivos"),
-    ("veintiseis skills", r"veinti.{0,2}is skills"),
-    ("las diez skills de producto, release y tablero salen NUEVO al reinstalar desde la Fase 12", r"diez .{0,80}`?NUEVO`?|`?NUEVO`?.{0,200}\bdiez\b"),
+    ("archivos gestionados (los de managed_ref)", r"\b%d archivos" % p8r.mr.MANAGED_FILES),
+    ("archivos en el arbol instalado (los de managed_ref)", r"\b%d archivos" % p8r.mr.INSTALLED_TREE),
+    ("veintiocho skills (c34 suma las dos de planner)", r"veinti.{0,2}cho skills"),
+    ("las doce skills de producto, release, tablero y planner salen NUEVO al reinstalar desde la Fase 12", r"doce .{0,80}`?NUEVO`?|`?NUEVO`?.{0,200}\bdoce\b"),
     ("quien reinstala ve ACTUALIZAR en el lanzador, las reglas y la guia", r"`?ACTUALIZAR`?.{0,400}lanzador.{0,300}reglas.{0,100}gu.a"),
     ("el lanzador instalado rechaza prd, backlog y sprint hasta reinstalar", r"rechaza.{0,80}`?prd`?.{0,40}`?backlog`?.{0,40}`?sprint`?"),
 )
@@ -402,7 +403,7 @@ FIX_STRUCTURE = "".join("- `%s`: x.\n" % n for n in (
     "tools/sl_product.py", "tests/product_ref.py", "tests/test_sl_product.py", "tests/test_sl_prd.py", "tests/test_sl_backlog.py",
     "tests/test_sl_sprint.py", "tests/test_sl_sprint_move.py", "tests/test_sl_measure.py", "tests/test_phase13_agents.py",
     "tests/test_sprint_git.py", "tests/test_phase13a_docs.py"))
-FIX_INSTALL = ("`install.ps1` copia 39 archivos; el arbol instalado es de 41 archivos, con veintiseis skills. Quien reinstala ve diez `NUEVO` "
+FIX_INSTALL = ("`install.ps1` copia %d archivos; el arbol instalado es de %d archivos, con veintiocho skills. Quien reinstala ve doce `NUEVO` " % (p8r.mr.MANAGED_FILES, p8r.mr.INSTALLED_TREE) +
                "(las skills de producto, de release y de tablero) y `ACTUALIZAR` en el lanzador, `" + nm.PLANNER + "`, las reglas y la guia. El lanzador instalado "
                "rechaza `prd`, `backlog` y `sprint` hasta reinstalar.")
 FIX_TESTS = ("La Fase 13A suma `tests/test_phase13a_docs.py`; se verifico por modulos y la Fase 13A no tiene suite completa verde todavia.")
@@ -530,7 +531,7 @@ def command_truth_problems():
         out.append("build_commands.COMMANDS tiene %d comandos, no trece" % len(COMMANDS))
     if len(SUBCOMMANDS) != 12:
         out.append("sl_cli.COMMANDS tiene %d subcomandos, no doce" % len(SUBCOMMANDS))
-    if sorted(SUBCOMMANDS) != sorted(p8r.launcher.SUBCOMMANDS):
+    if sorted(SUBCOMMANDS) != sorted(c for c in p8r.launcher.SUBCOMMANDS if c not in p8r.PLANNER_PENDING):
         out.append("sl_cli.COMMANDS y launcher.SUBCOMMANDS difieren")
     if set(COMMANDS) != set(SUBCOMMANDS) | {"handoff"}:
         out.append("los comandos no son los subcomandos mas handoff")
