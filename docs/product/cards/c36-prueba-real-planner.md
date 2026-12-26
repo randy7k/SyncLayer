@@ -7,8 +7,8 @@ priority: 188
 estimate: 3
 dependencies: c34, c35
 sprint: s5
-status: To Do
-branch: -
+status: In Progress
+branch: card/s5-c36-prueba-real-planner
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
