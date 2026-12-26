@@ -41,6 +41,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import build_commands as bc  # noqa: E402
+import history_ref  # noqa: E402
 import names as nm  # noqa: E402,F401  (los nombres de agente salen de aqui; este archivo no escribe ninguno)
 import sl_cli  # noqa: E402
 import sl_trello  # noqa: E402
@@ -163,12 +164,12 @@ def hygiene_board_guide(label, text):
 # --- extraccion de los bloques ------------------------------------------------------------------------------------------------
 def history_frags(md):
     """El cuerpo de la entrada `### Anadido (Sprint s1, tarjeta c05, ...)` de la seccion [Sin publicar]."""
-    m = re.search(r"^## \[Sin publicar\]\s*$(.*?)(?=^## |\Z)", md, re.S | re.M)
-    if not m:
+    head_rx = r"^### A" + chr(0xF1) + r"adido \(Sprint s1, tarjeta c05[^)]*\)[^\n]*$"
+    unreleased = history_ref.section_with(md, head_rx)
+    if unreleased is None:
         return []
-    unreleased = m.group(1)
     out = []
-    for head in re.finditer(r"^### A" + chr(0xF1) + r"adido \(Sprint s1, tarjeta c05[^)]*\)[^\n]*$", unreleased, re.M):
+    for head in re.finditer(head_rx, unreleased, re.M):
         rest = unreleased[head.end():]
         nxt = re.search(r"^### ", rest, re.M)
         out.append(head.group(0) + (rest[:nxt.start()] if nxt else rest))
@@ -180,12 +181,12 @@ history_frags.expected = 1
 
 def history_findings_frags(md):
     """El cuerpo de la entrada `### A<enie>adido (hallazgos de la prueba real de Trello)` de la seccion [Sin publicar]."""
-    m = re.search(r"^## \[Sin publicar\]\s*$(.*?)(?=^## |\Z)", md, re.S | re.M)
-    if not m:
+    head_rx = r"^### A" + chr(0xF1) + r"adido \(hallazgos de la prueba real de Trello\)[^\n]*$"
+    unreleased = history_ref.section_with(md, head_rx)
+    if unreleased is None:
         return []
-    unreleased = m.group(1)
     out = []
-    for head in re.finditer(r"^### A" + chr(0xF1) + r"adido \(hallazgos de la prueba real de Trello\)[^\n]*$", unreleased, re.M):
+    for head in re.finditer(head_rx, unreleased, re.M):
         rest = unreleased[head.end():]
         nxt = re.search(r"^### ", rest, re.M)
         out.append(head.group(0) + (rest[:nxt.start()] if nxt else rest))
@@ -860,12 +861,12 @@ claude_board_cmd_frags.expected = 1
 
 def history_trello_frags(md):
     """El cuerpo de la entrada `### A<enie>adido (Trello amigable, entrega 1, ...)` de la seccion [Sin publicar]."""
-    m = re.search(r"^## \[Sin publicar\]\s*$(.*?)(?=^## |\Z)", md, re.S | re.M)
-    if not m:
+    head_rx = r"^### A" + chr(0xF1) + r"adido \(Trello amigable, entrega 1[^)]*\)[^\n]*$"
+    unreleased = history_ref.section_with(md, head_rx)
+    if unreleased is None:
         return []
-    unreleased = m.group(1)
     out = []
-    for head in re.finditer(r"^### A" + chr(0xF1) + r"adido \(Trello amigable, entrega 1[^)]*\)[^\n]*$", unreleased, re.M):
+    for head in re.finditer(head_rx, unreleased, re.M):
         rest = unreleased[head.end():]
         nxt = re.search(r"^### ", rest, re.M)
         out.append(head.group(0) + (rest[:nxt.start()] if nxt else rest))

@@ -185,6 +185,8 @@ SyncLayer/
     ├── test_sl_board_engine.py  Integración con el tablero: el motor de escritura a Trello (`sl_trello`) con servicio simulado, sin red
     ├── test_board_git.py    Integración con el tablero: las órdenes de git de la lista cerrada `BOARD_ALLOWED` contra git real en un repositorio temporal aislado (se salta sin git)
     ├── test_c06_docs.py     Documentación de la tarjeta c06 (guarda de escritura de los agentes; presencia de frases con mutantes ejecutados)
+    ├── test_history_sections.py  Secciones versionadas de HISTORY.md para las pruebas de documentación (tarjeta c08: pruebas de `tests/history_ref.py` y de las 14 verificaciones, con mutantes ejecutados)
+    ├── history_ref.py     Ayudante (no es un `test_*.py`): secciones válidas de `HISTORY.md` para las pruebas de documentación
     ├── test_c20_docs.py     Documentación de la tarjeta c20 (sección «Dashboard del proyecto», CLAUDE.md y HISTORY.md; presencia de frases con mutantes ejecutados)
     ├── test_c05_docs.py     Documentación de la tarjeta c05 (T10a: «Integración con el tablero», «Límites de la integración con el tablero», «Comandos» con trece comandos y doce subcomandos, CLAUDE.md y HISTORY.md; presencia de frases)
     ├── test_phase13b_docs.py  Documentación de la Fase 13B, T10 (B11: «Release», «Límites del release», «Comandos», «Estructura» y «Pruebas», CLAUDE.md y HISTORY.md; presencia de frases; sus conteos de comandos los actualizó c05, T10a)
@@ -2126,6 +2128,7 @@ reales, con los nombres de antes del renombrado: `git add` bloqueado para el age
 sobre `src/` bloqueado y sobre `tests/` permitido para el de QA.
 
 La tarjeta c06 (guarda de escritura de los agentes de planes y de documentación) suma `tests/test_c06_docs.py`: se verifica por módulos, no con una suite completa, y su efecto en Claude Code real está sin verificar.
+La tarjeta c08 (HISTORY.md con secciones versionadas) suma `tests/history_ref.py` (qué es una sección válida de `HISTORY.md`: `## [Sin publicar]` o `## [X.Y.Z] - AAAA-MM-DD`) y `tests/test_history_sections.py` (pruebas del ayudante y de las 14 verificaciones de documentación que lo usan, con mutantes ejecutados): se verifica por módulos, no con una suite completa.
 
 ## Mantenimiento
 

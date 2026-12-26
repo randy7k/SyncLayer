@@ -22,6 +22,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
+import history_ref  # noqa: E402
 import managed_ref as mr  # noqa: E402
 import names as nm  # noqa: E402,F401  (los nombres de agente salen de aqui; este archivo no escribe ninguno)
 import test_phase8_docs as p8  # noqa: E402
@@ -284,13 +285,10 @@ HISTORY_REQUIRED = (
 
 
 def history_problems(md):
-    m = re.search(r"^## \[Sin publicar\]\s*$(.*?)(?=^## |\Z)", md, re.S | re.M)
-    if not m:
-        return ["HISTORY.md: falta la seccion [Sin publicar]"]
-    unreleased = m.group(1)
+    unreleased = history_ref.section_with(md, HISTORY_HEAD, re.M)
+    if unreleased is None:
+        return ["HISTORY.md: falta la entrada '### Anadido (Fase 10, T... 3)' en [Sin publicar] o en una seccion versionada"]
     head = re.search(HISTORY_HEAD, unreleased, re.M)
-    if not head:
-        return ["HISTORY.md: falta la entrada '### Anadido (Fase 10, T... 3)' en [Sin publicar]"]
     rest = unreleased[head.end():]
     nxt = re.search(r"^### ", rest, re.M)
     entry = rest[:nxt.start()] if nxt else rest
@@ -511,7 +509,7 @@ class ClaudeAndHistory(unittest.TestCase):
                 mutated = self.history.replace(entry, drop(entry, rx), 1)
                 self.assertNotEqual(mutated, self.history)
                 self.assertIn("HISTORY.md Fase 10: falta: " + label, history_problems(mutated))
-        self.assertNotEqual(history_problems(self.history.replace("## [Sin publicar]", "## [Otra]", 1)), [])
+        self.assertNotEqual(history_problems(history_ref.break_headings(self.history)), [])
 
     def test_history_has_no_percent_sign(self):
         head = re.search(r"^### A.adido \(Fase 10, T[^)]*3\)[^\n]*$", self.history, re.M)

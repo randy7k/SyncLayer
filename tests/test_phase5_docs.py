@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
+import history_ref  # noqa: E402
 import aliases_ref as ar  # noqa: E402
 import managed_ref as mr  # noqa: E402
 import names  # noqa: E402  (fuente unica de los nombres de rol)
@@ -175,9 +176,9 @@ def other_docs_problems(claude_md, history, extra_claude=()):
                    "Fase 5, T8: añade a `docs/agentes.md`") + tuple(extra_claude):
         if needle not in claude_md:
             problems.append("CLAUDE.md: falta %s" % needle)
-    unreleased = re.search(r"^## \[Sin publicar\]\n(.*?)(?=^## \[|\Z)", history, re.S | re.M)
-    if not unreleased or "Fase 5, T8" not in unreleased.group(1):
-        problems.append("HISTORY.md: falta la entrada de la Fase 5, T8 en [Sin publicar]")
+    # la entrada puede estar en [Sin publicar] o en una seccion `## [X.Y.Z] - AAAA-MM-DD` (history_ref)
+    if history_ref.section_with(history, r"Fase 5, T8") is None:
+        problems.append("HISTORY.md: falta la entrada de la Fase 5, T8 en [Sin publicar] o en una seccion versionada")
     return problems
 
 

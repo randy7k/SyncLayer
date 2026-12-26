@@ -37,6 +37,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 import build_commands as bc  # noqa: E402
+import history_ref  # noqa: E402
 import managed_ref as mr  # noqa: E402
 import names as nm  # noqa: E402,F401  (los nombres de agente salen de aqui; este archivo no escribe ninguno)
 import sl_cli  # noqa: E402
@@ -128,12 +129,12 @@ claude_cmd_frags.expected = 1
 
 def history_frags(md):
     """El cuerpo de la entrada `### Anadido (Sprint s2, tarjeta c20, ...)` de la seccion [Sin publicar]."""
-    m = re.search(r"^## \[Sin publicar\]\s*$(.*?)(?=^## |\Z)", md, re.S | re.M)
-    if not m:
+    head_rx = r"^### A" + chr(0xF1) + r"adido \(Sprint s2, tarjeta c20[^)]*\)[^\n]*$"
+    unreleased = history_ref.section_with(md, head_rx)
+    if unreleased is None:
         return []
-    unreleased = m.group(1)
     out = []
-    for head in re.finditer(r"^### A" + chr(0xF1) + r"adido \(Sprint s2, tarjeta c20[^)]*\)[^\n]*$", unreleased, re.M):
+    for head in re.finditer(head_rx, unreleased, re.M):
         rest = unreleased[head.end():]
         nxt = re.search(r"^### ", rest, re.M)
         out.append(head.group(0) + (rest[:nxt.start()] if nxt else rest))
