@@ -7,8 +7,8 @@ priority: 182
 estimate: 8
 dependencies: -
 sprint: s5
-status: To Do
-branch: -
+status: In Progress
+branch: card/s5-c33-autenticacion-graph-planner
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
