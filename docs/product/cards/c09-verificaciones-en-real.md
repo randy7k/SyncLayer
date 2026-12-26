@@ -6,8 +6,8 @@ requirement: FR-10
 priority: 140
 estimate: 2
 dependencies: -
-sprint: -
-status: Backlog
+sprint: s4
+status: To Do
 branch: card/s3-c09-verificaciones-en-real
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
