@@ -254,6 +254,33 @@ pero obliga a una comprobación cruzada entre comandos.
 **P10, PRD.** El PRD vigente dice que Planner no se promete en el ciclo y FR-03 a FR-08 nombran Trello; sin revisión, las tarjetas no tendrían
 requisito propio. La revisión la hace la sesión principal con `/sl-prd` en la rama de integración (nunca desde una rama `card/`).
 
+### 4.1 Respuestas del propietario (2026-12-25)
+
+El propietario respondió P0 a P10 con AskUserQuestion. Salvo P3, eligió la opción recomendada de cada una. Las respuestas no
+implementan nada: el plan sigue sin ejecutar y las tarjetas c32 a c38 no existen todavía.
+
+| | Decisión |
+|---|---|
+| **P0** | Dos entregas con una compuerta del propietario en medio (entrega 1: c32 a c34, 21 puntos) |
+| **P1** | Código de dispositivo delegado con `Tasks.ReadWrite`; el token de acceso por variable queda como respaldo si el tenant lo bloquea |
+| **P2** | Caché cifrada con DPAPI en `%LOCALAPPDATA%`, fuera del repositorio y de `~/.claude`; en POSIX falla cerrado |
+| **P3** | **Por la skill en dos pasos** (no la opción recomendada, que era el login en la consola del usuario) |
+| **P4** | Módulos nuevos que reutilizan lo puro y estable de Trello; Trello no cambia |
+| **P5** | Subcomando `planner` y skill `/sl-planner` aparte; `board` queda intacto |
+| **P6** | Prefijo `[cNN]` en el título |
+| **P7** | Un 412 o un 409 falla cerrado, sin reintento |
+| **P8** | Un solo bucket, con el estado en `percentComplete`; queda pendiente decidir al ejecutar si `Cancelled` va al 100 % |
+| **P9** | Trello y Planner conviven de forma independiente |
+| **P10** | Revisar el PRD con `/sl-prd` en la rama de integración antes de crear las tarjetas |
+| **c38** | Sin la tarjeta opcional por ahora: 39 puntos |
+
+Consecuencias de P3 (para quien ejecute el plan; sin verificar): el `user_code` y la verificación pasan por el contexto del modelo y el
+sondeo ocupa una llamada de hasta 300 s, que debe caber en el plazo del lanzador (`RUN_TIMEOUT`, 580 s) con su propio tope; la skill
+necesita una forma de dos pasos con su pregunta, sin que el modelo vea nunca el `device_code`, el token de acceso ni el refresh token;
+`hector` revisa esa superficie en el cliente de red y en el manejo de credenciales (ya obligatorio en este plan) y las tareas de la
+skill y del subcomando se ajustan al ejecutar. Si esa superficie resulta inaceptable, se vuelve a la opción recomendada (login en la
+consola del usuario) antes de la entrega 2.
+
 ## 5. Tareas
 
 Agentes: por tarea `sindri` (pruebas primero, que fallan) y `salomon` (diff de la tarea; sólo los módulos del área). `hector` OBLIGATORIO
