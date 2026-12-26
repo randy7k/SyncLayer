@@ -32,7 +32,7 @@
   "c30": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "commit-trabajo-tarjeta", "sprint": null, "state": "backlog"},
   "c31": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "documentacion-modo-sprint", "sprint": null, "state": "backlog"},
   "c32": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "codec-mapa-planner", "sprint": 5, "state": "todo"},
-  "c33": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "autenticacion-graph-planner", "sprint": null, "state": "backlog"},
+  "c33": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "autenticacion-graph-planner", "sprint": 5, "state": "todo"},
   "c34": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "skill-inicio-sesion-graph", "sprint": null, "state": "backlog"},
   "c35": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "cliente-graph-planner", "sprint": null, "state": "backlog"},
   "c36": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "prueba-real-planner", "sprint": null, "state": "backlog"},
@@ -47,7 +47,7 @@
   {"added": ["c18", "c19", "c20"], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-25T02:51:32Z", "committed": ["c10", "c11", "c12", "c13", "c14"], "dropped": ["c10", "c11", "c12", "c13", "c14"], "measured_tokens": 248300846, "n": 2, "points_committed": 28, "points_done": 18, "started": "2026-12-24T17:09:03Z", "state": "closed"},
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T03:02:17Z", "committed": ["c06", "c08", "c09", "c07"], "dropped": ["c09"], "measured_tokens": 213438305, "n": 3, "points_committed": 18, "points_done": 16, "started": "2026-12-25T13:35:27Z", "state": "closed"},
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T05:13:38Z", "committed": ["c09"], "dropped": [], "measured_tokens": 7352104, "n": 4, "points_committed": 2, "points_done": 0, "started": "2026-12-26T04:06:31Z", "state": "closed"},
-  {"added": [], "budget_tokens": null, "cap_days": null, "closed": null, "committed": ["c32"], "dropped": [], "measured_tokens": null, "n": 5, "points_committed": null, "points_done": null, "started": null, "state": "planning"}
+  {"added": [], "budget_tokens": null, "cap_days": null, "closed": null, "committed": ["c32", "c33"], "dropped": [], "measured_tokens": null, "n": 5, "points_committed": null, "points_done": null, "started": null, "state": "planning"}
  ],
  "version": "1.0.0"
 }
