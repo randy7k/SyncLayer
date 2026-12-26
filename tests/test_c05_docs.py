@@ -81,8 +81,9 @@ BRANCH = r"card/s1-c05-comando-integracion-tablero"
 DECISION_NAME = r"2026-12-21-integracion-trello"
 VERIFICATION = os.path.join(ROOT, "docs", "verificacion-trello-real.md")
 # Los trece comandos y los doce subcomandos: la verdad sale del codigo (el andamio BOARD_PENDING ya no existe).
-COMMANDS = tuple(bc.COMMANDS)
-SUBCOMMANDS = tuple(sl_cli.COMMANDS)
+# c34: `planner` queda fuera de los conteos documentados (andamio PLANNER_PENDING de tests/test_phase8_readme.py; lo retira la tarjeta c37).
+COMMANDS = tuple(c for c in bc.COMMANDS if c not in p8r.PLANNER_PENDING)
+SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in p8r.PLANNER_PENDING)
 
 claude_c05_frags = claude_bullets(r"Sprint s1, tarjeta c05\b", 1)
 claude_findings_frags = claude_bullets(r"Hallazgos de la prueba real de Trello", 1)
@@ -456,10 +457,10 @@ README_TESTS_REQUIRED = (
     ("39 archivos gestionados, arbol de 41 y veintiseis skills", r"39 archivos gestionados.{0,40}41.{0,40}veinti.{0,2}is skills"),
 )
 README_INSTALL_REQUIRED = (
-    ("39 archivos gestionados", r"\b39 archivos"),
-    ("41 archivos en el arbol instalado", r"\b41 archivos"),
-    ("las veintiseis skills", r"veinti.{0,2}is skills"),
-    ("el lanzador instalado rechaza board hasta reinstalar", r"rechaza `prd`, `backlog`, `sprint`, `release` y `board`"),
+    ("archivos gestionados (los de managed_ref)", r"\b%d archivos" % p8r.mr.MANAGED_FILES),
+    ("archivos en el arbol instalado (los de managed_ref)", r"\b%d archivos" % p8r.mr.INSTALLED_TREE),
+    ("las veintiocho skills (c34 suma las dos de planner)", r"veinti.{0,2}cho skills"),
+    ("el lanzador instalado rechaza planner hasta reinstalar", r"rechaza `prd`, `backlog`, `sprint`, `release`, `board` y `planner`"),
 )
 
 CLAUDE_C05_REQUIRED = (
@@ -731,8 +732,8 @@ FIX_STRUCTURE = "".join("- `%s`: x.\n" % n for n in ("tests/test_sl_board_cmd.py
                                                       "tests/test_board_git.py", "tests/test_c05_docs.py"))
 FIX_TESTS = ("La tarjeta c05 suma `tests/test_c05_docs.py`; retira el andamio `BOARD_PENDING`; ninguna prueba abre una conexion real a Trello; "
              "39 archivos gestionados, arbol de 41 y veintiseis skills.")
-FIX_INSTALL = ("`install.ps1` copia 39 archivos; el arbol instalado es de 41 archivos, con veintiseis skills. El lanzador instalado "
-               "rechaza `prd`, `backlog`, `sprint`, `release` y `board` hasta reinstalar.")
+FIX_INSTALL = ("`install.ps1` copia %d archivos; el arbol instalado es de %d archivos, con veintiocho skills. El lanzador instalado " % (p8r.mr.MANAGED_FILES, p8r.mr.INSTALLED_TREE) +
+               "rechaza `prd`, `backlog`, `sprint`, `release`, `board` y `planner` hasta reinstalar.")
 FIX_CLAUDE = """  - Sprint s1, tarjeta c05 (plan `docs/plans/2026-12-21-c05-comando-integracion-tablero.md`, decisiones en
     `docs/decisiones/2026-12-21-integracion-trello.md`, rama `card/s1-c05-comando-integracion-tablero`; trabajo de sprint, NO de un plan
     por fases): subcomando `board [init LISTA | read | write CLAVE | unmap CLAVE] [--confirm]`. Conteos: 39 gestionados, arbol de 41 y veintiseis skills;
@@ -1184,7 +1185,7 @@ def command_truth_problems():
         out.append("build_commands.COMMANDS tiene %d comandos, no trece" % len(COMMANDS))
     if len(SUBCOMMANDS) != 12:
         out.append("sl_cli.COMMANDS tiene %d subcomandos, no doce" % len(SUBCOMMANDS))
-    if sorted(SUBCOMMANDS) != sorted(p8r.launcher.SUBCOMMANDS):
+    if sorted(SUBCOMMANDS) != sorted(c for c in p8r.launcher.SUBCOMMANDS if c not in p8r.PLANNER_PENDING):
         out.append("sl_cli.COMMANDS y launcher.SUBCOMMANDS difieren")
     if set(COMMANDS) != set(SUBCOMMANDS) | {"handoff"}:
         out.append("los comandos no son los subcomandos mas handoff")

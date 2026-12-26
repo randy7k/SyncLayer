@@ -10,7 +10,7 @@ fragmento comun). Cada plantilla se genera dos veces, para los prefijos sl y syn
 el nombre. Marcadores: {{NAME}} (nombre completo, p. ej. sl-status) y {{COMMON}} (el fragmento comun); no hay mas, y
 cualquier {{ sobrante en la salida es un error. Salida ASCII, LF y un salto final. Los comandos de STANDALONE_COMMANDS
 (handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador. Los de HYBRID_COMMANDS (clear, Fase 10; prd, Fase 13A T11; backlog, T12; sprint, T13; release, Fase 13B T5) tampoco usan
-{{COMMON}}, pero SI nombran el lanzador (sus lineas de invocacion); no pueden nombrar sl_cli ni install.ps1. SOLO la plantilla `board` (c05, T6) admite la lista cerrada BOARD_ALLOWED (git add y commit de board.json y board-map.json); SOLO la plantilla `release` admite ademas las lineas de RELEASE_ALLOWED (RELEASE_LINES mas tres de git de solo lectura o de escritura local), que incluyen `git push` y `gh` en lista cerrada; cualquier otro `gh` es un error en todas las clases. Desde la Fase 13A (T10) la
+{{COMMON}}, pero SI nombran el lanzador (sus lineas de invocacion; planner, c34: dos); no pueden nombrar sl_cli ni install.ps1. SOLO la plantilla `board` (c05, T6) admite la lista cerrada BOARD_ALLOWED (git add y commit de board.json y board-map.json); SOLO la plantilla `release` admite ademas las lineas de RELEASE_ALLOWED (RELEASE_LINES mas tres de git de solo lectura o de escritura local), que incluyen `git push` y `gh` en lista cerrada; cualquier otro `gh` es un error en todas las clases. Desde la Fase 13A (T10) la
 clase hibrida admite ademas bloques cercados (las demas clases, ninguno) con ordenes de git, SOLO las de GIT_LINES (lista cerrada, plan 3.7: texto exacto, con los
 marcadores <ID>, <clave>, <N> y <rama-de-integracion> sin sustituir); cualquier otra linea cercada que nombre git es un error.
 `--check` compara con CRLF normalizado a LF (con core.autocrlf un checkout deja los archivos en CRLF; mismo criterio
@@ -36,7 +36,8 @@ PREFIXES = ("sl", "synclayer")
 # lanzador. La de un comando hibrido tampoco lleva el fragmento comun, pero nombra el lanzador (sus lineas de invocacion: tres en clear, cinco en prd, seis en backlog, trece en sprint; en release, la lista de RELEASE_ALLOWED; en board, ocho del lanzador (board, read, write, init, init --confirm, unmap, unmap --confirm de la lectura y unmap --confirm de la baja) y la lista BOARD_ALLOWED).
 LAUNCHER_COMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply")
 STANDALONE_COMMANDS = ("handoff",)
-HYBRID_COMMANDS = ("clear", "prd", "backlog", "sprint", "release", "board")
+# c34: `planner` (solo el inicio de sesion de Microsoft Graph, dos lineas del lanzador y ninguna de git; sin lista cerrada propia).
+HYBRID_COMMANDS = ("clear", "prd", "backlog", "sprint", "release", "board", "planner")
 # Ordenes de git de la lista cerrada de la Fase 13A (plan 3.7), tal como aparecen en un bloque cercado de la plantilla. Sin push,
 # fetch, pull, rebase, reset, stash, clean, checkout, restore, tag, branch -d/-D/-m, --force, -f, --no-verify, -c, -C ni config.
 # El mensaje del commit es de lista cerrada: una linea por mensaje, nunca texto libre. `merge` nombra la rama completa
@@ -220,7 +221,7 @@ def render(template, name, command, common):
 
 
 def expected(root):
-    """{ruta relativa con /: texto} de las veintiseis skills."""
+    """{ruta relativa con /: texto} de las veintiocho skills."""
     src = os.path.join(root, *SRC_DIR)
     common = _read_source(os.path.join(src, COMMON_NAME))
     out = {}

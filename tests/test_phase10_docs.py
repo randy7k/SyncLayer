@@ -440,8 +440,8 @@ class ReadmeLayout(unittest.TestCase):
             self.assertTrue(any("conteo viejo" in p for p in layout_problems(mutated)), old)
 
     def test_the_counts_are_the_reference_ones(self):
-        self.assertEqual((mr.MANAGED_FILES, mr.INSTALLED_TREE), (39, 41))
-        self.assertEqual(len(mr.SKILL_PATHS), 26)
+        self.assertEqual((mr.MANAGED_FILES, mr.INSTALLED_TREE), (41, 43))
+        self.assertEqual(len(mr.SKILL_PATHS), 28)
 
 
 class Guide(unittest.TestCase):

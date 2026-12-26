@@ -551,10 +551,10 @@ def code_truth_problems():
         out.append("dashboard esta en launcher.SUBCOMMANDS (D10 dice que no)")
     if "dashboard" in bc.COMMANDS:
         out.append("dashboard es un comando de build_commands (D10 dice que no)")
-    if (len(bc.COMMANDS), len(sl_cli.COMMANDS)) != (13, 12):
-        out.append("los conteos de comandos y subcomandos cambiaron: %d y %d (deben ser 13 y 12)" % (len(bc.COMMANDS), len(sl_cli.COMMANDS)))
-    if (mr.MANAGED_FILES, mr.INSTALLED_TREE, len(mr.SKILL_PATHS)) != (39, 41, 26):
-        out.append("los conteos gestionados cambiaron: %r (deben ser 39, 41 y 26)" % ((mr.MANAGED_FILES, mr.INSTALLED_TREE, len(mr.SKILL_PATHS)),))
+    if (len(bc.COMMANDS), len(sl_cli.COMMANDS)) != (14, 13):
+        out.append("los conteos de comandos y subcomandos cambiaron: %d y %d (deben ser 14 y 13: con `planner` de c34)" % (len(bc.COMMANDS), len(sl_cli.COMMANDS)))
+    if (mr.MANAGED_FILES, mr.INSTALLED_TREE, len(mr.SKILL_PATHS)) != (41, 43, 28):
+        out.append("los conteos gestionados cambiaron: %r (deben ser 41, 43 y 28: con `planner` de c34)" % ((mr.MANAGED_FILES, mr.INSTALLED_TREE, len(mr.SKILL_PATHS)),))
     return out
 
 

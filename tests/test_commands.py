@@ -1,11 +1,11 @@
 """Pruebas de las skills de los comandos /sl-* y de su generador, Fase 8 T10 (estaticas, solo biblioteca estandar).
 
 Casos del plan docs/plans/2026-12-01-fase8-comandos-sl.md, seccion 3.11: 42 (build_commands.py --check, salida ASCII
-con LF, gemelos que difieren solo en el nombre), 43 (contrato del frontmatter y de la linea de invocacion de 3.5), 44
+con LF, gemelos que difieren solo en el nombre), C-43 (contrato del frontmatter y de la linea de invocacion de 3.5), 44
 (vocabulario: "esfuerzo" y `effort` solo dentro de la lista cerrada de 3.9) y 45 (sin roles, nombres anteriores, forma
 <segmento>/plans/, promesas, controles ni caracteres bidi; la skill level prohibe reintentar con --global), mas las
 pruebas de H1 (apply se detiene tras el plan) y de los plazos de la herramienta de shell. T10b (D20, 3.12) suma el comando
-handoff, que no lleva la linea de invocacion del lanzador: casos 50 a 52 y la excepcion del caso 43 (lista cerrada).
+handoff, que no lleva la linea de invocacion del lanzador: casos 50 a 52 y la excepcion del caso C-43 (lista cerrada).
 Fase 10 (T2) suma el comando clear, HIBRIDO (sin fragmento comun, con DOS lineas de invocacion del lanzador solo para el
 borrado): casos Q10 a Q14 del plan docs/plans/2026-12-07-fase10-sl-clear.md (clases Q10To14Clear y clear_problems).
 
@@ -77,8 +77,9 @@ BACKLOG = "backlog"   # Fase 13A, T12: igual que prd
 SPRINT = "sprint"   # Fase 13A, T13: igual que prd y backlog
 RELEASE = "release"   # Fase 13B, T5: igual, pero con la lista cerrada propia RELEASE_ALLOWED (git y gh)
 BOARD = "board"   # c05, T6: igual, con la lista cerrada propia BOARD_ALLOWED (git add y commit de board.json y board-map.json)
-ALL_COMMANDS = COMMANDS + (HANDOFF, CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD)
-# Excepcion del caso 43 a la linea de invocacion: lista CERRADA de las dos skills de handoff.
+PLANNER = "planner"   # c34: hibrida con lanzador y SIN git (solo el inicio de sesion de Microsoft Graph)
+ALL_COMMANDS = COMMANDS + (HANDOFF, CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD, PLANNER)
+# Excepcion del caso C-43 a la linea de invocacion: lista CERRADA de las dos skills de handoff.
 NO_INVOCATION = ("sl-handoff", "synclayer-handoff")
 # Fase 10 (Q11), Fase 11 (R20): las dos skills de clear llevan exactamente TRES lineas de invocacion (lista cerrada, junto a
 # NO_INVOCATION); las de prd (Fase 13A, T11, tambien hibridas) llevan CINCO del lanzador y cuatro de git (PRD_SKILL_NAMES).
@@ -88,7 +89,7 @@ BACKLOG_SKILL_NAMES = ("sl-backlog", "synclayer-backlog")
 SPRINT_SKILL_NAMES = ("sl-sprint", "synclayer-sprint")
 RELEASE_SKILL_NAMES = ("sl-release", "synclayer-release")
 PREFIXES = ("sl", "synclayer")
-WITH_HINT = ("level", "alias", "plans", "dryrun", "apply", HANDOFF, CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD)
+WITH_HINT = ("level", "alias", "plans", "dryrun", "apply", HANDOFF, CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD, PLANNER)
 INVOKABLE_BY_MODEL = ("status",)
 LAUNCH = 'python -I -B "$HOME/.claude/synclayer/launcher.py"'
 CLOSED_KEYS = ("name", "description", "argument-hint", "disable-model-invocation")
@@ -335,7 +336,7 @@ SKILL_OPTIONS = {"apply": BASE_OPTIONS + ("--confirm", "--cwd", "--target"),
 
 def contract_problems(text, command, name):
     """Contrato de 3.5 sobre una skill: frontmatter de lista cerrada, sin allowed-tools, sin `!`, sin shell:, la linea
-    de invocacion exacta una vez, y ningun marcador de argumentos en una linea de shell. Excepcion (3.12, caso 43): las
+    de invocacion exacta una vez, y ningun marcador de argumentos en una linea de shell. Excepcion (3.12, caso C-43): las
     dos skills de NO_INVOCATION (handoff) no llevan linea de invocacion, ni bloque cercado, ni mencion del lanzador."""
     out = []
     standalone = name in NO_INVOCATION
@@ -451,11 +452,11 @@ class Case42Generator(unittest.TestCase):
         self.assertEqual(bc.COMMANDS, ALL_COMMANDS)
         self.assertEqual(bc.LAUNCHER_COMMANDS, COMMANDS)
         self.assertEqual(bc.STANDALONE_COMMANDS, (HANDOFF,))
-        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD))
+        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD, PLANNER))
         self.assertEqual(bc.PREFIXES, PREFIXES)
 
-    def test_the_skills_folder_has_exactly_the_twenty_six_files(self):
-        self.assertEqual(len(skill_names()), 26)
+    def test_the_skills_folder_has_exactly_the_twenty_eight_files(self):
+        self.assertEqual(len(skill_names()), 28)
         found = []
         for folder, _dirs, files in os.walk(SKILLS):
             found += [os.path.relpath(os.path.join(folder, f), SKILLS).replace(os.sep, "/") for f in files]
@@ -510,6 +511,10 @@ class Case42Generator(unittest.TestCase):
                     # Fase 10: cada skill remite a si misma (`/<name>`, `/<name> resume`) fuera del titulo
                     self_lines = len([ln for ln in short.split("\n") if "`/sl-clear" in ln])
                     expected_short = expected_short.replace("`/sl-clear", "`/synclayer-clear")
+                if command == PLANNER:
+                    # c34: cada skill remite a si misma (`/<name> login`) fuera del titulo
+                    self_lines = len([ln for ln in short.split("\n") if "`/sl-planner" in ln])
+                    expected_short = expected_short.replace("`/sl-planner", "`/synclayer-planner")
                 self.assertEqual(expected_short, long_)
                 diff = [(a, b) for a, b in zip(short.split("\n"), long_.split("\n")) if a != b]
                 self.assertEqual(len(short.split("\n")), len(long_.split("\n")))
@@ -2585,7 +2590,7 @@ class A19HybridGit(unittest.TestCase):
             self.assertEqual(bc.git_problems(real_template(command), closed=command in bc.HYBRID_COMMANDS, allowed=allowed), [], command)
             has_git = any(ln in bc.GIT_LINES for ln in real_template(command).split("\n"))
             self.assertEqual(has_git, command in (PRD, BACKLOG, SPRINT, RELEASE, BOARD), command)   # release y board usan ademas su propia lista
-        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD))
+        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD, PLANNER))
 
     def test_every_closed_line_is_admitted_in_a_hybrid_template(self):
         for line in bc.GIT_LINES:
@@ -2697,11 +2702,11 @@ class A19HybridGit(unittest.TestCase):
 
 
 class Q10To14Clear(unittest.TestCase):
-    def test_q10_the_generator_has_the_hybrid_class_and_twenty_six_skills(self):
-        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD))
+    def test_q10_the_generator_has_the_hybrid_class_and_twenty_eight_skills(self):
+        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD, PLANNER))
         self.assertEqual(bc.COMMANDS, bc.LAUNCHER_COMMANDS + bc.STANDALONE_COMMANDS + bc.HYBRID_COMMANDS)
-        self.assertEqual(len(bc.expected(ROOT)), 26)
-        self.assertEqual(len(os.listdir(SKILLS)), 26)
+        self.assertEqual(len(bc.expected(ROOT)), 28)
+        self.assertEqual(len(os.listdir(SKILLS)), 28)
         proc = subprocess.run([sys.executable, "-B", BUILD, "--check"], cwd=ROOT, capture_output=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
 
@@ -3194,7 +3199,7 @@ def prd_problems(text):
 
 class A19A20Prd(unittest.TestCase):
     def test_the_hybrid_class_has_prd_and_the_skills_are_generated(self):
-        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD))
+        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD, PLANNER))
         self.assertEqual([n for n, _c, _t in prd_skills()], list(PRD_SKILL_NAMES))
         self.assertEqual(len(bc.expected(ROOT)), len(mr.SKILL_PATHS))
         for name in PRD_SKILL_NAMES:
@@ -3708,7 +3713,7 @@ def backlog_problems(text):
 
 class A21Backlog(unittest.TestCase):
     def test_the_hybrid_class_has_backlog_and_the_skills_are_generated(self):
-        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD))
+        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD, PLANNER))
         self.assertEqual([n for n, _c, _t in backlog_skills()], list(BACKLOG_SKILL_NAMES))
         self.assertEqual(len(bc.expected(ROOT)), len(mr.SKILL_PATHS))
         for name in BACKLOG_SKILL_NAMES:
@@ -4662,7 +4667,7 @@ def sprint_problems(text):
 
 class A22Sprint(unittest.TestCase):
     def test_the_hybrid_class_has_sprint_and_the_skills_are_generated(self):
-        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD))
+        self.assertEqual(bc.HYBRID_COMMANDS, (CLEAR, PRD, BACKLOG, SPRINT, RELEASE, BOARD, PLANNER))
         self.assertEqual([n for n, _c, _t in sprint_skills()], list(SPRINT_SKILL_NAMES))
         self.assertEqual(len(bc.expected(ROOT)), len(mr.SKILL_PATHS))
         for name in SPRINT_SKILL_NAMES:
@@ -5855,11 +5860,11 @@ class B6Release(unittest.TestCase):
         return bc.render(template, name or "sl-" + command, command, common)
 
     def test_the_generator_has_release_in_the_hybrid_class_and_two_more_skills(self):
-        self.assertEqual(bc.HYBRID_COMMANDS[-2:], (RELEASE, BOARD))   # desde c05, T6, `board` va despues de `release`
+        self.assertEqual(bc.HYBRID_COMMANDS[-3:-1], (RELEASE, BOARD))   # desde c05, T6, `board` va despues de `release`
         self.assertEqual([n for n, _c, _t in release_skills()], list(RELEASE_SKILL_NAMES))
         self.assertIn(RELEASE, mr.SKILL_VERBS)
-        self.assertEqual((mr.INSTALLED_TREE - mr.MANAGED_FILES, len(mr.SKILL_PATHS)), (2, 26))
-        self.assertEqual(mr.SKILL_VERBS[-2:], (RELEASE, BOARD))
+        self.assertEqual((mr.INSTALLED_TREE - mr.MANAGED_FILES, len(mr.SKILL_PATHS)), (2, 28))
+        self.assertEqual(mr.SKILL_VERBS[-3:-1], (RELEASE, BOARD))
         self.assertEqual(len(bc.GIT_LINES), 22)   # GIT_LINES no cambia: ninguna skill de la 13A puede empujar ni etiquetar
 
     def test_the_closed_release_list_is_exactly_the_expected_one(self):
@@ -6408,7 +6413,7 @@ class SkillsAreManaged(unittest.TestCase):
 
     def test_every_skill_and_the_launcher_are_in_the_manifest_with_the_canonical_hash(self):
         manifest = self.manifest()
-        self.assertEqual(len(mr.SKILL_PATHS), 26)
+        self.assertEqual(len(mr.SKILL_PATHS), 28)
         for rel in mr.NEW_PATHS:
             with self.subTest(rel=rel):
                 self.assertTrue(bm.ALLOWED.match(rel))
@@ -6890,10 +6895,10 @@ class C05Board(unittest.TestCase):
         return bc.render(template, "sl-" + command, command, common)
 
     def test_the_generator_has_board_in_the_hybrid_class_and_two_more_skills(self):
-        self.assertEqual(bc.HYBRID_COMMANDS[-1], BOARD)
+        self.assertEqual(bc.HYBRID_COMMANDS[-2], BOARD)
         self.assertEqual([n for n, _c, _t in board_skills()], list(BOARD_SKILL_NAMES))
         self.assertIn(BOARD, mr.SKILL_VERBS)
-        self.assertEqual((mr.INSTALLED_TREE - mr.MANAGED_FILES, len(mr.SKILL_PATHS), mr.MANAGED_FILES - 12 - len(mr.SKILL_PATHS)), (2, 26, 1))   # 12 de antes, 26 skills y el lanzador
+        self.assertEqual((mr.INSTALLED_TREE - mr.MANAGED_FILES, len(mr.SKILL_PATHS), mr.MANAGED_FILES - 12 - len(mr.SKILL_PATHS)), (2, 28, 1))   # 12 de antes, 28 skills y el lanzador
         self.assertEqual(len(bc.GIT_LINES), 22)   # GIT_LINES no cambia (EXPECTED_GIT_LINES sigue en 22)
 
     def test_the_closed_board_list_is_exactly_the_expected_one(self):

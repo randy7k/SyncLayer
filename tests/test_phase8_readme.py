@@ -140,8 +140,13 @@ def launcher_codes_in_code(path=LAUNCHER_PATH):
 # Fase 13A (cierre): la lista de exclusion de los comandos de producto ya no existe (T17 la dejo vacia; el cierre la quito).
 # Fase 13B, T10: el andamio RELEASE_PENDING se retiro (el README documenta `release`); los conteos son los del codigo.
 # c05, T10a: el andamio de `board` se retiro (el README documenta `board`); los conteos son los del codigo.
-SUBCOMMANDS = tuple(sl_cli.COMMANDS)  # los doce (con `clear`, los tres de producto, `release` y `board`)
-ALL_COMMANDS = tuple(bc.COMMANDS)  # los trece (suma handoff)
+# ANDAMIO TEMPORAL (c34): `planner` es un subcomando y un comando nuevos (solo el inicio de sesion de Microsoft Graph) que el README y la guia aun
+# no documentan; los conteos documentados siguen en doce subcomandos y trece comandos. La tarjeta c37 documenta Planner y RETIRA este andamio
+# (y los usos de `PLANNER_PENDING` de test_phase13a_docs, test_phase13b_docs y test_c05_docs). No lo uses en ningun otro sitio: lo vigila
+# tests/test_c34_planner.py (`ScaffoldIsConfined`).
+PLANNER_PENDING = ("planner",)
+SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in PLANNER_PENDING)  # los doce (con `clear`, los tres de producto, `release` y `board`)
+ALL_COMMANDS = tuple(c for c in bc.COMMANDS if c not in PLANNER_PENDING)  # los trece (suma handoff)
 PREFIXES = tuple("/%s-" % p for p in bc.PREFIXES)  # /sl- y /synclayer-
 TERM_LEVEL, TERM_EFFORT, TERM_SESSION = p8.TERM_LEVEL, p8.TERM_EFFORT, p8.TERM_SESSION
 CLI_PARAMS_IN_CLAUDE = ("--target", "--cwd", "--show-paths", "--global", "--confirm")
@@ -867,7 +872,7 @@ class CodeTruth(unittest.TestCase):
 
     def test_the_subcommands_are_the_same_in_the_cli_and_the_launcher_and_are_eleven(self):
         self.assertEqual(sorted(sl_cli.COMMANDS), sorted(launcher.SUBCOMMANDS))
-        self.assertEqual(set(sl_cli.COMMANDS), set(SUBCOMMANDS))
+        self.assertEqual(set(sl_cli.COMMANDS) - set(PLANNER_PENDING), set(SUBCOMMANDS))
         self.assertEqual(len(SUBCOMMANDS), 12)
         self.assertIn("board", SUBCOMMANDS)
         self.assertIn("release", SUBCOMMANDS)

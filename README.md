@@ -14,7 +14,7 @@ Infraestructura global de agentes especializados para Claude Code. Identidad y v
 Este repositorio es la copia versionada de un ecosistema de nueve subagentes de
 Claude Code, sus reglas de orquestación y un hook de seguridad. Claude Code lee los
 archivos vivos desde la carpeta personal (`~/.claude/`); este repositorio es la copia
-que se versiona. Se instala con `install.ps1`, que copia 39 archivos dentro de
+que se versiona. Se instala con `install.ps1`, que copia 41 archivos dentro de
 `~/.claude/` (ver «Instalación»).
 
 La orquestación tiene forma de estrella: sólo la sesión principal decide a qué agente
@@ -87,7 +87,7 @@ pueden hacer preguntas al usuario.
 ```
 SyncLayer/
 ├── install.ps1        Instalador (Windows PowerShell 5.1)
-├── install-manifest.json  Manifiesto: los 39 archivos que se instalan y su hash
+├── install-manifest.json  Manifiesto: los 41 archivos que se instalan y su hash
 ├── tools/
 │   ├── build_manifest.py  Genera y comprueba el manifiesto
 │   ├── usage_report.py    Reporte de uso de subagentes (se ejecuta desde el clon)
@@ -103,10 +103,10 @@ SyncLayer/
 │   ├── sl_dashpage.py     Flujo de producto: página estática del Dashboard como función pura (c19; `render` y `escape`, ASCII, sin scripts, estilos ni enlaces; sólo biblioteca estándar, sin E/S ni red; la escribe `sprint dashboard` (c20); se ejecuta desde el clon)
 │   ├── sl_trello.py       Integración con el tablero: cliente de Trello (HTTPS a api.trello.com, credenciales opacas, una escritura por llamada; sólo biblioteca estándar; lo importa `sl_cli` sólo dentro de `board`; se ejecuta desde el clon)
 │   ├── trello_live_check.py  Prueba real automatizada de Trello (V1 a V7; S10 a S12 de solo lectura: tableros, listas y propuesta por nombres) contra una lista descartable, con `sl_trello` y un mapa en memoria; la ejecuta el usuario en su consola, ejecutado una vez contra una lista descartable de un Trello real (2026-12-22, S1 a S8 en PASS; lo no cubierto sigue sin verificar) (ver `docs/verificacion-trello-real.md`)
-│   ├── build_commands.py  Genera y comprueba (--check) las veintiséis skills de los comandos /sl-* y /synclayer-* (se ejecuta desde el clon)
+│   ├── build_commands.py  Genera y comprueba (--check) las veintiocho skills de los comandos /sl-* y /synclayer-* (se ejecuta desde el clon)
 │   ├── commands_src/      Plantillas de las skills: una por comando (status, level, alias, plans, dryrun, apply, handoff, clear, prd, backlog, sprint, release, board) y _common.md; clear.md, prd.md, backlog.md, sprint.md, release.md y board.md son plantillas híbridas
 │   └── ui_static/         UI local: la página (index.html, app.js y app.css)
-├── skills/                Las veintiséis skills generadas (skills/<sl|synclayer>-<comando>/SKILL.md); no se editan a mano; el instalador las copia a ~/.claude/skills/
+├── skills/                Las veintiocho skills generadas (skills/<sl|synclayer>-<comando>/SKILL.md); no se editan a mano; el instalador las copia a ~/.claude/skills/
 ├── synclayer/
 │   └── launcher.py    Lanzador de los comandos /sl-*: valida los argumentos y el puntero al clon y delega en tools/sl_cli.py (el instalador lo copia a ~/.claude/synclayer/)
 ├── agents/            Un archivo por agente (frontmatter + prompt)
@@ -151,7 +151,7 @@ SyncLayer/
     ├── test_ui_static.py    UI local: la página, comprobaciones estáticas sin motor de JavaScript
     ├── test_sl_cli.py       Comandos /sl-*: gramática, estado, escritura de la configuración, ensayo, aplicación y salida segura
     ├── test_sl_launcher.py  Lanzador de los comandos /sl-*: argumentos, puntero y clon, origen válido y proceso hijo
-    ├── test_commands.py     Skills de los comandos /sl-*: generador, contrato de las veintiséis skills, vocabulario, frases fijas de /sl-apply y plazos
+    ├── test_commands.py     Skills de los comandos /sl-*: generador, contrato de las veintiocho skills, vocabulario, frases fijas de /sl-apply y plazos
     ├── test_phase8_docs.py  Documentación de la Fase 8 en los dos textos gestionados (rutas, términos, comandos y vocabulario de las reglas y de la guía)
     ├── test_phase8_readme.py  Documentación de la Fase 8 en el README, CLAUDE.md, HISTORY.md, la guía y el backlog (secciones «Comandos» y «Límites de los comandos», casos 44, 46 y 47)
     ├── test_sl_project.py   Comandos /sl-*: nivel por proyecto (proyecto actual, `level N`, `level --inherit` con borrado auditado, ensayo y aplicar del proyecto)
@@ -207,7 +207,7 @@ SyncLayer/
 
 La UI local (ver «UI local») son `tools/ui_config.py`, `tools/ui_jobs.py`, `tools/ui_server.py` y la carpeta `tools/ui_static/`; sus pruebas, `test_ui_config.py`, `test_ui_jobs.py`, `test_ui_jobs_dynamic.py`, `test_ui_server.py`, `test_ui_api.py`, `test_ui_static.py` y `test_phase7_docs.py`. Ninguno de esos archivos se instala en `~/.claude`.
 
-Los comandos `/sl-*` (ver «Comandos») son `tools/sl_cli.py`, `tools/build_commands.py`, la carpeta `tools/commands_src/`, las veintiséis skills de `skills/` (dieciséis skills de ocho comandos más las dos de `/sl-prd`, las dos de `/sl-backlog` y las dos de `/sl-sprint`, documentadas en «Flujo de producto», las dos de `/sl-release`, de la Fase 13B, y las dos de `/sl-board`, del sprint s1) y `synclayer/launcher.py`; sus pruebas, `test_sl_cli.py`, `test_sl_project.py`, `test_sl_clear.py`, `test_sl_launcher.py`, `test_commands.py`, `test_sprint_git.py`, `test_phase8_docs.py`, `test_phase8_readme.py`, `test_phase9_docs.py` y `test_phase10_docs.py`. El flujo de producto (ver «Flujo de producto») añade `tools/sl_product.py` y las pruebas `product_ref.py`, `test_sl_product.py`, `test_sl_prd.py`, `test_sl_backlog.py`, `test_sl_sprint.py`, `test_sl_sprint_move.py`, `test_sl_measure.py`, `test_phase13_agents.py` y `test_phase13a_docs.py`. El release (ver «Release», Fase 13B) añade las pruebas `test_sl_release.py`, `test_release_git.py` y `test_phase13b_docs.py`. La integración con el tablero (ver «Integración con el tablero», sprint s1, tarjeta c05) añade `tools/sl_trello.py` y las pruebas `test_sl_board_cmd.py`, `test_sl_board_engine.py` y `test_board_git.py`, y suma las dos skills de `/sl-board` a las veintiséis. De todo eso sólo `skills/` y `synclayer/launcher.py` se instalan en `~/.claude`; el clon, `tools/` y las pruebas se quedan en el repositorio.
+Los comandos `/sl-*` (ver «Comandos») son `tools/sl_cli.py`, `tools/build_commands.py`, la carpeta `tools/commands_src/`, las veintiocho skills de `skills/` (dieciséis skills de ocho comandos más las dos de `/sl-prd`, las dos de `/sl-backlog` y las dos de `/sl-sprint`, documentadas en «Flujo de producto», las dos de `/sl-release`, de la Fase 13B, y las dos de `/sl-board`, del sprint s1 y las dos de `/sl-planner`, del sprint s5) y `synclayer/launcher.py`; sus pruebas, `test_sl_cli.py`, `test_sl_project.py`, `test_sl_clear.py`, `test_sl_launcher.py`, `test_commands.py`, `test_sprint_git.py`, `test_phase8_docs.py`, `test_phase8_readme.py`, `test_phase9_docs.py` y `test_phase10_docs.py`. El flujo de producto (ver «Flujo de producto») añade `tools/sl_product.py` y las pruebas `product_ref.py`, `test_sl_product.py`, `test_sl_prd.py`, `test_sl_backlog.py`, `test_sl_sprint.py`, `test_sl_sprint_move.py`, `test_sl_measure.py`, `test_phase13_agents.py` y `test_phase13a_docs.py`. El release (ver «Release», Fase 13B) añade las pruebas `test_sl_release.py`, `test_release_git.py` y `test_phase13b_docs.py`. La integración con el tablero (ver «Integración con el tablero», sprint s1, tarjeta c05) añade `tools/sl_trello.py` y las pruebas `test_sl_board_cmd.py`, `test_sl_board_engine.py` y `test_board_git.py`, y suma las dos skills de `/sl-board` a las veintiséis. De todo eso sólo `skills/` y `synclayer/launcher.py` se instalan en `~/.claude`; el clon, `tools/` y las pruebas se quedan en el repositorio.
 
 ## Assets de marca
 
@@ -236,17 +236,18 @@ Settings > Social preview.
 
 ## Instalación
 
-`install.ps1` copia a `~/.claude/` 39 archivos, los que lista `install-manifest.json`:
+`install.ps1` copia a `~/.claude/` 41 archivos, los que lista `install-manifest.json`:
 los nueve `agents/*.md`, `rules/agentes.md`, `hooks/agent_guard.py` y `docs/agentes.md`, más las
-veintiséis skills `skills/<sl|synclayer>-<comando>/SKILL.md` (dieciséis skills hasta la Fase 12; la Fase 13A suma `sl-prd` y `synclayer-prd` en T11, `sl-backlog` y `synclayer-backlog` en T12 y `sl-sprint` y `synclayer-sprint` en T13; la Fase 13B suma `sl-release` y `synclayer-release` en T5; el sprint s1 suma `sl-board` y `synclayer-board` en la tarjeta c05) y el lanzador `synclayer/launcher.py`. Las skills y el lanzador
+veintiocho skills `skills/<sl|synclayer>-<comando>/SKILL.md` (dieciséis skills hasta la Fase 12; la Fase 13A suma `sl-prd` y `synclayer-prd` en T11, `sl-backlog` y `synclayer-backlog` en T12 y `sl-sprint` y `synclayer-sprint` en T13; la Fase 13B suma `sl-release` y `synclayer-release` en T5; el sprint s1 suma `sl-board` y `synclayer-board` en la tarjeta c05; el sprint s5 suma `sl-planner` y `synclayer-planner` en la tarjeta c34) y el lanzador `synclayer/launcher.py`. Las skills y el lanzador
 se copian tal cual: ni los alias, ni la carpeta de planes, ni el nivel los transforman (tampoco las dos de `clear` ni las dos de `prd`: se
 copian sin transformar; tampoco las dos de `backlog` ni las dos de `sprint`, ni las de `release` ni las de `board`). Además escribe el puntero
-`synclayer-source.json` (no es un archivo gestionado ni va al manifiesto). El árbol instalado es de 41 archivos
-(los 39: nueve agentes, tres archivos fijos, las veintiséis skills y el lanzador; el estado `synclayer-manifest.json` y el puntero). Quien ya tenía la instalación de la Fase 12 (29 gestionados)
-y reinstala ve 2 `NUEVO` (las skills `sl-prd` y `synclayer-prd`), otros 2 `NUEVO` (`sl-backlog` y `synclayer-backlog`), otros 2 `NUEVO` (`sl-sprint` y `synclayer-sprint`), otros 2 `NUEVO` (`sl-release` y `synclayer-release`) y otros 2 `NUEVO` (`sl-board` y `synclayer-board`), diez `NUEVO` en total, y `ACTUALIZAR` en los archivos gestionados cuyo contenido cambió desde esa instalación
-(por ejemplo, el lanzador, `atlas`, el hook, las reglas `rules/agentes.md` y la guía `docs/agentes.md`). Las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar, y hasta entonces el lanzador instalado rechaza `prd`, `backlog`, `sprint`, `release` y `board`.
+`synclayer-source.json` (no es un archivo gestionado ni va al manifiesto). El árbol instalado es de 43 archivos
+(los 41: nueve agentes, tres archivos fijos, las veintiocho skills y el lanzador; el estado `synclayer-manifest.json` y el puntero). Quien ya tenía la instalación de la Fase 12 (29 gestionados)
+y reinstala ve 2 `NUEVO` (las skills `sl-prd` y `synclayer-prd`), otros 2 `NUEVO` (`sl-backlog` y `synclayer-backlog`), otros 2 `NUEVO` (`sl-sprint` y `synclayer-sprint`), otros 2 `NUEVO` (`sl-release` y `synclayer-release`) y otros 2 `NUEVO` (`sl-board` y `synclayer-board`) y otros 2 `NUEVO` (`sl-planner` y `synclayer-planner`), doce `NUEVO` en total, y `ACTUALIZAR` en los archivos gestionados cuyo contenido cambió desde esa instalación
+(por ejemplo, el lanzador, `atlas`, el hook, las reglas `rules/agentes.md` y la guía `docs/agentes.md`). Las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar, y hasta entonces el lanzador instalado rechaza `prd`, `backlog`, `sprint`, `release`, `board` y `planner`.
+«Estructura» ya cuenta 41 archivos y veintiocho skills; las secciones «Comandos» y «Límites de los comandos» siguen contando veintiséis skills, trece comandos y doce subcomandos, sin `/sl-planner`: el texto de los comandos de Planner es trabajo posterior (tarjeta c37).
 No instala `docs/brand/`, `assets/`, `tests/` ni `tools/` (tampoco `tools/usage_report.py`:
-el reporte de uso se ejecuta desde el clon). Sólo escribe esos 39
+el reporte de uso se ejecuta desde el clon). Sólo escribe esos 41
 destinos (con alias, `agents/<alias>.md` en lugar de `agents/<rol>.md`), sus temporales, el archivo de estado, el puntero y el respaldo; no borra nada y no toca
 archivos ajenos (`hooks/caveman-statusline.ps1`, `settings.json`, `CLAUDE.md`...). El
 instalador no crea, lee ni borra `synclayer-usage.md`.
@@ -1280,7 +1281,7 @@ describe no está verificado en un Claude Code real (G1).
 
 | Candidata | Motivo del descarte | Qué se ofrece |
 |:--|:--|:--|
-| Activar o desactivar agentes por usuario | Las pruebas fijan nueve agentes y 39 archivos; habría que redefinir el manifiesto, el catálogo de las reglas y de la guía, la tabla de precedencia y los flujos cuando falta un agente (por ejemplo, sin `salomon`) | `permissions.deny` con `Agent(<nombre>)` o `--disallowedTools` |
+| Activar o desactivar agentes por usuario | Las pruebas fijan nueve agentes y 41 archivos; habría que redefinir el manifiesto, el catálogo de las reglas y de la guía, la tabla de precedencia y los flujos cuando falta un agente (por ejemplo, sin `salomon`) | `permissions.deny` con `Agent(<nombre>)` o `--disallowedTools` |
 | `tools:` por agente | El mínimo seguro depende del rol (un agente de revisión con `Edit` deja de ser una revisión independiente) y no hay transformación de la línea `tools:` | Editar la línea `tools:` a mano (sale `MODIFICADO`) o un agente de proyecto |
 | Estrictez de la guarda | Exige transformar el bloque `hooks:`, que hoy debe quedar byte a byte; un modo «sin guarda» contradice la falla cerrada y cualquier grado intermedio invita a tomarla por un sandbox | Nada: la guarda es la del repositorio |
 | Convención de commits | Nada la lee ni la hace cumplir: sería una opción sin efecto | El `CLAUDE.md` de cada proyecto |
@@ -2148,8 +2149,8 @@ Resumen; la guía completa está en [`docs/agentes.md`](docs/agentes.md).
   fila en el catálogo de `rules/agentes.md` y de `docs/agentes.md`.
 - **Variables de entorno que alteran los modelos y el esfuerzo:** `CLAUDE_CODE_SUBAGENT_MODEL`,
   `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, `CLAUDE_CODE_EFFORT_LEVEL`, `ANTHROPIC_DEFAULT_*_MODEL`.
-- Tras cambiar cualquiera de los 39 archivos gestionados (los nueve agentes,
-  `rules/agentes.md`, `hooks/agent_guard.py`, `docs/agentes.md`, las veintiséis skills (las dieciséis skills de los ocho comandos de antes más las dos de `/sl-prd`, las dos de `/sl-backlog`, las dos de `/sl-sprint`, las dos de `/sl-release` y las dos de `/sl-board`) y `synclayer/launcher.py`), regenera el manifiesto con
+- Tras cambiar cualquiera de los 41 archivos gestionados (los nueve agentes,
+  `rules/agentes.md`, `hooks/agent_guard.py`, `docs/agentes.md`, las veintiocho skills (las dieciséis skills de los ocho comandos de antes más las dos de `/sl-prd`, las dos de `/sl-backlog`, las dos de `/sl-sprint`, las dos de `/sl-release`, las dos de `/sl-board` y las dos de `/sl-planner`) y `synclayer/launcher.py`), regenera el manifiesto con
   `python -B tools/build_manifest.py` (`--check` sólo comprueba y sale con 1 si no está al
   día) y vuelve a instalar con `install.ps1`. La prueba de sincronía falla si el manifiesto
   quedó viejo.

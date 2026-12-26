@@ -2,7 +2,7 @@
 
 Casos del plan docs/plans/2026-11-30-fase7-ui-local.md, seccion 3.10:
 42 (README: secciones 'UI local' y 'Limites de la UI local', 'Estructura' y 'Pruebas' al dia, la frase 'a mano'
-corregida), 43 (CLAUDE.md e HISTORY.md: comandos, arquitectura, contrato con las pruebas, no obvios; entrada en
+corregida), C-43 (CLAUDE.md e HISTORY.md: comandos, arquitectura, contrato con las pruebas, no obvios; entrada en
 [Sin publicar]; sin nombres anteriores fuera de zona ni promesas) y 44 (el manifiesto sigue al dia, doce archivos).
 Las comprobaciones son funciones que reciben el texto, para poder alimentarlas con textos mutados. Aqui no se
 escribe ningun nombre de agente: los anteriores salen de rename_ref. El archivo es ASCII: los acentos se arman con
@@ -229,7 +229,7 @@ def history_entry(md):
 
 
 def history_problems(md):
-    """Problemas de HISTORY.md para el caso 43: la entrada de T10 en [Sin publicar] o en una seccion versionada."""
+    """Problemas de HISTORY.md para el caso C-43: la entrada de T10 en [Sin publicar] o en una seccion versionada."""
     entry = history_entry(md)
     if entry is None:
         return ["falta la entrada 'Fase 7, T10' en [Sin publicar] o en una seccion versionada"]

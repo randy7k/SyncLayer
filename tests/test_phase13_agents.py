@@ -808,14 +808,15 @@ class B9Guide(unittest.TestCase):
 
     def test_the_subcommand_list_is_exactly_the_real_one_in_order(self):
         import sl_cli
-        subs = list(sl_cli.COMMANDS)
+        import test_phase8_readme as p8r   # c34: `planner` aun no esta en la guia (andamio PLANNER_PENDING; lo retira c37)
+        subs = [c for c in sl_cli.COMMANDS if c not in p8r.PLANNER_PENDING]
         sys.path.insert(0, os.path.join(ROOT, "synclayer"))
         import launcher
         m = re.search(r"son los doce subcomandos de `sl_cli`: ([^)]*)\)", " ".join(GUIDE.split()))
         self.assertIsNotNone(m)
         listed = re.findall(r"`([a-z]+)`", m.group(1))
         self.assertEqual(listed, subs)
-        self.assertEqual(sorted(listed), sorted(launcher.SUBCOMMANDS))
+        self.assertEqual(sorted(listed), sorted(c for c in launcher.SUBCOMMANDS if c not in p8r.PLANNER_PENDING))
         mutant = m.group(1).replace("`prd`, `backlog`", "`backlog`, `prd`")
         self.assertNotEqual(re.findall(r"`([a-z]+)`", mutant), subs)
 
@@ -828,9 +829,10 @@ class B9Guide(unittest.TestCase):
     def test_the_subcommands_in_the_guide_are_the_real_ones(self):
         import sl_cli
         import build_commands as bc
-        subs = list(sl_cli.COMMANDS)
+        import test_phase8_readme as p8r
+        subs = [c for c in sl_cli.COMMANDS if c not in p8r.PLANNER_PENDING]
         self.assertEqual(len(subs), 12)
-        self.assertEqual(len(bc.COMMANDS), 13)
+        self.assertEqual(len([c for c in bc.COMMANDS if c not in p8r.PLANNER_PENDING]), 13)
         flat = " ".join(GUIDE.split())
         for c in subs:
             self.assertIn("`%s`" % c, flat)
