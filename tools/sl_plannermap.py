@@ -379,7 +379,9 @@ def planner_view(mapping, tasks, keys=None):
     - Id fuera del mapa con prefijo de una clave K que SI esta en el mapa: AVISO duplicate_marker (K), no bloquea y no
       entra a board ni a matches. Con prefijo de una K sin entrada: candidata; una candidata valida da matches[K] = id;
       dos o mas, ambiguous_match (K); descripcion invalida, bad_task_text (K); descripcion con marcador de otra clave,
-      key_mismatch (K). Sin prefijo legible: ajena, se ignora."""
+      key_mismatch (K). Una candidata con descripcion NO vacia y sin marcador es ajena: se ignora (no se empareja ni se
+      actualiza; description None = sin leer cuenta como candidata para que el cliente lea sus detalles). Sin prefijo
+      legible: ajena, se ignora."""
     if type(mapping) is not dict:
         raise MapError("bad_input")
     failure = False
@@ -434,6 +436,10 @@ def planner_view(mapping, tasks, keys=None):
             warnings.add(("duplicate_marker", title_key))
             continue
         if wanted is not None and title_key not in wanted:
+            continue
+        if state == "none" and task["description"]:
+            # descripcion NO vacia sin marcador: tarea ajena con un titulo parecido; no se empareja (ni se pisa su
+            # descripcion). Si ninguna otra la reclama, la clave se creara aparte y habra dos tareas con ese prefijo.
             continue
         if state == "bad":
             problems.add(("bad_task_text", title_key))
