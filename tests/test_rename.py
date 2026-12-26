@@ -485,7 +485,7 @@ PARAMETRIZED = ("test_aliases.py", "aliases_ref.py", "test_levels.py", "levels_r
                 "test_sl_sprint_move.py", "test_sl_measure.py", "test_phase13_agents.py", "test_sprint_git.py",
                 "test_phase13a_docs.py", "test_sl_release.py", "test_release_git.py", "test_board_git.py",
                 "test_phase13b_docs.py", "test_phase13b_verif.py", "test_sl_board.py", "test_sl_board_cli.py", "test_sl_board_cmd.py", "test_sl_board_engine.py",
-                "test_sl_boardmap.py", "test_sl_trello.py", "test_sl_trello_accept.py", "test_c05_docs.py",
+                "test_sl_boardmap.py", "test_sl_plannermap.py", "test_sl_trello.py", "test_sl_trello_accept.py", "test_c05_docs.py",
                 "test_trello_live_check.py", "test_sl_dash.py", "test_sl_dash_data.py",
                 "test_sl_dashpage.py", "test_sl_dashcmd.py", "test_dash_git.py", "test_c20_docs.py", "test_c06_docs.py", "test_history_sections.py", "history_ref.py")
 # Se buscan como subcadena, sin distinguir mayusculas: los nombres anteriores (en todos los archivos) y los nombres
