@@ -7,7 +7,7 @@ priority: 120
 estimate: 3
 dependencies: -
 sprint: s3
-status: In Progress
+status: Done
 branch: card/s3-c07-mods-opcionales-fase14
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
