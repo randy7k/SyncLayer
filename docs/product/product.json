@@ -33,7 +33,7 @@
   "c31": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "documentacion-modo-sprint", "sprint": null, "state": "backlog"}
  },
  "config": {"budget_tokens": 350000000, "cap_days": 14, "integration_branch": "main"},
- "prd": {"approved": "2026-12-24T18:50:19Z", "sha256": "3c8305f307cddc723946843231aaa3e4feb05de7e56549cb2472b9372c21f113"},
+ "prd": {"approved": "2026-12-26T05:07:14Z", "sha256": "73ee88bcd3d9074379a9aebac568e86b42db75d5cd1040b34133c4e197d90697"},
  "releases": [],
  "schema": 1,
  "sprints": [
