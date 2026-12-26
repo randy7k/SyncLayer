@@ -1718,6 +1718,7 @@ class NoHiddenChars(unittest.TestCase):
                   os.path.join(HERE, "test_sl_board_engine.py"),
                   os.path.join(ROOT, "tools", "sl_boardmap.py"), os.path.join(HERE, "test_sl_boardmap.py"),
                   os.path.join(ROOT, "tools", "sl_plannermap.py"), os.path.join(HERE, "test_sl_plannermap.py"),
+                  os.path.join(ROOT, "tools", "sl_msauth.py"), os.path.join(HERE, "test_sl_msauth.py"),
                   os.path.join(ROOT, "tools", "sl_trello.py"), os.path.join(HERE, "test_sl_trello.py"),
                   os.path.join(HERE, "test_sl_trello_accept.py"),
                   os.path.join(ROOT, "tools", "trello_live_check.py"), os.path.join(HERE, "test_trello_live_check.py")]
