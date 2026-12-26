@@ -671,6 +671,30 @@ reducida a la línea `Mods:` de `status` dentro de T3) y global = (1200 + 100 ×
 Sin respuesta, el plan se ejecuta con las propuestas. D55, D57, D59 y D61 son las que cambian qué se
 construye.
 
+### 6.3 Respuestas del propietario (2026-12-25, tarjeta c07 del sprint s3)
+
+El propietario respondió las doce preguntas abiertas con AskUserQuestion y aceptó la propuesta de cada una.
+Después dijo que no le interesa incluir el mod `agent-map` y eligió mantener la fase sin él: se conserva la
+infraestructura de mods opcionales y `agent-map` no se incluye. Las filas D59 y D60 quedan sin efecto y D65 se
+recalcula al ejecutar (sin la unidad «del mod»); el resto se ejecuta como está escrito.
+
+| | Decisión |
+|---|---|
+| **D55** | Diseño A: el repositorio guarda los mods e `install.ps1` los instala como archivos gestionados |
+| **D56** | Repositorio `synclayer/mods/<nombre>/`, igual a la ruta instalada |
+| **D57** | Selección por la clave `mods` de `synclayer-config.json` (global) |
+| **D58** | Lista permitida cerrada por archivo (cinco rutas exactas por mod) |
+| **D59** | Sin efecto: `agent-map` no se incluye (propietario, 2026-12-25). Propuesta aceptada antes: comandos `/sl-agent-map` y `/synclayer-agent-map` |
+| **D60** | Sin efecto: depende del mod `agent-map`, que no se incluye. Propuesta aceptada antes: nombres literales atados por prueba a `tests/names.py` |
+| **D61** | Se incluye `/sl-mods` (`sl_cli mods`, lanzador, dos skills): 7 unidades |
+| **D62** | La UI local conserva `mods` al guardar, sin editarla |
+| **D63** | El instalador imprime la línea exacta para `claudeCode.environmentVariables`, también con `-DryRun`, siempre que haya un mod elegido |
+| **D64** | Se permiten caracteres no ASCII en el mod (UTF-8 sin BOM) y se prohíben los invisibles |
+| **D65** | Por recalcular: la propuesta era 7 unidades con una «del mod»; sin `agent-map` esa unidad no existe y la tabla de 4.6 se rehace al ejecutar |
+| **D66** | Quitar un mod de la selección lo deja como `HUERFANO` con aviso propio; se borra a mano |
+
+Implementar la fase no forma parte de esta tarjeta: sigue pendiente y V8 es del propietario.
+
 ## 7. Sin verificar (no se documenta como probado; V8 del propietario, fuera del conteo)
 
 - **V8-1** `CLAUDE_CODE_PLUGIN_DIRS` con varias rutas: si las acepta, con qué separador, o si acepta una
