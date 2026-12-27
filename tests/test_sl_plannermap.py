@@ -702,8 +702,15 @@ class Static(unittest.TestCase):
         self.assertEqual(names, ["json", "sl_boardmap", "sl_product"])
 
     def test_it_adds_no_command_skill_or_managed_file(self):
+        # tarjeta c37, T8a: sl_cli lo usa, pero SOLO con una importacion diferida dentro de `_plannermap` (ningun import de modulo)
         with open(os.path.join(ROOT, "tools", "sl_cli.py"), encoding="utf-8") as handle:
-            self.assertNotIn("sl_plannermap", handle.read())
+            tree = ast.parse(handle.read())
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = [a.name for a in node.names] + [getattr(node, "module", None) or ""]
+                if "sl_plannermap" in names:
+                    self.assertIn(node, [n for fn in tree.body if isinstance(fn, ast.FunctionDef) and fn.name == "_plannermap"
+                                         for n in ast.walk(fn)])
         with open(os.path.join(ROOT, "install-manifest.json"), encoding="utf-8") as handle:
             self.assertNotIn("sl_plannermap", handle.read())
 

@@ -75,9 +75,9 @@ PLAN_PATH = r"2026-12-10-fase13b-release-y-agentes"
 BRANCH = r"feat/producto-release"
 # Los doce comandos y los once subcomandos: la verdad sale del codigo (el andamio RELEASE_PENDING ya no existe).
 # c05, T10a: el andamio BOARD_PENDING se retiro; los conteos vigentes (trece y doce) los fija tests/test_c05_docs.py.
-# c34: `planner` queda fuera de los conteos documentados (andamio PLANNER_PENDING de tests/test_phase8_readme.py; lo retira la tarjeta c37).
-COMMANDS = tuple(c for c in bc.COMMANDS if c not in p8r.PLANNER_PENDING)
-SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in p8r.PLANNER_PENDING)
+# c37: el andamio de `planner` se retiro; los conteos vigentes (catorce y trece) salen del codigo y los fija tests/test_c37_docs.py.
+COMMANDS = tuple(bc.COMMANDS)
+SUBCOMMANDS = tuple(sl_cli.COMMANDS)
 
 # Las seis reglas `permissions.ask` nuevas (heuristica, sin verificar): (etiqueta, regla en comillas invertidas).
 NEW_ASK_RULES = (
@@ -256,10 +256,10 @@ README_CMD_STALE = (
 
 # "Comandos": doce comandos, once subcomandos; las filas salen del codigo.
 README_CMD_REQUIRED = (
-    ("son trece comandos", r"\bson trece\b.{0,100}comandos|trece comandos"),
-    ("veintiseis skills", r"veinti.{0,2}is skills"),
-    ("doce subcomandos de sl_cli", r"doce subcomandos"),
-    ("el lanzador acepta los mismos doce", r"lanzador acepta los mismos doce"),
+    ("son catorce comandos", r"\bson catorce\b.{0,100}comandos|catorce comandos"),
+    ("veintiocho skills", r"veinti.{0,2}cho skills"),
+    ("trece subcomandos de sl_cli", r"trece subcomandos"),
+    ("el lanzador acepta los mismos trece", r"lanzador acepta los mismos trece"),
     ("release lo invoca solo el usuario", r"`release`.{0,120}invoca\w* s.lo el usuario"),
     ("la fila de /sl-release nombra las formas con major y publish",
      r"\| `/sl-release` y `/synclayer-release` \|[^|]*`major`[^|]*`publish`|\| `/sl-release` y `/synclayer-release` \|[^|]*`publish`[^|]*`major`"),
@@ -391,9 +391,9 @@ def _sub_table():
     return "| Subcomando | Que hace | Escribe |\n|---|---|---|\n" + "".join(rows[c] for c in SUBCOMMANDS)
 
 
-FIX_CMD = ("Los comandos `/sl-*` ... Son trece comandos y cada uno existe con dos prefijos: veintiseis skills en total (ver [Release](#release)).\n\n"
+FIX_CMD = ("Los comandos `/sl-*` ... Son catorce comandos y cada uno existe con dos prefijos: veintiocho skills en total (ver [Release](#release)).\n\n"
            + _cmd_table() + "\nLos comandos `sprint` y `release` los invoca solo el usuario.\n\n"
-           "Los doce subcomandos de `tools/sl_cli.py` ...; el lanzador acepta los mismos doce.\n\n" + _sub_table())
+           "Los trece subcomandos de `tools/sl_cli.py` ...; el lanzador acepta los mismos trece.\n\n" + _sub_table())
 FIX_STRUCTURE = "".join("- `%s`: x.\n" % n for n in ("tests/test_release_git.py", "tests/test_phase13b_docs.py"))
 FIX_TESTS = "La Fase 13B suma `tests/test_release_git.py` y `tests/test_phase13b_docs.py`; se verifico por modulos."
 FIX_CLAUDE = """  - Fase 13B, T10 (documentacion, B11; plan `docs/plans/2026-12-10-fase13b-release-y-agentes.md`, rama `feat/producto-release`):
@@ -469,11 +469,11 @@ def _test_files():
 def command_truth_problems():
     """La verdad del codigo: doce comandos, once subcomandos, lanzador y sl_cli iguales; el andamio retirado."""
     out = []
-    if len(COMMANDS) != 13:
-        out.append("build_commands.COMMANDS tiene %d comandos, no trece" % len(COMMANDS))
-    if len(SUBCOMMANDS) != 12:
-        out.append("sl_cli.COMMANDS tiene %d subcomandos, no doce" % len(SUBCOMMANDS))
-    if sorted(SUBCOMMANDS) != sorted(c for c in p8r.launcher.SUBCOMMANDS if c not in p8r.PLANNER_PENDING):
+    if len(COMMANDS) != 14:
+        out.append("build_commands.COMMANDS tiene %d comandos, no catorce" % len(COMMANDS))
+    if len(SUBCOMMANDS) != 13:
+        out.append("sl_cli.COMMANDS tiene %d subcomandos, no trece" % len(SUBCOMMANDS))
+    if sorted(SUBCOMMANDS) != sorted(p8r.launcher.SUBCOMMANDS):
         out.append("sl_cli.COMMANDS y launcher.SUBCOMMANDS difieren")
     if set(COMMANDS) != set(SUBCOMMANDS) | {"handoff"}:
         out.append("los comandos no son los subcomandos mas handoff")

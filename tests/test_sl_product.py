@@ -1493,8 +1493,8 @@ class C1SecondRound(unittest.TestCase):
 
 # Desde la T2 el modulo tiene una seccion de E/S (lista cerrada IO_FUNCTIONS). El nucleo puro (todo lo demas) sigue
 # sin E/S y se comprueba con io_problems; la seccion de E/S se comprueba con io_section_problems.
-EXPECTED_IMPORTS = ["collections", "copy", "datetime", "hashlib", "json", "ntpath", "os", "re", "sl_boardmap", "stat",
-                    "ui_config", "unicodedata"]
+EXPECTED_IMPORTS = ["collections", "copy", "datetime", "hashlib", "json", "ntpath", "os", "re", "sl_boardmap",
+                    "sl_plannermap", "stat", "ui_config", "unicodedata"]
 IO_FUNCTIONS = ("_root_text_ok", "_lstat_folder", "_open_for_read", "_read_regular", "_current_bytes", "_walk_folders",
                 "_chain_unchanged", "read_area_file", "list_area", "_temporary_name", "_open_temporary",
                 "_fill_temporary", "_close_fd", "_replace_file", "_publish_new", "_make_folder", "_unlink_temporary",
@@ -2191,7 +2191,8 @@ class BoardFilesInTheArea(Proj):
         self.assertEqual(sp.area_rel_kind("board-map.json"), ("boardmap", ("board-map.json",)))
         self.assertEqual(sp.AREA_LIMITS["board"], 1024)
         self.assertEqual(sp.AREA_LIMITS["boardmap"], 65536)
-        self.assertEqual(sorted(sp.AREA_LIMITS), ["board", "boardmap", "card", "prd", "sprint", "state"])
+        self.assertEqual(sorted(sp.AREA_LIMITS), ["board", "boardmap", "card", "planner", "plannermap", "prd",
+                                                  "sprint", "state"])
 
     def test_near_names_do_not_enter(self):
         for bad in ("board-map.json.bak", "Board.json", "BOARD.json", "board.json.bak", "board.json/", "board.json\n",
@@ -2342,6 +2343,118 @@ class BoardFilesInTheArea(Proj):
         self.put("board-map.json", board_text_for("board-map.json"))
         self.make_area()
         self.assertEqual(sp.list_area(self.root, "cards"), ((), 0))
+
+
+PLANNER_ID = "A" * 28
+PLANNER_FILES = (("planner.json", "planner", 1024, "bad_planner_file"),
+                 ("planner-map.json", "plannermap", 65536, "bad_planner_map"))
+
+
+def planner_text_for(rel):
+    import sl_plannermap
+    if rel == "planner.json":
+        return sl_plannermap.serialize_planner({"schema": 1, "plan": PLANNER_ID, "bucket": "B" * 28})
+    return sl_plannermap.serialize_map({"schema": 1, "cards": {"c01": PLANNER_ID}})
+
+
+class PlannerFilesInTheArea(Proj):
+    """T7 de c37: planner.json y planner-map.json entran a la lista cerrada del area (exactamente dos rutas mas)."""
+
+    def test_the_closed_list_is_exactly_these_kinds(self):
+        self.assertEqual(sorted(sp.AREA_LIMITS), ["board", "boardmap", "card", "planner", "plannermap", "prd",
+                                                  "sprint", "state"])
+        kinds = {sp.area_rel_kind(rel)[0] for rel in ("product.json", "PRD.md", "board.json", "board-map.json",
+                                                       "planner.json", "planner-map.json",
+                                                       "cards/c01-a.md", "sprints/s1.md")}
+        self.assertEqual(sorted(kinds), sorted(sp.AREA_LIMITS))
+
+    def test_the_closed_list_gains_these_two_paths(self):
+        self.assertEqual(sp.area_rel_kind("planner.json"), ("planner", ("planner.json",)))
+        self.assertEqual(sp.area_rel_kind("planner-map.json"), ("plannermap", ("planner-map.json",)))
+        self.assertEqual(sp.AREA_LIMITS["planner"], 1024)
+        self.assertEqual(sp.AREA_LIMITS["plannermap"], 65536)
+        self.assertEqual(sp.area_rel_kind("board.json"), ("board", ("board.json",)))
+        self.assertEqual(sp.area_rel_kind("board-map.json"), ("boardmap", ("board-map.json",)))
+        for _rel, _kind, _cap, reason in PLANNER_FILES:
+            self.assertIn(reason, sp.REASONS)
+
+    def test_near_names_do_not_enter(self):
+        for bad in ("Planner.json", "PLANNER.json", "planner.json.bak", "planner-map.json.bak", "planner.json.tmp",
+                    "planner-map.json.tmp", "planner-map.JSON", "planner_map.json", "planners.json", "planner.jso",
+                    "cards/planner.json", "sprints/planner-map.json", "docs/product/planner.json", "../planner.json",
+                    "planner.json/", "planner.json\n", "planner.json\0", "planner\\planner.json", " planner.json",
+                    "planner-map.json ", "sub/planner.json", b"planner.json", None):
+            self.fail_with("io_bad_path", sp.read_area_file, self.root, bad)
+            self.fail_with("io_bad_path", sp.write_area_file, self.root, bad, "x", sp.ETAG_ABSENT)
+
+    def test_round_trip_and_absent(self):
+        for rel, _kind, _cap, _reason in PLANNER_FILES:
+            self.assertIsNone(sp.read_area_file(self.root, rel))
+            text = planner_text_for(rel)
+            etag = sp.write_area_file(self.root, rel, text, sp.ETAG_ABSENT)
+            self.assertEqual(sp.read_area_file(self.root, rel), (text, etag))
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(sorted(os.listdir(self.area())), ["planner-map.json", "planner.json"])
+
+    def test_invalid_text_is_refused_before_touching_the_disk(self):
+        before = self.snapshot()
+        good_map = planner_text_for("planner-map.json")
+        good_planner = planner_text_for("planner.json")
+        cases = [
+            ("planner.json", good_map), ("planner-map.json", good_planner), ("planner.json", "{}"),
+            ("planner-map.json", "{}"), ("planner.json", ""), ("planner-map.json", ""), ("planner.json", None),
+            ("planner-map.json", b"x"), ("planner.json", good_planner.replace("\n", "\r\n")),
+            ("planner-map.json", good_map.replace("\n", "\r\n")), ("planner.json", chr(0xFEFF) + good_planner),
+            ("planner.json", good_planner.replace(PLANNER_ID, "https://planner.cloud.microsoft/x")),
+            ("planner-map.json", good_map.replace(PLANNER_ID, "short")),
+            ("planner.json", good_planner.replace('"schema"', '"token": "x", "schema"')),
+            ("planner.json", good_planner + " " * 1100), ("planner-map.json", " " * 65537),
+        ]
+        for rel, text in cases:
+            with self.assertRaises(sp.ProductError) as cm:
+                sp.write_area_file(self.root, rel, text, sp.ETAG_ABSENT)
+            expected = {"planner.json": "bad_planner_file", "planner-map.json": "bad_planner_map"}[rel]
+            self.assertEqual(cm.exception.reason, expected, (rel, text))
+            self.assertIsNone(cm.exception.__context__)
+            self.assertEqual(self.snapshot(), before, (rel, text))
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_cap_is_per_kind(self):
+        for rel, _kind, cap, _reason in PLANNER_FILES:
+            self.put(rel, b"x" * cap, binary=True)
+            self.assertEqual(len(sp.read_area_file(self.root, rel).text), cap)
+            self.put(rel, b"x" * (cap + 1), binary=True)
+            self.fail_with("too_big", sp.read_area_file, self.root, rel)
+
+    def test_crlf_checkout_is_read_as_lf_with_the_raw_etag(self):
+        for rel, _kind, _cap, _reason in PLANNER_FILES:
+            text = planner_text_for(rel)
+            raw = text.replace("\n", "\r\n").encode("utf-8")
+            self.put(rel, raw, binary=True)
+            got = sp.read_area_file(self.root, rel)
+            self.assertEqual(got.text, text)
+            self.assertEqual(got.etag, hashlib.sha256(raw).hexdigest())
+            etag = sp.write_area_file(self.root, rel, got.text, got.etag)
+            with open(self.area(rel), "rb") as handle:
+                self.assertEqual(handle.read(), text.encode("utf-8"))
+            self.assertEqual(etag, sha(text))
+
+    def test_an_invalid_current_file_is_not_replaced_without_asking(self):
+        for rel, _kind, _cap, _reason in PLANNER_FILES:
+            self.put(rel, "garbage")
+            etag = sha("garbage")
+            self.fail_with("io_invalid_file", sp.write_area_file, self.root, rel, planner_text_for(rel), etag)
+            self.assertEqual(sp.read_area_file(self.root, rel).text, "garbage")
+            sp.write_area_file(self.root, rel, planner_text_for(rel), etag, replace_invalid=True)
+            self.assertEqual(sp.read_area_file(self.root, rel).text, planner_text_for(rel))
+
+    def test_the_other_files_of_the_area_are_not_touched(self):
+        self.put("board.json", board_text_for("board.json"))
+        before = self.snapshot()
+        sp.write_area_file(self.root, "planner.json", planner_text_for("planner.json"), sp.ETAG_ABSENT)
+        after = self.snapshot()
+        changed = [k for k in after if before.get(k) != after[k]]
+        self.assertEqual(sorted(os.path.basename(k) for k in changed), ["planner.json"])
 
 
 class A7Write(Proj):

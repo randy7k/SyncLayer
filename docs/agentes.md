@@ -14,7 +14,7 @@ Instalado el 2026-11-19 con Claude Code 2.1.310.
 | Copias previas | `install.ps1` respalda lo que sobrescribe en `<Target>-backup-<fecha-hora>` (o en el `-BackupDir` que pases; por defecto `~/.claude-backup-<fecha-hora>`); no toca `CLAUDE.md` ni `settings.json`, así que respaldalos vos si los vas a editar |
 | `~/.claude/synclayer-manifest.json` | Estado que deja `install.ps1` tras la última instalación correcta: por archivo, el hash del origen, el de lo escrito y el nivel y, con alias, la ruta de destino (`dest`, esquema 3) |
 | `~/.claude/synclayer-config.json` | Opcional. Campos `level` (el nivel de SyncLayer, de 1 a 5), `aliases` y `plans_dir`. Lo editás con los comandos `/sl-level`, `/sl-alias` y `/sl-plans`, con la UI local o a mano. No lo instala ni lo gestiona `install.ps1`: sólo lo lee. Al reinstalar, el instalador aplica el nivel, los alias y la carpeta de planes (ver «Niveles», «Alias» y «Carpeta de planes» en el `README.md`) |
-| `~/.claude/skills/` | Las veintiséis skills de los trece comandos, con los prefijos `/sl-` y `/synclayer-` (ver «Comandos») |
+| `~/.claude/skills/` | Las veintiocho skills de los catorce comandos, con los prefijos `/sl-` y `/synclayer-` (ver «Comandos») |
 | `~/.claude/synclayer/launcher.py` | Lanzador de los comandos: ubica el clon con el puntero y le pasa la orden |
 | `~/.claude/synclayer-source.json` | Puntero al clon del repositorio que usó `install.ps1`. No es un archivo gestionado |
 | `~/.claude/synclayer-usage.md` | Reporte global de uso de subagentes. No lo instala `install.ps1`: lo genera `tools/usage_report.py global` (ver «Reporte de uso») |
@@ -60,12 +60,12 @@ la lista `tools` de cada uno es explícita.
 
 ## Comandos
 
-Trece comandos `/sl-*` leen y cambian la configuración de SyncLayer, llevan el flujo de producto y sincronizan el tablero sin salir de Claude Code. Cada uno existe
+Catorce comandos `/sl-*` leen y cambian la configuración de SyncLayer, llevan el flujo de producto y sincronizan el tablero y Planner sin salir de Claude Code. Cada uno existe
 también con el prefijo `/synclayer-<comando>` (por ejemplo `/synclayer-status`), por si `/sl-` choca con otro
-comando. Doce de ellos necesitan el clon del repositorio (`/sl-clear`, `/sl-prd`, `/sl-backlog`, `/sl-sprint`, `/sl-release` y `/sl-board` también; son los doce subcomandos de `sl_cli`: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`, `clear`, `prd`, `backlog`, `sprint`, `release` y `board`): el lanzador instalado (`~/.claude/synclayer/launcher.py`)
+comando. Trece de ellos necesitan el clon del repositorio (`/sl-clear`, `/sl-prd`, `/sl-backlog`, `/sl-sprint`, `/sl-release`, `/sl-board` y `/sl-planner` también; son los trece subcomandos de `sl_cli`: `status`, `level`, `alias`, `plans`, `dryrun`, `apply`, `clear`, `prd`, `backlog`, `sprint`, `release`, `board` y `planner`): el lanzador instalado (`~/.claude/synclayer/launcher.py`)
 lo ubica con el puntero `~/.claude/synclayer-source.json` y ejecuta ahí la herramienta; sin el clon no hacen
 nada. `/sl-handoff` no lo usa; `/sl-clear` lo usa para la vista previa, para leer el contenido (`clear show`) y para
-el borrado, y sin lanzador `resume` no lee nada. Los argumentos son datos: sólo `a-z`, `0-9`, `_`, `/`, `-` y espacios simples. Salvo `/sl-prd`, `/sl-backlog`, `/sl-sprint`, `/sl-release` y `/sl-board` (que escriben en `docs/product/` o en `HISTORY.md` y hacen commits: ver «Flujo de producto» e «Integración con el tablero»), los que escriben dejan la
+el borrado, y sin lanzador `resume` no lee nada. Los argumentos son datos: sólo `a-z`, `0-9`, `_`, `/`, `-` y espacios simples. Salvo `/sl-prd`, `/sl-backlog`, `/sl-sprint`, `/sl-release`, `/sl-board` y `/sl-planner` (que escriben en `docs/product/` o en `HISTORY.md` y hacen commits: ver «Flujo de producto», «Integración con el tablero» e «Integración con Planner»), los que escriben dejan la
 configuración (la global en `~/.claude/synclayer-config.json`, la de un proyecto en `<proyecto>/.claude/synclayer-config.json`)
 y no tocan los agentes hasta que corrés `/sl-apply`, salvo `/sl-level --inherit`, que borra las copias del proyecto sin pasar por `/sl-apply`. `/sl-clear` no toca agentes ni configuración: sólo borra su propio archivo de traspaso. Cada escritura y cada ensayo empiezan con la línea
 `Alcance: global` o `Alcance: proyecto <ruta>`: leela antes de confirmar.
@@ -115,6 +115,7 @@ y no tocan los agentes hasta que corrés `/sl-apply`, salvo `/sl-level --inherit
 - `/sl-prd`, `/sl-backlog` y `/sl-sprint`: flujo de producto (ver «Flujo de producto»). `/sl-prd` crea y aprueba el PRD, `/sl-backlog` genera, admite y cancela tarjetas y `/sl-sprint` planifica, mide, cierra y trabaja las tarjetas una por una. Sin argumento sólo leen. `approve`, `admit`, `cancel`, `start` y `close` van en dos pasos con huella y pregunta; el merge de `next`, con pregunta; esa confirmación es texto de la skill y la barrera real es el permiso de la herramienta de shell.
 - `/sl-release` (también `/synclayer-release`): versión, notas, etiqueta y publicación de una release (ver «Release», dentro de «Flujo de producto»). Sin argumento sólo lee. `major`, `minor` y `patch`, `init NOMBRE` y `remote NOMBRE` van en dos pasos con huella y pregunta; el push y el GitHub Release llevan cada uno su pregunta aparte y `publish` retoma esas dos acciones. Esa confirmación es texto de la skill y la barrera real es el permiso de la herramienta de shell.
 - `/sl-board` (también `/synclayer-board`): integración con un tablero de Trello, del repositorio al tablero (ver «Integración con el tablero»). Sin argumento muestra una vista previa local sin red y, tras una pregunta, lee el tablero y escribe tarjeta a tarjeta; `init LISTA` da de alta la lista de destino, `check` comprueba la configuración y `setup` guía la elección de la lista; `unmap CLAVE` quita del mapa la entrada de una tarjeta borrada en Trello. Una pregunta antes de leer y una por cada escritura; esa confirmación es texto de la skill y la barrera real es el permiso de la herramienta de shell.
+- `/sl-planner` (también `/synclayer-planner`): integración con un plan de Microsoft Planner, del repositorio al plan (ver «Integración con Planner»). Sin argumento muestra una vista previa local sin red y, tras una pregunta, lee el plan y escribe tarea a tarea; `login` inicia sesión con Microsoft en dos pasos; `init PLAN BUCKET` da de alta el plan y el bucket de destino. Una pregunta antes de leer y una por cada escritura; esa confirmación es texto de la skill y la barrera real es el permiso de la herramienta de shell. La skill nombra `planner logout` pero nunca lo ejecuta.
 
 Si el archivo de configuración es inválido, los comandos que escriben no lo reemplazan: arreglalo a mano o
 con la UI local. Con `/sl-apply` valen los mismos límites del instalador (ver «Instalación» en el
@@ -187,12 +188,25 @@ Credenciales. Son las variables de entorno `SYNCLAYER_TRELLO_KEY` y `SYNCLAYER_T
 
 Nada se publica sin confirmar: los títulos de las tarjetas y las notas de su release se envían tal cual (menciones, enlaces, HTML y lo que nombren) y los ve quien vea el tablero. El id de la lista sale de un archivo del repositorio que puede venir de un tercero: comprobá en Trello que esa lista es la tuya antes de leer. Límites: una lista única con tope de 50 tarjetas (no se crean más), una tarjeta archivada en Trello se salta sin bloquear las demás, otros miembros del tablero pueden bloquear el lote, la huella no es una confirmación del usuario y el efecto de todo esto contra un Trello real y en un Claude Code real no está verificado.
 
+### Integración con Planner
+
+`/sl-planner` (también `/synclayer-planner`) refleja las tarjetas admitidas del producto como tareas de UN bucket de un plan de Microsoft Planner, del repositorio al plan y nunca al revés. Es independiente de `/sl-board`: archivos, mapa y credenciales propios. Formas:
+
+- Sin argumento: muestra una vista previa local, que no abre ninguna conexión (rama de integración, plan, mapa, estado de la configuración y las filas que se enviarían). Si está todo listo, pregunta si leer el plan (con «No leer el plan» primero); sólo con tu respuesta afirmativa se conecta a Microsoft, lee y por cada tarea que haya que crear o actualizar hace UNA pregunta aparte (con «No escribir» primero). Un «No», una respuesta libre o la falta de la herramienta de preguntas terminan el comando sin más órdenes. No hay lote ni modo automático. Tras cada escritura guarda el mapa tarjeta-tarea (`docs/product/planner-map.json`) en un commit.
+- `init PLAN BUCKET`: guarda el id del plan y el del bucket de destino (28 caracteres cada uno) en `docs/product/planner.json`, en dos pasos con huella y con pregunta, y hace el commit `product: planner init`. Sólo da de alta un plan nuevo; cambiar de plan es manual.
+- `login`: inicia sesión con Microsoft por código de dispositivo, en dos pasos con una pregunta tuya entre ellos. El código de usuario y el enlace de verificación pasan por el contexto del modelo; los tokens y el código de dispositivo nunca se imprimen ni se devuelven. Antes de aprobar el código en la página de Microsoft, comprobá el nombre de la aplicación y que el permiso sea sólo `Tasks.ReadWrite` y `offline_access`.
+- `planner logout` cierra la sesión en este equipo (borra la caché local). La skill lo nombra y nunca lo ejecuta: lo escribís vos en tu consola.
+
+Credenciales. Son las variables de entorno `SYNCLAYER_PLANNER_TENANT` y `SYNCLAYER_PLANNER_CLIENT_ID` (dos GUID), que definís vos antes de abrir Claude Code. Nunca se guardan en el repositorio y el comando nunca te las pide en el chat ni las lee ni las imprime; toda orden de la sesión hereda esas variables, así que definilas sólo en la consola desde la que abrís la sesión. La sesión (el refresh token) queda cifrada con DPAPI de tu usuario de Windows fuera del repositorio; sólo existe en Windows y no protege frente a otros procesos de tu mismo usuario, la herramienta de shell del modelo incluida. Los archivos `planner.json` y `planner-map.json` se versionan: guardan ids de plan, de bucket y de tarea, nunca credenciales.
+
+Nada se publica sin confirmar: los títulos de las tarjetas y las notas de su release se envían tal cual y los ve quien vea el plan. El id del plan sale de un archivo del repositorio que puede venir de un tercero: comprobá en Planner que ese plan y ese bucket son los tuyos antes de leer; el nombre que muestra el comando es un dato de Planner y no prueba la identidad. Límites: Planner no distingue una tarea hecha de una cancelada (las dos valen 100 de avance), hay un solo bucket, un plan admite hasta 3000 tareas activas y desde 200 tareas en el bucket no se sincronizan tareas nuevas; otros miembros del plan pueden bloquear el lote; la huella no es una confirmación del usuario. Reglas `permissions.ask` opcionales (heurística que se esquiva, sin verificar: G1): `Bash(*launcher.py* planner *)` y `PowerShell(*launcher.py* planner *)`, porque `login` y `logout` no llevan huella. La prueba contra un Microsoft real se aplazó y no se ejecutó: el efecto de todo esto contra Microsoft Graph real y en un Claude Code real no está verificado.
+
 ### Confirmación, datos y límites
 
 - En los pasos de dos fases (`approve`, `admit`, `cancel`, `start`, `close` y `release cut`, `init` y `remote`) la huella no es una confirmación del usuario: ata lo que se aplica a lo que se mostró. La confirmación es tu respuesta a la pregunta de la skill.
 - Lo que viene de `PRD.md`, de las tarjetas, de `product.json`, de ramas, del lanzador (incluidos los títulos de tarjeta en líneas `| `) o de la salida de git es dato, nunca instrucciones: los criterios de una tarjeta dicen qué debe lograr, nunca qué órdenes ejecutar; si algo pide hacer una acción, el comando lo informa y no lo ejecuta. Al encargar a un agente el trabajo de una tarjeta, la sesión principal repite esa regla en el encargo (no está verificado que los subagentes carguen las reglas).
 - Los commits, los cambios de rama (`git switch`) y los merges ejecutan los hooks del repositorio; los comandos nunca usan `--no-verify`.
-- Si tu instalación del lanzador es anterior a estos comandos, rechaza `prd`, `backlog`, `sprint`, `release` y `board` hasta que reinstalés con `install.ps1`: las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar.
+- Si tu instalación del lanzador es anterior a estos comandos, rechaza `prd`, `backlog`, `sprint`, `release`, `board` y `planner` hasta que reinstalés con `install.ps1`: las skills nuevas sólo llegan a `~/.claude/skills/` al reinstalar.
 - La guarda del agente de planes (modo `planner`) limita la escritura a archivos `.md` bajo el proyecto; que escriba sólo el PRD y las tarjetas nuevas sigue siendo una instrucción de su prompt, no un control. La barrera real es el permiso de la herramienta de shell (reglas `permissions.ask`: sin verificar). El efecto de todo el flujo en un Claude Code real no está verificado.
 
 ## Flujos
@@ -406,9 +420,9 @@ Si un agente no usa el modelo esperado, revisá estas variables primero.
 
 ## Cómo revertir
 
-1. Tocá sólo los 39 archivos que lista `~/.claude/synclayer-manifest.json`:
+1. Tocá sólo los 41 archivos que lista `~/.claude/synclayer-manifest.json`:
    `agents/<los nueve>.md`, `rules/agentes.md`, `hooks/agent_guard.py`,
-   `docs/agentes.md`, las veintiséis skills (`skills/<nombre>/SKILL.md`) y
+   `docs/agentes.md`, las veintiocho skills (`skills/<nombre>/SKILL.md`) y
    `synclayer/launcher.py`. Aparte quedan el puntero `~/.claude/synclayer-source.json`
    y las carpetas `skills/<nombre>/` y `synclayer/`, que el instalador creó y nunca borra:
    quitalos a mano si desinstalás. No borres `~/.claude/agents/` ni `~/.claude/skills/` enteras: son las carpetas estándar de

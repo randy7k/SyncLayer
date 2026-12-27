@@ -2495,5 +2495,135 @@ class StaticGuarantees(unittest.TestCase):
         self.assertNotEqual(t.flag_problems(text + "\n_x = '-Force'\n"), [])
 
 
+PLAN_ID = "Pq" * 14                 # 28 caracteres con mayusculas
+BUCKET_ID = "B" * 27 + "-"          # 28 caracteres: `-` final es del alfabeto de los ids de Planner
+
+
+class PlannerArguments(Base):
+    """c37, T9: las formas de `planner` y los identificadores de Planner (28 caracteres con mayusculas) SOLO en las dos posiciones de
+    `planner init`; el alfabeto del lanzador no se amplia en ninguna otra parte."""
+
+    VALID = (
+        ["planner"], ["planner", "login"], ["planner", "login", "poll"], ["planner", "logout"],
+        ["planner", "init", PLAN_ID, BUCKET_ID], ["planner", "init", PLAN_ID, BUCKET_ID, "--confirm", TOKEN],
+        ["planner", "init", "p" * 28, "b" * 28], ["planner", "read", "--confirm", TOKEN],
+        ["planner", "write", "c07", "--confirm", TOKEN], ["planner", "write", "c1234", "--confirm", TOKEN],
+        ["planner", "read", "--confirm", TOKEN, "--show-paths"],
+    )
+    # el id con mayusculas fuera de las dos posiciones de `planner init`, y formas de ids que nunca valen
+    UPPER = PLAN_ID
+    WRONG = (
+        ["planner", "write", UPPER, "--confirm", TOKEN], ["planner", "write", "C07", "--confirm", TOKEN],
+        ["planner", "read", UPPER, "--confirm", TOKEN], ["planner", "login", UPPER], ["planner", "logout", UPPER],
+        ["planner", UPPER], ["planner", "init", PLAN_ID, BUCKET_ID, UPPER],
+        ["board", "init", UPPER], ["board", "write", UPPER, "--confirm", TOKEN], ["board", "unmap", UPPER],
+        ["status", UPPER], ["level", UPPER], ["alias", UPPER], ["plans", UPPER], ["sprint", "set", "branch", UPPER],
+        ["release", "init", UPPER], ["release", "remote", UPPER], ["backlog", "cancel", UPPER], ["prd", UPPER],
+        ["planner", "init", PLAN_ID[:-1], BUCKET_ID], ["planner", "init", PLAN_ID, BUCKET_ID + "x"],
+        ["planner", "init", PLAN_ID.replace("q", "."), BUCKET_ID], ["planner", "init", PLAN_ID.replace("q", "/"), BUCKET_ID],
+        ["planner", "init", PLAN_ID.replace("q", ":"), BUCKET_ID], ["planner", "init", PLAN_ID.replace("q", " "), BUCKET_ID],
+        ["planner", "init", PLAN_ID, BUCKET_ID.replace("B", "!", 1)], ["planner", "init", "-" + PLAN_ID[1:], BUCKET_ID],
+        ["planner", "init", PLAN_ID, "-" + BUCKET_ID[1:]], ["planner", "init", PLAN_ID + "\n", BUCKET_ID],
+        ["planner", "init", "", BUCKET_ID], ["planner", "init", PLAN_ID, BUCKET_ID, "--confirm", TOKEN.upper()],
+        ["planner", "init", PLAN_ID, BUCKET_ID, "--confirm"], ["planner", "read", "--confirm", TOKEN.upper()],
+        ["planner", "write", "c07", "--confirm", TOKEN.upper()], ["planner", "write", "c07", "--confirm", TOKEN[:-1]],
+        ["planner", "read", "--confirm", TOKEN, "--confirm", TOKEN], ["planner", "--target", "x"], ["planner", "--cwd", "x"],
+        ["planner", "write", "c07", "--confirm", TOKEN, "--show-paths"],     # 6 elementos: supera MAX_ARGS (limite conocido, como board write)
+        ["planner", "init", PLAN_ID, BUCKET_ID, "--confirm", TOKEN, "--show-paths"],   # 7 elementos
+    )
+
+    def test_only_planner_init_has_the_longer_limit(self):
+        self.assertEqual((L.MAX_ARGS, L.INIT_MAX_ARGS), (5, 6))
+        self.assertTrue(L.args_valid(["planner", "init", PLAN_ID, BUCKET_ID, "--confirm", TOKEN]))   # 6 elementos
+        for args in (["planner", "init", PLAN_ID, BUCKET_ID, "--confirm", TOKEN, "--show-paths"],   # 7
+                     ["planner", "write", "c07", "--confirm", TOKEN, "--show-paths"],
+                     ["board", "init", LIST_ID, "--confirm", TOKEN, "--show-paths"],
+                     ["release", "remote", "origin", "--confirm", TOKEN, "--show-paths"],
+                     ["status", "a", "b", "c", "d", "e"]):
+            self.assertFalse(L.args_valid(list(args)), args)
+        with mock.patch.object(L, "INIT_MAX_ARGS", 7):   # mutante: un tope mayor deja pasar la de 7
+            self.assertTrue(L.args_valid(["planner", "init", PLAN_ID, BUCKET_ID, "--confirm", TOKEN, "--show-paths"]))
+
+    def test_the_valid_forms_are_accepted(self):
+        for args in self.VALID:
+            with self.subTest(args=args):
+                self.assertTrue(L.args_valid(list(args)), args)
+
+    def wrongly_accepted(self):
+        return [a for a in self.WRONG if L.args_valid(list(a))]
+
+    def test_everything_else_is_refused(self):
+        self.assertEqual(self.wrongly_accepted(), [])
+
+    def test_a_wider_global_alphabet_is_caught(self):
+        """Mutante EJECUTADO: con mayusculas en el alfabeto general, la lista de rechazos deja de cumplirse."""
+        for widened in (r"[A-Za-z0-9_/-]{1,64}\Z", r"[A-Za-z0-9_/.:-]{1,64}\Z"):
+            with self.subTest(widened=widened), mock.patch.object(L, "_VALUE_RE", re.compile(widened)):
+                self.assertNotEqual(self.wrongly_accepted(), [])
+
+    def test_a_mutant_that_accepts_the_id_anywhere_in_planner_is_caught(self):
+        real = L._PLANNER_ID_RE
+        self.assertEqual(real.pattern, r"[A-Za-z0-9_][A-Za-z0-9_-]{27}\Z")
+        with mock.patch.object(L, "_PLANNER_ID_RE", re.compile(r"[A-Za-z0-9_-]{1,64}\Z")):
+            self.assertNotEqual(self.wrongly_accepted(), [])
+
+    def test_invalid_forms_do_not_launch(self):
+        self.point_to(self.clone)
+        for args in self.WRONG[:6] + self.WRONG[-6:]:
+            if any(chr(10) in a for a in args):
+                continue
+            with self.subTest(args=args):
+                code, out, err = self.launch(list(args))
+                self.assertEqual((code, out, err), (2, "", L.MSG_USAGE + "\n"))
+                self.assertFalse(os.path.exists(self.record))
+
+    def test_valid_forms_reach_the_clone_with_the_arguments_as_given(self):
+        self.point_to(self.clone)
+        for args in (["planner", "init", PLAN_ID, BUCKET_ID], ["planner", "write", "c07", "--confirm", TOKEN]):
+            with self.subTest(args=args):
+                if os.path.exists(self.record):
+                    os.remove(self.record)
+                code, _out, _err = self.launch(list(args))
+                self.assertEqual(code, 7)
+                self.assertEqual(self.record_data()["argv"][-len(args):], list(args))
+
+    def test_the_planner_variables_reach_only_planner_and_the_trello_ones_only_board(self):
+        import secrets as sec
+        planner = {name: "v" + sec.token_hex(8) for name in L.PLANNER_ENV_NAMES}
+        trello = {name: "v" + sec.token_hex(8) for name in L.BOARD_ENV_NAMES}
+        self.assertEqual(len(L.PLANNER_ENV_NAMES), 2)
+        both = dict(planner)
+        both.update(trello)
+        for sub in sorted(L.SUBCOMMANDS):
+            got = L.child_env(both, "posix", sub)
+            with self.subTest(sub=sub):
+                for name in L.PLANNER_ENV_NAMES:
+                    self.assertEqual(name in got, sub == "planner", name)
+                for name in L.BOARD_ENV_NAMES:
+                    self.assertEqual(name in got, sub == "board", name)
+        for sub in (None, "Planner", "planner ", "plans"):
+            got = L.child_env(both, "posix", sub)
+            for name in L.PLANNER_ENV_NAMES:
+                self.assertNotIn(name, got)
+
+    def test_the_planner_variables_do_not_reach_other_children(self):
+        self.point_to(self.clone)
+        import secrets as sec
+        env = self.env({name: "v" + sec.token_hex(8) for name in L.PLANNER_ENV_NAMES})
+        for args in (["status"], ["board"], ["backlog"], ["release"], ["sprint"], ["plans"]):
+            with self.subTest(args=args):
+                if os.path.exists(self.record):
+                    os.remove(self.record)
+                self.launch(list(args), env=env)
+                names = {n.upper() for n in self.record_data()["env"]}
+                for name in L.PLANNER_ENV_NAMES:
+                    self.assertNotIn(name, names)
+        os.remove(self.record)
+        self.launch(["planner", "read", "--confirm", TOKEN], env=env)
+        names = {n.upper() for n in self.record_data()["env"]}
+        for name in L.PLANNER_ENV_NAMES:
+            self.assertIn(name, names)
+
+
 if __name__ == "__main__":
     unittest.main()

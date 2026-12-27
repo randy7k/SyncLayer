@@ -1757,7 +1757,7 @@ def sprint_problems(text):
         names = [a.id if isinstance(a, ast.Name) else None for a in call.args]
         if names != ["root", "rel", "text", "etag"] or call.keywords:
             problems.append(("sprint-write-args", None, call.lineno))
-    if len(calls) != 5:   # prd, backlog, sprint, release y board (c05)
+    if len(calls) != 6:   # prd, backlog, sprint, release, board (c05) y planner (c37)
         problems.append(("write-total", len(calls), None))
     for node in ast.walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)):
@@ -1801,7 +1801,7 @@ class StaticGuarantees(unittest.TestCase):
     def test_the_real_module_is_clean(self):
         text = tc.source_text()
         self.assertEqual(sprint_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 5)   # `_prd_write`, `_backlog_write`, `_sprint_write` (T5), `_release_write` (13B, T2) y `_board_write` (c05)
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 6)   # `_prd_write`, `_backlog_write`, `_sprint_write` (T5), `_release_write` (13B, T2), `_board_write` (c05) y `_planner_write` (c37): seis escritores
         self.assertEqual(process_or_git_problems(text), [])
         self.assertEqual(tp.product_problems(text), [])
         self.assertEqual(tb.backlog_problems(text), [])

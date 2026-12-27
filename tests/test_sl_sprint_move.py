@@ -482,7 +482,43 @@ class A12Move(Base):
         out = out.getvalue()
         self.assertEqual(code, 0, out)
         self.assertEqual(len(calls), 1)
-        self.assertNotIn("sleep", tc.source_text())
+        self.assertEqual(sleep_in_sprint_code(tc.source_text()), [])
+
+    def test_the_sleep_check_covers_the_whole_module_except_the_closed_list(self):
+        base = tc.source_text()
+        self.assertIn("sleep", base)   # los puntos de inyeccion de `planner` (c34, c37) la nombran: lista cerrada
+        self.assertEqual(sleep_in_sprint_code(base), [])
+        extras = ("\ndef _sprint_wait():\n    time.sleep(1)\n", "\ndef _sprint_import():\n    import time\n    time.sleep(1)\n",
+                  "\ndef _sprint_other():\n    sleep(1)\n", "\ndef _planner_wait():\n    time.sleep(1)\n", "\nX = time.sleep\n")
+        for extra in extras:
+            with self.subTest(extra=extra):
+                self.assertNotEqual(sleep_in_sprint_code(base + extra), [])
+        for helper in ("def _backlog_load(", "def _preview_rows(", "def _say("):
+            with self.subTest(helper=helper):
+                at = base.index(helper)
+                end = base.index("\n", base.index(":\n", at))   # fin de la linea de la firma (la firma cabe en una linea)
+                mutant = base[:end + 1] + "    time.sleep(1)\n" + base[end + 1:]
+                self.assertEqual(sleep_in_sprint_code(mutant), [helper[4:-1]])
+
+
+SLEEP_ALLOWED_FUNCS = ("_planner_run", "_planner_engine")   # inyectan `sleep` a sl_msauth y sl_planner (c34, c37)
+SLEEP_ALLOWED_ASSIGN = "_PLANNER_SERVICE"
+
+
+def sleep_in_sprint_code(text):
+    """Los elementos de TODO el modulo (funciones, clases y asignaciones de nivel superior; ast, por segmento de codigo) que nombran
+    `sleep` fuera de la lista cerrada: las funciones `_planner_run` y `_planner_engine` y la asignacion de `_PLANNER_SERVICE`. Un
+    `time.sleep` en cualquier otro sitio (un ayudante de sprint como `_backlog_load`, `_preview_rows` o `_say`) lo detecta."""
+    found = []
+    for node in ast.parse(text).body:
+        name = getattr(node, "name", None)
+        if name is None and isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+        if name in SLEEP_ALLOWED_FUNCS or name == SLEEP_ALLOWED_ASSIGN:
+            continue
+        if "sleep" in (ast.get_source_segment(text, node) or ""):
+            found.append(name or type(node).__name__)
+    return found
 
 
 # ---------------------------------------------------------------------------------------------------------------

@@ -354,7 +354,10 @@ BOARD_FILE_REL = "board.json"
 BOARD_MAP_REL = "board-map.json"
 # Tarjeta c34: `planner login` (paso 1) y `planner login poll` (paso 2). Textos FIJOS: nunca llevan tokens, device_code ni datos de Microsoft; el
 # unico dato que sale es el codigo de usuario y la direccion de verificacion (que sl_msauth ya valido contra su lista cerrada).
-PLANNER_WORDS = ("login", "poll")
+PLANNER_MODES = ("login", "init", "logout", "read", "write")
+PLANNER_FILE_REL = "planner.json"
+PLANNER_MAP_REL = "planner-map.json"
+_PLANNER_WORD_RE = re.compile("[A-Za-z0-9_-]{1,64}")
 MSG_PLANNER_SCOPE = "Alcance: cuenta de Microsoft de Planner (no depende del proyecto)"
 MSG_PLANNER_CODE = "Codigo de usuario: %s"
 MSG_PLANNER_URL = "Enlace de verificacion: %s"
@@ -407,6 +410,132 @@ for _reason, _text in _PLANNER_TRANSIENT.items():
     PLANNER_MESSAGES_STEP1[_reason] = _text + _PLANNER_STEP1_NEW
 del _reason, _text
 MSG_PLANNER_UNKNOWN = "el inicio de sesion de Planner fallo por un motivo que SyncLayer no sabe explicar"
+# Tarjeta c37, T8a: `planner` sin argumento (sin red), `planner init PLAN BUCKET` (dos pasos, huella) y `planner logout`. Textos FIJOS.
+PLANNER_CONFIG_STATES = {"defined": "definidas", "invalid": "ausentes o con forma no valida",
+                         "unavailable": "no disponibles (no se pudo cargar el modulo de autenticacion de Planner)"}
+MSG_PLANNER_SESSION_UNVERIFIED = "Sesion de Planner: sin sesion verificada (se comprueba al leer o escribir en Planner)"
+MSG_PLANNER_BAD_ID = "valor invalido: identificador de Planner: son 28 caracteres (letras, cifras, _ o -)"
+MSG_PLANNER_INIT_TOKEN = ("Huella del alta de Planner: %s. Guardarlo es decision del usuario: hace falta su respuesta afirmativa a la "
+                          "pregunta de confirmacion de /sl-planner init.")
+MSG_PLANNER_INIT_CHANGED = ("el alta de Planner cambio desde que se mostro: no se escribio nada. Para ver el plan nuevo, el usuario "
+                            "vuelve a ejecutar /sl-planner init PLAN BUCKET")
+MSG_PLANNER_INIT_EXISTS = ("ya existe docs/product/planner.json: planner init solo da de alta un plan nuevo; para cambiar de plan el "
+                           "usuario borra ese archivo y vacia el mapa a mano; no se escribio nada")
+MSG_PLANNER_SAVED_NOTE = ("Pendiente del usuario: docs/product/planner.json cambio; versionarlo es decision suya (SyncLayer no toca el "
+                          "control de versiones)")
+MSG_PLANNER_NO_TOKEN_NOPLAN = "Sin huella de lectura: no hay plan configurado; el usuario lo da de alta con /sl-planner init PLAN BUCKET"
+MSG_PLANNER_NO_TOKEN_CONFIG = ("Sin huella de lectura: la configuracion de Planner (inquilino y cliente) esta %s; se define como variables "
+                               "de entorno antes de abrir Claude Code, nunca en el chat ni en el repositorio")
+MSG_PLANNER_LOGOUT_DONE = ("Sesion de Planner cerrada en este equipo: se borro la copia local de los tokens (no se revoca en Microsoft; "
+                           "para revocarla el usuario usa la cuenta de Microsoft)")
+MSG_PLANNER_LOGOUT_NONE = "No habia sesion de Planner guardada en este equipo: no se borro nada"
+MSG_PLANNER_LOGOUT_FAILED = "no se pudo cerrar la sesion de Planner por un motivo que SyncLayer no sabe explicar"
+PLANNER_LOGOUT_MESSAGES = {
+    "unavailable": "no se pudo cerrar la sesion de Planner: la proteccion de la cache local no esta disponible en esta plataforma (solo Windows); no se borro nada",
+    "bad_cache_path": "no se pudo cerrar la sesion de Planner: la carpeta local de la cache (LOCALAPPDATA) no tiene una forma valida; no se borro nada",
+    "cache_link": "no se pudo cerrar la sesion de Planner: la carpeta de la cache tiene un enlace o una junction y SyncLayer no la sigue; no se borro nada",
+    "cache_unreadable": "no se pudo cerrar la sesion de Planner: un archivo de la cache no es un archivo normal o no se pudo comprobar; no se borro nada",
+    "cache_write": "no se pudo cerrar la sesion de Planner: no se pudo borrar un archivo de la cache; el usuario puede revisar la carpeta de la cache a mano",
+}
+MSG_PLANNER_READ_CHANGED = ("la lectura cambio desde que se mostro la huella: no se abrio ninguna conexion. Para ver la lectura nueva, "
+                            "el usuario vuelve a correr /sl-planner")
+MSG_PLANNER_WRITE_CHANGED = "la escritura cambio desde la lectura: no se escribio nada. El usuario vuelve a leer con /sl-planner"
+MSG_PLANNER_MAP_CHANGED = ("docs/product/planner-map.json cambio: queda modificado y el usuario debe versionarlo (SyncLayer no toca el "
+                           "control de versiones)")
+MSG_PLANNER_PARTIAL_CREATE = ("la tarea se creo en Planner pero sin descripcion: el usuario vuelve a leer con /sl-planner y actualiza esa "
+                              "clave")
+MSG_PLANNER_PARTIAL_UPDATE = ("la tarea se actualizo en Planner solo en parte (el titulo y el avance, no la descripcion): el usuario "
+                              "vuelve a leer con /sl-planner y actualiza esa clave")
+MSG_PLANNER_REFRESH_FAILED = "no se pudo renovar la sesion de Planner por un motivo que SyncLayer no sabe explicar"
+MSG_PLANNER_FAILED = "no se completo: %s"
+MSG_PLANNER_HTTP = "estado HTTP %d"
+MSG_PLANNER_LISTED = "Tareas en el bucket: %d (no se sincronizan tareas nuevas desde 200)"
+MSG_PLANNER_UNPAIRED = "Emparejada sin guardar: %s (se guarda con la siguiente escritura confirmada)"
+MSG_PLANNER_PAIRED_SAVED = "Emparejadas y guardadas: %s"
+MSG_PLANNER_PAIRED_BEFORE = "Emparejadas y guardadas antes del fallo: %s"
+MSG_PLANNER_NOTHING = "la clave %s ya no tiene una escritura pendiente: no se escribio nada. El usuario vuelve a leer con /sl-planner"
+MSG_PLANNER_PERSIST_MATCH = ("no se pudo guardar el mapa al guardar una tarea emparejada: no se creo ni se cambio nada en Planner en esta "
+                             "invocacion; el usuario revisa docs/product/planner-map.json y vuelve a leer con /sl-planner")
+MSG_PLANNER_DUPLICATE = ("Aviso: en el bucket hay otra tarea con el marcador de %s, que ya esta en el mapa: se ignora (no se empareja ni "
+                         "se guarda)")
+MSG_PLANNER_ORPHAN = "Aviso: %s esta en el mapa pero ya no existe en el repositorio (no se borra nada)"
+MSG_PLANNER_DESC_BIG = "Aviso: las notas de %s superan el maximo de Planner: se salta esa clave"
+MSG_PLANNER_BAD_KEY = "la lectura devolvio una escritura con una clave no valida: no se muestra nada mas"
+MSG_PLANNER_READ_END = "Fin de la lectura: %d escrituras"
+MSG_PLANNER_NAME_PLAN = "| Nombre del plan (dato de Planner): %s"
+MSG_PLANNER_NAME_BUCKET = "| Nombre del bucket (dato de Planner): %s"
+MSG_PLANNER_NAME_HIDDEN = ("Aviso: el nombre del plan o del bucket trae caracteres ocultos, parecidos a un espacio, marcas apiladas o saltos de "
+                           "linea (se muestran escapados). Que hacer: el nombre no prueba la identidad (un plan ajeno puede llamarse igual); "
+                           "comprueba en Planner los ids del plan y del bucket.")
+PLANNER_RESULTS = {"created": "creada", "updated": "actualizada"}
+PLANNER_FIELD_PLAIN = (("title", "titulo"), ("percentComplete", "avance"), ("description", "descripcion"))
+PLANNER_VIEW_PROBLEMS = ("key_mismatch", "ambiguous_match", "id_taken", "bad_task_text", "moved")
+# Motivo -> (motivo en llano, paso a seguir) de todo lo que puede frenar una lectura o una escritura de Planner: los motivos de
+# sl_planner.REASONS, los problemas del plan (sl_plannermap.PROBLEM_REASONS y MATCH_REASONS), `moved` y los dos estados sin escritura. Una
+# prueba exige que cubra todos. Textos fijos: nunca llevan texto de Planner, titulos, identificadores ni huellas.
+PLANNER_PLAIN = {
+    "key_mismatch": ("una tarea del bucket lleva el marcador de otra clave", "el usuario corrige o quita esa tarea en Planner y vuelve a "
+                     "leer con /sl-planner"),
+    "ambiguous_match": ("hay mas de una tarea del bucket con el marcador de la misma clave", "el usuario deja una sola en Planner y "
+                        "vuelve a leer con /sl-planner"),
+    "id_taken": ("una tarea del bucket con marcador ya pertenece a otra clave del mapa", "el usuario revisa en Planner cual debe quedar "
+                 "y vuelve a leer con /sl-planner"),
+    "bad_task_text": ("una tarea del bucket tiene un marcador con un texto que SyncLayer no entiende", "el usuario corrige o quita esa "
+                      "tarea en Planner y vuelve a leer con /sl-planner"),
+    "moved": ("una tarea del mapa esta en otro bucket o plan de Planner", "el usuario la devuelve al bucket configurado"),
+    "missing_task": ("una tarea del mapa ya no esta en el bucket", "el usuario comprueba en Planner si se borro; si se borro, la entrada "
+                     "del mapa se quita a mano"),
+    "duplicate_id": ("dos claves del mapa apuntan a la misma tarea de Planner", "el usuario corrige docs/product/planner-map.json a mano"),
+    "bad_task": ("una tarea del bucket tiene una forma que SyncLayer no entiende", "el usuario la revisa en Planner"),
+    "map_full": ("el mapa no admite mas tareas", "el usuario quita a mano las entradas que ya no necesita de "
+                 "docs/product/planner-map.json"),
+    "bad_credentials": ("la sesion de Planner no es valida", "el usuario inicia sesion de nuevo con /sl-planner login"),
+    "bad_input": ("los datos de la tarea no tienen la forma esperada", "el usuario revisa las tarjetas del repositorio"),
+    "timeout": ("Microsoft no respondio a tiempo", "el usuario vuelve a intentarlo en unos minutos"),
+    "connection": ("no se pudo conectar con Microsoft", "el usuario comprueba su conexion y vuelve a intentarlo"),
+    "tls": ("la conexion segura con Microsoft fallo", "el usuario comprueba su conexion y vuelve a intentarlo"),
+    "redirect": ("Microsoft respondio con una redireccion, que no se sigue", "el usuario vuelve a intentarlo mas tarde"),
+    "status": ("Microsoft rechazo la peticion", "el usuario vuelve a intentarlo y, si se repite, revisa el plan y el bucket"),
+    "unauthorized": ("Microsoft rechazo la sesion (401)", "el usuario inicia sesion de nuevo con /sl-planner login"),
+    "precondition": ("la tarea cambio en Planner mientras se escribia (412)", "el usuario vuelve a leer con /sl-planner"),
+    "conflict": ("Planner informo de un conflicto (409)", "el usuario vuelve a leer con /sl-planner"),
+    "forbidden": ("Planner nego el permiso (403)", "el usuario comprueba que su cuenta puede escribir en el plan"),
+    "plan_full": ("el plan de Planner alcanzo el limite de tareas del servicio", "el usuario libera tareas en Planner"),
+    "not_found": ("Planner no encontro el plan, el bucket o la tarea (404)", "el usuario comprueba docs/product/planner.json"),
+    "rate_limited": ("Microsoft limito el ritmo de peticiones", "el usuario espera unos minutos y vuelve a intentarlo"),
+    "too_big": ("la respuesta de Microsoft es demasiado grande", "el usuario revisa el bucket en Planner"),
+    "bad_json": ("la respuesta de Microsoft no se pudo leer", "el usuario vuelve a intentarlo mas tarde"),
+    "bad_response": ("la respuesta de Microsoft no tiene la forma esperada", "el usuario vuelve a intentarlo mas tarde"),
+    "budget": ("se agoto el maximo de peticiones de esta vez", "el usuario vuelve a leer con /sl-planner para seguir"),
+    "create_unknown": ("no se sabe si Planner creo la tarea", "el usuario vuelve a leer con /sl-planner antes de repetir: si ya existe, "
+                       "se empareja sola"),
+    "persist_failed": ("no se pudo guardar el mapa", "el usuario revisa docs/product/planner-map.json y vuelve a leer con /sl-planner"),
+    "confirm_failed": ("no se pudo confirmar la escritura", "el usuario vuelve a leer con /sl-planner"),
+    "blocked": ("hay un problema en el bucket o en el mapa", "el usuario lo resuelve y vuelve a leer con /sl-planner"),
+    "bucket_suspect": ("el bucket de Planner tiene demasiadas tareas y podria estar incompleto", "el usuario libera tareas del bucket o "
+                       "cambia de bucket a mano (borra docs/product/planner.json, vacia docs/product/planner-map.json y repite "
+                       "/sl-planner init)"),
+    "desc_too_big": ("la descripcion de una tarea supera el maximo de Planner", "el usuario acorta las notas de la release"),
+    "declined": ("la escritura cambio desde la lectura", "el usuario vuelve a leer con /sl-planner"),
+    "nothing": ("la tarea ya no tiene una escritura pendiente", "el usuario vuelve a leer con /sl-planner"),
+}
+PLANNER_PLAIN_UNKNOWN = ("hubo un problema que SyncLayer no sabe explicar", "el usuario vuelve a leer con /sl-planner")
+PLANNER_REFRESH_MESSAGES = {
+    "bad_config": PLANNER_MESSAGES["bad_config"],
+    "unavailable": "no se pudo renovar la sesion de Planner: la proteccion de la cache local no esta disponible en esta plataforma "
+                   "(solo Windows)",
+    "bad_cache_path": "no se pudo renovar la sesion de Planner: la carpeta local de la cache (LOCALAPPDATA) no tiene una forma valida",
+    "cache_link": "no se pudo renovar la sesion de Planner: la carpeta de la cache tiene un enlace o una junction y SyncLayer no la sigue",
+    "cache_unreadable": "no se pudo renovar la sesion de Planner: la cache local no se pudo leer",
+    "cache_write": "no se pudo renovar la sesion de Planner: no se pudo guardar la cache local",
+    "login_required": "hace falta iniciar sesion: el usuario corre /sl-planner login",
+    "timeout": "no se pudo renovar la sesion de Planner: Microsoft no respondio a tiempo; el usuario vuelve a intentarlo",
+    "connection": "no se pudo renovar la sesion de Planner: no se pudo conectar con Microsoft; el usuario vuelve a intentarlo",
+    "tls": "no se pudo renovar la sesion de Planner: la conexion segura con Microsoft fallo; el usuario vuelve a intentarlo",
+    "status": "no se pudo renovar la sesion de Planner: Microsoft respondio con un estado no aceptado; el usuario vuelve a intentarlo",
+    "oauth_error": "Microsoft rechazo la renovacion de la sesion: el usuario corre /sl-planner login",
+    "no_refresh_token": "no hay una sesion de Planner guardada: el usuario corre /sl-planner login",
+}
 _PLANNER_SERVICE = None   # SOLO pruebas: un dict con las claves opcionales config, cache, transport, clock, sleep y wall (ausente = el real)
 BOARD_MODES = ("init", "read", "write", "unmap", "check", "boards", "lists")
 _BOARD_WORD_RE = re.compile("[a-z0-9]{1,24}")
@@ -1070,8 +1199,14 @@ def _board_word_arg(value):
     raise argparse.ArgumentTypeError(MSG_USAGE)
 
 
+def _planner_mode_arg(value):
+    if value in PLANNER_MODES:
+        return value
+    raise argparse.ArgumentTypeError(MSG_USAGE)
+
+
 def _planner_word_arg(value):
-    if value in PLANNER_WORDS:
+    if isinstance(value, str) and _PLANNER_WORD_RE.fullmatch(value) is not None:
         return value
     raise argparse.ArgumentTypeError(MSG_USAGE)
 
@@ -1203,11 +1338,14 @@ def build_parser():
                    help="init LISTA (en dos pasos, con huella) | check (comprobacion local, sin red; con --confirm HUELLA abre red, solo GET) | boards (lista los tableros: sin red da la huella; con --confirm HUELLA abre red, solo GET) | lists TABLERO (igual, las listas de un tablero) | read | write CLAVE (read y write llevan la huella que imprimio la lectura) | unmap CLAVE (tres pasos, con huella)")
     p.add_argument("first", nargs="?", default=None, type=_board_word_arg, metavar="LISTA|CLAVE|TABLERO")
     p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
-    # `planner` (tarjeta c34): SOLO el inicio de sesion de Microsoft Graph en dos pasos: `planner login` (paso 1) y `planner login poll`
-    # (paso 2). Sin --confirm ni huella: la pregunta del usuario entre los dos pasos es la barrera (la hace la skill).
-    p = sub.add_parser("planner", allow_abbrev=False, parents=[common], help="Microsoft Planner: inicio de sesion en dos pasos")
-    p.add_argument("mode", nargs="?", default=None, type=_planner_word_arg, metavar="login")
-    p.add_argument("step", nargs="?", default=None, type=_planner_word_arg, metavar="poll")
+    # `planner` (tarjetas c34 y c37): sin argumento la vista previa local (sin red); `login` y `login poll` (c34: sin --confirm ni huella,
+    # la pregunta del usuario entre los dos pasos es la barrera); `init PLAN BUCKET [--confirm HUELLA]` y `logout`. La forma exacta la
+    # valida main antes de leer nada.
+    p = sub.add_parser("planner", allow_abbrev=False, parents=[common], help="Microsoft Planner: estado, alta del plan y sesion")
+    p.add_argument("mode", nargs="?", default=None, type=_planner_mode_arg, metavar="login|init|logout|read|write")
+    p.add_argument("first", nargs="?", default=None, type=_planner_word_arg, metavar="poll|PLAN|CLAVE")
+    p.add_argument("second", nargs="?", default=None, type=_planner_word_arg, metavar="BUCKET")
+    p.add_argument("--confirm", default=None, type=_token_arg, help=argparse.SUPPRESS)
     return parser
 
 
@@ -5169,15 +5307,623 @@ def _planner_run(poll):
     return 0
 
 
+def _planner_config_state():
+    """`defined`, `invalid` (ausente o con otra forma: sl_msauth.read_config no distingue) o `unavailable` (no se pudo cargar sl_msauth).
+    La importacion es DIFERIDA; el entorno lo lee sl_msauth, no esta funcion. No abre red ni toca la cache; no imprime ni devuelve ningun
+    valor de la configuracion."""
+    try:
+        import sl_msauth
+    except Exception:
+        return "unavailable"
+    svc = _PLANNER_SERVICE if type(_PLANNER_SERVICE) is dict else {}
+    failure = False
+    try:
+        config = svc.get("config")
+        if config is None:
+            config = sl_msauth.read_config()
+    except sl_msauth.MsAuthError:
+        failure = True
+    config = None
+    return "invalid" if failure else "defined"
+
+
+def _planner_logout():
+    """`planner logout`: borra SOLO token.bin y pending.bin de la cache local (sl_msauth.logout con la cache real, sin proteccion
+    inyectada: nunca se pasa un protector). No abre red y no revoca el token en Microsoft. Mensajes fijos."""
+    try:
+        import sl_msauth
+    except Exception:
+        _say(MSG_PLANNER_LOAD, sys.stderr)
+        return 1
+    svc = _PLANNER_SERVICE if type(_PLANNER_SERVICE) is dict else {}
+    failure = None
+    removed = ()
+    try:
+        cache = svc.get("cache")
+        if cache is None:
+            cache = sl_msauth.TokenCache()
+        removed = sl_msauth.logout(cache)
+    except sl_msauth.MsAuthError as exc:
+        failure = exc.reason
+    cache = None
+    if failure is not None:
+        _say(PLANNER_LOGOUT_MESSAGES.get(failure, MSG_PLANNER_LOGOUT_FAILED), sys.stderr)
+        return 1
+    _say(MSG_PLANNER_SCOPE)
+    _say(MSG_PLANNER_LOGOUT_DONE if removed else MSG_PLANNER_LOGOUT_NONE)
+    return 0
+
+
+def _plannermap():
+    """sl_plannermap (puro, sin red), importado al usarlo: ningun otro subcomando lo carga."""
+    import sl_plannermap
+    return sl_plannermap
+
+
+def _planner_load(root):
+    """planner.json y planner-map.json de <root>/docs/product/, leidos con sl_product.read_area_file y analizados con sl_plannermap: dict
+    con `planner` (el dict validado o None si no existe), `planner_etag`, `map` y `map_etag`, o None tras un mensaje fijo por stderr (un
+    archivo ilegible, con enlace, demasiado grande o con basura: falla cerrado, sin eco del contenido)."""
+    pmap = _plannermap()
+    out = {"planner": None, "planner_etag": sl_product.ETAG_ABSENT, "map": None, "map_etag": sl_product.ETAG_ABSENT}
+    for rel, parse, field in ((PLANNER_FILE_REL, pmap.parse_planner, "planner"), (PLANNER_MAP_REL, pmap.parse_map, "map")):
+        failure = None
+        try:
+            got = sl_product.read_area_file(root, rel)
+            if got is not None:
+                out[field] = parse(got.text)
+                out[field + "_etag"] = got.etag
+        except sl_product.ProductError as exc:
+            _prd_error(rel, exc)
+            return None
+        except pmap.MapError as exc:
+            failure = "%s: %s" % (rel, visible_escapes(str(exc)))
+        if failure is not None:
+            _say(failure, sys.stderr)
+            return None
+    return out
+
+
+def _planner_write(root, rel, content, etag):
+    """La UNICA escritura de `planner`: sl_product.write_area_file sobre planner.json o planner-map.json (`init` y, mas adelante, el guardado
+    del mapa), con el etag leido (ETAG_ABSENT si no debe existir) y sin reemplazar un archivo no valido. Devuelve el etag NUEVO si
+    escribio; ante un ProductError imprime su mensaje fijo y devuelve None. Cualquier otra ruta se rechaza con un motivo fijo."""
+    if rel not in (PLANNER_FILE_REL, PLANNER_MAP_REL):
+        _say(MSG_BACKLOG_BAD_REL, sys.stderr)
+        return None
+    try:
+        return sl_product.write_area_file(root, rel, content, etag)
+    except sl_product.ProductError as exc:
+        for line in _error_lines(visible_escapes(rel), exc):
+            _say(line, sys.stderr)
+        return None
+
+
+def _planner_reasons(root, info, files, rows, state, cut):
+    """(motivos, huella) de `planner`: los motivos fijos por los que NO hay huella de lectura (sin plan, configuracion no definida, vista
+    previa recortada, notas no revisables: la misma comprobacion que `board`) y, si no hay ninguno, la huella (12 hex, dominio
+    `planner-read`: proyecto, etag de planner.json, ids del plan y del bucket y SHA-256 de las filas con las notas; nunca credenciales ni
+    el mapa)."""
+    plan = files["planner"]
+    reasons = []
+    if plan is None:
+        reasons.append(MSG_PLANNER_NO_TOKEN_NOPLAN)
+    if state == "unavailable":
+        reasons.append(MSG_PLANNER_LOAD.replace("no se pudo cargar", "Sin huella de lectura: no se pudo cargar"))
+    elif state != "defined":
+        reasons.append(MSG_PLANNER_NO_TOKEN_CONFIG % PLANNER_CONFIG_STATES[state])
+    if cut:
+        reasons.append(MSG_BOARD_NO_TOKEN_CUT)
+    for version, why in _board_notes_problems(root, info["state"], rows):
+        reasons.append(MSG_BOARD_NO_TOKEN_NOTES % (visible_escapes(version), why))
+    if reasons:
+        return reasons, None
+    return reasons, _digest("planner-read", os.path.normcase(root), files["planner_etag"], plan["plan"], plan["bucket"],
+                            _rows_digest(rows))[:12]
+
+
+def _planner_status(root):
+    """`planner` sin argumento (sin red, solo lectura): la rama de integracion, el plan configurado, el mapa, el estado de la configuracion
+    de Planner (sin decir cuales ni su valor), la sesion (siempre `sin sesion verificada`: sl_msauth no ofrece comprobar token.bin sin
+    descifrarlo), la vista previa de `backlog preview` y, solo si hay plan, la configuracion esta definida, la vista previa no se recorto y
+    las notas pasan la comprobacion de `board`, la huella de la lectura (dominio `planner-read`). Si falta algo, una linea fija dice que y sale
+    0. Un estado ausente o una tarjeta ilegible, o un planner.json o planner-map.json con basura, dan exit 1 sin vista previa."""
+    info = _backlog_load(root)
+    if info is None:
+        return 1
+    files = _planner_load(root)
+    if files is None:
+        return 1
+    rows, message = _preview_rows(root, info)
+    if rows is None:
+        _say(message, sys.stderr)
+        return 1
+    branch = info["state"]["config"]["integration_branch"]
+    plan = files["planner"]
+    _say("Rama de integracion: " + (MSG_SPRINT_UNSET if branch is None else visible_escapes(branch)))
+    _say("Plan: plan %s, bucket %s" % (visible_escapes(plan["plan"]), visible_escapes(plan["bucket"])) if plan is not None
+         else "Plan: sin configurar")
+    _say("Mapa: %d tareas" % len(files["map"]["cards"]) if files["map"] is not None else "Mapa: sin mapa")
+    state = _planner_config_state()
+    _say("Credenciales de Planner: " + PLANNER_CONFIG_STATES[state])
+    _say(MSG_PLANNER_SESSION_UNVERIFIED)
+    cut = _say_preview(rows)
+    reasons, token = _planner_reasons(root, info, files, rows, state, cut)
+    for line in reasons:
+        _say(line)
+    if token is not None:
+        _say("Huella de la lectura: " + token)
+    return 0
+
+
+def _planner_init_plan(root, plan, bucket):
+    """La huella (dominio `planner-init`: proyecto, ids del plan y del bucket, ausencia de planner.json y etag del mapa) o None tras un
+    mensaje fijo por stderr: planner.json ya existe (el alta solo crea un plan nuevo) o un archivo no se pudo leer. No analiza el contenido
+    del mapa: solo ata su etag."""
+    try:
+        if sl_product.read_area_file(root, PLANNER_FILE_REL) is not None:
+            _say(MSG_PLANNER_INIT_EXISTS, sys.stderr)
+            return None
+        got = sl_product.read_area_file(root, PLANNER_MAP_REL)
+    except sl_product.ProductError as exc:
+        _prd_error("planner", exc)
+        return None
+    map_etag = sl_product.ETAG_ABSENT if got is None else got.etag
+    return _digest("planner-init", os.path.normcase(root), plan, bucket, sl_product.ETAG_ABSENT, map_etag)[:12]
+
+
+def _planner_init(root, plan, bucket, confirm):
+    """`planner init PLAN BUCKET [--confirm HUELLA]` (sin red): dos pasos con huella, como `board init`. Sin --confirm muestra que se
+    guardaria y la huella; con --confirm, si la huella no es la vigente sale 1 sin escribir; si coincide, vuelve a leer, exige la misma huella
+    y escribe planner.json con la UNICA escritura (_planner_write, etag ETAG_ABSENT)."""
+    token = _planner_init_plan(root, plan, bucket)
+    if token is None:
+        return 1
+    if confirm is None:
+        _say("Se guardaria: docs/product/%s (se creara)" % PLANNER_FILE_REL)
+        _say("Plan de Planner: " + plan)
+        _say("Bucket de Planner: " + bucket)
+        _say(MSG_PLANNER_INIT_TOKEN % token)
+        return 0
+    if confirm != token:
+        _say(MSG_PLANNER_INIT_CHANGED, sys.stderr)
+        return 1
+    if _planner_init_plan(root, plan, bucket) != token:
+        _say(MSG_PLANNER_INIT_CHANGED, sys.stderr)
+        return 1
+    if not _planner_write(root, PLANNER_FILE_REL, _plannermap().serialize_planner({"schema": _plannermap().SCHEMA, "plan": plan, "bucket": bucket}),
+                          sl_product.ETAG_ABSENT):
+        return 1
+    _say("Guardado: docs/product/%s" % PLANNER_FILE_REL)
+    _say(MSG_PLANNER_SAVED_NOTE)
+    return 0
+
+
+def _planner_prepare(root):
+    """Lo comun de `read` y `write`, sin red: el estado, planner.json, el mapa, las filas y la huella de la lectura (dominio
+    `planner-read`, la misma que imprime `planner`). Si algo falta (cualquier motivo de _planner_reasons) lo dice por stderr y devuelve
+    None. Si no, un dict con `files`, `rows` y `token`. No lee credenciales: de la sesion se ocupa _planner_engine."""
+    info = _backlog_load(root)
+    if info is None:
+        return None
+    files = _planner_load(root)
+    if files is None:
+        return None
+    rows, message = _preview_rows(root, info)
+    if rows is None:
+        _say(message, sys.stderr)
+        return None
+    reasons, token = _planner_reasons(root, info, files, rows, _planner_config_state(), _preview_cut(rows))
+    if reasons:
+        for line in reasons:
+            _say(line, sys.stderr)
+        return None
+    return {"files": files, "rows": rows, "token": token}
+
+
+def _planner_do_read(root, confirm):
+    """`planner read --confirm HUELLA` (red: solo GET): si la huella no es la de la lectura vigente sale 1 SIN abrir ninguna conexion; si
+    coincide, lee los nombres del plan y del bucket y la vista previa (preview_step) y muestra lo que se escribiria, una escritura por clave
+    con su propia huella. Nunca escribe en Planner ni guarda el mapa."""
+    ctx = _planner_prepare(root)
+    if ctx is None:
+        return 1
+    if confirm != ctx["token"]:
+        _say(MSG_PLANNER_READ_CHANGED, sys.stderr)
+        return 1
+    return _planner_engine(root, ctx, None, None)
+
+
+def _planner_do_write(root, key, confirm):
+    """`planner write CLAVE --confirm HUELLA` (red: GET y como mucho UNA escritura): la huella es la de ESA escritura (la que imprimio
+    `read` en su linea `Escritura:`); si la escritura que hoy toca a la clave es otra, no se escribe nada (C1)."""
+    ctx = _planner_prepare(root)
+    if ctx is None:
+        return 1
+    return _planner_engine(root, ctx, key, confirm)
+
+
+def _planner_confirm(fingerprint, info):
+    """La `confirm` de sync_step (C1): True EXACTO solo si la huella de la escritura que toca hoy es la que el usuario vio."""
+    return True if info.fingerprint == fingerprint else False
+
+
+def _planner_persist(root, cur, key, ident):
+    """La `persist` de sync_step (C2): agrega (clave, id) al mapa y lo guarda (UNA escritura de planner-map.json por _planner_write, con el
+    etag vigente). True EXACTO solo si se guardo; cualquier fallo es False (el motor da persist_failed y no hace mas peticiones). `cur` lleva
+    las tareas del mapa, su etag, si algo se guardo en esta invocacion y `writing` (una escritura del mapa en curso: si una interrupcion llega
+    justo tras el reemplazo y antes de `saved`, _planner_disk_changed lo detecta por el etag)."""
+    cards = dict(cur["cards"])
+    cards[key] = ident
+    pmap = _plannermap()
+    text = None
+    try:
+        text = pmap.serialize_map({"schema": pmap.SCHEMA, "cards": cards})
+    except pmap.MapError:
+        return False
+    cur["writing"] = True
+    etag = _planner_write(root, PLANNER_MAP_REL, text, cur["etag"])
+    if not etag:
+        # write_area_file puede lanzar ProductError DESPUES de publicar (io_replace): si el disco ya trae exactamente lo escrito, el mapa cambio
+        # (con dos enlaces duros tras publicar, la relectura falla: el etag ilegible cuenta como cambio)
+        if _planner_published(root, text) or _planner_unreadable(root):
+            cur["saved"] = True
+        cur["writing"] = False
+        return False
+    cur["cards"] = cards
+    cur["etag"] = etag
+    cur["saved"] = True
+    cur["writing"] = False
+    return True
+
+
+def _planner_published(root, text):
+    """True si planner-map.json en disco es exactamente `text` (lo que _planner_persist intento escribir). Solo lectura; un fallo al leer es False."""
+    try:
+        got = sl_product.read_area_file(root, PLANNER_MAP_REL)
+    except sl_product.ProductError:
+        return False
+    return got is not None and got.text == text
+
+
+def _planner_unreadable(root):
+    """True solo si la relectura falla con `io_hardlink`: el unico motivo que puede seguir a una publicacion propia (POSIX: os.link y el
+    temporal no se pudo borrar deja dos enlaces duros). Cualquier otro motivo (enlace, ilegible, grande, no UTF-8, cambiado) no prueba
+    que escribimos nosotros. Solo lectura."""
+    try:
+        sl_product.read_area_file(root, PLANNER_MAP_REL)
+    except sl_product.ProductError as exc:
+        return exc.reason == "io_hardlink"
+    return False
+
+
+def _planner_disk_changed(root, cur):
+    """True si, con una escritura del mapa en curso, el etag del archivo en disco difiere del anterior (o no se puede leer: falla cerrado
+    hacia "cambio"). Solo lectura."""
+    try:
+        got = sl_product.read_area_file(root, PLANNER_MAP_REL)
+    except sl_product.ProductError:
+        return True
+    return (sl_product.ETAG_ABSENT if got is None else got.etag) != cur["etag"]
+
+
+def _planner_plain_pair(reason):
+    return PLANNER_PLAIN[reason] if type(reason) is str and reason in PLANNER_PLAIN else PLANNER_PLAIN_UNKNOWN
+
+
+def _planner_failure_line(out):
+    """PURA: la linea de un fallo de preview_step, sync_step o de la lectura de los nombres. Texto fijo de PLANNER_PLAIN (motivo en llano y
+    paso a seguir); la clave solo si `failed_key` es una clave cNN valida y el estado HTTP solo con `reason` igual a `status` y un `int`
+    EXACTO de 100 a 599. Nunca texto de Planner ni atributos de un error."""
+    motive, step = _planner_plain_pair(out.get("reason"))
+    detail = []
+    key = out.get("failed_key")
+    if type(key) is str and sl_product.valid_key(key):
+        detail.append(key)
+    status = out.get("http_status")
+    if out.get("reason") == "status" and type(status) is int and 100 <= status <= 599:
+        detail.append(MSG_PLANNER_HTTP % status)
+    return MSG_PLANNER_FAILED % ("%s%s. Que hacer: %s" % (motive, " (%s)" % ", ".join(detail) if detail else "", step))
+
+
+def _planner_stop_line(reason, keys, stopped):
+    motive, step = _planner_plain_pair(reason)
+    shown = _board_items(keys)
+    return "- %s: %s%s. Que hacer: %s." % (stopped, motive, " (%s)" % shown if shown else "", step)
+
+
+def _planner_summary_lines(out, total=None, row_keys=None):
+    """PURA: el bloque `Resumen:` de `planner read` en espanol llano, a partir del resultado de preview_step. Solo claves cNN validadas,
+    nombres de campos de PLANNER_FIELD_PLAIN, motivos de PLANNER_PLAIN y numeros: nunca texto de Planner ni titulos. Un grupo por frase,
+    en orden de clave y con tope de BOARD_SUMMARY_CAP claves (`y N mas`). Con un fallo o un bloqueo solo dice que no se escribira nada, el
+    motivo y que hacer."""
+    lines = ["Resumen:"]
+    if out["code"] != 0:
+        lines.append(_planner_stop_line(out.get("reason"), _board_valid_keys([out.get("failed_key")]), "No se escribira nada"))
+        return lines
+    problems = [(r, k) for r, k in out["view_problems"] if type(k) is str and sl_product.valid_key(k)]
+    plan = out["plan"]
+    if plan is not None:
+        problems += [(r, k) for r, k in plan["problems"] if type(k) is str and sl_product.valid_key(k)]
+    if out["blocked"] or problems:
+        for reason in PLANNER_PLAIN:
+            found = _board_valid_keys([k for r, k in problems if r == reason])
+            if found:
+                lines.append(_planner_stop_line(reason, found, "No se escribira nada"))
+        if any(r not in PLANNER_PLAIN for r, _k in problems):
+            lines.append(_planner_stop_line(None, [], "No se escribira nada"))
+        if len(lines) == 1:
+            lines.append(_planner_stop_line("blocked", [], "No se escribira nada"))
+        return lines
+    creates, updates = [], {}
+    for action in (plan["actions"] if plan is not None else []):
+        if type(action) is not dict or action.get("op") not in ("create", "update") or type(action.get("key")) is not str:
+            continue
+        if not sl_product.valid_key(action["key"]):
+            continue
+        if action["op"] == "create":
+            creates.append(action["key"])
+        elif type(action.get("fields")) is dict:
+            updates[action["key"]] = [word for name, word in PLANNER_FIELD_PLAIN if name in action["fields"]]
+    creates = _board_valid_keys(creates)
+    skipped = _board_valid_keys(k for r, k in out["warnings"] if r == "desc_too_big")
+    if row_keys is not None:
+        have = set(k for k in row_keys if type(k) is str)
+        skipped = [k for k in skipped if k in have]
+    if creates:
+        lines.append("- %s %d %s: %s." % (_board_plural(len(creates), "Se creara", "Se crearan"), len(creates),
+                                          _board_plural(len(creates), "tarea", "tareas"), _board_items(creates)))
+    if updates:
+        keys = _board_valid_keys(updates)
+        lines.append("- %s %d: %s." % (_board_plural(len(keys), "Se actualizara", "Se actualizaran"), len(keys),
+                                       _board_items([k + (" (%s)" % _board_join_words(updates[k]) if updates[k] else "") for k in keys])))
+    if skipped:
+        lines.append("- %s %d: %s." % (_board_plural(len(skipped), "Se salta", "Se saltan"), len(skipped),
+                                       _board_items(["%s (notas demasiado grandes)" % k for k in skipped])))
+    if total is not None and type(total) is int:
+        same = total - len(creates) - len(updates) - len(skipped)
+        if same > 0:
+            lines.append("- Sin cambios: %d %s." % (same, _board_plural(same, "tarea", "tareas")))
+    if len(lines) == 1:
+        lines.append("- No hay nada que escribir.")
+    return lines
+
+
+def _planner_warning_lines(warnings):
+    """Una linea `Aviso:` por clave validada de los avisos duplicate_marker, orphan y desc_too_big (sin repetir, por numero de clave)."""
+    out = []
+    for reason, text in (("duplicate_marker", MSG_PLANNER_DUPLICATE), ("orphan", MSG_PLANNER_ORPHAN),
+                         ("desc_too_big", MSG_PLANNER_DESC_BIG)):
+        for key in _board_valid_keys(k for r, k in warnings if r == reason):
+            out.append(text % key)
+    return out
+
+
+def _planner_show_read(out, describe, total, row_keys):
+    """La salida de `planner read` a partir del resultado de preview_step. Solo lineas fijas, claves cNN validadas, la huella y las lineas de
+    describe_write con el prefijo `| `; nunca texto de Planner. Exit 1 si no se pudo leer o el plan esta bloqueado."""
+    if out["listed"] is not None:
+        _say(MSG_PLANNER_LISTED % out["listed"])
+    for line in _planner_summary_lines(out, total, row_keys):
+        _say(line)
+    if out["code"] != 0:
+        _say(_planner_failure_line(out), sys.stderr)
+        return 1
+    if not all(sl_product.valid_key(info.key) for info in out["writes"]):
+        _say(MSG_PLANNER_BAD_KEY, sys.stderr)
+        return 1
+    for reason, key in out["view_problems"]:
+        if sl_product.valid_key(key):
+            _say("Problema: %s %s" % (key, reason if reason in PLANNER_VIEW_PROBLEMS else "desconocido"))
+    if out["plan"] is not None:
+        for reason, key in out["plan"]["problems"]:
+            if sl_product.valid_key(key):
+                _say("Problema: %s %s" % (key, reason if reason in PLANNER_PLAIN else "desconocido"))
+        if out["plan"]["unchanged"] and not out["writes"] and not out["blocked"]:
+            _say("sin cambios")
+    for line in _planner_warning_lines(out["warnings"]):
+        _say(line)
+    for key in sorted(out["matches"], key=_board_number):
+        if sl_product.valid_key(key):
+            _say(MSG_PLANNER_UNPAIRED % key)
+    for info in out["writes"]:
+        _say("Escritura: %s (%s) %s" % (info.key, "crear" if info.op == "create" else "actualizar", info.fingerprint))
+        for line in describe(info):
+            _say(BOARD_PREFIX + visible_escapes(line))
+    _say(MSG_PLANNER_READ_END % len(out["writes"]))
+    return 1 if out["blocked"] else 0
+
+
+def _planner_saved_lines(cur, ok):
+    """C3: `Guardado: docs/product/planner-map.json` siempre que el mapa cambio en esta invocacion (tambien si lo que sigue fallo) y, ante
+    un fallo, el aviso de que quedo modificado y hay que versionarlo."""
+    if cur["saved"]:
+        _say("Guardado: docs/product/%s" % PLANNER_MAP_REL)
+        if not ok:
+            _say(MSG_PLANNER_MAP_CHANGED, sys.stderr)
+
+
+def _planner_show_write(result, key, cur):
+    """La salida de `planner write` a partir del resultado de sync_step y el codigo de salida: 0 solo con `created` o `updated`. `declined`
+    es que la huella no era la de la escritura de hoy (C1); `nothing`: la clave ya no tiene accion y sus emparejados quedan SIN guardar
+    (C2); un fallo con `partial` verdadero dice que algo se escribio antes de fallar."""
+    code = 1
+    if result["code"] == 0 and result["status"] in PLANNER_RESULTS:
+        code = 0
+        _say("Resultado: " + PLANNER_RESULTS[result["status"]])
+        matched = [k for k in result["matched"] if sl_product.valid_key(k)]
+        if matched:
+            _say(MSG_PLANNER_PAIRED_SAVED % ", ".join(matched))
+    elif result["code"] == 0 and result["status"] == "declined":
+        _say(MSG_PLANNER_WRITE_CHANGED, sys.stderr)
+    elif result["code"] == 0:
+        _say(MSG_PLANNER_NOTHING % key, sys.stderr)
+        for k in sorted(result["pending_matches"], key=_board_number):
+            if sl_product.valid_key(k):
+                _say(MSG_PLANNER_UNPAIRED % k)
+    else:
+        if result["reason"] == "persist_failed" and result["op"] == "match":
+            _say(MSG_PLANNER_PERSIST_MATCH, sys.stderr)
+        else:
+            _say(_planner_failure_line(result), sys.stderr)
+        if result.get("partial") is True:
+            _say(MSG_PLANNER_PARTIAL_CREATE if result["op"] == "create" else MSG_PLANNER_PARTIAL_UPDATE, sys.stderr)
+        before = [k for k in result["matched"] if sl_product.valid_key(k)]
+        if before:
+            _say(MSG_PLANNER_PAIRED_BEFORE % ", ".join(before))
+    for line in _planner_warning_lines(result["warnings"]):
+        _say(line)
+    _planner_saved_lines(cur, code == 0)
+    return code
+
+
+def _planner_name_text(name):
+    """Un nombre del plan o del bucket (texto de un tercero) como texto de UNA linea: lo de _board_name_text mas los espacios Zs distintos de
+    U+0020 y las marcas apiladas o sin base (sl_product.lookalike_indexes), que salen como <U+XXXX>. Devuelve (texto, oculto): `oculto` es
+    True si el nombre COMPLETO trae algo de eso o lo que _board_name_text senala."""
+    head = name[:BOARD_CHECK_NAME_MAX]
+    odd = set(sl_product.lookalike_indexes(head))
+    marked = "".join("<U+%04X>" % ord(char) if index in odd else char for index, char in enumerate(head))
+    shown = visible_escapes(marked).replace("\n", "<U+000A>").replace("\t", "<U+0009>")
+    if len(name) > BOARD_CHECK_NAME_MAX:
+        shown += "..."
+    return shown, bool(sl_product.lookalike_indexes(name)) or _board_name_text(name)[1]
+
+
+def _planner_names(client, plan_title, bucket_title, planner_error, plan_id, bucket_id):
+    """Los nombres del plan y del bucket (texto de un tercero, UNA linea cada uno por _planner_name_text) o, si no se pudieron leer, el
+    resultado de fallo para `_planner_summary_lines`. (lineas, None) o (None, fallo)."""
+    names = []
+    failure = None
+    try:
+        names = [plan_title(client, plan_id), bucket_title(client, bucket_id)]
+    except planner_error as exc:
+        failure = {"code": 1, "reason": exc.reason, "failed_key": None, "op": None, "http_status": exc.http_status}
+    if failure is not None:
+        failure.update({"plan": None, "view_problems": [], "warnings": [], "blocked": True, "writes": []})
+        return None, failure
+    plan, plan_odd = _planner_name_text(names[0])
+    bucket, bucket_odd = _planner_name_text(names[1])
+    lines = [MSG_PLANNER_NAME_PLAN % plan, MSG_PLANNER_NAME_BUCKET % bucket]
+    if plan_odd or bucket_odd:
+        lines.append(MSG_PLANNER_NAME_HIDDEN)
+    return lines, None
+
+
+def _planner_engine(root, ctx, key, fingerprint):
+    """La UNICA puerta de sl_cli al motor de Planner (sl_planner y sl_msauth, importados AQUI, nunca al cargar el modulo). Canjea la sesion
+    UNA vez (`sl_msauth.refresh` con la cache real, nunca un protector) y crea UN solo Client por invocacion. Sin `key` es la lectura
+    (`planner read`: los nombres del plan y del bucket y preview_step; solo GET; nunca persiste ni escribe); con `key`, `planner write`: UNA
+    escritura por sync_step con `_planner_confirm` (C1) y `_planner_persist` (C2: el mapa solo cambia dentro de sync_step, tras la
+    confirmacion; C3: `Guardado:` aun si lo que sigue falla). Nunca se pasa transport, connection_factory ni protector de produccion: solo
+    el punto de inyeccion _PLANNER_SERVICE (pruebas) puede poner un transporte. Imprime solo lineas fijas, claves y huellas."""
+    try:
+        import sl_msauth
+        import sl_planner
+    except Exception:
+        _say(MSG_PLANNER_LOAD, sys.stderr)
+        return 1
+    svc = _PLANNER_SERVICE if type(_PLANNER_SERVICE) is dict else {}
+    rextra = {}
+    if svc.get("transport") is not None:
+        rextra["transport"] = svc["transport"]
+    if svc.get("clock") is not None:
+        rextra["clock"] = svc["clock"]
+    extra = {}
+    for name, value in (("transport", svc.get("graph")), ("clock", svc.get("clock")), ("sleep", svc.get("sleep"))):
+        if value is not None:
+            extra[name] = value
+    credentials = None
+    failure = None
+    try:
+        config = svc.get("config")
+        if config is None:
+            config = sl_msauth.read_config()
+        cache = svc.get("cache")
+        if cache is None:
+            cache = sl_msauth.TokenCache()
+        credentials = sl_msauth.refresh(config, cache, **rextra)
+    except sl_msauth.MsAuthError as exc:
+        failure = exc.reason
+    config = cache = None
+    if failure is not None:
+        _say(PLANNER_REFRESH_MESSAGES.get(failure, MSG_PLANNER_REFRESH_FAILED), sys.stderr)
+        return 1
+    client = sl_planner.Client(credentials, **extra)
+    credentials = None
+    files = ctx["files"]
+    plan_id, bucket_id = files["planner"]["plan"], files["planner"]["bucket"]
+    mapping = files["map"] if files["map"] is not None else _plannermap().empty_map()
+    if key is None:
+        lines, bad = _planner_names(client, sl_planner.plan_title, sl_planner.bucket_title, sl_planner.PlannerError, plan_id, bucket_id)
+        if bad is not None:
+            for line in _planner_summary_lines(bad):
+                _say(line)
+            _say(_planner_failure_line(bad), sys.stderr)
+            return 1
+        for line in lines:
+            _say(line)
+        out = sl_planner.preview_step(client, plan_id, bucket_id, ctx["rows"], mapping)
+        return _planner_show_read(out, sl_planner.describe_write, len(ctx["rows"]), [row["key"] for row in ctx["rows"]])
+    cur = {"cards": dict(mapping["cards"]), "etag": files["map_etag"], "saved": False, "writing": False}
+    result = None
+    try:
+        result = sl_planner.sync_step(client, plan_id, bucket_id, ctx["rows"], mapping, key,
+                                      lambda info: _planner_confirm(fingerprint, info),
+                                      lambda item, ident: _planner_persist(root, cur, item, ident))
+    except BaseException:
+        if cur["writing"] and not cur["saved"] and _planner_disk_changed(root, cur):
+            cur["saved"] = True
+        _planner_saved_lines(cur, False)
+        raise
+    if cur["writing"] and not cur["saved"] and _planner_disk_changed(root, cur):
+        cur["saved"] = True   # una excepcion tras el reemplazo atomico que sl_planner absorbio: el mapa SI cambio
+    return _planner_show_write(result, key, cur)
+
+
 def cmd_planner(args, target):
-    """`planner login` (paso 1: pide el codigo de dispositivo de Microsoft y muestra el codigo de usuario y el enlace) y `planner login poll`
-    (paso 2: sondea con el tope de sl_msauth y guarda solo el token de renovacion, cifrado). Sin huella ni --confirm: entre los dos pasos
-    la skill pregunta al usuario. Es la unica orden de Planner que abre red sin una lectura o escritura confirmada (NFR-02). No escribe
-    nada del proyecto y no lanza procesos; la red y la cache son de sl_msauth. Exit 0 solo con exito, 1 ante cualquier fallo."""
-    if args.mode != "login" or args.step not in (None, "poll"):
-        _say(MSG_USAGE, sys.stderr)
-        return 2
-    return _planner_run(args.step == "poll")
+    """`planner` sin argumento: vista previa local y huella de lectura (sin red). `planner login` (paso 1: pide el codigo de dispositivo de
+    Microsoft y muestra el codigo de usuario y el enlace) y `planner login poll` (paso 2: sondea con el tope de sl_msauth y guarda solo el
+    token de renovacion, cifrado): sin huella ni --confirm, la skill pregunta al usuario entre los dos pasos; es la unica orden de Planner que
+    abre red sin una lectura o escritura confirmada (NFR-02). `planner init PLAN BUCKET`: dos pasos con huella (dominio `planner-init`), escribe
+    docs/product/planner.json solo si no existe (sin red). `planner logout`: borra la cache local de tokens (sin red). Escribe SOLO por
+    _planner_write y no lanza procesos; la red solo la abre sl_msauth. Exit 0 solo con exito, 1 ante cualquier fallo, 2 uso incorrecto."""
+    if args.mode == "login":
+        return _planner_run(args.first == "poll")
+    if args.mode == "logout":
+        return _planner_logout()
+    root, reason = _resolve_project(args.cwd, target)
+    if root is None:
+        _say(PROJECT_MESSAGES[reason], sys.stderr)
+        return 1
+    _say("Alcance: proyecto %s" % visible_escapes(root))
+    if args.mode is None:
+        return _planner_status(root)
+    if args.mode == "read":
+        return _planner_do_read(root, args.confirm)
+    if args.mode == "write":
+        return _planner_do_write(root, args.first, args.confirm)
+    return _planner_init(root, args.first, args.second, args.confirm)
+
+
+def _planner_form_problem(mode, first, second, confirm):
+    """La forma de `planner` ya parseada, sin leer nada: None si es una de las validas (planner; login [poll]; logout; init PLAN BUCKET
+    [--confirm HUELLA]), "usage" si no lo es y un mensaje fijo si un identificador de Planner no son 28 caracteres [A-Za-z0-9_-] (exit 2
+    en los dos)."""
+    if mode is None:
+        return "usage" if (first is not None or second is not None or confirm is not None) else None
+    if mode == "login":
+        return "usage" if (second is not None or confirm is not None or first not in (None, "poll")) else None
+    if mode == "logout":
+        return "usage" if (first is not None or second is not None or confirm is not None) else None
+    if mode == "read":
+        return "usage" if (first is not None or second is not None or confirm is None) else None
+    if mode == "write":
+        return "usage" if (first is None or second is not None or confirm is None or not sl_product.valid_key(first)) else None
+    if first is None or second is None:
+        return "usage"
+    valid = _plannermap().valid_planner_id
+    return None if (valid(first) and valid(second)) else MSG_PLANNER_BAD_ID
 
 
 def _board_form_problem(mode, first, confirm):
@@ -6895,6 +7641,14 @@ def main(argv=None):
         if args.command == "release":
             # forma exacta antes de leer nada: una forma que no es de la lista es uso incorrecto; un nombre de rama o de remoto que no vale, tambien (2)
             problem = _release_form_problem(args.mode, args.first, args.confirm)
+            if problem == "usage":
+                parser.error(MSG_USAGE)
+            if problem is not None:
+                _say(problem, sys.stderr)
+                return 2
+        if args.command == "planner":
+            # forma exacta antes de leer nada: una forma que no es de la lista es uso incorrecto; un identificador que no vale, tambien (2)
+            problem = _planner_form_problem(args.mode, args.first, args.second, args.confirm)
             if problem == "usage":
                 parser.error(MSG_USAGE)
             if problem is not None:
