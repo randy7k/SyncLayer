@@ -305,7 +305,7 @@ class Grammar(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.target, True)
 
     def test_only_the_two_forms_are_valid(self):
-        for argv in (["planner"], ["planner", "poll"], ["planner", "login", "login"], ["planner", "login", "poll", "x"],
+        for argv in (["planner", "poll"], ["planner", "login", "login"], ["planner", "login", "poll", "x"],
                      ["planner", "login", "--confirm", "0123456789ab"], ["planner", "x"], ["planner", "Login"]):
             with self.subTest(argv=argv):
                 with mock.patch.object(sl_cli, "_PLANNER_SERVICE", None), mock.patch.object(sys, "stderr", io.StringIO()):
@@ -358,7 +358,8 @@ class LauncherEnvironment(unittest.TestCase):
 class SlCliModuleBoundary(unittest.TestCase):
     """`import sl_msauth` solo dentro de `_planner_run`; sl_cli no lee entorno nuevo ni pasa jamas un protector."""
 
-    ALLOWED_ATTRS = frozenset(("MsAuthError", "read_config", "TokenCache", "start_login", "poll_login"))
+    ALLOWED_ATTRS = frozenset(("MsAuthError", "read_config", "TokenCache", "start_login", "poll_login", "logout", "refresh"))
+    ALLOWED_FUNCS = ("_planner_run", "_planner_config_state", "_planner_logout", "_planner_engine")
 
     @staticmethod
     def problems(source):
@@ -376,13 +377,13 @@ class SlCliModuleBoundary(unittest.TestCase):
                 for a in node.names:
                     if a.name.split(".")[0] == "sl_msauth":
                         imports += 1
-                        if where != "_planner_run" or a.asname or a.name != "sl_msauth":
-                            out.append("import fuera de _planner_run o con alias (linea %d)" % node.lineno)
+                        if where not in SlCliModuleBoundary.ALLOWED_FUNCS or a.asname or a.name != "sl_msauth":
+                            out.append("import fuera de las funciones de Planner o con alias (linea %d)" % node.lineno)
             elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "sl_msauth":
                 out.append("from-import (linea %d)" % node.lineno)
             elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "sl_msauth":
-                if where != "_planner_run":
-                    out.append("uso fuera de _planner_run (linea %d)" % node.lineno)
+                if where not in SlCliModuleBoundary.ALLOWED_FUNCS:
+                    out.append("uso fuera de las funciones de Planner (linea %d)" % node.lineno)
                 if node.attr not in SlCliModuleBoundary.ALLOWED_ATTRS:
                     out.append("atributo no permitido %s (linea %d)" % (node.attr, node.lineno))
             elif isinstance(node, ast.Name) and node.id == "sl_msauth":
@@ -404,8 +405,8 @@ class SlCliModuleBoundary(unittest.TestCase):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and (
                     node.value in ("SYNCLAYER_PLANNER_TENANT", "SYNCLAYER_PLANNER_CLIENT_ID", "LOCALAPPDATA")):
                 out.append("variable de entorno de Planner nombrada en sl_cli (linea %d)" % node.lineno)
-        if imports != 1:
-            out.append("debe haber exactamente una importacion (hay %d)" % imports)
+        if imports != len(SlCliModuleBoundary.ALLOWED_FUNCS):
+            out.append("debe haber exactamente una importacion por funcion de Planner (hay %d)" % imports)
         return out
 
     def source(self):
@@ -508,7 +509,7 @@ PHRASES = (
     ("no git", "never runs any git command"),
     ("only the two lines", "never runs `launcher.py planner` with any word other than the two lines below"),
     ("arguments rule", "the arguments are only the text between `<<<` and `>>>`"),
-    ("only login", "Valid form, and nothing else: `login` alone."),
+    ("only login", "Valid forms, and nothing else: no arguments (nothing between `<<<` and `>>>`; the synchronization flow); `login` alone;"),
     ("never confirm or poll typed", "The user never writes `--confirm`, `poll` or any other word"),
     ("foreground", "Run every line in the foreground (never in the background)."),
     ("exit code stops", "An exit code other than 0 stops the command"),
@@ -518,6 +519,11 @@ PHRASES = (
     ("no other repeat told to the user", "there will be no other repeat now and that they must type"),
     ("token line not repeated", "If a line of the output looks like a token or a device code, do not repeat it."),
 )
+# c37 (T10): la skill suma las formas sin argumento e `init`; sus bloques (lanzador y git de PLANNER_ALLOWED) los fija tests/test_commands.py
+# (clase C37Planner). Aqui solo importa que los dos primeros bloques sean las lineas de `login` y que ninguno otro sea ajeno a esa lista.
+OTHER_BLOCKS = frozenset((LAUNCH + " planner", LAUNCH + " planner read --confirm <huella>",
+                          LAUNCH + " planner write <clave> --confirm <huella-de-la-escritura>", LAUNCH + " planner init <plan> <bucket>",
+                          LAUNCH + " planner init <plan> <bucket> --confirm <huella>") + tuple(bc.PLANNER_ALLOWED))
 EXACT_COUNTS = (
     ("asks for a new code and discards the pending one", 2),
     ("If a line of the output looks like a token or a device code, do not repeat it.", 1),
@@ -541,9 +547,12 @@ def skill_problems(text):
         if phrase not in text:
             out.append("falta: " + label)
     blocks = [m.group(1) for m in FENCE_RE.finditer(text)]
-    if blocks != [STEP1_LINE, STEP3_LINE]:
-        out.append("los bloques no son exactamente las dos lineas del lanzador")
-    for block in blocks:
+    if blocks[:2] != [STEP1_LINE, STEP3_LINE]:
+        out.append("los dos primeros bloques no son exactamente las dos lineas de login")
+    for block in blocks[2:]:
+        if block not in OTHER_BLOCKS:
+            out.append("bloque ajeno a las formas de la skill: " + block[:60])
+    for block in blocks[:2]:
         if "--confirm" in block or "git" in block.split() or "--cwd" in block or "--target" in block:
             out.append("bloque con opcion o git prohibidos")
     try:
@@ -585,20 +594,21 @@ class Skill(unittest.TestCase):
 
     def test_the_skill_is_the_generated_one_and_planner_is_hybrid_without_git_list(self):
         self.assertIn("planner", bc.HYBRID_COMMANDS)
-        self.assertFalse(hasattr(bc, "PLANNER_ALLOWED"))
+        self.assertEqual(len(bc.PLANNER_ALLOWED), 6)
+        self.assertEqual(len(bc.GIT_LINES), 22)   # la lista general no cambia
         self.assertEqual(bc.git_problems(read_text(os.path.join(ROOT, "tools", "commands_src", "planner.md")),
                                          closed=True, allowed=bc._allowed_for("planner")), [])
         for name in SKILL_NAMES:
             text = skill_text(name)
             self.assertIn("name: " + name + "\n", text)
-            self.assertIn("argument-hint: \"[login]\"", text)
+            self.assertIn("argument-hint: \"[login | init PLAN BUCKET]\"", text)
             self.assertTrue(set(bc.expected(ROOT)) >= {"skills/" + name + "/SKILL.md"})
 
     def test_no_planner_template_line_of_git_is_admitted(self):
         template = read_text(os.path.join(ROOT, "tools", "commands_src", "planner.md"))
         common = bc._read_source(os.path.join(ROOT, "tools", "commands_src", "_common.md"))
         # Las lineas de GIT_LINES las admite la clase hibrida en general; que `planner` no lleve ninguna lo fija `skill_problems` (bloques exactos).
-        for line in tuple(l for l in bc.BOARD_ALLOWED + bc.RELEASE_ALLOWED if l not in bc.GIT_LINES):
+        for line in tuple(l for l in bc.GIT_LINES + bc.BOARD_ALLOWED + bc.RELEASE_ALLOWED if l not in bc.PLANNER_ALLOWED):
             with self.subTest(line=line):
                 with self.assertRaises(bc.BuildError):
                     bc.render(template + "\n```\n" + line + "\n```\n", "sl-planner", "planner", common)
@@ -621,7 +631,7 @@ class Skill(unittest.TestCase):
             "recommended-tag": base.replace("`Ya la complete` second", "`Ya la complete (Recommended)` second", 1),
             "extra-git-block": base + "\n```\ngit status\n```\n",
             "extra-confirm": base.replace("planner login poll\n```", "planner login poll --confirm 0123456789ab\n```", 1),
-            "extra-block": base + "\n```\n" + LAUNCH + " planner\n```\n",
+            "extra-block": base + "\n```\n" + LAUNCH + " planner logout\n```\n",
             "uses-sl_cli": base + "\nRun sl_cli directly.\n",
             "uses-curl": base + "\n```\ncurl https://login.microsoftonline.com\n```\n",
             "poll-named-outside": base + "\nThe user may type planner login poll by hand.\n",
@@ -653,7 +663,8 @@ class Skill(unittest.TestCase):
         self.assertGreater(60000, ms.REQUEST_DEADLINE * 1000)      # el paso 1 es UNA peticion con su plazo propio
         self.assertGreater(launcher.RUN_TIMEOUT, ms.LOGIN_DEADLINE)
         self.assertLess(60000, 600000)
-        self.assertEqual(len(re.findall(r"`timeout: 600000`", text)), 1)   # la repeticion reutiliza el plazo sin repetir la cifra
+        login = text[text.index("With `login`:"):text.index("With no arguments (the synchronization flow)")]
+        self.assertEqual(len(re.findall(r"`timeout: 600000`", login)), 1)   # la repeticion reutiliza el plazo sin repetir la cifra
 
     def test_the_step_names_are_coherent(self):
         text = skill_text()
@@ -685,31 +696,7 @@ class Counts(unittest.TestCase):
         self.assertIn("synclayer/launcher.py", paths)
 
 
-class ScaffoldIsConfined(unittest.TestCase):
-    """El andamio temporal PLANNER_PENDING (documentacion sin Planner hasta c37) solo lo usan las pruebas de documentacion que lo necesitan."""
-
-    ALLOWED = ("test_phase8_readme.py", "test_phase13a_docs.py", "test_phase13b_docs.py", "test_c05_docs.py", "test_phase13_agents.py",
-               "test_c34_planner.py")
-
-    @staticmethod
-    def users():
-        out = []
-        for name in sorted(os.listdir(HERE)):
-            if name.endswith(".py"):
-                with open(os.path.join(HERE, name), "rb") as handle:
-                    if b"PLANNER_PENDING" in handle.read():
-                        out.append(name)
-        return out
-
-    def test_only_the_documentation_tests_that_need_it_use_the_scaffold(self):
-        self.assertEqual([n for n in self.users() if n not in self.ALLOWED], [])
-
-    def test_the_scaffold_excludes_exactly_planner(self):
-        import test_phase8_readme as p8r
-        self.assertEqual(p8r.PLANNER_PENDING, ("planner",))
-        self.assertNotIn("planner", p8r.SUBCOMMANDS)
-        self.assertNotIn("planner", p8r.ALL_COMMANDS)
-        self.assertEqual(set(sl_cli.COMMANDS) - set(p8r.SUBCOMMANDS), {"planner"})
+# El andamio PLANNER_PENDING se retiro en c37: que no reaparezca lo vigila tests/test_c37_docs.py.
 
 
 if __name__ == "__main__":

@@ -392,7 +392,9 @@ class FakePlanner:
         self.page = 1000
         self.crlf = False
         self.no_content = False
-        self.script = dict((kind, []) for kind in ("POST", "PATCHTASK", "PATCHDET", "GETLIST", "GETTASK", "GETDET"))
+        self.script = dict((kind, []) for kind in ("POST", "PATCHTASK", "PATCHDET", "GETLIST", "GETTASK", "GETDET", "GETPLAN", "GETBUCKET"))
+        self.plan_name = "Plan de prueba"
+        self.bucket_name = "Bucket de prueba"
 
     def add(self, title, description=None, percent=0, bucket=None, plan=None):
         self.n += 1
@@ -420,6 +422,10 @@ class FakePlanner:
             if rest.endswith("/details"):
                 return ("GETDET" if method == "GET" else "PATCHDET"), rest[:-len("/details")]
             return ("GETTASK" if method == "GET" else "PATCHTASK"), rest
+        if path.startswith("/v1.0/planner/plans/"):
+            return "GETPLAN", path[len("/v1.0/planner/plans/"):]
+        if path.startswith("/v1.0/planner/buckets/") and not path.endswith("/tasks") and "/tasks?" not in path:
+            return "GETBUCKET", path[len("/v1.0/planner/buckets/"):]
         return "GETLIST", None
 
     def send(self, method, path, body, headers, timeout, max_bytes, deadline):
@@ -478,6 +484,10 @@ class FakePlanner:
                 out["@odata.nextLink"] = "https://graph.microsoft.com/v1.0/planner/buckets/%s/tasks?$skiptoken=P%d" % (
                     ident, offset + self.page)
             return 200, json.dumps(out).encode("ascii"), None
+        if kind == "GETPLAN":
+            return 200, json.dumps({"id": tid, "title": self.plan_name}).encode("utf-8"), None
+        if kind == "GETBUCKET":
+            return 200, json.dumps({"id": tid, "name": self.bucket_name}).encode("utf-8"), None
         if kind == "POST":
             new = self._apply(kind, tid, parsed)
             return 201, json.dumps(self._task(new)).encode("ascii"), None
@@ -1220,6 +1230,324 @@ class EngineGuards(EngineCase):
         self.assertEqual(self.fake.writes(), [])
 
 
+
+class EngineNames(EngineCase):
+    """plan_title y bucket_title: dos GET de plantilla cerrada, sin query, solo 200."""
+
+    def test_they_return_the_titles_with_one_get_each(self):
+        self.fake.plan_name = "Mi plan"
+        self.fake.bucket_name = "Mi bucket"
+        client = self.client()
+        self.assertEqual(sp.plan_title(client, PLAN), "Mi plan")
+        self.assertEqual(sp.bucket_title(client, BUCKET), "Mi bucket")
+        self.assertEqual([(e["method"], e["path"]) for e in self.fake.log],
+                         [("GET", "/v1.0/planner/plans/" + PLAN), ("GET", "/v1.0/planner/buckets/" + BUCKET)])
+
+    def test_the_templates_are_closed(self):
+        for method, path in (("POST", "/v1.0/planner/plans/" + PLAN), ("PATCH", "/v1.0/planner/plans/" + PLAN),
+                             ("POST", "/v1.0/planner/buckets/" + BUCKET), ("PATCH", "/v1.0/planner/buckets/" + BUCKET),
+                             ("GET", "/v1.0/planner/plans/" + PLAN + "?x=1"), ("GET", "/v1.0/planner/buckets/" + BUCKET + "?x=1"),
+                             ("GET", "/v1.0/planner/plans/bad id"), ("GET", "/v1.0/planner/plans/" + PLAN + "/x"),
+                             ("GET", "/v1.0/planner/plans/"), ("GET", "/v1.0/planner/buckets/")):
+            with self.assertRaises(sp.PlannerError, msg=(method, path)) as ctx:
+                sp._classify(method, path)
+            self.assertEqual(ctx.exception.reason, "bad_response")
+        self.assertEqual(sp._classify("GET", "/v1.0/planner/plans/" + PLAN), "plan")
+        self.assertEqual(sp._classify("GET", "/v1.0/planner/buckets/" + BUCKET), "bucket")
+
+    def test_a_response_with_another_id_or_a_bad_title_is_bad_response(self):
+        bad = (b'{"id": "%s", "title": "x"}' % (b"Z" * 28), b'{"id": "%s"}' % PLAN.encode(), b'{"id": "%s", "title": 5}' % PLAN.encode(),
+               b'{"id": "%s", "title": "%s"}' % (PLAN.encode(), b"a" * 513), b'{"id": "%s", "title": "\\ud800"}' % PLAN.encode(),
+               b'[]', b'{"id": "%s", "title": null}' % PLAN.encode())
+        for body in bad:
+            self.reset()
+            self.fake.script["GETPLAN"].append(("body", body))
+            with self.assertRaises(sp.PlannerError, msg=body) as ctx:
+                sp.plan_title(self.client(), PLAN)
+            self.assertEqual(ctx.exception.reason, "bad_response")
+
+    def test_a_title_of_exactly_the_maximum_is_accepted(self):
+        self.fake.bucket_name = "b" * sp.NAME_MAX
+        self.assertEqual(sp.bucket_title(self.client(), BUCKET), "b" * sp.NAME_MAX)
+        self.fake.bucket_name = "\U0001F600" * (sp.NAME_MAX // 2)
+        self.assertEqual(len(sp.bucket_title(self.client(), BUCKET)), sp.NAME_MAX // 2)
+        self.fake.bucket_name = "\U0001F600" * (sp.NAME_MAX // 2 + 1)
+        with self.assertRaises(sp.PlannerError):
+            sp.bucket_title(self.client(), BUCKET)
+
+    def test_invalid_ids_ask_nothing(self):
+        for ident in ("", "x", None, "a b" * 10):
+            with self.assertRaises(sp.PlannerError) as ctx:
+                sp.plan_title(self.client(), ident)
+            self.assertEqual(ctx.exception.reason, "bad_input")
+        self.assertEqual(self.fake.log, [])
+
+    def test_errors_keep_their_fixed_reasons_and_status(self):
+        self.fake.script["GETBUCKET"].append(("status", 404))
+        with self.assertRaises(sp.PlannerError) as ctx:
+            sp.bucket_title(self.client(), BUCKET)
+        self.assertEqual((ctx.exception.reason, ctx.exception.http_status), ("not_found", 404))
+        self.fake.script["GETPLAN"].append(("status", 401))
+        client = self.client()
+        with self.assertRaises(sp.PlannerError) as ctx:
+            sp.plan_title(client, PLAN)
+        self.assertEqual(ctx.exception.reason, "unauthorized")
+        n = len(self.fake.log)
+        with self.assertRaises(sp.PlannerError):
+            sp.bucket_title(client, BUCKET)
+        self.assertEqual(len(self.fake.log), n)   # cliente detenido
+
+
+class EngineProbe(EngineCase):
+    """probe_task: solo GET; `absent` es la unica respuesta que autoriza quitar la entrada del mapa. Que un 404 de Graph
+    signifique tarea borrada es un SUPUESTO sin verificar contra Microsoft real."""
+
+    GONE = "t%027d" % 99
+
+    def probe(self, ident=None):
+        return sp.probe_task(self.client(), PLAN, BUCKET, self.GONE if ident is None else ident)
+
+    def writes_seen(self):
+        return [e["method"] for e in self.fake.log if e["method"] != "GET"]
+
+    def test_absent_needs_a_listing_without_the_id_and_a_404_by_id(self):
+        self.fake.add("otra")
+        out = self.probe()
+        self.assertEqual(out, {"code": 0, "state": "absent", "reason": None, "http_status": None})
+        self.assertEqual([e["method"] for e in self.fake.log], ["GET", "GET"])
+        self.assertEqual(self.writes_seen(), [])
+
+    def test_present_when_listed_and_no_second_request(self):
+        tid = self.fake.add("x")
+        out = self.probe(tid)
+        self.assertEqual((out["code"], out["state"]), (0, "present"))
+        self.assertEqual(len(self.fake.log), 1)
+
+    def test_moved_to_another_bucket_or_plan(self):
+        for kwargs in ({"bucket": "C" * 28}, {"bucket": "C" * 28, "plan": "Q" * 28}, {"plan": "Q" * 28}):
+            self.reset()
+            tid = self.fake.add("x", **kwargs)
+            if "bucket" not in kwargs:
+                self.fake.script["GETLIST"].append(("body", b'{"value": []}'))  # Graph no la listaria en este bucket
+            out = self.probe(tid)
+            self.assertEqual((out["code"], out["state"]), (0, "moved"), kwargs)
+
+    def test_a_task_in_place_but_not_listed_is_present_never_absent(self):
+        tid = self.fake.add("x")
+        self.fake.script["GETLIST"].append(("body", b'{"value": []}'))
+        self.assertEqual(self.probe(tid)["state"], "present")
+
+    def test_every_other_status_by_id_fails_and_authorizes_nothing(self):
+        for status in (401, 403, 409, 412, 500, 503, 400, 410):
+            self.reset()
+            self.fake.script["GETTASK"].append(("status", status))
+            out = self.probe()
+            self.assertEqual((out["code"], out["state"], out["http_status"]), (1, "failed", status), status)
+            self.assertIsNotNone(out["reason"])
+            self.assertNotIn(FakePlanner.ECHO, repr(out))
+
+    def test_every_status_of_the_listing_fails_without_a_second_request(self):
+        for status in (401, 403, 404, 409, 412, 500):
+            self.reset()
+            self.fake.script["GETLIST"].append(("status", status))
+            out = self.probe()
+            self.assertEqual((out["code"], out["state"], out["http_status"]), (1, "failed", status), status)
+            self.assertEqual(len(self.fake.log), 1)
+
+    def test_a_404_of_the_listing_is_not_a_deleted_task(self):
+        self.fake.script["GETLIST"].append(("status", 404))
+        out = self.probe()
+        self.assertEqual((out["state"], out["reason"]), ("failed", "not_found"))
+
+    def test_transport_errors_and_rate_limit_are_failed_with_their_fixed_reason(self):
+        for reason in ("timeout", "connection", "tls", "bad_json"):
+            self.reset()
+            self.fake.script["GETLIST"].append(("error", reason))
+            out = self.probe()
+            self.assertEqual((out["code"], out["state"], out["reason"]), (1, "failed", reason))
+        self.reset()
+        self.fake.script["GETLIST"].extend([("retry", 429, "1")] * 4)
+        out = self.probe()
+        self.assertEqual((out["state"], out["reason"]), ("failed", "rate_limited"))
+
+    def test_invalid_answers_fail(self):
+        self.fake.script["GETLIST"].append(("body", b'{"value": 3}'))
+        self.assertEqual(self.probe()["state"], "failed")
+        self.reset()
+        tid = self.fake.add("x", bucket="C" * 28)
+        self.fake.script["GETTASK"].append(("body", b'{"id": "nope"}'))
+        out = self.probe(tid)
+        self.assertEqual((out["state"], out["reason"]), ("failed", "bad_response"))
+
+    def test_too_many_pages_or_tasks_fail_as_bucket_suspect(self):
+        self.fake.page = 1
+        for _n in range(sp.PAGES_MAX + 1):
+            self.fake.add("t")
+        out = self.probe("t%027d" % 999)
+        self.assertEqual((out["state"], out["reason"]), ("failed", "bucket_suspect"))
+        self.reset()
+        for _n in range(sp.TASKS_SUSPECT):
+            self.fake.add("t")
+        out = self.probe("t%027d" % 999)
+        self.assertEqual((out["state"], out["reason"]), ("failed", "bucket_suspect"))
+        self.assertEqual(self.probe(sorted(self.fake.tasks)[0])["state"], "present")
+
+    def test_401_409_and_412_halt_the_client(self):
+        for status in (401, 412, 409):
+            self.reset()
+            client = self.client()
+            self.fake.script["GETTASK"].append(("status", status))
+            self.assertEqual(sp.probe_task(client, PLAN, BUCKET, self.GONE)["state"], "failed")
+            before = len(self.fake.log)
+            with self.assertRaises(sp.PlannerError):
+                client.request("GET", "/v1.0/planner/tasks/" + "t%027d" % 1)
+            self.assertEqual(len(self.fake.log), before)
+
+    def test_a_401_in_the_listing_stops_before_the_second_request(self):
+        self.fake.script["GETLIST"].append(("status", 401))
+        out = self.probe()
+        self.assertEqual((out["state"], out["reason"], out["http_status"]), ("failed", "unauthorized", 401))
+        self.assertEqual(len(self.fake.log), 1)
+
+    def test_never_writes_in_any_scenario(self):
+        for pick in ("here", "gone", "moved"):
+            self.reset()
+            ids = {"here": self.fake.add("x"), "gone": self.GONE, "moved": self.fake.add("y", bucket="C" * 28)}
+            self.probe(ids[pick])
+            self.assertEqual(self.writes_seen(), [], pick)
+        self.assertEqual(self.persisted, [])
+
+    def test_invalid_ids_raise_before_sending_anything(self):
+        good = "t%027d" % 1
+        for plan, bucket, ident in (("x", BUCKET, good), (PLAN, "x", good), (PLAN, BUCKET, "x"), (PLAN, BUCKET, None),
+                                    (PLAN, BUCKET, good + "/details"), (PLAN, BUCKET, "t" * 27 + "?"),
+                                    (None, BUCKET, good)):
+            with self.assertRaises(sp.PlannerError) as cm:
+                sp.probe_task(self.client(), plan, bucket, ident)
+            self.assertEqual(cm.exception.reason, "bad_input")
+        self.assertEqual(self.fake.log, [])
+
+    def test_the_result_has_exactly_four_keys_and_no_graph_text(self):
+        self.fake.script["GETTASK"].append(("status", 500))
+        out = self.probe()
+        self.assertEqual(sorted(out), ["code", "http_status", "reason", "state"])
+        self.assertNotIn(FakePlanner.ECHO, repr(out))
+        self.assertIn(out["reason"], sp.REASONS)
+
+    def test_a_200_by_id_that_answers_another_id_fails_as_bad_response(self):
+        other = json.dumps({"id": "t%027d" % 7, "title": "otra", "percentComplete": 0, "bucketId": BUCKET, "planId": PLAN,
+                            "@odata.etag": 'W/"x1"'}).encode("ascii")
+        self.fake.script["GETTASK"].append(("body", other))
+        out = self.probe()
+        self.assertEqual((out["code"], out["state"], out["reason"]), (1, "failed", "bad_response"))
+
+    def test_an_id_on_page_two_is_present_and_the_requests_are_counted(self):
+        self.fake.page = 2
+        ids = [self.fake.add("t%d" % n) for n in range(3)]
+        out = self.probe(sorted(ids)[2])
+        self.assertEqual((out["code"], out["state"]), (0, "present"))
+        self.assertEqual([e["method"] for e in self.fake.log], ["GET", "GET"])
+        self.assertIn("skiptoken", self.fake.log[1]["path"])
+
+    def test_a_hostile_next_link_through_the_probe_fails_closed(self):
+        for link in ("https://evil.example/v1.0/planner/buckets/%s/tasks?$skiptoken=P1" % BUCKET,
+                     "https://graph.microsoft.com/v1.0/planner/buckets/%s/tasks?$skiptoken=P1" % ("C" * 28),
+                     "https://graph.microsoft.com/v1.0/planner/buckets/%s/tasks?$top=1" % BUCKET):
+            self.reset()
+            body = json.dumps({"value": [], "@odata.nextLink": link}).encode("ascii")
+            self.fake.script["GETLIST"].append(("body", body))
+            out = self.probe()
+            self.assertEqual((out["code"], out["state"], out["reason"]), (1, "failed", "bad_response"), link)
+            self.assertEqual(len(self.fake.log), 1)
+
+    def test_the_closed_tuple_of_states(self):
+        self.assertEqual(sp.PROBE_STATES, ("absent", "present", "moved", "failed"))
+        for ident in (self.GONE, self.fake.add("x"), self.fake.add("y", bucket="C" * 28)):
+            self.assertIn(self.probe(ident)["state"], sp.PROBE_STATES)
+        with self.assertRaises(ValueError):
+            sp._probe("archived")
+
+    def test_only_closed_get_templates_are_used(self):
+        self.fake.add("x")
+        self.probe()
+        for entry in self.fake.log:
+            self.assertEqual(entry["method"], "GET")
+            self.assertTrue(entry["path"].startswith("/v1.0/planner/"))
+
+
+class ProbeMutants(EngineCase):
+    """Mutantes ejecutados: cada cambio roto del modulo debe cambiar el resultado del escenario que lo vigila."""
+
+    def run_mutant(self, old, new, scenario):
+        text = module_text()
+        self.assertEqual(text.count(old), 1, old)
+        namespace = {"__name__": "sl_planner_mutant"}
+        exec(compile(text.replace(old, new), "sl_planner_mutant", "exec"), namespace)
+        fake = FakePlanner(self.token)
+        client = namespace["Client"](ms.MsCredentials(self.token), transport=fake, clock=self.clock,
+                                     sleep=self.clock.sleep)
+        return scenario(namespace["probe_task"], client, fake)
+
+    @staticmethod
+    def listing_404(probe, client, fake):
+        fake.script["GETLIST"].append(("status", 404))
+        return probe(client, PLAN, BUCKET, "t%027d" % 99)["state"]
+
+    @staticmethod
+    def status_410(probe, client, fake):
+        fake.script["GETTASK"].append(("status", 410))
+        return probe(client, PLAN, BUCKET, "t%027d" % 99)["state"]
+
+    @staticmethod
+    def moved(probe, client, fake):
+        return probe(client, PLAN, BUCKET, fake.add("x", bucket="C" * 28))["state"]
+
+    @staticmethod
+    def present(probe, client, fake):
+        return probe(client, PLAN, BUCKET, fake.add("x"))["state"]
+
+    def test_the_unmutated_module_gives_the_expected_states(self):
+        real = lambda scenario: self.run_mutant("UNMAP_ABSENT_STATUS = 404", "UNMAP_ABSENT_STATUS = 404", scenario)
+        self.assertEqual(real(self.listing_404), "failed")
+        self.assertEqual(real(self.status_410), "failed")
+        self.assertEqual(real(self.moved), "moved")
+        self.assertEqual(real(self.present), "present")
+
+    def test_any_status_by_id_as_absent_is_caught(self):
+        self.assertEqual(self.run_mutant('failure[0] == "not_found" and failure[1] == UNMAP_ABSENT_STATUS',
+                                         'failure[0] == "status" or failure[0] == "not_found"', self.status_410),
+                         "absent")
+
+    def test_a_listing_404_ignored_is_caught(self):
+        self.assertEqual(self.run_mutant('        return _probe("failed", failure[0], failure[1])\n    if task_id in',
+                                         '        return _probe("absent")\n    if task_id in', self.listing_404),
+                         "absent")
+
+    def test_moved_collapsed_into_absent_or_present_is_caught(self):
+        self.assertEqual(self.run_mutant('return _probe("moved")', 'return _probe("absent")', self.moved), "absent")
+        self.assertEqual(self.run_mutant('if task["bucketId"] != bucket_id or task["planId"] != plan_id:\n        return _probe("moved")',
+                                         'if task["planId"] != plan_id:\n        return _probe("moved")', self.moved), "present")
+
+    def test_dropping_the_wanted_id_check_is_caught(self):
+        other = json.dumps({"id": "t%027d" % 7, "title": "otra", "percentComplete": 0, "bucketId": BUCKET, "planId": PLAN,
+                            "@odata.etag": 'W/"x1"'}).encode("ascii")
+
+        def scenario(probe, client, fake):
+            fake.script["GETTASK"].append(("body", other))
+            return probe(client, PLAN, BUCKET, "t%027d" % 99)["state"]
+        self.assertEqual(scenario(sp.probe_task, self.client(), self.fake), "failed")
+        self.assertEqual(self.run_mutant("_one_task(item, plan_id, bucket_id, wanted=task_id, same_place=False)",
+                                         "_one_task(item, plan_id, bucket_id, same_place=False)", scenario), "present")
+
+    def test_a_write_method_in_the_probe_is_caught_by_the_template_check(self):
+        text = module_text()
+        start = text.index("def probe_task(")
+        body = text[start:text.index("\ndef _name_of", start)]
+        self.assertNotIn('"POST"', body)
+        self.assertNotIn('"PATCH"', body)
+        self.assertEqual(body.count("client.request("), 1)
+
+
 class EngineDescribe(EngineCase):
     def test_the_text_is_fixed_and_hides_the_description_and_hidden_characters(self):
         self.seed(row())
@@ -1237,7 +1565,7 @@ class EngineDescribe(EngineCase):
     def test_the_question_shows_the_plan_id_and_says_an_update_replaces_the_description(self):
         self.seed(row())
         lines = sp.describe_write(self.preview([row(title="Otro")])["writes"][0])
-        self.assertIn("Plan destino (id; el nombre del plan no se lee): " + PLAN, lines)
+        self.assertIn("Plan destino (id): " + PLAN, lines)
         self.assertTrue(any("ya existe" in line and "descripcion se reemplaza" in line for line in lines), lines)
         create = sp.describe_write(self.preview([row(key="c02", title="Dos")])["writes"][0])
         self.assertTrue(any(line.startswith("Plan destino") for line in create))

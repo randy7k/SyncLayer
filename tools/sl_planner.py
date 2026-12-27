@@ -42,7 +42,9 @@ RETRY_AFTER_MAX = 30
 MAX_REQUESTS = 1100
 PAGES_MAX = 20
 TASKS_SUSPECT = 200
+UNMAP_ABSENT_STATUS = 404  # unico estado por id que probe_task trata como tarea borrada (supuesto sin verificar)
 TITLE_READ_MAX = 1024
+NAME_MAX = 512  # unidades UTF-16 del nombre de un plan o de un bucket (plan_title y bucket_title)
 DESCRIPTION_MAX = sl_plannermap.DESCRIPTION_MAX
 DESCRIPTION_READ_MAX = 4 * DESCRIPTION_MAX
 
@@ -84,6 +86,8 @@ _ETAG_RE = re.compile(r'W/"[A-Za-z0-9+/=_.-]{1,256}"\Z')
 _LIST_RE = re.compile(r"/v1\.0/planner/buckets/([^/?]+)/tasks(?:\?(?:\$|%24)skiptoken=([A-Za-z0-9_.~%=+-]{1,1024}))?\Z")
 _TASKS_PATH = "/v1.0/planner/tasks"
 _TASK_PATH = "/v1.0/planner/tasks/%s"
+_PLAN_PATH = "/v1.0/planner/plans/%s"
+_BUCKET_ONE_PATH = "/v1.0/planner/buckets/%s"
 _DETAILS_PATH = "/v1.0/planner/tasks/%s/details"
 _BUCKET_PATH = "/v1.0/planner/buckets/%s/tasks"
 _METHODS = ("GET", "POST", "PATCH")
@@ -169,6 +173,13 @@ def _classify(method, path):
         if method != "GET" or not sl_plannermap.valid_planner_id(found.group(1)):
             raise PlannerError("bad_response")
         return "list"
+    for template, kind in ((_PLAN_PATH, "plan"), (_BUCKET_ONE_PATH, "bucket")):
+        head = template[:-2]
+        if path.startswith(head):
+            rest = path[len(head):]
+            if method != "GET" or "/" in rest or "?" in rest or not sl_plannermap.valid_planner_id(rest):
+                raise PlannerError("bad_response")
+            return kind
     raise PlannerError("bad_response")
 
 
@@ -814,7 +825,7 @@ def describe_write(info):
              "Clave: " + _shown(info.key)]
     if info.id is not None:
         lines.append("Tarea de Planner: " + _shown(info.id))
-    lines.append("Plan destino (id; el nombre del plan no se lee): " + _shown(info.plan_id))
+    lines.append("Plan destino (id): " + _shown(info.plan_id))
     lines.append("Bucket destino: " + _shown(info.bucket_id))
     if info.op == "update":
         lines.append("La tarea ya existe en Planner (emparejada): su descripcion se reemplaza entera por la de la fila.")
@@ -863,6 +874,85 @@ def preview_step(client, plan_id, bucket_id, rows, mapping):
         else:
             out["writes"] = [info for info, _task, _details in built]
     return out
+
+
+PROBE_STATES = ("absent", "present", "moved", "failed")
+
+
+def _probe(state, reason=None, http_status=None):
+    if state not in PROBE_STATES:
+        raise ValueError("estado de sondeo no valido")
+    return {"code": 1 if state == "failed" else 0, "state": state, "reason": reason, "http_status": http_status}
+
+
+def probe_task(client, plan_id, bucket_id, task_id):
+    """Solo GET (el bucket con su paginacion y la tarea por id; plantillas ya cerradas de `_classify`); nunca escribe ni
+    persiste. Devuelve {"code", "state", "reason", "http_status"} sin texto de Graph. state: 'absent' SOLO si el GET del
+    bucket da 200, no lista el id y el GET por id da el estado EXACTO 404 (UNMAP_ABSENT_STATUS); 'present' (el id esta en el
+    bucket, o 200 por id con el mismo bucket y plan), 'moved' (200 por id con otro bucketId o planId); 'failed' (code 1,
+    con reason y el estado HTTP si lo hubo) en cualquier otro caso: 401, 403, 409, 412, 5xx, 429 agotado, timeout, TLS,
+    404 en el GET del BUCKET, respuesta invalida, mas de PAGES_MAX paginas o TASKS_SUSPECT tareas sin el id (bucket_suspect).
+    Solo `absent` autoriza quitar la entrada del mapa. SUPUESTO sin verificar contra Microsoft real: que un 404 de Graph
+    en una tarea por id signifique tarea borrada (podria ser tambien una tarea movida a un plan que el token no ve).
+    Un 401, 409 o 412 deja el cliente detenido (lo hace Client). Planner no archiva tareas: no hay estado `archived`.
+    plan_id, bucket_id o task_id invalidos lanzan PlannerError('bad_input') antes de pedir nada."""
+    if (not sl_plannermap.valid_planner_id(plan_id) or not sl_plannermap.valid_planner_id(bucket_id)
+            or not sl_plannermap.valid_planner_id(task_id)):
+        raise PlannerError("bad_input")
+    failure = None
+    tasks = []
+    try:
+        tasks = _read_bucket(client, plan_id, bucket_id)
+    except PlannerError as err:
+        failure = (err.reason, _status_of(err))
+    if failure is not None:
+        return _probe("failed", failure[0], failure[1])
+    if task_id in set(task["id"] for task in tasks):
+        return _probe("present")
+    if len(tasks) >= TASKS_SUSPECT:
+        return _probe("failed", "bucket_suspect")
+    item = None
+    try:
+        item = client.request("GET", _TASK_PATH % task_id)
+    except PlannerError as err:
+        failure = (err.reason, _status_of(err))
+    if failure is not None:
+        if failure[0] == "not_found" and failure[1] == UNMAP_ABSENT_STATUS:
+            return _probe("absent")
+        return _probe("failed", failure[0], failure[1])
+    task = None
+    try:
+        task = _one_task(item, plan_id, bucket_id, wanted=task_id, same_place=False)
+    except PlannerError:
+        task = None
+    if task is None:
+        return _probe("failed", "bad_response")
+    if task["bucketId"] != bucket_id or task["planId"] != plan_id:
+        return _probe("moved")
+    return _probe("present")
+
+
+def _name_of(client, path, ident, field):
+    """GET de un plan o de un bucket: 200, mismo id que el pedido y un nombre `str` valido de hasta NAME_MAX unidades."""
+    item = client.request("GET", path % ident)
+    size = _u16(item.get(field)) if type(item) is dict else None
+    if type(item) is not dict or item.get("id") != ident or size is None or size > NAME_MAX:
+        raise PlannerError("bad_response")
+    return item[field]
+
+
+def plan_title(client, plan_id):
+    """Titulo del plan (texto de terceros: quien lo muestre lo escapa). Lanza PlannerError ante cualquier fallo."""
+    if not sl_plannermap.valid_planner_id(plan_id):
+        raise PlannerError("bad_input")
+    return _name_of(client, _PLAN_PATH, plan_id, "title")
+
+
+def bucket_title(client, bucket_id):
+    """Nombre del bucket (texto de terceros: quien lo muestre lo escapa). Lanza PlannerError ante cualquier fallo."""
+    if not sl_plannermap.valid_planner_id(bucket_id):
+        raise PlannerError("bad_input")
+    return _name_of(client, _BUCKET_ONE_PATH, bucket_id, "name")
 
 
 def _persist(persist, key, ident):

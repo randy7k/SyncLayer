@@ -949,6 +949,8 @@ SP_ALLOWED = ("ProductError", "ETAG_ABSENT", "MEASURE_MAX", "MESSAGES", "read_ar
               "next_version", "BUMPS", "VERSION_RE", "valid_remote", "effective_remote", "DEFAULT_REMOTE",
               # tarjeta c02 (`backlog preview`): comprobacion pura de caracteres ocultos del cuerpo de las notas
               "has_hidden_chars",
+              # tarjeta c37 (T10): nombres del plan y del bucket de Planner, espacios Zs y marcas apiladas (funcion pura)
+              "lookalike_indexes",
               # tarjeta c18 (T4): puntos terminados de un sprint, la misma funcion que usa el cierre
               "points_done")
 # Las funciones que llaman a la escritura del area y los nombres de sus cuatro argumentos (T3: `_prd_write`; T4: `_backlog_write`; T5: `_sprint_write`).
@@ -957,7 +959,9 @@ WRITERS = {"_prd_write": ["root", "STATE_REL", "text", "etag"], "_backlog_write"
            # Fase 13B, T2: `_release_write` (la fija ademas release_problems de tests/test_sl_release.py)
            "_release_write": ["root", "STATE_REL", "new_text", "etag"],
            # tarjeta c05, T3: `_board_write` (board.json por `board init` y, en T4, board-map.json; la fija ademas `board_write_problems` de este archivo)
-           "_board_write": ["root", "rel", "content", "etag"]}
+           "_board_write": ["root", "rel", "content", "etag"],
+           # tarjeta c37, T8a: `_planner_write` (planner.json por `planner init`; la fija ademas `planner_write_problems` de este archivo)
+           "_planner_write": ["root", "rel", "content", "etag"]}
 
 
 def product_problems(text):
@@ -1047,17 +1051,77 @@ def board_write_problems(text):
     return problems
 
 
+# Quien puede llamar a `_planner_write` (tarjeta c37, T8a): `_planner_init` (planner.json); `_planner_persist` guarda el mapa (T8b).
+PLANNER_WRITE_CALLERS = ("_planner_init", "_planner_persist")
+
+
+def planner_write_problems(text):
+    """La escritura de `planner` es UNA llamada a sl_product.write_area_file dentro de `_planner_write`, con los argumentos (root, rel,
+    content, etag) y sin palabras clave; `_planner_write` solo la llaman las funciones de PLANNER_WRITE_CALLERS. Defensa en profundidad:
+    se esquiva. Cada problema es (clase, detalle, linea)."""
+    problems = []
+    tree = ast.parse(text)
+    parents = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and tc._dotted(n.func) == "sl_product.write_area_file"]
+    mine = [c for c in calls if tc._enclosing_function(c, parents) == "_planner_write"]
+    problems.extend(("write-where", None, c.lineno) for c in calls if tc._enclosing_function(c, parents) not in WRITERS)
+    if len(mine) != 1:
+        problems.append(("planner-write-count", len(mine), None))
+    for call in mine:
+        names = [a.id if isinstance(a, ast.Name) else None for a in call.args]
+        if names != ["root", "rel", "content", "etag"] or call.keywords:
+            problems.append(("planner-write-args", None, call.lineno))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            name = node.id if isinstance(node, ast.Name) else node.attr
+            if name == "_planner_write" and tc._enclosing_function(node, parents) not in PLANNER_WRITE_CALLERS:
+                problems.append(("write-caller", name, node.lineno))
+    return problems
+
+
 class StaticGuarantees(unittest.TestCase):
+    def test_the_planner_write_verifier_catches_mutants(self):
+        base = tc.source_text()
+        self.assertEqual(planner_write_problems(base), [])
+        good = "sl_product.write_area_file(root, rel, content, etag)"
+        self.assertEqual(base.count(good), 2)   # `_board_write` y `_planner_write`
+        head = "def _planner_write(root, rel, content, etag):"
+        self.assertIn(head, base)
+        start = base.index(head)
+        end = base.index("\n\n\ndef ", start)
+        body = base[start:end]
+        self.assertEqual(body.count(good), 1)
+
+        def swap(new):
+            return base[:start] + body.replace(good, new) + base[end:]
+        mutants = {
+            "keyword": swap("sl_product.write_area_file(root, rel, content, etag=etag)"),
+            "replace-invalid": swap("sl_product.write_area_file(root, rel, content, etag, True)"),
+            "other-arg": swap("sl_product.write_area_file(root, rel, text, etag)"),
+            "no-call": swap("None"),
+            "second-call": base + "\ndef _planner_write2(root, rel, content, etag):\n    return sl_product.write_area_file(root, rel, content, etag)\n",
+            "new-caller": base + "\ndef _sneaky(root, rel, content, etag):\n    return _planner_write(root, rel, content, etag)\n",
+            "status-writes": base.replace("    info = _backlog_load(root)\n    if info is None:\n        return 1\n    files = _planner_load(root)",
+                                          "    _planner_write(root, 'planner.json', 'x', None)\n    info = _backlog_load(root)\n    if info is None:\n        return 1\n    files = _planner_load(root)"),
+        }
+        for name, mutated in mutants.items():
+            with self.subTest(mutant=name):
+                self.assertNotEqual(mutated, base)
+                self.assertNotEqual(planner_write_problems(mutated), [])
+
     def test_the_board_write_verifier_catches_mutants(self):
         base = tc.source_text()
         self.assertEqual(board_write_problems(base), [])
         good = "sl_product.write_area_file(root, rel, content, etag)"
-        self.assertEqual(base.count(good), 1)
+        self.assertEqual(base.count(good), 2)   # `_board_write` (la primera) y `_planner_write`
         mutants = {
-            "keyword": base.replace(good, "sl_product.write_area_file(root, rel, content, etag=etag)"),
-            "replace-invalid": base.replace(good, "sl_product.write_area_file(root, rel, content, etag, True)"),
-            "other-arg": base.replace(good, "sl_product.write_area_file(root, rel, text, etag)"),
-            "no-call": base.replace(good, "None"),
+            "keyword": base.replace(good, "sl_product.write_area_file(root, rel, content, etag=etag)", 1),
+            "replace-invalid": base.replace(good, "sl_product.write_area_file(root, rel, content, etag, True)", 1),
+            "other-arg": base.replace(good, "sl_product.write_area_file(root, rel, text, etag)", 1),
+            "no-call": base.replace(good, "None", 1),
             "second-call": base + "\ndef _board_write2(root, rel, content, etag):\n    return sl_product.write_area_file(root, rel, content, etag)\n",
             "new-caller": base + "\ndef _sneaky(root, rel, content, etag):\n    return _board_write(root, rel, content, etag)\n",
             "engine-writes-directly": base.replace("    cur = {\"cards\": dict(mapping[\"cards\"]), \"etag\": files[\"map_etag\"], \"saved\": False, \"writing\": False}\n",
@@ -1076,7 +1140,8 @@ class StaticGuarantees(unittest.TestCase):
         text = tc.source_text()
         self.assertEqual(product_problems(text), [])
         self.assertEqual(board_write_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 5)   # `_prd_write`, `_backlog_write` (T4), `_sprint_write` (T5), `_release_write` (13B, T2) y `_board_write` (c05)
+        self.assertEqual(planner_write_problems(text), [])
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 6)   # `_prd_write`, `_backlog_write` (T4), `_sprint_write` (T5), `_release_write` (13B, T2), `_board_write` (c05) y `_planner_write` (c37, T8a)
         # el resto de los verificadores de sl_cli siguen limpios con el codigo nuevo
         for verifier in (tc.write_problems, tc.os_problems, tc.ui_config_problems, tc.process_problems, tc.mkdir_problems,
                          tc.scandir_problems, tc.unlink_problems, tc.ctypes_problems, tc.cwd_problems,

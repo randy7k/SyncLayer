@@ -855,10 +855,20 @@ def static_problems(source):
 class Static(unittest.TestCase):
     def read(self):
         with open(SCRIPT, "rb") as handle:
-            data = handle.read()
-        text = data.decode("ascii")
+            return self.normalized(handle.read())
+
+    def normalized(self, data):
+        """ASCII con CRLF convertido a LF (con core.autocrlf el arbol de trabajo puede estar en CRLF) y SIN ningun `\\r` suelto."""
+        text = data.decode("ascii").replace("\r\n", "\n")
         self.assertNotIn("\r", text)
         return text
+
+    def test_crlf_is_normalized_but_a_stray_cr_still_fails(self):
+        self.assertEqual(self.normalized(b"a\r\nb\r\n"), "a\nb\n")
+        for bad in (b"a\rb\n", b"a\r\r\nb\n", b"a\nb\r"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(AssertionError):
+                    self.normalized(bad)
 
     def test_the_script_has_no_network_process_or_os_of_its_own(self):
         self.assertEqual(static_problems(self.read()), [])

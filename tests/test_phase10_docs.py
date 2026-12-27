@@ -77,11 +77,12 @@ COMMANDS_REQUIRED = (
     # Fase 13A, T17: el README suma los tres comandos de producto (once comandos, diez subcomandos); lo fija tests/test_phase13a_docs.py.
     # Fase 13B, T10: el README suma `release` (doce comandos, once subcomandos); lo fija tests/test_phase13b_docs.py.
     # c05, T10a: suma `board` (trece comandos, doce subcomandos); lo fija tests/test_c05_docs.py.
-    ("son trece comandos", r"\bSon trece\b"),
+    # c37: suma `planner` (catorce comandos, trece subcomandos); lo fija tests/test_c37_docs.py.
+    ("son catorce comandos", r"\bSon catorce\b"),
     ("dieciseis skills", r"diecis.is skills"),
     ("clear es hibrida", r"h.brida.{0,300}clear|clear.{0,300}h.brida"),
     ("la fila de /sl-clear", r"`/sl-clear` y `/synclayer-clear`"),
-    ("doce subcomandos de sl_cli", r"Los doce subcomandos de `tools/sl_cli\.py`"),
+    ("trece subcomandos de sl_cli", r"Los trece subcomandos de `tools/sl_cli\.py`"),
     ("handoff sin subcomando", r"`?handoff`? no tiene subcomando"),
     ("clear: dos pasos con huella", r"clear.{0,600}Huella del borrado"),
     ("clear: no ejecuta /clear", r"no ejecuta `?/clear`?"),
@@ -209,11 +210,11 @@ def layout_problems(md):
 
 # --- guia docs/agentes.md (archivo gestionado y transformado) ------------------------------------------------------------
 GUIDE_REQUIRED = (
-    ("trece comandos (la guia sumo `board` en c05, T8)", r"\bTrece comandos\b|\btrece comandos\b"),
+    ("catorce comandos (la guia sumo `planner` en c37)", r"\bCatorce comandos\b|\bcatorce comandos\b"),
     ("/sl-clear", r"`/sl-clear`"),
     ("/sl-clear resume", r"`/sl-clear resume`"),
     ("el prefijo /synclayer-clear", r"/synclayer-clear"),
-    ("veintiseis skills", r"veinti.{0,2}is skills"),
+    ("veintiocho skills", r"veinti.{0,2}cho skills"),
     ("el archivo de traspaso", r"\.synclayer/sl-handoff\.md"),
     ("clear: sin verificar en su vineta", r"- `/sl-clear.{0,2500}(sin verificar|no verificad|no est. verificad)"),
 )
@@ -348,9 +349,9 @@ class ReadmeCommands(unittest.TestCase):
                 self.assertNotEqual(mutated, self.md)
                 self.assertIn("README Comandos: falta: " + label, commands_problems(mutated))
 
-    def test_the_tables_cover_thirteen_commands_and_twelve_subcommands(self):
-        self.assertEqual(len(p8r.ALL_COMMANDS), 13)
-        self.assertEqual(len(p8r.SUBCOMMANDS), 12)
+    def test_the_tables_cover_fourteen_commands_and_thirteen_subcommands(self):
+        self.assertEqual(len(p8r.ALL_COMMANDS), 14)
+        self.assertEqual(len(p8r.SUBCOMMANDS), 13)
         self.assertIn("clear", p8r.ALL_COMMANDS)
         sec = section(self.md, COMMANDS_TITLE)
         mutated = self.md.replace(sec, sec.replace("`/synclayer-clear`", "`/x`"), 1)

@@ -66,9 +66,9 @@ BRANCH = r"feat/producto-prd-sprints"
 # Los doce comandos y los once subcomandos (13B, T10: el andamio RELEASE_PENDING se retiro): la verdad sale del codigo.
 # Los conteos de la 13A (once y diez) quedan como historia; los fija ahora tests/test_phase13b_docs.py.
 # c05, T10a: el andamio BOARD_PENDING se retiro; los conteos vigentes (trece y doce) los fija tests/test_c05_docs.py.
-# c34: `planner` queda fuera de los conteos documentados (andamio PLANNER_PENDING de tests/test_phase8_readme.py; lo retira la tarjeta c37).
-COMMANDS = tuple(c for c in bc.COMMANDS if c not in p8r.PLANNER_PENDING)
-SUBCOMMANDS = tuple(c for c in sl_cli.COMMANDS if c not in p8r.PLANNER_PENDING)
+# c37: el andamio de `planner` se retiro; los conteos vigentes (catorce y trece) salen del codigo y los fija tests/test_c37_docs.py.
+COMMANDS = tuple(bc.COMMANDS)
+SUBCOMMANDS = tuple(sl_cli.COMMANDS)
 PRODUCT = ("prd", "backlog", "sprint")
 # La Fase 13A cierra el 2026-12-15 con la suite completa corrida por modulos y en serie: 18 de 18 (T1 a T17 y el cierre).
 PHASE13A_CLOSED = 18
@@ -200,10 +200,10 @@ README_LIMITS_STALE = (
 
 # "Comandos": once comandos, diez subcomandos, las filas salen del codigo.
 README_CMD_REQUIRED = (
-    ("son trece comandos", r"\bson trece\b.{0,100}comandos|trece comandos"),
-    ("veintiseis skills", r"veinti.{0,2}is skills"),
-    ("doce subcomandos de sl_cli", r"doce subcomandos"),
-    ("el lanzador acepta los mismos doce", r"lanzador acepta los mismos doce"),
+    ("son catorce comandos", r"\bson catorce\b.{0,100}comandos|catorce comandos"),
+    ("veintiocho skills", r"veinti.{0,2}cho skills"),
+    ("trece subcomandos de sl_cli", r"trece subcomandos"),
+    ("el lanzador acepta los mismos trece", r"lanzador acepta los mismos trece"),
     ("prd, backlog y sprint los invoca solo el usuario", r"`sprint`.{0,160}invoca\w* s.lo el usuario"),
     ("la fila de prd dice que escribe product.json", r"\| `prd` \|.{0,900}product\.json"),
     ("la fila de backlog nombra admit y cancel", r"\| `backlog` \|.{0,1200}admit.{0,600}cancel"),
@@ -395,9 +395,9 @@ def _sub_table():
     return "| Subcomando | Que hace | Escribe |\n|---|---|---|\n" + "".join(rows[c] for c in SUBCOMMANDS)
 
 
-FIX_CMD = ("Los comandos `/sl-*` ... Son trece comandos y cada uno existe con dos prefijos: veintiseis skills en total (ver [Flujo de producto](#flujo-de-producto)).\n\n"
+FIX_CMD = ("Los comandos `/sl-*` ... Son catorce comandos y cada uno existe con dos prefijos: veintiocho skills en total (ver [Flujo de producto](#flujo-de-producto)).\n\n"
            + _cmd_table() + "\nLos comandos `level`, `handoff`, `prd`, `backlog` y `sprint` los invoca solo el usuario.\n\n"
-           "Los doce subcomandos de `tools/sl_cli.py` ...; el lanzador acepta los mismos doce. `prd`, `backlog` y `sprint` escriben en dos "
+           "Los trece subcomandos de `tools/sl_cli.py` ...; el lanzador acepta los mismos trece. `prd`, `backlog` y `sprint` escriben en dos "
            "pasos con huella.\n\n" + _sub_table())
 FIX_STRUCTURE = "".join("- `%s`: x.\n" % n for n in (
     "tools/sl_product.py", "tests/product_ref.py", "tests/test_sl_product.py", "tests/test_sl_prd.py", "tests/test_sl_backlog.py",
@@ -527,11 +527,11 @@ def readme_global_problems(md):
 def command_truth_problems():
     """La verdad del codigo: doce comandos, once subcomandos, lanzador y sl_cli iguales."""
     out = []
-    if len(COMMANDS) != 13:
-        out.append("build_commands.COMMANDS tiene %d comandos, no trece" % len(COMMANDS))
-    if len(SUBCOMMANDS) != 12:
-        out.append("sl_cli.COMMANDS tiene %d subcomandos, no doce" % len(SUBCOMMANDS))
-    if sorted(SUBCOMMANDS) != sorted(c for c in p8r.launcher.SUBCOMMANDS if c not in p8r.PLANNER_PENDING):
+    if len(COMMANDS) != 14:
+        out.append("build_commands.COMMANDS tiene %d comandos, no catorce" % len(COMMANDS))
+    if len(SUBCOMMANDS) != 13:
+        out.append("sl_cli.COMMANDS tiene %d subcomandos, no trece" % len(SUBCOMMANDS))
+    if sorted(SUBCOMMANDS) != sorted(p8r.launcher.SUBCOMMANDS):
         out.append("sl_cli.COMMANDS y launcher.SUBCOMMANDS difieren")
     if set(COMMANDS) != set(SUBCOMMANDS) | {"handoff"}:
         out.append("los comandos no son los subcomandos mas handoff")

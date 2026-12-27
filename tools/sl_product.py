@@ -156,6 +156,8 @@ _REASON_TEXT = (
     ("release_date", "la fecha es anterior a la del ultimo release"),
     ("bad_board_file", "board.json no es valido"),
     ("bad_board_map", "board-map.json no es valido"),
+    ("bad_planner_file", "planner.json no es valido"),
+    ("bad_planner_map", "planner-map.json no es valido"),
     ("io_bad_path", "la ruta no es de la lista cerrada del area del producto"),
     ("io_unreadable", "no se pudo leer o comprobar la carpeta o el archivo"),
     ("io_link", "hay un enlace, una junction o un punto de reanalisis"),
@@ -1599,14 +1601,17 @@ _SPRINT_NAME_RE = re.compile(SPRINT_PATTERN + "\\.md\\Z")
 _OWN_TMP = re.compile("\\.[A-Za-z0-9._-]{1,80}\\.[0-9a-f]{16}\\.tmp\\Z")
 BOARD_MAX_BYTES = 1024
 BOARDMAP_MAX_BYTES = 65536
+PLANNER_MAX_BYTES = 1024
+PLANNERMAP_MAX_BYTES = 65536
 AREA_LIMITS = {"state": STATE_MAX_BYTES, "prd": PRD_MAX_BYTES, "card": CARD_MAX_BYTES, "sprint": SPRINT_MAX_BYTES,
-               "board": BOARD_MAX_BYTES, "boardmap": BOARDMAP_MAX_BYTES}
+               "board": BOARD_MAX_BYTES, "boardmap": BOARDMAP_MAX_BYTES,
+               "planner": PLANNER_MAX_BYTES, "plannermap": PLANNERMAP_MAX_BYTES}
 AreaFile = collections.namedtuple("AreaFile", "text etag")
 
 
 def area_rel_kind(rel):
     """Ruta relativa a docs/product/ -> (clase, partes). Lista cerrada: `product.json`, `PRD.md`, `board.json`,
-    `board-map.json`, `cards/<clave>-<slug>.md` y `sprints/s<N>.md`; cualquier otra cosa (tambien una ruta con `..`,
+    `board-map.json`, `planner.json`, `planner-map.json`, `cards/<clave>-<slug>.md` y `sprints/s<N>.md`; cualquier otra cosa (tambien una ruta con `..`,
     barra invertida, NUL o salto de linea) es io_bad_path. Ningun argumento de una orden es una ruta: la clave y el
     slug salen de regex cerradas."""
     if type(rel) is not str:
@@ -1617,6 +1622,10 @@ def area_rel_kind(rel):
         return "board", (rel,)
     if rel == "board-map.json":
         return "boardmap", (rel,)
+    if rel == "planner.json":
+        return "planner", (rel,)
+    if rel == "planner-map.json":
+        return "plannermap", (rel,)
     if rel == "PRD.md":
         return "prd", (rel,)
     parts = tuple(rel.split("/"))
@@ -1651,6 +1660,19 @@ def _validate_area_text(kind, parts, text):
             failed = True
         if failed:   # el error se lanza fuera del except: sin contexto ni texto del analizador
             _fail("bad_board_file" if kind == "board" else "bad_board_map")
+    elif kind in ("planner", "plannermap"):
+        # importacion diferida, igual que board: sl_plannermap importa sl_product al cargar
+        import sl_plannermap
+        failed = False
+        try:
+            if kind == "planner":
+                sl_plannermap.parse_planner(text)
+            else:
+                sl_plannermap.parse_map(text)
+        except sl_plannermap.MapError:
+            failed = True
+        if failed:   # fuera del except: sin contexto ni texto del analizador
+            _fail("bad_planner_file" if kind == "planner" else "bad_planner_map")
     else:
         checked = _check_text(text, SPRINT_MAX_BYTES, False)
         if checked.split("\n", 1)[0] != SPRINT_MARKER:
@@ -1682,10 +1704,10 @@ def mirror_card_text(text, filename, sprint, status, branch):
 
 
 def _to_lf(kind, text):
-    """Texto de un archivo del area con CRLF convertido a LF para las clases tarjeta, estado, sprint, board y boardmap (el PRD ya tiene su
+    """Texto de un archivo del area con CRLF convertido a LF para las clases tarjeta, estado, sprint, board, boardmap, planner y plannermap (el PRD ya tiene su
     hash canonico y sus analizadores admiten CRLF, asi que se devuelve tal cual). Un retorno de carro suelto se deja: lo
     rechaza el analizador."""
-    if kind in ("state", "card", "sprint", "board", "boardmap"):
+    if kind in ("state", "card", "sprint", "board", "boardmap", "planner", "plannermap"):
         return text.replace("\r\n", "\n")
     return text
 
@@ -1699,7 +1721,7 @@ def _etag_of(raw):
 
 def _current_is_valid(kind, parts, raw):
     """True si los bytes del archivo ACTUAL pasan el analizador de su clase (tras normalizar CRLF a LF en tarjeta,
-    estado, sprint, board y boardmap). Sirve para no reemplazar sin querer un archivo que ya era invalido."""
+    estado, sprint, board, boardmap, planner y plannermap). Sirve para no reemplazar sin querer un archivo que ya era invalido."""
     ok = False
     try:
         _validate_area_text(kind, parts, _to_lf(kind, raw.decode("utf-8")))
@@ -1712,7 +1734,7 @@ def _current_is_valid(kind, parts, raw):
 # --- SECCION DE E/S (T2) ---
 # Todo lo que usa `os`, `stat`, `ntpath` o `ui_config` vive en las funciones de IO_FUNCTIONS (tests/test_sl_product.py).
 # Un error se lanza siempre fuera de todo `except` para que su __context__ quede vacio (sin texto del sistema).
-# Lectura: el texto de una tarjeta, del estado, de un sprint, de board y de boardmap sale con CRLF convertido a LF (un checkout con
+# Lectura: el texto de una tarjeta, del estado, de un sprint, de board, de boardmap, de planner y de plannermap sale con CRLF convertido a LF (un checkout con
 # core.autocrlf los deja en CRLF); el etag es SIEMPRE el SHA-256 de los bytes CRUDOS leidos. Escritura: los bytes que se
 # graban son LF (el archivo pasa a LF), asi que el espejo ya no es byte a byte sobre un CRLF de entrada, solo sobre el
 # texto normalizado; el PRD se devuelve y se graba tal cual.
@@ -1887,8 +1909,8 @@ def _current_bytes(dest, limit):
 
 def read_area_file(root, rel):
     """Lee `rel` (lista cerrada, ver area_rel_kind) bajo `<root>/docs/product/`. Devuelve AreaFile(text, etag) con el
-    texto UTF-8 (BOM incluido: lo juzgan los analizadores; CRLF convertido a LF en tarjeta, estado, sprint, board y
-    boardmap, y tal cual en el PRD) y el etag (SHA-256 de los bytes CRUDOS leidos), o None si el archivo o alguna de sus carpetas no
+    texto UTF-8 (BOM incluido: lo juzgan los analizadores; CRLF convertido a LF en tarjeta, estado, sprint, board,
+    boardmap, planner y plannermap, y tal cual en el PRD) y el etag (SHA-256 de los bytes CRUDOS leidos), o None si el archivo o alguna de sus carpetas no
     existe. Tope por clase (AREA_LIMITS) sobre lo leido; un enlace, junction, carpeta con el nombre del archivo, mas de
     un enlace duro, UTF-8 invalido o un tope superado lanzan ProductError (io_*, too_big). Tras leer repite el lstat de
     la cadena de carpetas (io_changed si alguna cambio de identidad, tambien cuando no hay archivo). No escribe nada.
@@ -2085,7 +2107,7 @@ def write_area_file(root, rel, text, etag, replace_invalid=False):
     existe, o un renombrado que no pisa (os.rename en Windows, os.link en POSIX) con ETAG_ABSENT. `etag` es el de
     read_area_file, o ETAG_ABSENT si el archivo no debe existir (solo entonces se crean las carpetas que falten, una a
     una). Devuelve el etag nuevo (SHA-256 de los bytes grabados: el texto tal cual en UTF-8; para tarjeta, estado,
-    sprint, board y boardmap son LF, el PRD se graba tal cual). Si el archivo actual existe pero no es valido para su clase (tras
+    sprint, board, boardmap, planner y plannermap son LF, el PRD se graba tal cual). Si el archivo actual existe pero no es valido para su clase (tras
     normalizar CRLF a LF), no se reemplaza (io_invalid_file) salvo replace_invalid=True (parecido a
     ui_config.write_config, pero no igual). replace_invalid NO sirve para un archivo mayor que el tope de su clase
     (too_big, antes de comparar) y, para uno no UTF-8, solo si quien llama calcula el SHA-256 de los bytes crudos por su

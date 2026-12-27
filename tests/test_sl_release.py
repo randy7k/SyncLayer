@@ -2197,7 +2197,7 @@ def release_problems(text):
         names = [a.id if isinstance(a, ast.Name) else None for a in call.args]
         if names != RELEASE_WRITER_ARGS or call.keywords:
             problems.append(("release-write-args", None, call.lineno))
-    if len(calls) != 5:   # prd, backlog, sprint, release y board (c05)
+    if len(calls) != 6:   # prd, backlog, sprint, release, board (c05) y planner (c37)
         problems.append(("write-total", len(calls), None))
     for node in ast.walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)):
@@ -2326,7 +2326,7 @@ class StaticGuarantees(unittest.TestCase):
         text = tc.source_text()
         self.assertEqual(release_problems(text), [])
         self.assertEqual(release_notes_problems(text), [])
-        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 5)   # prd, backlog, sprint, release y board (c05)
+        self.assertEqual(len(re.findall(r"sl_product\.write_area_file\(", text)), 6)   # prd, backlog, sprint, release, board (c05) y planner (c37)
         self.assertEqual(tp.product_problems(text), [])
         self.assertEqual(tb.backlog_problems(text), [])
         for verifier in (tc.write_problems, tc.os_problems, tc.ui_config_problems, tc.process_problems, tc.mkdir_problems,
@@ -2429,7 +2429,7 @@ class StaticGuarantees(unittest.TestCase):
         for verifier in (tc.write_problems, tc.os_problems, tc.unlink_problems):
             self.assertNotEqual(verifier(base + "\ndef _release_notes_write2(tmp, flags):\n    os.open(tmp, flags, 0o600)\n    os.replace(tmp, tmp)\n    os.unlink(tmp)\n"), [])
 
-    def test_the_five_write_calls_are_the_closed_list(self):
+    def test_the_six_write_calls_are_the_closed_list(self):
         tree = ast.parse(tc.source_text())
         parents = {}
         for node in ast.walk(tree):
@@ -2437,7 +2437,7 @@ class StaticGuarantees(unittest.TestCase):
                 parents[id(child)] = node
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and tc._dotted(n.func) == "sl_product.write_area_file"]
         self.assertEqual(sorted(tc._enclosing_function(c, parents) for c in calls),
-                         ["_backlog_write", "_board_write", "_prd_write", "_release_write", "_sprint_write"])
+                         ["_backlog_write", "_board_write", "_planner_write", "_prd_write", "_release_write", "_sprint_write"])
 
 
 class NoSecretsInTheModule(unittest.TestCase):

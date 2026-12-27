@@ -28,6 +28,11 @@ Reglas:
   Sprint s5, c34: `planner` (`planner login` y `planner login poll`, el inicio de sesion de Microsoft Graph en dos pasos); caben en el alfabeto y
   en MAX_ARGS. SOLO para `planner`, child_env pasa al hijo las dos variables de PLANNER_ENV_NAMES (inquilino e identificador de cliente, no
   secretos; mismas reglas que las de `board`); a ningun otro subcomando.
+  Sprint s6, c37 (T9): `planner init PLAN BUCKET [--confirm HUELLA]`, `planner read --confirm HUELLA` y `planner write CLAVE --confirm HUELLA`.
+  Los identificadores de Planner son de 28 caracteres con MAYUSCULAS, fuera del alfabeto: SOLO en las dos posiciones de `planner init` se
+  aceptan, con la regex cerrada _PLANNER_ID_RE (y sin `-` inicial, que argparse leeria como una opcion); en ninguna otra parte se amplia el
+  alfabeto. `planner init PLAN BUCKET --confirm HUELLA` tiene 6 elementos: tiene su propio tope (INIT_MAX_ARGS) y es la unica forma que lo supera;
+  `planner write cNN --confirm HUELLA --show-paths` tiene 6 elementos y MAX_ARGS lo rechaza (limite conocido, como `board write`).
   Con ellos `prd`, `backlog` y `sprint` quedan completos: el lanzador no decide nada de su gramatica, solo valida el alfabeto y delega.
 - Los argumentos del usuario tienen una lista cerrada y un alfabeto cerrado. `--target` y `--cwd` los fija este
   lanzador: si vienen en los argumentos, exit 2 sin lanzar nada.
@@ -86,11 +91,13 @@ SUBCOMMANDS = ("status", "level", "alias", "plans", "dryrun", "apply", "clear", 
 OPTION_FLAGS = ("--global", "--inherit", "--show-paths")
 CONFIRM_FLAG = "--confirm"
 MAX_ARGS = 5
+INIT_MAX_ARGS = 6   # solo `planner init PLAN BUCKET --confirm HUELLA` (T9, c37); con --show-paths serian 7 y se rechaza
 RUN_TIMEOUT = 580
 POINTER_NAME = "synclayer-source.json"
 POINTER_MAX_BYTES = 65536
 _VALUE_RE = re.compile(r"[a-z0-9_/-]{1,64}\Z")
 _TOKEN_RE = re.compile(r"[0-9a-f]{12}\Z")
+_PLANNER_ID_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{27}\Z")   # solo en las dos posiciones de `planner init` (ver args_valid)
 
 MSG_USAGE = "uso incorrecto: argumentos no validos para este comando"
 MSG_POINTER = "no se pudo leer el puntero al clon de SyncLayer; reinstala desde el clon"
@@ -162,16 +169,28 @@ def args_valid(args):
     subcomando; el resto, valores de [a-z0-9_/-]{1,64} (un valor no empieza por '-' salvo el '-' solo, que quita una
     clave), opciones de OPTION_FLAGS y la pareja --confirm con 12 hex en minuscula. Sin repetidos. Nada fuera de ahi
     (--target, --cwd, -h, abreviaturas) pasa."""
-    if type(args) is not list or not 1 <= len(args) <= MAX_ARGS:
+    # `planner init PLAN BUCKET --confirm HUELLA` tiene 6 elementos: es la unica forma con un tope propio (INIT_MAX_ARGS)
+    limit = INIT_MAX_ARGS if type(args) is list and args[:2] == ["planner", "init"] else MAX_ARGS
+    if type(args) is not list or not 1 <= len(args) <= limit:
         return False
     if any(type(a) is not str for a in args):
         return False
     if args[0] not in SUBCOMMANDS:
         return False
     seen = set()
+    ids = set()
+    if args[0] == "planner" and len(args) > 1 and args[1] == "init":
+        for index in (2, 3):
+            if index < len(args) and not args[index].startswith("--"):
+                if _PLANNER_ID_RE.match(args[index]) is None:
+                    return False
+                ids.add(index)
     i = 1
     while i < len(args):
         a = args[i]
+        if i in ids:
+            i += 1
+            continue
         if a == CONFIRM_FLAG:
             if CONFIRM_FLAG in seen or i + 1 >= len(args) or not _TOKEN_RE.match(args[i + 1]):
                 return False

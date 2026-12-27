@@ -10,7 +10,7 @@ fragmento comun). Cada plantilla se genera dos veces, para los prefijos sl y syn
 el nombre. Marcadores: {{NAME}} (nombre completo, p. ej. sl-status) y {{COMMON}} (el fragmento comun); no hay mas, y
 cualquier {{ sobrante en la salida es un error. Salida ASCII, LF y un salto final. Los comandos de STANDALONE_COMMANDS
 (handoff) no usan {{COMMON}} ni la linea de invocacion del lanzador. Los de HYBRID_COMMANDS (clear, Fase 10; prd, Fase 13A T11; backlog, T12; sprint, T13; release, Fase 13B T5) tampoco usan
-{{COMMON}}, pero SI nombran el lanzador (sus lineas de invocacion; planner, c34: dos); no pueden nombrar sl_cli ni install.ps1. SOLO la plantilla `board` (c05, T6) admite la lista cerrada BOARD_ALLOWED (git add y commit de board.json y board-map.json); SOLO la plantilla `release` admite ademas las lineas de RELEASE_ALLOWED (RELEASE_LINES mas tres de git de solo lectura o de escritura local), que incluyen `git push` y `gh` en lista cerrada; cualquier otro `gh` es un error en todas las clases. Desde la Fase 13A (T10) la
+{{COMMON}}, pero SI nombran el lanzador (sus lineas de invocacion; planner, c34: dos); no pueden nombrar sl_cli ni install.ps1. SOLO la plantilla `board` (c05, T6) admite la lista cerrada BOARD_ALLOWED (git add y commit de board.json y board-map.json) y SOLO la plantilla `planner` (c37, T10) la lista PLANNER_ALLOWED (lo mismo para planner.json y planner-map.json); SOLO la plantilla `release` admite ademas las lineas de RELEASE_ALLOWED (RELEASE_LINES mas tres de git de solo lectura o de escritura local), que incluyen `git push` y `gh` en lista cerrada; cualquier otro `gh` es un error en todas las clases. Desde la Fase 13A (T10) la
 clase hibrida admite ademas bloques cercados (las demas clases, ninguno) con ordenes de git, SOLO las de GIT_LINES (lista cerrada, plan 3.7: texto exacto, con los
 marcadores <ID>, <clave>, <N> y <rama-de-integracion> sin sustituir); cualquier otra linea cercada que nombre git es un error.
 `--check` compara con CRLF normalizado a LF (con core.autocrlf un checkout deja los archivos en CRLF; mismo criterio
@@ -103,6 +103,17 @@ BOARD_ALLOWED = (
     'git commit -m "product: board map <clave>" -- docs/product/board-map.json',
     'git commit -m "product: board unmap <clave>" -- docs/product/board-map.json',
 )
+# c37 (T10, plan 3.8): lista cerrada PROPIA de la skill `planner`, la unica que admite `git add` y commit de docs/product/planner.json y
+# docs/product/planner-map.json. GIT_LINES (22), BOARD_ALLOWED y RELEASE_LINES no cambian. <clave> sale de una linea `Escritura:` de
+# sl_cli y se revalida (c mas 2 a 4 cifras). Son 6 lineas. Sin push, tag, switch, merge, `gh` ni `git add` amplio.
+PLANNER_ALLOWED = (
+    "git branch --show-current",
+    "git status --porcelain=v1 --untracked-files=all",
+    "git add -- docs/product/planner.json",
+    'git commit -m "product: planner init" -- docs/product/planner.json',
+    "git add -- docs/product/planner-map.json",
+    'git commit -m "product: planner map <clave>" -- docs/product/planner-map.json',
+)
 _GIT_WORD = re.compile(r"(?<![\w-])git(?![\w-])", re.IGNORECASE)
 _GH_WORD = re.compile(r"(?<![\w-])gh(?![\w-])", re.IGNORECASE)
 COMMANDS = LAUNCHER_COMMANDS + STANDALONE_COMMANDS + HYBRID_COMMANDS
@@ -177,6 +188,8 @@ def _allowed_for(command):
         return RELEASE_ALLOWED
     if command == "board":
         return BOARD_ALLOWED
+    if command == "planner":
+        return PLANNER_ALLOWED
     return None
 
 

@@ -41,7 +41,7 @@
     },
     {
       "path": "docs/agentes.md",
-      "sha256": "ca53b7349954ec9f8d23cb95590152163b433d175b883f12e27ec43ed64f53bd"
+      "sha256": "01cb4792a61a6faf90da8fb4dff54bf4857eb79423cd3ab995909f290800d621"
     },
     {
       "path": "hooks/agent_guard.py",
@@ -49,7 +49,7 @@
     },
     {
       "path": "rules/agentes.md",
-      "sha256": "53e5d9016c7c8c9311cfed8d598688882678d4dae0befd3feb973f9751b8f94f"
+      "sha256": "55acb2d9645e694f3506b5babce32a0529ff48d44b4c9a89e6f8efbf531aeba7"
     },
     {
       "path": "skills/sl-alias/SKILL.md",
@@ -85,7 +85,7 @@
     },
     {
       "path": "skills/sl-planner/SKILL.md",
-      "sha256": "51a59cc715447cbea48859adabf5a6f45372e7e8b593d922abe3da9b6ffe3763"
+      "sha256": "c381b0777069544e8977bb7c60045f1debc194e4caa4e2651da2d06b20b15189"
     },
     {
       "path": "skills/sl-plans/SKILL.md",
@@ -141,7 +141,7 @@
     },
     {
       "path": "skills/synclayer-planner/SKILL.md",
-      "sha256": "903ab69bc528d9594f7e7c83aa468c68de6dc74ce96094dc379e03fcb72fc464"
+      "sha256": "659c4b1acdcdc56dfc5504f8c2d5ffe08d844994fdec3600ce04b021a658b7f7"
     },
     {
       "path": "skills/synclayer-plans/SKILL.md",
@@ -165,7 +165,7 @@
     },
     {
       "path": "synclayer/launcher.py",
-      "sha256": "cbed75be81433b435097e8720663764d0f8df699641b17105ff1914990c997a3"
+      "sha256": "7aa116ed218327facc5d2aa812542e2972c4bf2f2607eb9dd5654397e9feb846"
     }
   ]
 }
