@@ -7,8 +7,8 @@ priority: 190
 estimate: 8
 dependencies: c36
 sprint: s6
-status: To Do
-branch: -
+status: In Progress
+branch: card/s6-c37-comando-planner
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
