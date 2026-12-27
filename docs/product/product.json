@@ -36,7 +36,7 @@
   "c34": {"id": "s5-c34-skill-inicio-sesion-graph", "intervals": [["2026-12-26T06:20:29Z", "2026-12-26T15:38:48Z"]], "measure": {"agent_seconds": 5002, "cache_creation_tokens": 2118646, "cache_read_tokens": 64208519, "calls": 7, "doubtful": 0, "input_tokens": 456, "output_tokens": 192600, "requests": 228, "wall_seconds": 33499}, "points": 5, "release": "1.1.0", "slug": "skill-inicio-sesion-graph", "sprint": 5, "state": "done"},
   "c35": {"id": "s5-c35-cliente-graph-planner", "intervals": [["2026-12-26T19:08:56Z", "2026-12-26T19:34:50Z"]], "measure": {"agent_seconds": 1662, "cache_creation_tokens": 1313470, "cache_read_tokens": 29562580, "calls": 4, "doubtful": 0, "input_tokens": 206, "output_tokens": 178559, "requests": 103, "wall_seconds": 1554}, "points": 8, "release": "1.1.0", "slug": "cliente-graph-planner", "sprint": 5, "state": "done"},
   "c36": {"id": "s5-c36-prueba-real-planner", "intervals": [["2026-12-26T19:38:52Z", "2026-12-26T19:58:56Z"]], "measure": {"agent_seconds": 1227, "cache_creation_tokens": 1224124, "cache_read_tokens": 21801270, "calls": 4, "doubtful": 0, "input_tokens": 160, "output_tokens": 120600, "requests": 80, "wall_seconds": 1204}, "points": 3, "release": "1.1.0", "slug": "prueba-real-planner", "sprint": 5, "state": "done"},
-  "c37": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "comando-planner", "sprint": null, "state": "backlog"}
+  "c37": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "comando-planner", "sprint": 6, "state": "todo"}
  },
  "config": {"budget_tokens": 350000000, "cap_days": 14, "integration_branch": "main"},
  "prd": {"approved": "2026-12-26T05:07:14Z", "sha256": "73ee88bcd3d9074379a9aebac568e86b42db75d5cd1040b34133c4e197d90697"},
@@ -49,7 +49,8 @@
   {"added": ["c18", "c19", "c20"], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-25T02:51:32Z", "committed": ["c10", "c11", "c12", "c13", "c14"], "dropped": ["c10", "c11", "c12", "c13", "c14"], "measured_tokens": 248300846, "n": 2, "points_committed": 28, "points_done": 18, "started": "2026-12-24T17:09:03Z", "state": "closed"},
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T03:02:17Z", "committed": ["c06", "c08", "c09", "c07"], "dropped": ["c09"], "measured_tokens": 213438305, "n": 3, "points_committed": 18, "points_done": 16, "started": "2026-12-25T13:35:27Z", "state": "closed"},
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T05:13:38Z", "committed": ["c09"], "dropped": [], "measured_tokens": 7352104, "n": 4, "points_committed": 2, "points_done": 0, "started": "2026-12-26T04:06:31Z", "state": "closed"},
-  {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T21:09:09Z", "committed": ["c32", "c33", "c34", "c35", "c36"], "dropped": [], "measured_tokens": 161931469, "n": 5, "points_committed": 29, "points_done": 29, "started": "2026-12-26T05:21:05Z", "state": "closed"}
+  {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T21:09:09Z", "committed": ["c32", "c33", "c34", "c35", "c36"], "dropped": [], "measured_tokens": 161931469, "n": 5, "points_committed": 29, "points_done": 29, "started": "2026-12-26T05:21:05Z", "state": "closed"},
+  {"added": [], "budget_tokens": null, "cap_days": null, "closed": null, "committed": ["c37"], "dropped": [], "measured_tokens": null, "n": 6, "points_committed": null, "points_done": null, "started": null, "state": "planning"}
  ],
  "version": "1.1.0"
 }
