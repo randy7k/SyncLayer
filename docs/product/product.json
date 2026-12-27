@@ -50,7 +50,7 @@
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T03:02:17Z", "committed": ["c06", "c08", "c09", "c07"], "dropped": ["c09"], "measured_tokens": 213438305, "n": 3, "points_committed": 18, "points_done": 16, "started": "2026-12-25T13:35:27Z", "state": "closed"},
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T05:13:38Z", "committed": ["c09"], "dropped": [], "measured_tokens": 7352104, "n": 4, "points_committed": 2, "points_done": 0, "started": "2026-12-26T04:06:31Z", "state": "closed"},
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T21:09:09Z", "committed": ["c32", "c33", "c34", "c35", "c36"], "dropped": [], "measured_tokens": 161931469, "n": 5, "points_committed": 29, "points_done": 29, "started": "2026-12-26T05:21:05Z", "state": "closed"},
-  {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": null, "committed": ["c37"], "dropped": [], "measured_tokens": null, "n": 6, "points_committed": 8, "points_done": null, "started": "2026-12-27T04:16:41Z", "state": "open"}
+  {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": null, "committed": ["c37"], "dropped": [], "measured_tokens": 0, "n": 6, "points_committed": 8, "points_done": null, "started": "2026-12-27T04:16:41Z", "state": "open"}
  ],
  "version": "1.1.0"
 }
