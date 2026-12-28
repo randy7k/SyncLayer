@@ -37,7 +37,7 @@
   "c35": {"id": "s5-c35-cliente-graph-planner", "intervals": [["2026-12-26T19:08:56Z", "2026-12-26T19:34:50Z"]], "measure": {"agent_seconds": 1662, "cache_creation_tokens": 1313470, "cache_read_tokens": 29562580, "calls": 4, "doubtful": 0, "input_tokens": 206, "output_tokens": 178559, "requests": 103, "wall_seconds": 1554}, "points": 8, "release": "1.1.0", "slug": "cliente-graph-planner", "sprint": 5, "state": "done"},
   "c36": {"id": "s5-c36-prueba-real-planner", "intervals": [["2026-12-26T19:38:52Z", "2026-12-26T19:58:56Z"]], "measure": {"agent_seconds": 1227, "cache_creation_tokens": 1224124, "cache_read_tokens": 21801270, "calls": 4, "doubtful": 0, "input_tokens": 160, "output_tokens": 120600, "requests": 80, "wall_seconds": 1204}, "points": 3, "release": "1.1.0", "slug": "prueba-real-planner", "sprint": 5, "state": "done"},
   "c37": {"id": "s6-c37-comando-planner", "intervals": [["2026-12-27T04:25:33Z", "2026-12-27T13:39:09Z"]], "measure": {"agent_seconds": 77704, "cache_creation_tokens": 8751731, "cache_read_tokens": 186474605, "calls": 5, "doubtful": 0, "input_tokens": 1200, "output_tokens": 589662, "requests": 579, "wall_seconds": 33216}, "points": 8, "release": null, "slug": "comando-planner", "sprint": 6, "state": "done"},
-  "c38": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "seleccion-fuente-token-planner", "sprint": null, "state": "backlog"},
+  "c38": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "seleccion-fuente-token-planner", "sprint": 7, "state": "todo"},
   "c39": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "resolucion-segura-az", "sprint": null, "state": "backlog"},
   "c40": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "token-azcli-en-memoria", "sprint": null, "state": "backlog"},
   "c41": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "inquilino-sesion-azcli", "sprint": null, "state": "backlog"},
@@ -57,7 +57,8 @@
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T03:02:17Z", "committed": ["c06", "c08", "c09", "c07"], "dropped": ["c09"], "measured_tokens": 213438305, "n": 3, "points_committed": 18, "points_done": 16, "started": "2026-12-25T13:35:27Z", "state": "closed"},
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T05:13:38Z", "committed": ["c09"], "dropped": [], "measured_tokens": 7352104, "n": 4, "points_committed": 2, "points_done": 0, "started": "2026-12-26T04:06:31Z", "state": "closed"},
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T21:09:09Z", "committed": ["c32", "c33", "c34", "c35", "c36"], "dropped": [], "measured_tokens": 161931469, "n": 5, "points_committed": 29, "points_done": 29, "started": "2026-12-26T05:21:05Z", "state": "closed"},
-  {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-27T19:19:38Z", "committed": ["c37"], "dropped": [], "measured_tokens": 195817198, "n": 6, "points_committed": 8, "points_done": 8, "started": "2026-12-27T04:16:41Z", "state": "closed"}
+  {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-27T19:19:38Z", "committed": ["c37"], "dropped": [], "measured_tokens": 195817198, "n": 6, "points_committed": 8, "points_done": 8, "started": "2026-12-27T04:16:41Z", "state": "closed"},
+  {"added": [], "budget_tokens": null, "cap_days": null, "closed": null, "committed": ["c38"], "dropped": [], "measured_tokens": null, "n": 7, "points_committed": null, "points_done": null, "started": null, "state": "planning"}
  ],
  "version": "1.1.0"
 }
