@@ -2612,7 +2612,8 @@ class PlannerArguments(Base):
         import secrets as sec
         planner = {name: "v" + sec.token_hex(8) for name in L.PLANNER_ENV_NAMES}
         trello = {name: "v" + sec.token_hex(8) for name in L.BOARD_ENV_NAMES}
-        self.assertEqual(len(L.PLANNER_ENV_NAMES), 2)
+        self.assertEqual(len(L.PLANNER_ENV_NAMES), 3)
+        self.assertIn("SYNCLAYER_PLANNER_TOKEN_SOURCE", L.PLANNER_ENV_NAMES)   # c38
         both = dict(planner)
         both.update(trello)
         for sub in sorted(L.SUBCOMMANDS):

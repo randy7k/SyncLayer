@@ -14,8 +14,8 @@ Cache: `%LOCALAPPDATA%\\SyncLayer\\planner\\token.bin` y `pending.bin`, cifrados
 por `ctypes`, que solo aparece en `_dpapi_protect` y `_dpapi_unprotect`. La proteccion es inyectable (`protector`) para las pruebas.
 Fuera de Windows no hay DPAPI: todo camino falla cerrado con `unavailable` y no escribe nada.
 
-Entorno: `_read_env` es la UNICA funcion que mira `os.environ`; lee `SYNCLAYER_PLANNER_TENANT`, `SYNCLAYER_PLANNER_CLIENT_ID` y
-`LOCALAPPDATA`. Un valor con otra forma es `bad_config` o `bad_cache_path` sin eco. Nada de este modulo imprime ni registra.
+Entorno: `_read_env` es la UNICA funcion que mira `os.environ`; lee `SYNCLAYER_PLANNER_TENANT`, `SYNCLAYER_PLANNER_CLIENT_ID`,
+`SYNCLAYER_PLANNER_TOKEN_SOURCE` (c38) y `LOCALAPPDATA`. Un valor con otra forma es `bad_config` o `bad_cache_path` sin eco. Nada de este modulo imprime ni registra.
 
 Errores: `MsAuthError(reason)` con `reason` de REASONS y mensaje FIJO sin datos, lanzado fuera de todo `except` (sin `__context__`
 con texto del socket, de TLS o del JSON). Ni el refresh token, ni el token de acceso, ni el `device_code` van a un mensaje, repr,
@@ -50,6 +50,11 @@ CODE_MAX_SECONDS = 900
 ENV_TENANT = "SYNCLAYER_PLANNER_TENANT"
 ENV_CLIENT_ID = "SYNCLAYER_PLANNER_CLIENT_ID"
 ENV_LOCALAPPDATA = "LOCALAPPDATA"
+# Fuente del token (tarjeta c38, FR-15 f): SOLO esta variable de entorno la elige; ningun archivo del repositorio. Ausente = codigo de
+# dispositivo; `azcli` = Azure CLI (reconocida, sin conectar); cualquier otro valor (tambien vacio) no se reconoce y falla cerrado.
+ENV_TOKEN_SOURCE = "SYNCLAYER_PLANNER_TOKEN_SOURCE"
+SOURCE_DEVICE = "device"
+SOURCE_AZCLI = "azcli"
 CACHE_DIRS = ("SyncLayer", "planner")
 TOKEN_FILE = "token.bin"
 PENDING_FILE = "pending.bin"
@@ -141,6 +146,19 @@ def read_config(source=None):
     client_id = env.get(ENV_CLIENT_ID) if hasattr(env, "get") else None
     env = None
     return MsConfig(tenant, client_id)
+
+
+def read_token_source(source=None):
+    """La fuente del token: SOURCE_DEVICE (variable ausente), SOURCE_AZCLI (valor exacto `azcli`) o None (cualquier otro valor: no se reconoce,
+    nunca se repite ni cae a otra fuente). Lee solo ENV_TOKEN_SOURCE (de os.environ o de un Mapping inyectado). No lanza, no imprime."""
+    env = _read_env((ENV_TOKEN_SOURCE,)) if source is None else source
+    value = env.get(ENV_TOKEN_SOURCE) if hasattr(env, "get") else None
+    env = None
+    if value is None:
+        return SOURCE_DEVICE
+    if type(value) is str and value == SOURCE_AZCLI:
+        return SOURCE_AZCLI
+    return None
 
 
 def default_root(source=None):

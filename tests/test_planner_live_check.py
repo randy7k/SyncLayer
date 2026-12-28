@@ -981,7 +981,7 @@ class Static(unittest.TestCase):
         self.assertNotIn("login.microsoftonline.com", source)
 
     def test_the_script_never_prints_a_token_attribute(self):
-        source = self.read()
+        source = self.read().replace("read_token_source", "")   # c38: la unica lectura permitida es la de la fuente, que no es un token
         for word in ("bearer_header", "_token", "access_token", "refresh_token", "device_code", "Authorization"):
             self.assertNotIn(word, source, word)
 
@@ -1097,6 +1097,51 @@ class ClosingDocs(unittest.TestCase):
         body = history_ref.section_with(read_text(HISTORY), r"c36") or ""
         start = body.find("c36")
         self.assertEqual(promise_hits(body[start:start + 6000]), [])
+
+
+class TokenSource(Base):
+    """c38: con la fuente azcli o un valor no reconocido el script sale 2 con un mensaje fijo, sin eco, ANTES de leer la configuracion o canjear."""
+
+    VALUES = ("azcli", "zqx-other-source-zqx", "", "AZCLI")
+
+    def scenario(self, module):
+        problems = []
+        touched = []
+
+        def boom(*args, **kwargs):
+            touched.append(1)
+            raise AssertionError("no debia leer configuracion ni canjear")
+
+        for value in self.VALUES:
+            out = io.StringIO()
+            with mock.patch.object(ms, "read_config", boom), mock.patch.object(ms, "refresh", boom), \
+                    mock.patch.object(ms, "TokenCache", boom), mock.patch.object(socket, "create_connection", boom):
+                code = module.main(["--plan", PLAN, "--bucket", BUCKET, FLAG, "--steps", "S1"], {ms.ENV_TOKEN_SOURCE: value},
+                                   out=out, isolated=True, tty=lambda: True)
+            text = out.getvalue()
+            if code != 2 or lc.MSG_SOURCE_NOT_DEVICE not in text:
+                problems.append("debia salir con 2 y el mensaje fijo: %r" % value)
+            if value and value in text.replace(lc.MSG_SOURCE_NOT_DEVICE, ""):
+                problems.append("eco del valor: %r" % value)
+            if touched:
+                problems.append("leyo configuracion o canjeo: %r" % value)
+        return problems
+
+    def test_a_source_other_than_device_is_exit_2_before_config_or_exchange(self):
+        self.assertEqual(self.scenario(lc), [])
+
+    def test_the_device_source_still_reaches_the_exchange(self):
+        seen = []
+        with mock.patch.object(ms, "read_config", lambda source=None: seen.append("config") or "config"), \
+                mock.patch.object(ms, "TokenCache", lambda *a, **k: "cache"), \
+                mock.patch.object(ms, "refresh", lambda config, cache: seen.append("refresh") or ms.MsCredentials(self.token)):
+            token, problem = lc._credentials({}, None)
+        self.assertIsNone(problem)
+        self.assertEqual(seen, ["config", "refresh"])
+
+    def test_a_script_without_the_source_check_is_detected(self):
+        mutant = load_mutant(("    if sl_msauth.read_token_source(environ) != sl_msauth.SOURCE_DEVICE:\n        raise _SourceNotDevice()\n", ""))
+        self.assertNotEqual(self.scenario(mutant), [])
 
 
 if __name__ == "__main__":

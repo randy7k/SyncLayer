@@ -26,8 +26,9 @@ Reglas:
   `board init LISTA --confirm HUELLA --show-paths` tienen 6 elementos y MAX_ARGS los rechaza (limite conocido, como `release remote`). SOLO para `board`, child_env pasa al hijo las dos variables de BOARD_ENV_NAMES (credenciales de Trello, si existen, sin
   NUL y no vacias); a ningun otro subcomando, y nunca se imprimen ni se validan aqui (las valida sl_trello en el clon; este archivo no importa nada).
   Sprint s5, c34: `planner` (`planner login` y `planner login poll`, el inicio de sesion de Microsoft Graph en dos pasos); caben en el alfabeto y
-  en MAX_ARGS. SOLO para `planner`, child_env pasa al hijo las dos variables de PLANNER_ENV_NAMES (inquilino e identificador de cliente, no
-  secretos; mismas reglas que las de `board`); a ningun otro subcomando.
+  en MAX_ARGS. SOLO para `planner`, child_env pasa al hijo las variables de PLANNER_ENV_NAMES (inquilino, identificador de cliente, no
+  secretos, y, desde la tarjeta c38, SYNCLAYER_PLANNER_TOKEN_SOURCE, que elige la fuente del token: esa viaja tambien vacia, y con un NUL viaja un marcador fijo para que falle cerrado; las otras siguen las reglas de `board`); a
+  ningun otro subcomando.
   Sprint s6, c37 (T9): `planner init PLAN BUCKET [--confirm HUELLA]`, `planner read --confirm HUELLA` y `planner write CLAVE --confirm HUELLA`.
   Los identificadores de Planner son de 28 caracteres con MAYUSCULAS, fuera del alfabeto: SOLO en las dos posiciones de `planner init` se
   aceptan, con la regex cerrada _PLANNER_ID_RE (con `-` inicial permitido, pero nunca `--`; build_argv pone las opciones antes de `init` y el terminador `--` antes de los ids para que argparse no los lea como opcion); en ninguna otra parte se amplia el
@@ -127,9 +128,13 @@ ENV_NAMES = ("SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "TMPDIR", "HO
 ENV_EXTRA_NAMES = ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_EFFORT_LEVEL")
 # Copia de sl_trello.ENV_KEY y ENV_TOKEN (atada por prueba): solo las recibe el hijo del subcomando `board`.
 BOARD_ENV_NAMES = ("SYNCLAYER_TRELLO_KEY", "SYNCLAYER_TRELLO_TOKEN")
-# Copia de sl_msauth.ENV_TENANT y ENV_CLIENT_ID (atada por prueba): solo las recibe el hijo del subcomando `planner` (LOCALAPPDATA ya
-# esta en ENV_NAMES para todos los subcomandos).
-PLANNER_ENV_NAMES = ("SYNCLAYER_PLANNER_TENANT", "SYNCLAYER_PLANNER_CLIENT_ID")
+# Copia de sl_msauth.ENV_TENANT, ENV_CLIENT_ID y ENV_TOKEN_SOURCE (tres nombres, atados por prueba): solo las recibe el hijo del
+# subcomando `planner` (LOCALAPPDATA ya esta en ENV_NAMES para todos los subcomandos).
+PLANNER_ENV_NAMES = ("SYNCLAYER_PLANNER_TENANT", "SYNCLAYER_PLANNER_CLIENT_ID", "SYNCLAYER_PLANNER_TOKEN_SOURCE")
+# c38: la fuente del token falla CERRADA. Solo para esta variable, si existe como texto se pasa aunque este VACIA (el hijo la rechaza como
+# valor no reconocido, en vez de caer al codigo de dispositivo); con NUL se pasa este marcador fijo, que ninguna fuente reconoce.
+PLANNER_SOURCE_NAME = PLANNER_ENV_NAMES[2]
+INVALID_SOURCE_MARK = "invalid-source"
 
 _REPARSE_POINT = 0x400
 _STRICT_CATEGORIES = frozenset(("Cs", "Co", "Cn", "Zl", "Zp"))
@@ -398,7 +403,7 @@ def find_clone(claude_dir):
 def child_env(environ=None, os_name=None, subcommand=None):
     """Entorno minimo: solo los nombres de ENV_NAMES (texto tal cual, sin NUL) y un PATH de carpetas del sistema, mas
     las dos variables de ENV_EXTRA_NAMES si existen y, SOLO con subcommand == "board", las de BOARD_ENV_NAMES y SOLO con "planner", las de
-    PLANNER_ENV_NAMES (texto no vacio y sin NUL; el valor nunca se imprime ni se valida aqui). Nunca PYTHONPATH, PYTHONHOME, PSModulePath ni BROWSER."""
+    PLANNER_ENV_NAMES (texto no vacio y sin NUL; salvo la fuente del token de c38, que pasa vacia y con NUL como marcador fijo invalido; el valor nunca se imprime ni se valida aqui). Nunca PYTHONPATH, PYTHONHOME, PSModulePath ni BROWSER."""
     environ = os.environ if environ is None else environ
     os_name = os.name if os_name is None else os_name
     env = {}
@@ -406,6 +411,10 @@ def child_env(environ=None, os_name=None, subcommand=None):
         + (PLANNER_ENV_NAMES if subcommand == "planner" else ())
     for name in names:
         value = environ.get(name)
+        if name == PLANNER_SOURCE_NAME:
+            if type(value) is str:
+                env[name] = INVALID_SOURCE_MARK if chr(0) in value else value
+            continue
         if type(value) is str and value != "" and chr(0) not in value:
             env[name] = value
     if os_name == "nt":

@@ -63,6 +63,22 @@ def run_cli(argv, target):
         return code, out.buffer.getvalue().decode("utf-8"), err.buffer.getvalue().decode("utf-8")
 
 
+_ENV_PATCH = []
+
+
+def setUpModule():
+    # c38: la fuente del token no puede venir de la consola real de quien corre las pruebas (ni de los subprocesos que lancen)
+    patcher = mock.patch.dict(os.environ)
+    patcher.start()
+    _ENV_PATCH.append(patcher)
+    os.environ.pop("SYNCLAYER_PLANNER_TOKEN_SOURCE", None)
+
+
+def tearDownModule():
+    while _ENV_PATCH:
+        _ENV_PATCH.pop().stop()
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         guard = mock.patch.object(ms, "_default_connection", side_effect=AssertionError("conexion real"))
@@ -324,7 +340,7 @@ class Grammar(unittest.TestCase):
 
 class LauncherEnvironment(unittest.TestCase):
     def test_the_names_are_the_ones_of_sl_msauth(self):
-        self.assertEqual(launcher.PLANNER_ENV_NAMES, (ms.ENV_TENANT, ms.ENV_CLIENT_ID))
+        self.assertEqual(launcher.PLANNER_ENV_NAMES, (ms.ENV_TENANT, ms.ENV_CLIENT_ID, ms.ENV_TOKEN_SOURCE))
         self.assertIn(ms.ENV_LOCALAPPDATA, launcher.ENV_NAMES)   # LOCALAPPDATA ya viaja a todos los subcomandos (ENV_NAMES)
 
     def env(self):
@@ -351,15 +367,24 @@ class LauncherEnvironment(unittest.TestCase):
         env[ms.ENV_TENANT] = ""
         env[ms.ENV_CLIENT_ID] = "a" + chr(0) + "b"
         child = launcher.child_env(env, "nt", "planner")
-        for name in launcher.PLANNER_ENV_NAMES:
+        for name in (ms.ENV_TENANT, ms.ENV_CLIENT_ID):
             self.assertNotIn(name, child)
+        self.assertIn(ms.ENV_TOKEN_SOURCE, child)   # c38: el valor de la fuente (texto no vacio) si viaja
+        # c38: SOLO la fuente del token falla cerrada: vacia viaja vacia (el hijo la rechaza) y con NUL viaja un marcador fijo invalido
+        env[ms.ENV_TOKEN_SOURCE] = ""
+        self.assertEqual(launcher.child_env(env, "nt", "planner")[ms.ENV_TOKEN_SOURCE], "")
+        env[ms.ENV_TOKEN_SOURCE] = "azcli" + chr(0)
+        self.assertEqual(launcher.child_env(env, "nt", "planner")[ms.ENV_TOKEN_SOURCE], launcher.INVALID_SOURCE_MARK)
+        self.assertIsNone(ms.read_token_source({ms.ENV_TOKEN_SOURCE: launcher.INVALID_SOURCE_MARK}))
+        self.assertNotIn(ms.ENV_TOKEN_SOURCE, launcher.child_env(env, "nt", "status"))
 
 
 class SlCliModuleBoundary(unittest.TestCase):
-    """`import sl_msauth` solo dentro de `_planner_run`; sl_cli no lee entorno nuevo ni pasa jamas un protector."""
+    """`import sl_msauth` solo dentro de las cinco funciones de Planner de `ALLOWED_FUNCS` (una importacion por funcion); sl_cli no lee entorno nuevo ni pasa jamas un protector."""
 
-    ALLOWED_ATTRS = frozenset(("MsAuthError", "read_config", "TokenCache", "start_login", "poll_login", "logout", "refresh"))
-    ALLOWED_FUNCS = ("_planner_run", "_planner_config_state", "_planner_logout", "_planner_engine")
+    ALLOWED_ATTRS = frozenset(("MsAuthError", "read_config", "TokenCache", "start_login", "poll_login", "logout", "refresh",
+                             "read_token_source", "SOURCE_DEVICE", "SOURCE_AZCLI"))
+    ALLOWED_FUNCS = ("_planner_run", "_planner_config_state", "_planner_logout", "_planner_engine", "_planner_source")
 
     @staticmethod
     def problems(source):
@@ -403,7 +428,7 @@ class SlCliModuleBoundary(unittest.TestCase):
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in ("protector", "_protector"):
                 out.append("cadena protector (linea %d)" % node.lineno)
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and (
-                    node.value in ("SYNCLAYER_PLANNER_TENANT", "SYNCLAYER_PLANNER_CLIENT_ID", "LOCALAPPDATA")):
+                    node.value in ("SYNCLAYER_PLANNER_TENANT", "SYNCLAYER_PLANNER_CLIENT_ID", "SYNCLAYER_PLANNER_TOKEN_SOURCE", "LOCALAPPDATA")):
                 out.append("variable de entorno de Planner nombrada en sl_cli (linea %d)" % node.lineno)
         if imports != len(SlCliModuleBoundary.ALLOWED_FUNCS):
             out.append("debe haber exactamente una importacion por funcion de Planner (hay %d)" % imports)
@@ -428,6 +453,9 @@ class SlCliModuleBoundary(unittest.TestCase):
             "bare-name": base + "\ndef _x():\n    return sl_msauth\n",
             "env-variable": base + '\n_X = "SYNCLAYER_PLANNER_TENANT"\n',
             "localappdata": base + '\n_Y = "LOCALAPPDATA"\n',
+            "token-source-variable": base + '\n_Z = "SYNCLAYER_PLANNER_TOKEN_SOURCE"\n',
+            "token-source-constant": base.replace('    source = sl_msauth.read_token_source()\n    return "bad"',
+                                                  '    source = sl_msauth.ENV_TOKEN_SOURCE\n    return "bad"', 1),
             "no-import": base.replace("        import sl_msauth\n", "        pass\n", 1),
         }
         for label, text in mutants.items():

@@ -45,6 +45,14 @@ NET_EVENTS = ("socket.", "urllib.", "http.client.")
 
 
 class CBase(tbc.PBase):
+    def setUp(self):
+        super().setUp()
+        # c38: la fuente del token no puede venir de la consola real de quien corre las pruebas
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("SYNCLAYER_PLANNER_TOKEN_SOURCE", None)
+
     def pl(self, *args, env=None):
         return tc.run(["--target", self.target, "--cwd", self.proj, "planner"] + list(args), cwd=self.work, home=self.home,
                       env_extra=env)
