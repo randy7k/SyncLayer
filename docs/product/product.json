@@ -39,7 +39,7 @@
   "c37": {"id": "s6-c37-comando-planner", "intervals": [["2026-12-27T04:25:33Z", "2026-12-27T13:39:09Z"]], "measure": {"agent_seconds": 77704, "cache_creation_tokens": 8751731, "cache_read_tokens": 186474605, "calls": 5, "doubtful": 0, "input_tokens": 1200, "output_tokens": 589662, "requests": 579, "wall_seconds": 33216}, "points": 8, "release": null, "slug": "comando-planner", "sprint": 6, "state": "done"}
  },
  "config": {"budget_tokens": 350000000, "cap_days": 14, "integration_branch": "main"},
- "prd": {"approved": "2026-12-26T05:07:14Z", "sha256": "73ee88bcd3d9074379a9aebac568e86b42db75d5cd1040b34133c4e197d90697"},
+ "prd": {"approved": "2026-12-28T21:49:21Z", "sha256": "0a6013a9f99e431e99207ba5ff79c8fb632d103d9ac17c5731706ce0a97f97aa"},
  "releases": [
   {"cards": ["c01", "c02", "c03", "c04", "c05", "c06", "c07", "c08", "c18", "c19", "c20", "c32", "c33", "c34", "c35", "c36"], "date": "2026-12-26", "version": "1.1.0"}
  ],
