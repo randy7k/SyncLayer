@@ -7,8 +7,8 @@ priority: 192
 estimate: 3
 dependencies: -
 sprint: s7
-status: To Do
-branch: -
+status: In Progress
+branch: card/s7-c38-seleccion-fuente-token-planner
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
