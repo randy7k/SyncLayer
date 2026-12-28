@@ -314,6 +314,84 @@ class Init(CBase):
             code, _out, _err = self.pl(*args)
             self.assertEqual(code, 2, args)
 
+    def test_ids_with_a_leading_dash_arrive_after_the_terminator_and_write_the_canonical_file(self):
+        """Ids reales de Graph pueden empezar por `-`: con el terminador `--` que pone el lanzador, `sl_cli` los toma por ids."""
+        self.fixture()
+        lead_plan, lead_bucket = "-" + "P" * 27, "-" + "B" * 27
+        code, out, err = self.pl("init", "--", lead_plan, lead_bucket)
+        self.assertEqual((code, err), (0, ""), out)
+        lines = out.splitlines()
+        self.assertEqual((lines[2], lines[3]), ("Plan de Planner: " + lead_plan, "Bucket de Planner: " + lead_bucket))
+        token = self.token(out)
+        code, out, err = self.pl("--confirm", token, "init", "--", lead_plan, lead_bucket)
+        self.assertEqual((code, err), (0, ""), out)
+        with open(self.planner_path(), "rb") as f:
+            self.assertEqual(f.read(), pm.serialize_planner({"schema": 1, "plan": lead_plan, "bucket": lead_bucket}).encode("ascii"))
+
+    def via_launcher(self, *args):
+        """El argv REAL del lanzador (build_argv) contra el sl_cli REAL, sin red: (codigo, stdout, stderr)."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sl_launcher_under_test", os.path.join(ROOT, "synclayer", "launcher.py"))
+        launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launcher)
+        args = ["planner", "init"] + list(args)
+        self.assertTrue(launcher.args_valid(args), args)
+        argv = launcher.build_argv(sys.executable, os.path.join(TOOLS, "sl_cli.py"), self.target, self.proj, args)
+        return tc.run(argv[4:], cwd=self.work, home=self.home)
+
+    def test_the_launcher_argv_writes_the_file_for_ids_with_a_leading_dash_end_to_end(self):
+        """H5(3): lanzador + sl_cli real, vista previa y confirmacion, con ids `-...` y con un id `-h...` (no se lee como opcion)."""
+        for lead_plan, lead_bucket in (("-" + "P" * 27, "-" + "B" * 27), ("-h" + "p" * 26, "-" + "B" * 27)):
+            with self.subTest(plan=lead_plan):
+                self.fixture()
+                code, out, err = self.via_launcher(lead_plan, lead_bucket)
+                self.assertEqual((code, err), (0, ""), out)
+                token = self.token(out)
+                code, out, err = self.via_launcher(lead_plan, lead_bucket, "--confirm", token)
+                self.assertEqual((code, err), (0, ""), out)
+                with open(self.planner_path(), "rb") as f:
+                    self.assertEqual(f.read(), pm.serialize_planner({"schema": 1, "plan": lead_plan, "bucket": lead_bucket}).encode("ascii"))
+                os.remove(self.planner_path())
+
+    def test_the_launcher_argv_confirms_with_show_paths_too(self):
+        self.fixture()
+        code, out, err = self.via_launcher(PLAN, BUCKET, "--show-paths")
+        self.assertEqual((code, err), (0, ""), out)
+        token = self.token(out)
+        code, out, err = self.via_launcher(PLAN, BUCKET, "--confirm", token)
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertTrue(os.path.exists(self.planner_path()))
+
+    def test_the_terminator_form_gives_the_same_token_and_file_as_the_plain_form_for_ids_without_a_leading_dash(self):
+        """Regresion: para el mismo par de ids sin `-` inicial, la huella y el archivo no cambian con el terminador."""
+        self.fixture()
+        plain = self.token(self.pl("init", PLAN, BUCKET)[1])
+        termed = self.token(self.pl("init", "--", PLAN, BUCKET)[1])
+        self.assertEqual(plain, termed)
+        self.assertRegex(plain, r"\A[0-9a-f]{12}\Z")
+        code, _out, err = self.pl("--confirm", termed, "init", "--", PLAN, BUCKET)
+        self.assertEqual((code, err), (0, ""))
+        with open(self.planner_path(), "rb") as f:
+            self.assertEqual(f.read(), pm.serialize_planner({"schema": 1, "plan": PLAN, "bucket": BUCKET}).encode("ascii"))
+
+    def test_a_dash_id_without_the_terminator_is_usage_and_touches_nothing(self):
+        """Sin el terminador (por ejemplo, un mutante del lanzador), argparse lo lee como opcion: exit 2 sin leer ni escribir."""
+        self.fixture()
+        before = tc.tree_hash(self.proj)
+        code, out, err = self.pl("init", "-" + "P" * 27, BUCKET)
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
+    def test_the_cli_refuses_a_bad_dash_id_after_the_terminator(self):
+        self.fixture()
+        before = tc.tree_hash(self.proj)
+        for plan in ("-" + "P" * 26, "-" + "P" * 28, "-" + "P" * 26 + "!"):
+            code, out, err = self.pl("init", "--", plan, BUCKET)
+            self.assertEqual(code, 2, plan)
+            self.assertEqual(out, "")
+        self.assertEqual(tc.tree_hash(self.proj), before)
+
     def test_a_malformed_confirm_is_usage(self):
         code, _out, _err = self.pl("init", PLAN, BUCKET, "--confirm", "XYZ")
         self.assertEqual(code, 2)

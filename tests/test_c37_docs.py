@@ -240,7 +240,7 @@ README_PLANNER_REQUIRED = (
     ("el commit product: planner init", r"`product: planner init`"),
     ("init se niega si planner.json ya existe", r"si `planner\.json` ya existe se niega"),
     ("las mayusculas solo en los dos ids de init", r"may.sculas.{0,120}s.lo en esas dos posiciones de `init`"),
-    ("un id con - inicial no se puede registrar", r"empieza por `-` no se puede registrar"),
+    ("un id puede empezar por un solo -", r"Un id puede empezar por un solo `-`"),
     ("/sl-planner login", r"`/sl-planner login`"),
     ("login: pregunta entre los dos pasos", r"`No seguir` primero, `Ya la complete` segunda, ninguna recomendada"),
     ("login poll", r"`planner login poll`"),
@@ -279,16 +279,19 @@ README_PLANNER_REQUIRED = (
     ("un POST desconocido nunca se repite", r"Un POST de resultado desconocido nunca se repite"),
     ("el resumen en llano", r"bloque `Resumen:` en espa.ol llano"),
 )
+NEW_RUN = (r"[Hh]ubo una corrida real el 2026-12-28 con el S6 anterior \(S1 a S5 PASS, S6 FAIL por premisa falsa\); "
+           r"el S6 nuevo no se ha vuelto a correr; el registro de la gu.a sigue vac.o y lo no anotado sigue sin verificar")
 README_PLANNER_LIMITS_REQUIRED = (
     ("lo marcado sin verificar no se comprobo", r"Lo marcado .sin verificar. no se comprob."),
-    ("ninguna prueba contra un Microsoft real", r"No hay ninguna prueba contra un Microsoft real"),
+    ("ninguna prueba automatizada contra un Microsoft real", r"Ninguna prueba automatizada de la suite corre contra un Microsoft real"),
     ("el servicio simulado FakePlanner", r"servicio simulado \(`FakePlanner`\)"),
     ("Microsoft Graph real, sin verificar", r"\*\*Microsoft Graph real, sin verificar\.\*\*"),
     ("el ETag como @odata.etag", r"`@odata\.etag`"),
     ("la forma de nextLink, el 204 y Prefer", r"`nextLink`.{0,120}204.{0,160}`Prefer: return=representation`"),
     ("el alfabeto y la longitud de los ids", r"alfabeto y la longitud de los ids"),
-    ("la prueba real se aplazo", r"\*\*La prueba real se aplaz.\.\*\*"),
-    ("el script y la guia no se han ejecutado", r"`tools/planner_live_check\.py`.{0,200}`docs/verificacion-planner-real\.md`.{0,200}NO se han ejecutado"),
+    ("la prueba real quedo a medias", r"\*\*La prueba real qued. a medias\.\*\*"),
+    ("el ETag no detiene cualquier cambio ajeno", r"\*\*El ETag no detiene cualquier cambio ajeno\.\*\*.{0,40}OTRO campo.{0,160}Planner acepta la escritura sin avisar.{0,120}409 s.lo si el mismo campo cambi. y el valor escrito difiere"),
+    ("el script y la guia: corrida real parcial", r"`tools/planner_live_check\.py`.{0,200}`docs/verificacion-planner-real\.md`.{0,200}" + NEW_RUN),
     ("Planner no distingue una tarea hecha de una cancelada", r"Planner no distingue una tarea hecha de una cancelada"),
     ("Done y Cancelled valen ambos 100", r"`Done` y `Cancelled` valen ambos `percentComplete` 100"),
     ("hay un solo bucket", r"UN solo bucket"),
@@ -303,7 +306,9 @@ README_PLANNER_LIMITS_REQUIRED = (
     ("la cache cifrada solo existe en Windows", r"La cach. cifrada s.lo existe en Windows"),
     ("titulos y notas se publican tal cual", r"\*\*T.tulos y notas se publican tal cual\.\*\*"),
     ("nombres con caracteres parecidos", r"\*\*Nombres con caracteres parecidos\.\*\*"),
-    ("un id con - inicial no se registra con init", r"empieza por `-` no se puede registrar con `init`"),
+    ("un id con - inicial se acepta con terminador", r"Un id de Planner puede empezar por un solo `-`.{0,700}terminador `--`"),
+    ("la forma del argv con terminador", r"`planner \[opciones\] init -- PLAN BUCKET`"),
+    ("un id con -- inicial se rechaza", r"un id con `--` inicial se rechaza"),
     ("INIT_MAX_ARGS", r"`INIT_MAX_ARGS` = 6"),
     ("las skills solo llegan al reinstalar", r"s.lo llegan a `~/.claude` al reinstalar con `install\.ps1`"),
     ("pruebas de presencia de frases", r"pruebas de presencia de frases para la skill"),
@@ -344,7 +349,7 @@ CLAUDE_REQUIRED = (
     ("C1, C2 y C3 de c35", r"condiciones C1, C2 y C3 de c35"),
     ("write abre red antes de comparar", r"`write` abre red antes de comparar la suya"),
     ("los limites: Planner no distingue Done de Cancelled", r"Planner no distingue Done de Cancelled \(los dos 100\)"),
-    ("la prueba real aplazada", r"APLAZ.* por decisi.n del propietario"),
+    ("la prueba real aplazada y luego corrida a medias", r"APLAZ.{0,60}por decisi.n del propietario.{0,120}" + NEW_RUN),
     ("sin verificar: Microsoft y Graph reales, G1, POSIX y PowerShell 7",
      r"Sin verificar: Microsoft y Graph reales.{0,300}\(G1.{0,300}rama POSIX, PowerShell 7"),
 )
@@ -378,7 +383,7 @@ GUIDE_PLANNER_REQUIRED = (
     ("Planner no distingue hecha de cancelada", r"Planner no distingue una tarea hecha de una cancelada"),
     ("la huella no es una confirmacion", r"la huella no es una confirmaci.n del usuario"),
     ("reglas permissions.ask opcionales", r"`Bash\(\*launcher\.py\* planner \*\)` y `PowerShell\(\*launcher\.py\* planner \*\)`"),
-    ("la prueba real se aplazo y no se ejecuto", r"prueba contra un Microsoft real se aplaz. y no se ejecut."),
+    ("la prueba real: corrida parcial", r"prueba contra un Microsoft real:? " + NEW_RUN),
 )
 GUIDE_BULLET_REQUIRED = (
     ("el prefijo /synclayer-planner", r"\(tambi.n `/synclayer-planner`\)"),
@@ -413,6 +418,7 @@ DECISION_REQUIRED = (
     ("offline_access", r"`offline_access`"),
     ("DPAPI", r"DPAPI"),
     ("el aplazamiento de la prueba real", r"aplaz"),
+    ("la nota fechada 2026-12-28", r"Nota del 2026-12-28.{0,120}" + NEW_RUN),
     ("nada comprobado contra un Microsoft real", r"Nada de lo que sigue se ha comprobado contra un Microsoft real"),
 )
 
@@ -426,6 +432,11 @@ STALE_README = (
      "El andamio PLANNER_PENDING sigue pendiente hasta c37."),
     (r"(?i:planner[^.]{0,80}(?:no (?:est. documentad|se documenta)|a.n no))", "Planner dicho como no documentado",
      "Planner aun no esta documentado."),
+    (r"NO se han ejecutado", "la frase vieja «NO se han ejecutado»", "Las pruebas reales NO se han ejecutado."),
+    (r"(?i:no se ha (?:ejecutado|corrido|vuelto a (?:ejecutar|correr)) todav.a)", "la frase vieja «no se ha ejecutado todavia»",
+     "La prueba real no se ha ejecutado todavia."),
+    (r"(?i:(?:nunca|jam.s) se (?:ha|han) (?:ejecutado|corrido))", "la frase vieja «nunca se ha ejecutado»",
+     "El script nunca se ha ejecutado contra Microsoft."),
 )
 UNVERIFIED_SAMPLES = (
     "Todo esto esta verificado contra un Microsoft real.",
@@ -571,7 +582,7 @@ class RealDocuments(unittest.TestCase):
         self.assertRegex(text, r"refleja las tarjetas admitidas del producto como tareas de UN bucket de un plan de Microsoft Planner")
         self.assertRegex(text, r"Planner no distingue una tarea hecha de una cancelada")
         self.assertTrue(UNVERIFIED.search(text))
-        for piece in (r"Graph", r"G1", r"POSIX", r"PowerShell 7", r"prueba real se aplaz"):
+        for piece in (r"Graph", r"G1", r"POSIX", r"PowerShell 7", r"prueba real qued. a medias"):
             self.assertRegex(text, piece)
 
 
@@ -605,7 +616,7 @@ class Mutants(unittest.TestCase):
         for sample in UNVERIFIED_SAMPLES:
             self.assertNotEqual(planner_claim_problems("x", sample), [], sample)
         self.assertEqual(planner_claim_problems("x", "Sin verificar contra un Microsoft real: todo."), [])
-        self.assertEqual(planner_claim_problems("x", "No hay ninguna prueba contra un Microsoft real."), [])
+        self.assertEqual(planner_claim_problems("x", "Ninguna prueba automatizada de la suite corre contra un Microsoft real."), [])
         for t in TARGETS:
             frag = t.frags(md_text(t.key))[0]
             for sample in UNVERIFIED_SAMPLES:

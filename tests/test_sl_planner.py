@@ -6,6 +6,7 @@ import ast
 import json
 import os
 import pickle
+import re
 import secrets
 import ssl
 import sys
@@ -392,6 +393,7 @@ class FakePlanner:
         self.page = 1000
         self.crlf = False
         self.no_content = False
+        self.real_etag = False  # True: 409 por choque en el mismo campo, con version por campo (ver _normal)
         self.script = dict((kind, []) for kind in ("POST", "PATCHTASK", "PATCHDET", "GETLIST", "GETTASK", "GETDET", "GETPLAN", "GETBUCKET"))
         self.plan_name = "Plan de prueba"
         self.bucket_name = "Bucket de prueba"
@@ -400,7 +402,8 @@ class FakePlanner:
         self.n += 1
         tid = "t%027d" % self.n
         self.tasks[tid] = {"title": title, "percent": percent, "bucket": bucket or self.bucket, "plan": plan or self.plan,
-                           "v": 1, "dv": 1, "description": description}
+                           "v": 1, "dv": 1, "description": description,
+                           "fv": {"title": 1, "percentComplete": 1, "description": 1}}
         return tid
 
     def writes(self):
@@ -460,15 +463,22 @@ class FakePlanner:
             return self.add(parsed["title"], None, parsed["percentComplete"], bucket=parsed["bucketId"],
                             plan=parsed["planId"])
         task = self.tasks[tid]
+        task.setdefault("fv", {"title": 1, "percentComplete": 1, "description": 1})  # tareas armadas a mano en otras pruebas
         if kind == "PATCHTASK":
+            task["v"] += 1
             if "title" in parsed:
+                if parsed["title"] != task["title"]:
+                    task["fv"]["title"] = task["v"]
                 task["title"] = parsed["title"]
             if "percentComplete" in parsed:
+                if parsed["percentComplete"] != task["percent"]:
+                    task["fv"]["percentComplete"] = task["v"]
                 task["percent"] = parsed["percentComplete"]
-            task["v"] += 1
         else:
-            task["description"] = parsed["description"]
             task["dv"] += 1
+            if parsed["description"] != task["description"]:
+                task["fv"]["description"] = task["dv"]
+            task["description"] = parsed["description"]
         return tid
 
     def _normal(self, kind, tid, path, parsed, headers):
@@ -494,6 +504,7 @@ class FakePlanner:
         if tid not in self.tasks:
             return 404, b"{}", None
         task = self.tasks[tid]
+        task.setdefault("fv", {"title": 1, "percentComplete": 1, "description": 1})
         if kind == "GETTASK":
             return 200, json.dumps(self._task(tid)).encode("ascii"), None
         if kind == "GETDET":
@@ -503,7 +514,21 @@ class FakePlanner:
             return 200, json.dumps({"@odata.etag": 'W/"d%d"' % task["dv"], "id": tid, "description": text}).encode("ascii"), None
         current = etag_of(task["v"]) if kind == "PATCHTASK" else 'W/"d%d"' % task["dv"]
         if headers.get("If-Match") != current:
-            return 412, json.dumps({"error": {"code": "preconditionFailed", "message": self.ECHO}}).encode("ascii"), None
+            if self.real_etag:
+                # Medido contra Graph real (2026-12-28): un If-Match viejo no da 412. Se acepta si el valor escrito es
+                # igual al actual o si el campo no cambio despues de ese ETag; 409 si el campo ya cambio y el valor
+                # escrito es distinto. Se recuerda la version del ultimo cambio por campo.
+                used = re.search(r'"[vd](\d+)"', headers.get("If-Match") or "")
+                used = int(used.group(1)) if used else 0
+                if kind == "PATCHTASK":
+                    pairs = [(f, parsed[f], task["title"] if f == "title" else task["percent"])
+                             for f in ("title", "percentComplete") if f in parsed]
+                else:
+                    pairs = [("description", parsed["description"], task["description"])] if "description" in parsed else []
+                if any(new != cur and task["fv"][f] > used for f, new, cur in pairs):
+                    return 409, json.dumps({"error": {"code": "conflict", "message": self.ECHO}}).encode("ascii"), None
+            else:
+                return 412, json.dumps({"error": {"code": "preconditionFailed", "message": self.ECHO}}).encode("ascii"), None
         self._apply(kind, tid, parsed)
         if self.no_content:
             return 204, b"", None
@@ -549,6 +574,96 @@ class EngineCase(unittest.TestCase):
         if over.get("mapped", True):
             self.mapping["cards"][source_row["key"]] = tid
         return tid
+
+
+class FakeRealEtag(EngineCase):
+    """El simulador con real_etag=True: lo medido contra Graph real (2026-12-28). Un If-Match viejo no da 412: se acepta si el
+    campo no cambio despues de ese ETag o si el valor escrito es igual al actual; 409 si el campo cambio y el valor difiere."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake.real_etag = True
+        self.tid = self.fake.add("[c01] x", "d0", 0)
+
+    def patch(self, body, etag, details=False):
+        path = "/v1.0/planner/tasks/" + self.tid + ("/details" if details else "")
+        return self.client().request("PATCH", path, body, etag=etag)
+
+    def test_another_field_that_did_not_change_is_accepted_with_an_old_etag(self):
+        self.fake._apply("PATCHTASK", self.tid, {"title": "[c01] ajeno"})  # sube v a 2: etag_of(1) ya es viejo
+        self.patch({"percentComplete": 50}, etag_of(1))
+        self.assertEqual((self.fake.tasks[self.tid]["percent"], self.fake.tasks[self.tid]["title"]), (50, "[c01] ajeno"))
+
+    def test_the_control_without_real_etag_answers_412_for_the_same_old_etag(self):
+        self.fake.real_etag = False
+        self.fake._apply("PATCHTASK", self.tid, {"title": "[c01] ajeno"})
+        assert_planner(self, lambda: self.patch({"percentComplete": 50}, etag_of(1)), "precondition")
+        self.assertEqual(self.fake.tasks[self.tid]["percent"], 0)
+
+    def test_percent_complete_conflicts_when_it_changed_and_the_value_differs(self):
+        self.fake._apply("PATCHTASK", self.tid, {"percentComplete": 100})
+        assert_planner(self, lambda: self.patch({"percentComplete": 50}, etag_of(1)), "conflict")
+        self.assertEqual(self.fake.tasks[self.tid]["percent"], 100)
+
+    def test_percent_complete_is_accepted_when_the_value_is_the_current_one(self):
+        self.fake._apply("PATCHTASK", self.tid, {"percentComplete": 100})
+        self.patch({"percentComplete": 100}, etag_of(1))
+        self.assertEqual(self.fake.tasks[self.tid]["percent"], 100)
+
+    def test_the_title_conflicts_when_it_changed_and_the_value_differs(self):
+        self.fake._apply("PATCHTASK", self.tid, {"title": "[c01] ajeno"})
+        assert_planner(self, lambda: self.patch({"title": "[c01] otro"}, etag_of(1)), "conflict")
+        self.assertEqual(self.fake.tasks[self.tid]["title"], "[c01] ajeno")
+
+    def test_the_description_conflicts_when_it_changed_and_the_value_differs(self):
+        self.fake._apply("PATCHDET", self.tid, {"description": "ajena"})
+        assert_planner(self, lambda: self.patch({"description": "mia"}, 'W/"d1"', details=True), "conflict")
+        self.assertEqual(self.fake.tasks[self.tid]["description"], "ajena")
+
+    def test_the_description_is_accepted_when_the_value_is_the_current_one_or_it_did_not_change(self):
+        self.fake._apply("PATCHDET", self.tid, {"description": "ajena"})
+        self.patch({"description": "ajena"}, 'W/"d1"', details=True)  # igual al actual
+        other = self.fake.add("[c02] y", "d0", 0)
+        self.fake._apply("PATCHDET", other, {"description": "d0"})  # sube dv pero el valor no cambio
+        self.client().request("PATCH", "/v1.0/planner/tasks/" + other + "/details", {"description": "mia"}, etag='W/"d1"')
+        self.assertEqual(self.fake.tasks[other]["description"], "mia")
+
+    def test_sync_step_accepts_a_foreign_change_in_another_field_without_warning(self):
+        tid = self.seed(row())
+
+        def confirm(info):
+            self.fake._apply("PATCHTASK", tid, {"percentComplete": 100})  # cambio ajeno entre la lectura y el PATCH
+            return True
+
+        result = self.sync([row(title="Otro titulo")], "c01", confirm=confirm)
+        self.assertEqual((result["code"], result["status"]), (0, "updated"))
+        patch = [e for e in self.fake.log if e["method"] == "PATCH"][0]
+        self.assertEqual(patch["headers"]["If-Match"], etag_of(1))  # el ETag leido ya era viejo
+        self.assertEqual((self.fake.tasks[tid]["title"], self.fake.tasks[tid]["percent"]), ("[c01] Otro titulo", 100))
+
+    def test_sync_step_stops_with_a_conflict_when_the_same_field_changed_and_halts_the_client(self):
+        tid = self.seed(row())
+
+        def confirm(info):
+            self.fake._apply("PATCHTASK", tid, {"title": "[c01] ajeno"})
+            return True
+
+        made = []
+        original = self.client
+
+        def spy():
+            made.append(original())
+            return made[-1]
+
+        self.client = spy
+        result = self.sync([row(title="Otro titulo")], "c01", confirm=confirm)
+        self.assertEqual((result["code"], result["reason"]), (1, "conflict"))
+        self.assertEqual(self.fake.tasks[tid]["title"], "[c01] ajeno")
+        self.assertEqual(len(made), 1)
+        self.assertEqual(self.fake.log[-1]["method"], "PATCH")
+        sent = len(self.fake.log)
+        assert_planner(self, lambda: made[0].request("GET", "/v1.0/planner/tasks/" + tid), "conflict")
+        self.assertEqual(len(self.fake.log), sent)  # el cliente detenido no envia nada mas
 
 
 class ClientRequests(EngineCase):

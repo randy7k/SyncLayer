@@ -54,9 +54,9 @@ Para cada paso, anota en el registro lo que ocurrió de verdad. «Esperado» es 
 
 1. **Esperado:** una sola actualización de `c901` con el ETag leído; la lectura siguiente da «sin cambios». Anota si la tarea cambió de título en la interfaz. El script no muestra el estado HTTP de las escrituras que salen bien: la forma real de la respuesta (ETag, 204, `nextLink`) se anota a mano, mirando la interfaz o las herramientas de desarrollo de tu navegador.
 
-### S6. Conflicto de ETag (412)
+### S6. Conflicto de ETag (409)
 
-1. El script envía a propósito un PATCH con el ETag leído antes de S5. **Esperado:** Planner responde 412, el cliente lo informa como `precondition` y queda detenido (ninguna petición más). Anota el estado HTTP real: si no fue 412, ese es el hallazgo.
+1. El script envía a propósito un PATCH con un título distinto del actual (con el prefijo `[c901] `) y el ETag leído antes de S5. **Esperado:** Planner responde 409, el cliente lo informa como `conflict` y queda detenido (ninguna petición más). Planner acepta un If-Match viejo si el valor escrito es IGUAL al actual, o si el campo escrito es otro que no cambió desde ese ETag; da 409 `conflict` si el campo ya cambió y el valor escrito es distinto (medido el 2026-12-28); por eso S6 escribe un título distinto del actual: con el mismo título Planner aceptaría la escritura y no habría conflicto que observar. Anota el estado HTTP real: si no fue 409, ese es el hallazgo; si la escritura se aceptó, la tarea de prueba quedó con el título nuevo (inocuo).
 
 ### Comprobaciones transversales
 
@@ -81,13 +81,13 @@ Rellénalo tú; deja vacío lo que no probaste.
 | S3 crear la tarea de prueba | | | |
 | S4 emparejado por prefijo e idempotencia | | | |
 | S5 actualizar el título | | | |
-| S6 conflicto de ETag (412) | | | |
+| S6 conflicto de ETag (409) | | | |
 | Corrida automatizada (`tools/planner_live_check.py`) | | | |
 | Sin tokens ni ids de usuario en salidas ni informes | | | |
 
 ## Prueba real automatizada
 
-Hay un script que repite estas comprobaciones contra un plan descartable y apunta el resultado. Lo ejecutas tú, en tu consola, con las variables de entorno y la sesión de Planner como en «Antes de empezar». El script nunca se ha ejecutado contra un Planner real: lo que no cubre (más abajo) y todo lo que informa siguen sin verificar hasta que lo anotes en el registro.
+Hay un script que repite estas comprobaciones contra un plan descartable y apunta el resultado. Lo ejecutas tú, en tu consola, con las variables de entorno y la sesión de Planner como en «Antes de empezar». Hubo una corrida real el 2026-12-28 con el S6 anterior (S1 a S5 PASS, S6 FAIL por premisa falsa); el S6 nuevo no se ha vuelto a correr; el registro de la guía sigue vacío y lo no anotado sigue sin verificar: lo que no cubre (más abajo) y todo lo que informa siguen sin verificar hasta que lo anotes en el registro.
 
 ```
 python -I -B tools/planner_live_check.py --plan <id-del-plan> --bucket <id-del-bucket> --this-plan-is-disposable [--confirm-plan <el-mismo-id-del-plan> --confirm-bucket <el-mismo-id-del-bucket>]
@@ -100,7 +100,7 @@ Sin `--this-plan-is-disposable`, o sin un `--plan` y un `--bucket` válidos, el 
 Qué hace, con la clave sintética `c901` y un mapa en memoria (sin lanzador, sin git; nunca borra ni archiva):
 
 - Se niega (código 1, sin escribir) si el bucket tiene alguna tarea cuyo título no empiece por `[c9xx] ` o más de una página de tareas, y repite esa comprobación antes de cada escritura. NO impide escribir en un bucket vacío de un plan real (por eso pide reescribir el id del plan). Antes de canjear la sesión comprueba que los módulos del motor salen de la carpeta `tools/` del script, y canjea el refresh token una sola vez.
-- **S1** lee el bucket; **S2** comprueba que la vista previa propone una sola alta; **S3** crea `c901` confirmando con la huella de esa vista previa; **S4** empareja por prefijo con el mapa vacío y comprueba «sin cambios»; **S5** cambia el título, lo actualiza y vuelve a leer; **S6** envía un PATCH con un ETag viejo y espera el fallo cerrado (412).
+- **S1** lee el bucket; **S2** comprueba que la vista previa propone una sola alta; **S3** crea `c901` confirmando con la huella de esa vista previa; **S4** empareja por prefijo con el mapa vacío y comprueba «sin cambios»; **S5** cambia el título, lo actualiza y vuelve a leer; **S6** envía un PATCH con otro título y un ETag viejo y espera el fallo cerrado (409).
 
 Lo que imprime sale de plantillas fijas y de datos del propio script (claves, ids, nombres de campo, estados); el único texto de Planner son los títulos de S1, en líneas con el prefijo `| `, escapados y recortados. Nunca imprime tokens, cabeceras ni ids de usuario. Termina con una tabla PASS, FAIL o SKIPPED por paso y código de salida 0 solo si no hubo FAIL.
 

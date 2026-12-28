@@ -12,6 +12,8 @@ import re
 import secrets
 import sys
 import types
+import shutil
+import subprocess
 import unicodedata
 import unittest
 from unittest import mock
@@ -1568,7 +1570,7 @@ class LauncherEdges(unittest.TestCase):
     def test_ids_with_lookalikes_controls_and_bad_edges_are_refused_in_both_positions(self):
         bad = ("\u0420" + "q" * 27, "P" * 27 + "\u0430", "\uff30" * 28, "P" * 27 + "\n", "P" * 27 + "\r", "P" * 27 + "\x00",
                "\x00" + "P" * 27, "P" * 27 + " ", " " + "P" * 27, "P" * 27 + "\t", "P" * 14 + "\u200b" + "P" * 13,
-               "P" * 14 + "\u0301" + "P" * 13, "P" * 27 + "\u00e9", "-" + "P" * 27, "--" + "P" * 26, "P" * 28 + "\n",
+               "P" * 14 + "\u0301" + "P" * 13, "P" * 27 + "\u00e9", "--" + "P" * 26, "-" * 28, "P" * 28 + "\n",
                "P" * 26 + "..", "\U0001f600" * 14, "P" * 28 + "\x00", b"P" * 28, None, 5, ["P" * 28])
         for ident in bad:
             self.assertFalse(self.accepted("planner", "init", ident, self.B), ident)
@@ -1578,11 +1580,84 @@ class LauncherEdges(unittest.TestCase):
     def test_the_valid_28_character_ids_including_the_dash_and_underscore(self):
         for ident in ("A" * 28, "a" * 28, "0" * 28, "_" * 28, "A_" * 14, "a" * 27 + "-", "a-" * 13 + "bc", "9" + "_-" * 13 + "z"):
             self.assertTrue(self.accepted("planner", "init", ident, ident), ident)
-        self.assertFalse(self.accepted("planner", "init", "-" + "a" * 27, self.B))
+
+    def test_an_id_with_a_leading_dash_is_valid_but_a_leading_double_dash_is_not(self):
+        """Evidencia real (Graph): un bucket empezaba por `-`. Un `--` inicial se lee como opcion y se rechaza."""
+        lead = "-" + "a" * 27
+        self.assertTrue(self.accepted("planner", "init", lead, self.B))
+        self.assertTrue(self.accepted("planner", "init", self.P, lead))
+        self.assertTrue(self.accepted("planner", "init", lead, lead, "--confirm", self.T))
+        for ident in ("--" + "a" * 26, "-" * 28, "-", "-" + "a" * 26, "-" + "a" * 28, "-" + "a" * 26 + ".", "-" + "a" * 26 + " "):
+            self.assertFalse(self.accepted("planner", "init", ident, self.B), ident)
+            self.assertFalse(self.accepted("planner", "init", self.P, ident), ident)
+        # el alfabeto de ids no se amplia fuera de las dos posiciones de `planner init`
+        for args in (("planner", "write", lead, "--confirm", self.T), ("planner", lead), ("planner", "login", lead),
+                     ("planner", "init", self.P, self.B, lead), ("level", lead), ("alias", lead), ("plans", lead),
+                     ("board", "init", lead), ("release", "remote", lead)):
+            self.assertFalse(self.accepted(*args), args)
+        # mutante: volver a rechazar `-` inicial rompe lo anterior
+        with mock.patch.object(L, "_PLANNER_ID_RE", re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{27}\Z")):
+            self.assertFalse(self.accepted("planner", "init", lead, self.B))
+
+    def test_the_launcher_id_regex_is_tied_to_the_map_definition(self):
+        """Una sola definicion de id valido: el lanzador y `sl_plannermap.valid_planner_id` coinciden (salvo `--` inicial, que el
+        lanzador rechaza antes por ser una opcion)."""
+        for ident in ("A" * 28, "-" + "a" * 27, "a" * 27 + "-", "_" * 28, "-" * 28, "a" * 27, "a" * 29, "a" * 27 + ".", "", "a" * 27 + "\n"):
+            self.assertEqual(L._PLANNER_ID_RE.match(ident) is not None, pm.valid_planner_id(ident), ident)
+        self.assertEqual(L._PLANNER_ID_RE.pattern, r"[A-Za-z0-9_-]{28}\Z")
+
+    def test_the_real_cli_parser_never_reads_an_id_with_a_leading_dash_as_an_option(self):
+        """El argv REAL del hijo (build_argv) pasa por el parser REAL de sl_cli: ninguna posicion se lee como opcion."""
+        lead = "-" + "a" * 27
+        tok = self.T
+        cases = (
+            (["planner", "init", lead, self.B], (lead, self.B, None)),
+            (["planner", "init", self.P, lead], (self.P, lead, None)),
+            (["planner", "init", lead, lead, "--confirm", tok], (lead, lead, tok)),
+            (["planner", "init", self.P, self.B, "--confirm", tok], (self.P, self.B, tok)),
+        )
+        for args, (first, second, confirm) in cases:
+            with self.subTest(args=args):
+                self.assertTrue(L.args_valid(list(args)))
+                argv = L.build_argv("python", "sl_cli.py", "C:\\claude", "C:\\proj", list(args))
+                self.assertEqual(argv[4:9], ["--target", "C:\\claude", "--cwd", "C:\\proj", "planner"])
+                self.assertEqual(argv.count("--"), 1)
+                self.assertEqual(argv[-4:-2], ["init", "--"])
+                # ninguna opcion entre `init` y los ids: todas antes de `init`
+                self.assertEqual(argv[argv.index("init"):], ["init", "--", first, second])
+                ns = sl_cli.build_parser().parse_args(argv[4:])
+                self.assertEqual((ns.command, ns.mode, ns.first, ns.second, ns.confirm), ("planner", "init", first, second, confirm))
+                self.assertFalse(ns.show_paths)
+                self.assertEqual(ns.target, "C:\\claude")
+                self.assertEqual(ns.cwd, "C:\\proj")
+
+    def test_a_mutant_without_the_terminator_makes_the_dash_id_an_option(self):
+        lead = "-" + "a" * 27
+        with mock.patch.object(L, "_child_args", lambda args: list(args)):
+            argv = L.build_argv("python", "sl_cli.py", "C:\\claude", "C:\\proj", ["planner", "init", lead, self.B])
+        self.assertNotIn("--", argv)
+        with self.assertRaises(SystemExit):
+            with mock.patch.object(sys, "stderr", types.SimpleNamespace(write=lambda text: None, flush=lambda: None)):
+                sl_cli.build_parser().parse_args(argv[4:])
+
+    def test_the_terminator_does_not_open_a_way_to_pass_user_options(self):
+        """`--target`, `--cwd` y cualquier opcion en la forma de `init` siguen rechazados por el lanzador, con o sin ids validos."""
+        lead = "-" + "a" * 27
+        for args in (("planner", "init", lead, self.B, "--target", "x"), ("planner", "init", lead, self.B, "--cwd", "x"),
+                     ("planner", "init", "--target", lead, self.B), ("planner", "init", "--", lead, self.B),
+                     ("planner", "init", lead, "--", self.B), ("planner", "init", lead, self.B, "--"),
+                     ("planner", "init", "--confirm", self.T, lead, self.B)):
+            self.assertFalse(self.accepted(*args), args)
+        # las opciones del usuario van antes de `init`; tras `init` solo el terminador y los ids
+        argv = L.build_argv("python", "sl_cli.py", "C:\\claude", "C:\\proj", ["planner", "init", lead, self.B, "--confirm", self.T, "--show-paths"])
+        self.assertEqual(argv[8:], ["planner", "--confirm", self.T, "--show-paths", "init", "--", lead, self.B])
+        # otras formas no cambian
+        self.assertEqual(L.build_argv("python", "s", "c", "d", ["planner", "write", "c07", "--confirm", self.T])[8:],
+                         ["planner", "write", "c07", "--confirm", self.T])
 
     def test_a_mutant_without_the_end_anchor_accepts_a_trailing_newline(self):
         self.assertFalse(self.accepted("planner", "init", self.P + "\n", self.B))
-        with mock.patch.object(L, "_PLANNER_ID_RE", re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{27}")):
+        with mock.patch.object(L, "_PLANNER_ID_RE", re.compile(r"[A-Za-z0-9_-]{28}")):
             self.assertTrue(self.accepted("planner", "init", self.P + "\n", self.B))      # lo que `\Z` impide
 
     def test_confirm_forms(self):
@@ -1604,15 +1679,88 @@ class LauncherEdges(unittest.TestCase):
         self.assertFalse(self.accepted("planner", "init", "--confirm", self.T, self.B))
         self.assertFalse(self.accepted("planner", "init", self.P, "--confirm", self.T, self.B))
 
-    def test_extra_or_missing_ids_pass_the_launcher_and_are_refused_by_the_cli(self):
-        """El lanzador valida el ALFABETO, no la gramatica de `planner`: estas formas pasan y `sl_cli` las rechaza con exit 2 sin leer nada."""
-        passing = (("planner", "init"), ("planner", "init", self.P), ("planner", "init", self.P, self.B, "x" * 28),
-                   ("planner", "init", self.P, "--confirm", self.T), ("planner", "init", "--show-paths", self.B),
+    def test_forms_without_ids_or_for_other_modes_pass_the_launcher_and_are_refused_by_the_cli(self):
+        """El lanzador valida el ALFABETO, no la gramatica de `planner`: `init` sin ids y las formas de otros modos con un valor de mas pasan y `sl_cli` las rechaza con exit 2 sin leer nada (un id solo o un valor de mas en `init` ya los rechaza el lanzador)."""
+        passing = (("planner", "init"), ("planner", "init", "--show-paths"), ("planner", "init", "--confirm", self.T),
                    ("planner", "read", "q" * 28, "--confirm", self.T), ("planner", "login", "q" * 28),
                    ("planner", "logout", "q" * 28), ("planner", "write", "q" * 28, "--confirm", self.T))
         for args in passing:
             with self.subTest(args=args):
                 self.assertTrue(self.accepted(*args))
+
+    def test_init_needs_the_exact_form_ids_first_options_after(self):
+        """H2: `planner init ID ID [--show-paths] [--confirm H]`; un solo id, valores de mas u opciones antes de los ids se rechazan."""
+        P, B, T = self.P, self.B, self.T
+        for args in (("planner", "init", P), ("planner", "init", P, B, "x" * 28), ("planner", "init", P, "--confirm", T),
+                     ("planner", "init", "--show-paths", B), ("planner", "init", "--show-paths", P, B),
+                     ("planner", "init", "--confirm", T, P, B), ("planner", "init", P, B, "q" * 28, "--confirm", T),
+                     ("planner", "init", P, B, "--show-paths", "x"), ("planner", "init", P, B, "-"),
+                     ("planner", "init", "--" + "a" * 26, B), ("planner", "init", P, "--" + "a" * 26)):
+            with self.subTest(args=args):
+                self.assertFalse(self.accepted(*args), args)
+        for args in (("planner", "init", P, B), ("planner", "init", P, B, "--show-paths"), ("planner", "init", P, B, "--confirm", T)):
+            with self.subTest(args=args):
+                self.assertTrue(self.accepted(*args), args)
+
+    def child_layout_problem(self, child_args_fn, args, lead):
+        """Devuelve None si tras `init` solo van `--` y los dos ids y las opciones quedan antes; si no, el motivo."""
+        child = child_args_fn(list(args))
+        i = child.index("init")
+        if child[i:] != ["init", "--", lead, self.B]:
+            return "tras init hay algo distinto de -- y los ids"
+        if sorted(child[1:i]) != sorted(a for a in args[4:]):
+            return "las opciones no quedaron antes de init"
+        return None
+
+    def test_no_option_sits_between_init_and_the_ids(self):
+        """H5(1): en el argv del hijo, tras `init` solo van `--` y los dos ids; todas las opciones quedan antes de `init`."""
+        lead = "-" + "a" * 27
+        for tail in ([], ["--show-paths"], ["--confirm", self.T]):
+            args = ["planner", "init", lead, self.B] + tail
+            with self.subTest(tail=tail):
+                self.assertTrue(L.args_valid(list(args)))
+                self.assertIsNone(self.child_layout_problem(L._child_args, args, lead))
+
+    def test_the_real_argv_parses_with_python_311(self):
+        """H5(6): en 3.11 los posicionales opcionales consumian los ids al llegar a `--confirm`; la forma nueva funciona."""
+        if sys.platform != "win32" or shutil.which("py") is None:
+            self.skipTest("sin Python 3.11 (py -3.11)")
+        try:
+            probe = subprocess.run(["py", "-3.11", "-c", "pass"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            self.skipTest("sin Python 3.11 (py -3.11)")
+        if probe.returncode != 0:
+            self.skipTest("sin Python 3.11 (py -3.11)")
+        code = ("import sys,importlib.util;sys.path.insert(0,sys.argv[1]);import sl_cli;"
+                "s=importlib.util.spec_from_file_location('l',sys.argv[2]);L=importlib.util.module_from_spec(s);s.loader.exec_module(L);"
+                "a=['planner','init',sys.argv[3],sys.argv[4],'--confirm',sys.argv[5]];assert L.args_valid(a);"
+                "n=sl_cli.build_parser().parse_args(L.build_argv('p','s','C:\\\\c','C:\\\\p',a)[4:]);"
+                "print(n.mode,n.first,n.second,n.confirm,n.show_paths)")
+        lead = "-" + "a" * 27
+        proc = subprocess.run(["py", "-3.11", "-I", "-B", "-c", code, os.path.join(ROOT, "tools"), os.path.join(ROOT, "synclayer", "launcher.py"),
+                               lead, self.B, self.T], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode("utf-8", "replace"))
+        self.assertEqual(proc.stdout.decode().split(), ["init", lead, self.B, self.T, "False"])
+
+    def test_a_mutant_with_the_old_layout_is_caught(self):
+        """Mutante EJECUTADO: con las opciones tras `init` (forma vieja) la comprobacion de posicion falla."""
+        lead = "-" + "a" * 27
+        for tail in (["--show-paths"], ["--confirm", self.T]):
+            args = ["planner", "init", lead, self.B] + tail
+            old = lambda a, tail=tail: a[:2] + ["--"] + a[2:4] + tail
+            with self.subTest(tail=tail):
+                self.assertIsNotNone(self.child_layout_problem(old, args, lead))
+        # control: el mutante que no cambia nada de la forma nueva pasa
+        args = ["planner", "init", lead, self.B, "--show-paths"]
+        self.assertIsNone(self.child_layout_problem(lambda a: ["planner", "--show-paths", "init", "--", lead, self.B], args, lead))
+
+    def test_a_dash_dash_id_cannot_move_an_option_behind_the_terminator(self):
+        """H2: la eleccion es por posicion; ni un id con `--` inicial ni un valor de mas llegan a `_child_args` por `args_valid`."""
+        lead = "-" + "a" * 27
+        for args in (("planner", "init", "--" + "a" * 26, self.B, "--confirm", self.T),
+                     ("planner", "init", lead, self.B, self.P, "--confirm", self.T),
+                     ("planner", "init", "--confirm", self.T, lead, self.B)):
+            self.assertFalse(self.accepted(*args), args)
 
 
 class LauncherEdgesAgainstTheCli(tcmd.CBase):

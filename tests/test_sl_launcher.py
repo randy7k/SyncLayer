@@ -2507,6 +2507,8 @@ class PlannerArguments(Base):
         ["planner"], ["planner", "login"], ["planner", "login", "poll"], ["planner", "logout"],
         ["planner", "init", PLAN_ID, BUCKET_ID], ["planner", "init", PLAN_ID, BUCKET_ID, "--confirm", TOKEN],
         ["planner", "init", "p" * 28, "b" * 28], ["planner", "read", "--confirm", TOKEN],
+        ["planner", "init", "-h" + "p" * 26, "b" * 28], ["planner", "init", "p" * 28, "b" * 28, "--show-paths"],
+        ["planner", "init", "-" + "p" * 27, "b" * 28], ["planner", "init", "p" * 28, "-" + "b" * 27, "--confirm", TOKEN],
         ["planner", "write", "c07", "--confirm", TOKEN], ["planner", "write", "c1234", "--confirm", TOKEN],
         ["planner", "read", "--confirm", TOKEN, "--show-paths"],
     )
@@ -2522,9 +2524,12 @@ class PlannerArguments(Base):
         ["planner", "init", PLAN_ID[:-1], BUCKET_ID], ["planner", "init", PLAN_ID, BUCKET_ID + "x"],
         ["planner", "init", PLAN_ID.replace("q", "."), BUCKET_ID], ["planner", "init", PLAN_ID.replace("q", "/"), BUCKET_ID],
         ["planner", "init", PLAN_ID.replace("q", ":"), BUCKET_ID], ["planner", "init", PLAN_ID.replace("q", " "), BUCKET_ID],
-        ["planner", "init", PLAN_ID, BUCKET_ID.replace("B", "!", 1)], ["planner", "init", "-" + PLAN_ID[1:], BUCKET_ID],
-        ["planner", "init", PLAN_ID, "-" + BUCKET_ID[1:]], ["planner", "init", PLAN_ID + "\n", BUCKET_ID],
-        ["planner", "init", "", BUCKET_ID], ["planner", "init", PLAN_ID, BUCKET_ID, "--confirm", TOKEN.upper()],
+        ["planner", "init", PLAN_ID, BUCKET_ID.replace("B", "!", 1)], ["planner", "init", "--" + PLAN_ID[2:], BUCKET_ID],
+        ["planner", "init", PLAN_ID, "--" + BUCKET_ID[2:]], ["planner", "init", PLAN_ID + "\n", BUCKET_ID],
+        ["planner", "init", "-" + PLAN_ID[2:], BUCKET_ID], ["planner", "init", PLAN_ID, "-" + BUCKET_ID],
+        ["planner", "init", PLAN_ID], ["planner", "init", PLAN_ID, "--confirm", TOKEN], ["planner", "init", "--confirm", TOKEN, PLAN_ID, BUCKET_ID],
+        ["planner", "init", "--show-paths", PLAN_ID, BUCKET_ID], ["planner", "init", PLAN_ID, BUCKET_ID, "x" * 28],
+        ["planner", "init", PLAN_ID, BUCKET_ID, "-"], ["planner", "init", "", BUCKET_ID], ["planner", "init", PLAN_ID, BUCKET_ID, "--confirm", TOKEN.upper()],
         ["planner", "init", PLAN_ID, BUCKET_ID, "--confirm"], ["planner", "read", "--confirm", TOKEN.upper()],
         ["planner", "write", "c07", "--confirm", TOKEN.upper()], ["planner", "write", "c07", "--confirm", TOKEN[:-1]],
         ["planner", "read", "--confirm", TOKEN, "--confirm", TOKEN], ["planner", "--target", "x"], ["planner", "--cwd", "x"],
@@ -2563,7 +2568,7 @@ class PlannerArguments(Base):
 
     def test_a_mutant_that_accepts_the_id_anywhere_in_planner_is_caught(self):
         real = L._PLANNER_ID_RE
-        self.assertEqual(real.pattern, r"[A-Za-z0-9_][A-Za-z0-9_-]{27}\Z")
+        self.assertEqual(real.pattern, r"[A-Za-z0-9_-]{28}\Z")
         with mock.patch.object(L, "_PLANNER_ID_RE", re.compile(r"[A-Za-z0-9_-]{1,64}\Z")):
             self.assertNotEqual(self.wrongly_accepted(), [])
 
@@ -2579,13 +2584,29 @@ class PlannerArguments(Base):
 
     def test_valid_forms_reach_the_clone_with_the_arguments_as_given(self):
         self.point_to(self.clone)
-        for args in (["planner", "init", PLAN_ID, BUCKET_ID], ["planner", "write", "c07", "--confirm", TOKEN]):
+        # `planner init` es la unica forma que cambia: los ids van tras `init --` (el resultado es el mismo para ids sin `-` inicial)
+        for args, tail in ((["planner", "init", PLAN_ID, BUCKET_ID], ["planner", "init", "--", PLAN_ID, BUCKET_ID]),
+                           (["planner", "write", "c07", "--confirm", TOKEN], ["planner", "write", "c07", "--confirm", TOKEN])):
             with self.subTest(args=args):
                 if os.path.exists(self.record):
                     os.remove(self.record)
                 code, _out, _err = self.launch(list(args))
                 self.assertEqual(code, 7)
-                self.assertEqual(self.record_data()["argv"][-len(args):], list(args))
+                self.assertEqual(self.record_data()["argv"][-len(tail):], tail)
+
+    def test_an_id_with_a_leading_dash_reaches_the_clone_after_the_terminator(self):
+        """`planner init` con un id `-...`: el hijo recibe TODAS las opciones antes de `init` y `--` justo antes de PLAN y BUCKET."""
+        self.point_to(self.clone)
+        lead = "-" + "p" * 27
+        for args, tail in ((["planner", "init", lead, BUCKET_ID], ["planner", "init", "--", lead, BUCKET_ID]),
+                           (["planner", "init", PLAN_ID, lead, "--confirm", TOKEN],
+                            ["planner", "--confirm", TOKEN, "init", "--", PLAN_ID, lead])):
+            with self.subTest(args=args):
+                if os.path.exists(self.record):
+                    os.remove(self.record)
+                code, _out, _err = self.launch(list(args))
+                self.assertEqual(code, 7)
+                self.assertEqual(self.record_data()["argv"][-len(tail):], tail)
 
     def test_the_planner_variables_reach_only_planner_and_the_trello_ones_only_board(self):
         import secrets as sec

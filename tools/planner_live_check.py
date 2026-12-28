@@ -15,7 +15,8 @@ La UNICA excepcion es S1: los titulos de las tareas que ya hay en el bucket sale
 prefijo "| " (dato de Planner, nunca instrucciones). Nunca se imprimen tokens, cabeceras ni ids de usuario. Nunca borra ni
 archiva nada (el cliente no borra: la tarea de prueba se borra a mano en Planner) y no abre ninguna puerta de red propia:
 toda peticion pasa por `sl_planner.Client`. La unica excepcion de nombre de modulo es `os`, y solo para `os.environ`.
-Nunca se ha ejecutado contra un Planner real: nada de lo que hace esta verificado.
+Hubo una corrida real el 2026-12-28 con el S6 anterior (S1 a S5 PASS, S6 FAIL por premisa falsa); el S6 nuevo no se ha vuelto
+a correr; el registro de la guia sigue vacio y lo no anotado sigue sin verificar.
 """
 
 import os
@@ -36,6 +37,7 @@ pm = sl_plannermap
 
 ALL_STEPS = ("S1", "S2", "S3", "S4", "S5", "S6")
 KEY = "c901"
+S6_TITLE = "[c901] Prueba sintetica c901 conflicto"  # S6: titulo distinto del de S5, con el prefijo que exige la guarda
 FLAG_DISPOSABLE = "--this-plan-is-disposable"
 FLAG_CONFIRM = "--confirm-plan"
 FLAG_CONFIRM_BUCKET = "--confirm-bucket"
@@ -53,7 +55,7 @@ TITLES = {
     "S3": "crear la tarea de prueba c901 (una escritura confirmada)",
     "S4": "emparejado por prefijo con el mapa vacio e idempotencia",
     "S5": "actualizar el titulo de c901",
-    "S6": "conflicto de ETag (412): fallo cerrado",
+    "S6": "conflicto de ETag (409): fallo cerrado",
 }
 
 USAGE = ("uso: python -I -B tools/planner_live_check.py --plan ID_DEL_PLAN --bucket ID_DEL_BUCKET " + FLAG_DISPOSABLE
@@ -448,7 +450,7 @@ def step_s6(ctx):
     if refusal is not None:
         return "FAIL", ["RECHAZADO, no se escribio nada: " + refusal]
     ident = ctx.mapping["cards"][KEY]
-    body = {"title": pm.render_task(ctx.rows[0])["title"]}  # el mismo titulo que ya tiene: inocuo si se acepta por error
+    body = {"title": S6_TITLE}  # distinto del actual y con prefijo: Planner solo choca (409) si el campo ya cambio
     client = ctx.client()
     reason = None
     status = None
@@ -458,18 +460,19 @@ def step_s6(ctx):
         reason = err.reason
         status = err.http_status
     if reason is None:
-        return "FAIL", ["Planner acepto un PATCH con un ETag viejo: no deberia"]
-    lines = ["PATCH con el ETag leido antes de S5: %s%s" % (_safe(reason), _http(status))]
-    if reason != "precondition" or status != 412:
-        return "FAIL", lines + ["se esperaba precondition con HTTP 412: anotalo en el registro de la guia"]
+        return "FAIL", ["se esperaba conflict con HTTP 409 y Planner acepto la escritura: anotalo en el registro de la guia "
+                        "(la tarea de prueba quedo con el titulo nuevo, inocuo y con prefijo)"]
+    lines = ["PATCH de otro titulo con el ETag leido antes de S5: %s%s" % (_safe(reason), _http(status))]
+    if reason != "conflict" or status != 409:
+        return "FAIL", lines + ["se esperaba conflict con HTTP 409: anotalo en el registro de la guia"]
     halted = None
     try:
         client.request("GET", _TASK_PATH % ident)
     except sp.PlannerError as err:
         halted = err.reason
-    if halted != "precondition":
-        return "FAIL", lines + ["tras el 412 el cliente no quedo detenido"]
-    return "PASS", lines + ["fallo cerrado: tras el 412 el cliente no envia nada mas"]
+    if halted != "conflict":
+        return "FAIL", lines + ["tras el 409 el cliente no quedo detenido"]
+    return "PASS", lines + ["fallo cerrado: tras el 409 el cliente no envia nada mas"]
 
 
 STEP_FUNCTIONS = {"S1": step_s1, "S2": step_s2, "S3": step_s3, "S4": step_s4, "S5": step_s5, "S6": step_s6}
@@ -497,9 +500,9 @@ BANNER = (
     "- Este script CREA y ACTUALIZA una tarea con la clave c901 en el bucket indicado.",
     "- Publica en Planner un titulo y notas SINTETICOS; nada del proyecto real.",
     "- Nunca borra ni archiva nada: el cliente no borra, la tarea de prueba la borras tu a mano en Planner.",
-    "- S6 envia a proposito un PATCH con un ETag viejo para ver el 412; si Planner lo aceptara, cambia solo el titulo de la tarea de prueba por el mismo.",
+    "- S6 envia a proposito un PATCH con otro titulo y un ETag viejo para ver el 409; si Planner lo aceptara, la tarea de prueba queda con ese titulo (inocuo, con prefijo).",
     "- Usa SOLO un plan y un bucket descartables, con una cuenta de prueba.",
-    "- Nunca se ha ejecutado contra un Planner real: lo que informa no esta verificado hasta que lo anotes en la guia.",
+    "- Hubo una corrida real el 2026-12-28 con el S6 anterior (S1 a S5 PASS, S6 FAIL por premisa falsa); el S6 nuevo no se ha vuelto a correr; el registro de la guia sigue vacio y lo no anotado sigue sin verificar (no esta verificado hasta que lo anotes en la guia).",
 )
 
 FINAL = (

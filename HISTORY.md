@@ -2,6 +2,15 @@
 
 ## [Sin publicar]
 
+### 2026-12-28 — `planner init` acepta ids con `-` inicial
+
+- 2026-12-28: `synclayer/launcher.py`. Los ids de Graph de una corrida real eran 28 caracteres de `[A-Za-z0-9_-]` (observado en esos ids; no confirmado en general) y el primer bucket real empezaba por `-`; el lanzador lo rechazaba (exit 2). Ahora `_PLANNER_ID_RE` es `[A-Za-z0-9_-]{28}` (sólo en las dos posiciones de `planner init`) y `build_argv` pone TODAS las opciones antes de `init` y el terminador `--` justo antes de PLAN y BUCKET (`planner [opciones] init -- PLAN BUCKET`; así también funciona con Python 3.11), por posición, y, con `init` en el índice 1, `args_valid` exige los dos ids en las posiciones 2 y 3 y sólo después opciones (`--show-paths` y `--confirm H`; también deja pasar `--global` e `--inherit`, que `sl_cli` rechaza con exit 2 sin leer nada), para que `argparse` nunca lea un id `-...` como opción. Límite declarado: un id con `--` inicial se rechaza; no se ha visto ninguno, pero no está descartado. La huella y el `planner.json` de ids sin `-` inicial no cambian. `sl_cli` no cambia.
+- Pruebas: `LauncherEdges` y `PlannerArguments` (lanzador, parser real de `sl_cli`, mutantes: volver a rechazar `-` inicial y quitar el terminador) e `Init` de `tests/test_sl_planner_cmd.py` (extremo a extremo). Sin verificar: Claude Code real y Graph real con un id así.
+
+### 2026-12-28 — Corrección de S6 en la prueba real de Planner
+
+- 2026-12-28: `tools/planner_live_check.py`, paso S6. La corrida real contra Microsoft Graph mostró que Planner acepta un If-Match viejo si el valor escrito es IGUAL al actual, o si el campo escrito es otro que no cambió desde ese ETag; da 409 `conflict` si el campo ya cambió y el valor escrito es distinto (no responde 412; acepta el mismo título y también `percentComplete`). S6 ahora escribe un título distinto (con el prefijo `[c901] `) con el ETag anterior a S5 y espera `conflict` con HTTP 409 y el cliente detenido; otro resultado es FAIL con un mensaje fijo. `tools/sl_planner.py` no cambia. `FakePlanner` de `tests/test_sl_planner.py` suma la opción `real_etag` (409 por choque en el mismo campo, apagada por defecto) y las pruebas de `tests/test_planner_live_check.py` la usan con mutantes ejecutados. `docs/verificacion-planner-real.md` describe el 409; su registro sigue vacío. Sin verificar: una segunda corrida real con el S6 nuevo.
+
 ### 2026-12-27 — Sprint s6, tarjeta c37: integración con Planner (comando, skill y documentación)
 
 - 2026-12-27: c37, comando `/sl-planner`, subcomando `planner` y documentación de la integración con Planner (FR-09 y FR-15; plan `docs/plans/2026-12-25-integracion-planner.md`, rama `card/s6-c37-comando-planner`; sin commitear al escribir esta entrada). Trabajo de sprint, no de un plan por fases. Une los módulos de las tarjetas c32 a c36 (códec y mapa, autenticación con Microsoft Graph, inicio de sesión, cliente y motor de escritura, script de prueba real) en un comando que refleja las tarjetas admitidas como tareas de UN bucket de un plan de Microsoft Planner, del repositorio al plan y nunca al revés.

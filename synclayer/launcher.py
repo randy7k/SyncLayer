@@ -30,7 +30,7 @@ Reglas:
   secretos; mismas reglas que las de `board`); a ningun otro subcomando.
   Sprint s6, c37 (T9): `planner init PLAN BUCKET [--confirm HUELLA]`, `planner read --confirm HUELLA` y `planner write CLAVE --confirm HUELLA`.
   Los identificadores de Planner son de 28 caracteres con MAYUSCULAS, fuera del alfabeto: SOLO en las dos posiciones de `planner init` se
-  aceptan, con la regex cerrada _PLANNER_ID_RE (y sin `-` inicial, que argparse leeria como una opcion); en ninguna otra parte se amplia el
+  aceptan, con la regex cerrada _PLANNER_ID_RE (con `-` inicial permitido, pero nunca `--`; build_argv pone las opciones antes de `init` y el terminador `--` antes de los ids para que argparse no los lea como opcion); en ninguna otra parte se amplia el
   alfabeto. `planner init PLAN BUCKET --confirm HUELLA` tiene 6 elementos: tiene su propio tope (INIT_MAX_ARGS) y es la unica forma que lo supera;
   `planner write cNN --confirm HUELLA --show-paths` tiene 6 elementos y MAX_ARGS lo rechaza (limite conocido, como `board write`).
   Con ellos `prd`, `backlog` y `sprint` quedan completos: el lanzador no decide nada de su gramatica, solo valida el alfabeto y delega.
@@ -97,7 +97,11 @@ POINTER_NAME = "synclayer-source.json"
 POINTER_MAX_BYTES = 65536
 _VALUE_RE = re.compile(r"[a-z0-9_/-]{1,64}\Z")
 _TOKEN_RE = re.compile(r"[0-9a-f]{12}\Z")
-_PLANNER_ID_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{27}\Z")   # solo en las dos posiciones de `planner init` (ver args_valid)
+# Solo en las dos posiciones de `planner init` (ver args_valid). Admite `-` inicial (los ids reales de Graph pueden empezar por `-`), pero un
+# id que empiece por `--` nunca llega aqui: args_valid lo trata como opcion y lo rechaza (limite declarado: un id con `--` inicial se
+# rechaza; no se ha visto ninguno, pero no esta descartado). Para que un id `-...` no lo lea argparse como opcion, build_argv pone las
+# opciones antes de `init` y el terminador `--` justo antes de PLAN y BUCKET.
+_PLANNER_ID_RE = re.compile(r"[A-Za-z0-9_-]{28}\Z")
 
 MSG_USAGE = "uso incorrecto: argumentos no validos para este comando"
 MSG_POINTER = "no se pudo leer el puntero al clon de SyncLayer; reinstala desde el clon"
@@ -168,7 +172,8 @@ def args_valid(args):
     """True solo si los argumentos del usuario caben en la lista cerrada: de 1 a MAX_ARGS elementos; el primero un
     subcomando; el resto, valores de [a-z0-9_/-]{1,64} (un valor no empieza por '-' salvo el '-' solo, que quita una
     clave), opciones de OPTION_FLAGS y la pareja --confirm con 12 hex en minuscula. Sin repetidos. Nada fuera de ahi
-    (--target, --cwd, -h, abreviaturas) pasa."""
+    (--target, --cwd, -h, abreviaturas) pasa. Unica excepcion: en `planner init ID ID [opciones]` los dos ids (posiciones 2 y 3) son de 28
+    caracteres [A-Za-z0-9_-] con `-` inicial permitido (un `--` inicial se rechaza) y no admite otros valores."""
     # `planner init PLAN BUCKET --confirm HUELLA` tiene 6 elementos: es la unica forma con un tope propio (INIT_MAX_ARGS)
     limit = INIT_MAX_ARGS if type(args) is list and args[:2] == ["planner", "init"] else MAX_ARGS
     if type(args) is not list or not 1 <= len(args) <= limit:
@@ -178,19 +183,22 @@ def args_valid(args):
     if args[0] not in SUBCOMMANDS:
         return False
     seen = set()
-    ids = set()
-    if args[0] == "planner" and len(args) > 1 and args[1] == "init":
-        for index in (2, 3):
-            if index < len(args) and not args[index].startswith("--"):
-                if _PLANNER_ID_RE.match(args[index]) is None:
-                    return False
-                ids.add(index)
-    i = 1
+    init = args[0] == "planner" and len(args) > 1 and args[1] == "init"
+    start = 1
+    if init:
+        # Con `init` en el indice 1: los dos ids van en las posiciones 2 y 3 y solo despues opciones (--show-paths, --confirm H; tambien
+        # pasan --global e --inherit, de OPTION_FLAGS, y sl_cli los rechaza con exit 2 sin leer nada). Sin ids (`planner init`, o solo
+        # opciones) tambien pasa y sl_cli lo rechaza con exit 2; un solo id, un id fuera de su regla o un valor de mas no pasan.
+        if len(args) > 2 and not args[2].startswith("--"):
+            if (len(args) < 4 or args[3].startswith("--") or _PLANNER_ID_RE.match(args[2]) is None
+                    or _PLANNER_ID_RE.match(args[3]) is None):
+                return False
+            start = 4
+        else:
+            start = 2
+    i = start
     while i < len(args):
         a = args[i]
-        if i in ids:
-            i += 1
-            continue
         if a == CONFIRM_FLAG:
             if CONFIRM_FLAG in seen or i + 1 >= len(args) or not _TOKEN_RE.match(args[i + 1]):
                 return False
@@ -201,6 +209,8 @@ def args_valid(args):
             if a not in OPTION_FLAGS or a in seen:
                 return False
             seen.add(a)
+        elif init:
+            return False
         elif a == "-" or (not a.startswith("-") and _VALUE_RE.match(a)):
             pass
         else:
@@ -409,7 +419,18 @@ def child_env(environ=None, os_name=None, subcommand=None):
 
 def build_argv(python, sl_cli, claude_dir, cwd, args):
     """La lista que se lanza: --target y --cwd los pone el lanzador, antes de los argumentos del usuario."""
-    return [python, "-I", "-B", sl_cli, "--target", claude_dir, "--cwd", cwd] + list(args)
+    return [python, "-I", "-B", sl_cli, "--target", claude_dir, "--cwd", cwd] + _child_args(args)
+
+
+def _child_args(args):
+    """Los argumentos del usuario tal cual, salvo `planner init ID ID [opciones]`: TODAS las opciones van antes de `init` y despues el
+    terminador `--` y los ids (`planner [opciones] init -- ID ID`), asi los ids nunca se leen como opcion aunque empiecen por `-` y los
+    posicionales opcionales de sl_cli no consumen nada antes de tiempo (Python 3.11). Por posicion: ids = args[2:4], opciones = args[4:];
+    args_valid ya valido la forma."""
+    args = list(args)
+    if args[:2] != ["planner", "init"] or len(args) < 4 or args[2].startswith("--"):
+        return args
+    return args[:1] + args[4:] + [args[1], "--"] + args[2:4]
 
 
 def python_executable():
