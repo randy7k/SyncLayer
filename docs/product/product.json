@@ -43,7 +43,7 @@
   "c41": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "inquilino-sesion-azcli", "sprint": 7, "state": "todo"},
   "c42": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "error-sin-sesion-azcli", "sprint": 7, "state": "todo"},
   "c43": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "conexion-azcli-planner", "sprint": 7, "state": "todo"},
-  "c44": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "documentacion-azcli-planner", "sprint": null, "state": "backlog"}
+  "c44": {"id": null, "intervals": [], "measure": null, "points": null, "release": null, "slug": "documentacion-azcli-planner", "sprint": 7, "state": "todo"}
  },
  "config": {"budget_tokens": 350000000, "cap_days": 14, "integration_branch": "main"},
  "prd": {"approved": "2026-12-28T21:49:21Z", "sha256": "0a6013a9f99e431e99207ba5ff79c8fb632d103d9ac17c5731706ce0a97f97aa"},
@@ -58,7 +58,7 @@
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T05:13:38Z", "committed": ["c09"], "dropped": [], "measured_tokens": 7352104, "n": 4, "points_committed": 2, "points_done": 0, "started": "2026-12-26T04:06:31Z", "state": "closed"},
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-26T21:09:09Z", "committed": ["c32", "c33", "c34", "c35", "c36"], "dropped": [], "measured_tokens": 161931469, "n": 5, "points_committed": 29, "points_done": 29, "started": "2026-12-26T05:21:05Z", "state": "closed"},
   {"added": [], "budget_tokens": 350000000, "cap_days": 14, "closed": "2026-12-27T19:19:38Z", "committed": ["c37"], "dropped": [], "measured_tokens": 195817198, "n": 6, "points_committed": 8, "points_done": 8, "started": "2026-12-27T04:16:41Z", "state": "closed"},
-  {"added": [], "budget_tokens": null, "cap_days": null, "closed": null, "committed": ["c38", "c39", "c40", "c41", "c42", "c43"], "dropped": [], "measured_tokens": null, "n": 7, "points_committed": null, "points_done": null, "started": null, "state": "planning"}
+  {"added": [], "budget_tokens": null, "cap_days": null, "closed": null, "committed": ["c38", "c39", "c40", "c41", "c42", "c43", "c44"], "dropped": [], "measured_tokens": null, "n": 7, "points_committed": null, "points_done": null, "started": null, "state": "planning"}
  ],
  "version": "1.1.0"
 }
