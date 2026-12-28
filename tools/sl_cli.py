@@ -409,6 +409,17 @@ for _reason, _text in _PLANNER_TRANSIENT.items():
     PLANNER_MESSAGES[_reason] = _text + _PLANNER_RETRY
     PLANNER_MESSAGES_STEP1[_reason] = _text + _PLANNER_STEP1_NEW
 del _reason, _text
+# Tarjeta c38: la fuente del token la elige SOLO la variable de entorno SYNCLAYER_PLANNER_TOKEN_SOURCE (la lee sl_msauth.read_token_source; sl_cli
+# no lee entorno). `azcli` esta reconocida pero sin conectar. Textos FIJOS: nunca repiten el valor de la variable.
+MSG_PLANNER_SOURCE_BAD = ("la fuente del token de Planner no se reconoce: SYNCLAYER_PLANNER_TOKEN_SOURCE solo admite el valor azcli o ninguno "
+                          "(sin la variable se usa el codigo de dispositivo); no se uso ninguna fuente")
+MSG_PLANNER_SOURCE_AZCLI_WARNING = ("Aviso: con la fuente azcli el token es el de Azure CLI y puede tener un alcance de permisos mayor que "
+                                    "Tasks.ReadWrite")
+MSG_PLANNER_SOURCE_AZCLI_LOGIN = ("planner login no aplica con la fuente azcli: no se inicio el codigo de dispositivo; para usarlo, el usuario "
+                                  "quita SYNCLAYER_PLANNER_TOKEN_SOURCE antes de abrir Claude Code")
+MSG_PLANNER_SOURCE_AZCLI_UNAVAILABLE = ("la fuente azcli esta reconocida pero aun no esta conectada: no hay fuente de token disponible y no se "
+                                        "uso otra; no se abrio ninguna conexion")
+MSG_PLANNER_SOURCE_AZCLI_NO_TOKEN = "Sin huella de lectura: la fuente azcli no esta conectada todavia"
 MSG_PLANNER_UNKNOWN = "el inicio de sesion de Planner fallo por un motivo que SyncLayer no sabe explicar"
 # Tarjeta c37, T8a: `planner` sin argumento (sin red), `planner init PLAN BUCKET` (dos pasos, huella) y `planner logout`. Textos FIJOS.
 PLANNER_CONFIG_STATES = {"defined": "definidas", "invalid": "ausentes o con forma no valida",
@@ -5261,14 +5272,18 @@ def cmd_board(args, target):
 
 
 def _planner_run(poll):
-    """Paso 1 (poll falso) o paso 2 de `planner login`. `import sl_msauth` es DIFERIDO y solo esta funcion lo hace: ningun otro subcomando
-    carga el modulo ni abre red. La configuracion (inquilino, cliente) y LOCALAPPDATA los lee sl_msauth con su unica lectura de entorno; esta
+    """Paso 1 (poll falso) o paso 2 de `planner login`. `import sl_msauth` es DIFERIDO y lo hacen solo las funciones de Planner (`_planner_run`,
+    `_planner_source`, `_planner_config_state`, `_planner_logout` y `_planner_engine`): ningun otro subcomando carga el modulo ni abre red. La configuracion (inquilino, cliente) y LOCALAPPDATA los lee sl_msauth con su unica lectura de entorno; esta
     funcion no lee entorno ni pasa nunca un protector: la cache es `TokenCache()` con la proteccion real (DPAPI, solo Windows). Imprime
     solo lineas fijas y, en el paso 1, el codigo de usuario y la direccion de verificacion; nunca el codigo de dispositivo ni tokens."""
     try:
         import sl_msauth
     except Exception:
         _say(MSG_PLANNER_LOAD, sys.stderr)
+        return 1
+    source = sl_msauth.read_token_source()
+    if source != sl_msauth.SOURCE_DEVICE:   # c38: con azcli o un valor no reconocido NO se inicia el codigo de dispositivo
+        _say(MSG_PLANNER_SOURCE_AZCLI_LOGIN if source == sl_msauth.SOURCE_AZCLI else MSG_PLANNER_SOURCE_BAD, sys.stderr)
         return 1
     svc = _PLANNER_SERVICE if type(_PLANNER_SERVICE) is dict else {}
     extra = {}
@@ -5305,6 +5320,32 @@ def _planner_run(poll):
     _say(MSG_PLANNER_URL % visible_escapes(started.verification_uri))
     _say(MSG_PLANNER_NOTE)
     return 0
+
+
+def _planner_source():
+    """`device` (variable ausente), `azcli`, `bad` (valor no reconocido) o `unavailable` (no se pudo cargar sl_msauth). La importacion es
+    DIFERIDA y el entorno lo lee sl_msauth (`read_token_source`), no esta funcion. No abre red, no lanza procesos y no devuelve el valor."""
+    try:
+        import sl_msauth
+    except Exception:
+        return "unavailable"
+    source = sl_msauth.read_token_source()
+    return "bad" if source is None else source
+
+
+def _planner_source_stop(source):
+    """Para `planner read` y `planner write` (y la vista previa con un valor no reconocido): None si la fuente es el codigo de dispositivo;
+    si no, dice el motivo fijo por stderr (con azcli, antes el aviso de alcance por stdout) y devuelve 1. Nunca abre red."""
+    if source == "device":
+        return None
+    if source == "unavailable":
+        _say(MSG_PLANNER_LOAD, sys.stderr)
+    elif source == "azcli":
+        _say(MSG_PLANNER_SOURCE_AZCLI_WARNING)
+        _say(MSG_PLANNER_SOURCE_AZCLI_UNAVAILABLE, sys.stderr)
+    else:
+        _say(MSG_PLANNER_SOURCE_BAD, sys.stderr)
+    return 1
 
 
 def _planner_config_state():
@@ -5428,6 +5469,11 @@ def _planner_status(root):
     descifrarlo), la vista previa de `backlog preview` y, solo si hay plan, la configuracion esta definida, la vista previa no se recorto y
     las notas pasan la comprobacion de `board`, la huella de la lectura (dominio `planner-read`). Si falta algo, una linea fija dice que y sale
     0. Un estado ausente o una tarjeta ilegible, o un planner.json o planner-map.json con basura, dan exit 1 sin vista previa."""
+    source = _planner_source()
+    # Lista cerrada: cualquier otro valor falla cerrado. Con `unavailable` (sl_msauth no carga) tambien sale 1: sin el modulo no se sabe que
+    # fuente rige, y la vista previa afirmaria credenciales y huella sin poder comprobarlas (antes mostraba `no disponibles`).
+    if source not in ("device", "azcli"):
+        return _planner_source_stop(source)
     info = _backlog_load(root)
     if info is None:
         return 1
@@ -5444,11 +5490,23 @@ def _planner_status(root):
     _say("Plan: plan %s, bucket %s" % (visible_escapes(plan["plan"]), visible_escapes(plan["bucket"])) if plan is not None
          else "Plan: sin configurar")
     _say("Mapa: %d tareas" % len(files["map"]["cards"]) if files["map"] is not None else "Mapa: sin mapa")
-    state = _planner_config_state()
-    _say("Credenciales de Planner: " + PLANNER_CONFIG_STATES[state])
-    _say(MSG_PLANNER_SESSION_UNVERIFIED)
+    azcli = source == "azcli"
+    if azcli:
+        _say("Fuente del token de Planner: azcli (Azure CLI)")
+        _say(MSG_PLANNER_SOURCE_AZCLI_WARNING)
+        # Con azcli no se usan las variables del codigo de dispositivo; la configuracion de azcli (c41 y c43) pedira SYNCLAYER_PLANNER_TENANT
+        # (el inquilino) y no el identificador de cliente. Nota para c41 y c43: ajustar aqui la comprobacion cuando azcli se conecte.
+        state = "defined"
+    else:
+        state = _planner_config_state()
+        _say("Credenciales de Planner: " + PLANNER_CONFIG_STATES[state])
+    if not azcli:   # con azcli no hay sesion de codigo de dispositivo que verificar
+        _say(MSG_PLANNER_SESSION_UNVERIFIED)
     cut = _say_preview(rows)
     reasons, token = _planner_reasons(root, info, files, rows, state, cut)
+    if azcli:
+        reasons.append(MSG_PLANNER_SOURCE_AZCLI_NO_TOKEN)
+        token = None
     for line in reasons:
         _say(line)
     if token is not None:
@@ -5521,7 +5579,7 @@ def _planner_prepare(root):
     return {"files": files, "rows": rows, "token": token}
 
 
-def _planner_do_read(root, confirm):
+def _planner_do_read(root, confirm, source):
     """`planner read --confirm HUELLA` (red: solo GET): si la huella no es la de la lectura vigente sale 1 SIN abrir ninguna conexion; si
     coincide, lee los nombres del plan y del bucket y la vista previa (preview_step) y muestra lo que se escribiria, una escritura por clave
     con su propia huella. Nunca escribe en Planner ni guarda el mapa."""
@@ -5531,16 +5589,16 @@ def _planner_do_read(root, confirm):
     if confirm != ctx["token"]:
         _say(MSG_PLANNER_READ_CHANGED, sys.stderr)
         return 1
-    return _planner_engine(root, ctx, None, None)
+    return _planner_engine(root, ctx, None, None, source)
 
 
-def _planner_do_write(root, key, confirm):
+def _planner_do_write(root, key, confirm, source):
     """`planner write CLAVE --confirm HUELLA` (red: GET y como mucho UNA escritura): la huella es la de ESA escritura (la que imprimio
     `read` en su linea `Escritura:`); si la escritura que hoy toca a la clave es otra, no se escribe nada (C1)."""
     ctx = _planner_prepare(root)
     if ctx is None:
         return 1
-    return _planner_engine(root, ctx, key, confirm)
+    return _planner_engine(root, ctx, key, confirm, source)
 
 
 def _planner_confirm(fingerprint, info):
@@ -5810,13 +5868,17 @@ def _planner_names(client, plan_title, bucket_title, planner_error, plan_id, buc
     return lines, None
 
 
-def _planner_engine(root, ctx, key, fingerprint):
+def _planner_engine(root, ctx, key, fingerprint, source):
     """La UNICA puerta de sl_cli al motor de Planner (sl_planner y sl_msauth, importados AQUI, nunca al cargar el modulo). Canjea la sesion
     UNA vez (`sl_msauth.refresh` con la cache real, nunca un protector) y crea UN solo Client por invocacion. Sin `key` es la lectura
     (`planner read`: los nombres del plan y del bucket y preview_step; solo GET; nunca persiste ni escribe); con `key`, `planner write`: UNA
     escritura por sync_step con `_planner_confirm` (C1) y `_planner_persist` (C2: el mapa solo cambia dentro de sync_step, tras la
     confirmacion; C3: `Guardado:` aun si lo que sigue falla). Nunca se pasa transport, connection_factory ni protector de produccion: solo
-    el punto de inyeccion _PLANNER_SERVICE (pruebas) puede poner un transporte. Imprime solo lineas fijas, claves y huellas."""
+    el punto de inyeccion _PLANNER_SERVICE (pruebas) puede poner un transporte. Imprime solo lineas fijas, claves y huellas.
+    `source` es la fuente ya resuelta por el llamador (`_planner_source`; sl_cli no lee entorno): defensa en profundidad, solo la de
+    dispositivo llega a `sl_msauth.refresh`; cualquier otra sale 1 con su mensaje fijo, antes de importar nada y sin abrir red."""
+    if _planner_source_stop(source) is not None:
+        return 1
     try:
         import sl_msauth
         import sl_planner
@@ -5899,10 +5961,14 @@ def cmd_planner(args, target):
     _say("Alcance: proyecto %s" % visible_escapes(root))
     if args.mode is None:
         return _planner_status(root)
-    if args.mode == "read":
-        return _planner_do_read(root, args.confirm)
-    if args.mode == "write":
-        return _planner_do_write(root, args.first, args.confirm)
+    if args.mode in ("read", "write"):
+        source = _planner_source()   # c38: la fuente se resuelve ANTES de leer nada y sin abrir red
+        stop = _planner_source_stop(source)
+        if stop is not None:
+            return stop
+        if args.mode == "read":
+            return _planner_do_read(root, args.confirm, source)
+        return _planner_do_write(root, args.first, args.confirm, source)
     return _planner_init(root, args.first, args.second, args.confirm)
 
 

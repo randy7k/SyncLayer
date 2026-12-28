@@ -512,8 +512,19 @@ FINAL = (
 )
 
 
+MSG_SOURCE_NOT_DEVICE = ("credenciales de Planner: este script solo usa la fuente de codigo de dispositivo; SYNCLAYER_PLANNER_TOKEN_SOURCE "
+                         "esta definida con otro valor (no se imprime): quitala antes de abrir la consola; no se abrio ninguna conexion")
+
+
+class _SourceNotDevice(Exception):
+    pass
+
+
 def _real_credentials(environ):
-    """Canjea el refresh token de la cache de c33 UNA vez (DPAPI real, sin protector). Devuelve MsCredentials."""
+    """Canjea el refresh token de la cache de c33 UNA vez (DPAPI real, sin protector). Devuelve MsCredentials. Antes de leer la
+    configuracion o canjear nada exige la fuente de codigo de dispositivo (c38): con azcli o un valor no reconocido lanza _SourceNotDevice."""
+    if sl_msauth.read_token_source(environ) != sl_msauth.SOURCE_DEVICE:
+        raise _SourceNotDevice()
     config = sl_msauth.read_config(environ)
     cache = sl_msauth.TokenCache(root=sl_msauth.default_root(environ))
     return sl_msauth.refresh(config, cache)
@@ -591,6 +602,8 @@ def _credentials(environ, injected):
     """(MsCredentials, None) o (None, texto fijo). Nunca repite un valor; ante un error inesperado solo el nombre de la clase."""
     try:
         token = _real_credentials(environ) if injected is None else injected()
+    except _SourceNotDevice:
+        return None, MSG_SOURCE_NOT_DEVICE
     except sl_msauth.MsAuthError as err:
         return None, "credenciales de Planner: %s (no se imprime ningun valor)" % err
     except Exception as err:  # noqa: BLE001
