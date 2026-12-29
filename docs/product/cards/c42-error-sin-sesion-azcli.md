@@ -7,8 +7,8 @@ priority: 200
 estimate: 2
 dependencies: c40
 sprint: s7
-status: To Do
-branch: -
+status: In Progress
+branch: card/s7-c42-error-sin-sesion-azcli
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
