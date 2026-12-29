@@ -1015,8 +1015,9 @@ class Static(unittest.TestCase):
         data.decode("ascii")
         self.assertEqual(static_problems(source()), [])
 
-    def test_the_module_is_not_imported_by_the_cli_or_launcher(self):
-        for rel in (("tools", "sl_cli.py"), ("synclayer", "launcher.py"), ("tools", "sl_azcli.py")):
+    def test_the_module_is_not_imported_by_the_launcher_or_sl_azcli(self):
+        # c43 (A2): `sl_cli` lo importa, pero SOLO dentro de `_planner_azcli_token` (lo fija `Boundary` de tests/test_c43_azcli.py)
+        for rel in (("synclayer", "launcher.py"), ("tools", "sl_azcli.py")):
             with open(os.path.join(ROOT, *rel), "r", encoding="ascii", errors="replace") as f:
                 self.assertNotIn("sl_aztoken", f.read(), rel)
 

@@ -167,10 +167,10 @@ class UnsetVariable(Base):
         if (code, calls) != (0, [1]):
             problems.append("login con un archivo con clave `source` no inicio el codigo de dispositivo (exit %r)" % (code,))
         reached = []
-        with mock.patch.object(sl_cli, "_planner_do_read", lambda root, confirm, source: reached.append(1) or 0):
+        with mock.patch.object(sl_cli, "_planner_do_read", lambda root, confirm, source, cwd=None: reached.append(source) or 0):
             self.run_inprocess(["planner", "read", "--confirm", "0" * 12], service={"config": object(), "cache": object()})
-        if not reached:
-            problems.append("read con un archivo con clave `source` no llego al motor")
+        if reached != ["device"]:
+            problems.append("read con un archivo con clave `source` no llego al motor con la fuente de dispositivo")
         return problems
 
     def file_reader(self):
@@ -236,16 +236,13 @@ class AzureCliSelected(Base):
         self.assertIn(sl_cli.MSG_PLANNER_SOURCE_AZCLI_WARNING, out.splitlines())
         self.assertIn("Tasks.ReadWrite", out)
         self.assertIn("Fuente del token de Planner: azcli (Azure CLI)", out)
-        self.assertIn(sl_cli.MSG_PLANNER_SOURCE_AZCLI_NO_TOKEN, out.splitlines())
-        self.assertNotIn("Huella de la lectura", out)   # sin fuente conectada no hay lectura que confirmar
+        self.assertRegex(out, r"Huella de la lectura: [0-9a-f]{12}")   # c43: con azcli conectada solo se exige el inquilino
 
-    def test_login_read_and_write_exit_nonzero_with_a_fixed_message_and_no_network(self):
+    def test_login_exits_nonzero_with_a_fixed_message_and_no_network(self):
         self.ready()
         cases = (
             (["planner", "login"], sl_cli.MSG_PLANNER_SOURCE_AZCLI_LOGIN, False),
             (["planner", "login", "poll"], sl_cli.MSG_PLANNER_SOURCE_AZCLI_LOGIN, False),
-            (["planner", "read", "--confirm", "0" * 12], sl_cli.MSG_PLANNER_SOURCE_AZCLI_UNAVAILABLE, True),
-            (["planner", "write", "c01", "--confirm", "0" * 12], sl_cli.MSG_PLANNER_SOURCE_AZCLI_UNAVAILABLE, True),
         )
         for argv, message, notice in cases:
             with self.subTest(argv=argv):
@@ -259,8 +256,7 @@ class AzureCliSelected(Base):
                 self.assertNotIn("Codigo de usuario", out)
 
     def test_the_notice_and_messages_are_fixed_ascii_and_name_the_scope(self):
-        for name in ("MSG_PLANNER_SOURCE_BAD", "MSG_PLANNER_SOURCE_AZCLI_WARNING", "MSG_PLANNER_SOURCE_AZCLI_LOGIN",
-                     "MSG_PLANNER_SOURCE_AZCLI_UNAVAILABLE", "MSG_PLANNER_SOURCE_AZCLI_NO_TOKEN"):
+        for name in ("MSG_PLANNER_SOURCE_BAD", "MSG_PLANNER_SOURCE_AZCLI_WARNING", "MSG_PLANNER_SOURCE_AZCLI_LOGIN"):
             value = getattr(sl_cli, name)
             self.assertTrue(value.isascii() and "\n" not in value, name)
         self.assertIn("Tasks.ReadWrite", sl_cli.MSG_PLANNER_SOURCE_AZCLI_WARNING)
@@ -368,9 +364,9 @@ class Mutants(Base):
 
     def read_gate_problems(self):
         reached = []
-        with mock.patch.object(sl_cli, "_planner_do_read", lambda root, confirm, source: reached.append(1) or 0):
-            self.go(["planner", "read", "--confirm", "0" * 12], "azcli")
-        return ["con azcli `read` llego al motor"] if reached else []
+        with mock.patch.object(sl_cli, "_planner_do_read", lambda root, confirm, source, cwd=None: reached.append(1) or 0):
+            self.go(["planner", "read", "--confirm", "0" * 12], "zqx")
+        return ["con un valor no reconocido `read` llego al motor"] if reached else []
 
     def engine_problems(self):
         """Defensa en profundidad: el motor recibe la fuente y con una distinta de la de dispositivo no canjea ninguna sesion."""
@@ -380,7 +376,7 @@ class Mutants(Base):
             calls.append(1)
             raise ms.MsAuthError("login_required")
         problems = []
-        for source in ("azcli", "bad", "unavailable", "other", None):
+        for source in ("bad", "unavailable", "other", None):
             del calls[:]
             with mock.patch.object(ms, "refresh", refresh), mock.patch.object(sl_cli, "_PLANNER_SERVICE", {"config": object(), "cache": object()}), \
                     mock.patch.object(sys, "stdout", io.StringIO()), mock.patch.object(sys, "stderr", io.StringIO()):

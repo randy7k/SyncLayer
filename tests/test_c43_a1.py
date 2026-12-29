@@ -274,7 +274,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="sl-c43-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.cwd = self.mk("cwd")
+        self.cwd = self.mk("project", "work")   # el cwd real siempre esta dentro de la raiz del proyecto
         self.project = self.mk("project")
         self.clone = self.mk("clone")
         self.home = self.mk("home")
@@ -412,7 +412,8 @@ class Profile(Base):
 # 4. Guarda de la configuracion del proyecto
 
 NAMES = ("PATH", "Path", "path", "SYNCLAYER_PLANNER_TOKEN_SOURCE", "synclayer_planner_tenant", "SYNCLAYER_PLANNER_X", "AZURE_CONFIG_DIR",
-         "azure_config_dir", "USERPROFILE", "HOME", "home", "HOMEDRIVE", "HOMEPATH")
+         "azure_config_dir", "USERPROFILE", "HOME", "home", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LocalAppData", "TEMP", "tmp", "ProgramData",
+         "windir", "SystemRoot", "ComSpec", "PATHEXT", "pathext")
 
 
 def settings(env_names=(), extra=None):
@@ -427,7 +428,7 @@ def settings(env_names=(), extra=None):
 
 class EnvProblem(unittest.TestCase):
     def test_clean_texts(self):
-        for text in ("{}", '{"env": {}}', settings(), settings(("FOO", "SYNCLAYER_OTHER", "PATHEXT", "MYHOME", "AZURE_X"))):
+        for text in ("{}", '{"env": {}}', settings(), settings(("FOO", "SYNCLAYER_OTHER", "MYHOME", "AZURE_X", "TEMPDIR", "MYTMP"))):
             self.assertIsNone(sl_azguard.env_problem(text), text)
         self.assertIsNone(sl_azguard.env_problem('{"hooks": {"env": {"PATH": "x"}}}'))   # solo el bloque `env` de la raiz
 
@@ -443,10 +444,231 @@ class EnvProblem(unittest.TestCase):
             with self.subTest(text=repr(text)[:30]):
                 self.assertEqual(sl_azguard.env_problem(text), "project_env")
 
+    def test_odd_variable_names_are_a_problem(self):
+        import json
+        for name in ("A=B", "=", "PATH ", " PATH", "A\tB", "A\nB", "A\x00B", "A\x7fB", "\u00e9", 5):
+            data = {"env": {name: "v"}} if type(name) is str else {"env": {"A": "v"}}
+            text = json.dumps(data)
+            with self.subTest(name=repr(name)):
+                if type(name) is str:
+                    self.assertEqual(sl_azguard.env_problem(text), "project_env" if (name != name.strip() or "=" in name or any(ord(c) < 32 or ord(c) == 127 for c in name)) else None)
+        self.assertTrue(sl_azguard._forbidden(5))
+        for name in ("A=B", "A B ", " A", "A\x01"):
+            self.assertTrue(sl_azguard._forbidden(name), repr(name))
+        self.assertFalse(sl_azguard._forbidden("FOO"))
+
     def test_it_never_returns_a_name_or_value(self):
         out = sl_azguard.env_problem(settings(("SYNCLAYER_PLANNER_TOKEN_SOURCE",)))
         self.assertEqual(out, "project_env")
         self.assertEqual(sl_azguard.REASONS, ("project_env",))
+
+
+class CheckProjectChain(Base):
+    """S-M1: `check_project(raiz, cwd)` mira cada carpeta desde el cwd hasta la raiz, ambas incluidas."""
+
+    def hostile(self, *parts):
+        folder = self.mk(*(parts + (".claude",)))
+        with open(os.path.join(folder, "settings.json"), "w", encoding="utf-8") as f:
+            f.write(settings(("PATH",)))
+
+    def test_clean_chain_passes_and_cwd_may_be_the_root(self):
+        sub = self.mk("project", "a", "b")
+        self.assertIsNone(sl_azguard.check_project(self.project, sub))
+        self.assertIsNone(sl_azguard.check_project(self.project, self.project))
+        self.assertIsNone(sl_azguard.check_project(self.project, self.project + os.sep))
+
+    def test_hostile_settings_at_the_cwd_an_intermediate_folder_or_the_root(self):
+        for where in (("project", "a", "b"), ("project", "a"), ("project",)):
+            with self.subTest(where=where):
+                shutil.rmtree(self.project, ignore_errors=True)
+                sub = self.mk("project", "a", "b")
+                self.hostile(*where)
+                self.assertEqual(sl_azguard.check_project(self.project, sub), "project_env")
+
+    def test_a_cwd_outside_the_root_or_invalid_fails_closed(self):
+        outside = self.mk("elsewhere", "x")
+        self.hostile("elsewhere")
+        for cwd in (outside, self.tmp, os.path.dirname(self.project), "", "rel", None.__class__, "a\x00b"):
+            with self.subTest(cwd=repr(cwd)):
+                self.assertEqual(sl_azguard.check_project(self.project, cwd), "project_env")
+        # un hermano cuyo nombre empieza igual no es la raiz
+        sibling = self.mk("project-sibling", "x")
+        self.assertEqual(sl_azguard.check_project(self.project, sibling), "project_env")
+
+    def test_without_cwd_only_the_root_is_looked_at(self):
+        self.mk("project", "a", "b")
+        self.hostile("project", "a")
+        self.assertIsNone(sl_azguard.check_project(self.project))
+
+    def test_a_chain_mutant_that_looks_only_at_the_root_is_caught(self):
+        src = read_text(os.path.join(TOOLS, "sl_azguard.py"))
+        mod = load_text(mutate_text(src, ("        folders = chain + [project_root]\n", "        folders = [project_root]\n")), self.tmp, "sl_azguard_chain_mut")
+        sub = self.mk("project", "a", "b")
+        self.hostile("project", "a")
+        self.assertEqual(sl_azguard.check_project(self.project, sub), "project_env")
+        self.assertIsNone(mod.check_project(self.project, sub))
+        mod2 = load_text(mutate_text(src, ("        if chain is None:\n            return PROBLEM\n", "")), self.tmp, "sl_azguard_chain_mut2")
+        self.assertRaises(TypeError, mod2.check_project, self.project, self.mk("elsewhere2"))
+
+    def test_the_new_watched_names_have_a_mutant(self):
+        src = read_text(os.path.join(TOOLS, "sl_azguard.py"))
+        for old, new, name in (('"APPDATA", ', "", "APPDATA"), ('"COMSPEC", ', "", "ComSpec"), ('"PATHEXT")', '"HOME")', "PATHEXT"),
+                               ('"TEMP", "TMP",', '"TMP",', "TEMP"),
+                               (' or "=" in name', "", "A=B"), ("name != name.strip() or ", "", " PATH")):
+            mod = load_text(mutate_text(src, (old, new)), self.tmp, "sl_azguard_n_mut")
+            with self.subTest(name=name):
+                self.assertNotEqual(mod.env_problem(settings((name,))), "project_env")
+                self.assertEqual(sl_azguard.env_problem(settings((name,))), "project_env")
+
+
+class CheckProjectAncestors(Base):
+    """H-N2: `check_project` mira tambien TODAS las carpetas por encima de la raiz (proyecto sin .git, submodulos, sesion abierta en un
+    ancestro) hasta la raiz de la unidad, salvo la carpeta personal del usuario (comparada por identidad)."""
+
+    def home_env(self, folder):
+        return mock.patch.dict(os.environ, {"USERPROFILE": folder, "HOME": folder})
+
+    def hostile(self, *parts):
+        folder = self.mk(*(parts + (".claude",)))
+        with open(os.path.join(folder, "settings.json"), "w", encoding="utf-8") as f:
+            f.write(settings(("PATH",)))
+
+    def deep(self):
+        return self.mk("a", "b", "root"), self.mk("a", "b", "root", "w")
+
+    def test_hostile_settings_in_an_ancestor_above_the_root_are_rejected(self):
+        root, cwd = self.deep()
+        with self.home_env(self.home):
+            self.assertIsNone(sl_azguard.check_project(root, cwd))
+            for where in (("a", "b"), ("a",), ()):
+                with self.subTest(where=where):
+                    for stale in (("a", "b"), ("a",), ()):
+                        shutil.rmtree(os.path.join(self.tmp, *(stale + (".claude",))), ignore_errors=True)
+                    self.hostile(*where)
+                    self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")
+                    self.assertEqual(sl_azguard.check_project(root), "project_env")   # tambien sin cwd
+
+    def test_a_clean_ancestor_chain_passes(self):
+        root, cwd = self.deep()
+        self.mk("a", ".claude")   # carpeta sin ajustes: ausente vale
+        with self.home_env(self.home):
+            self.assertIsNone(sl_azguard.check_project(root, cwd))
+
+    def test_an_unreadable_settings_file_in_an_ancestor_fails_closed(self):
+        root, cwd = self.deep()
+        folder = self.mk("a", ".claude")
+        with open(os.path.join(folder, "settings.json"), "w", encoding="utf-8") as f:
+            f.write("not json")
+        with self.home_env(self.home):
+            self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")
+
+    def personal(self, *names, parts=("a",)):
+        folder = self.mk(*(parts + (".claude",)))
+        with open(os.path.join(folder, "settings.json"), "w", encoding="utf-8") as f:
+            f.write(settings(names))
+
+    def test_the_personal_folder_only_watches_the_profile_variables(self):
+        root, cwd = self.deep()
+        self.hostile("a")   # fija PATH
+        with self.home_env(os.path.join(self.tmp, "a")):
+            self.assertIsNone(sl_azguard.check_project(root, cwd))   # `~/.claude` es configuracion de usuario: PATH vale ahi
+        with self.home_env(self.home):
+            self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")   # otra carpeta igual: se mira entera
+        with mock.patch.object(sl_azguard, "_home", lambda: None):   # `~` sin expandir: se mira entera
+            self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")
+        # lo que esta por ENCIMA de la carpeta personal no se omite
+        self.hostile()
+        with self.home_env(os.path.join(self.tmp, "a")):
+            self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")
+
+    def test_the_personal_folder_still_rejects_the_profile_variables(self):
+        root, cwd = self.deep()
+        home = os.path.join(self.tmp, "a")
+        for name in ("USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH", "userprofile", "Home"):
+            with self.subTest(name=name):
+                shutil.rmtree(os.path.join(home, ".claude"), ignore_errors=True)
+                self.personal(name)
+                with self.home_env(home):
+                    self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")
+        # otras variables legitimas de usuario siguen permitidas ahi (y el JSON roto sigue siendo un problema)
+        shutil.rmtree(os.path.join(home, ".claude"), ignore_errors=True)
+        self.personal("PATH", "AZURE_CONFIG_DIR", "SYNCLAYER_PLANNER_TOKEN_SOURCE", "FOO")
+        with self.home_env(home):
+            self.assertIsNone(sl_azguard.check_project(root, cwd))
+        with open(os.path.join(home, ".claude", "settings.local.json"), "w", encoding="utf-8") as f:
+            f.write("not json")
+        with self.home_env(home):
+            self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")
+
+    def test_a_self_referential_profile_settings_file_is_rejected(self):
+        """El settings de la carpeta apuntada por USERPROFILE que fija USERPROFILE (para declararse personal) falla cerrado."""
+        root, cwd = self.deep()
+        home = os.path.join(self.tmp, "a")
+        self.personal("USERPROFILE", "PATH")
+        with self.home_env(home):
+            self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")
+            self.assertEqual(sl_azguard.check_project(root), "project_env")
+        self.assertEqual(sl_azguard.env_problem(settings(("PATH", "FOO")), True), None)
+        self.assertEqual(sl_azguard.env_problem(settings(("HOMEPATH",)), True), "project_env")
+        self.assertEqual(sl_azguard.env_problem(settings(("A=B",)), True), "project_env")
+
+    def test_an_exhausted_ancestor_walk_fails_closed(self):
+        root, cwd = self.deep()
+        with mock.patch.object(sl_azguard.os.path, "dirname", lambda p: p + "x"):
+            self.assertIsNone(sl_azguard._ancestors(root))
+        with mock.patch.object(sl_azguard, "_ancestors", lambda r: None), self.home_env(self.home):
+            self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")
+        src = read_text(os.path.join(TOOLS, "sl_azguard.py"))
+        mod = load_text(mutate_text(src, ("    return None\n\n\ndef _personal", "    return out\n\n\ndef _personal")), self.tmp, "sl_azguard_exh_mut")
+        with mock.patch.object(mod.os.path, "dirname", lambda p: p + "x"):
+            self.assertIsNotNone(mod._ancestors(root))
+        mod = load_text(mutate_text(src, ("    if ancestors is None:\n        return PROBLEM\n", "    ancestors = ancestors or []\n")), self.tmp, "sl_azguard_exh_mut2")
+        with mock.patch.object(mod, "_ancestors", lambda r: None), self.home_env(self.home):
+            self.assertIsNone(mod.check_project(root, cwd))
+
+    def test_the_ancestors_reach_the_drive_root(self):
+        root, _cwd = self.deep()
+        chain = sl_azguard._ancestors(root)
+        self.assertIn(os.path.normcase(self.tmp), [os.path.normcase(c) for c in chain])
+        self.assertEqual(os.path.normcase(chain[-1]), os.path.normcase(os.path.splitdrive(root)[0] + os.sep))
+        self.assertEqual(os.path.normcase(chain[0]), os.path.normcase(os.path.dirname(root)))
+        self.assertNotIn(os.path.normcase(root), [os.path.normcase(c) for c in chain])
+
+    def test_an_identity_of_zero_never_matches(self):
+        a = self.mk("a")
+        fake = mock.Mock(st_ino=0, st_dev=7)
+        with mock.patch.object(os, "stat", lambda path: fake):
+            self.assertFalse(sl_azguard._same_folder(a, a))
+        self.assertTrue(sl_azguard._same_folder(a, a))
+        self.assertFalse(sl_azguard._same_folder(a, os.path.join(self.tmp, "missing")))
+
+    def test_mutants_of_the_ancestor_walk_are_caught(self):
+        src = read_text(os.path.join(TOOLS, "sl_azguard.py"))
+        root, cwd = self.deep()
+        self.hostile("a")
+        loop = "    for folder in ancestors:\n"
+        check = "_folder_problem(folder, _personal(folder, home))"
+        with self.home_env(self.home):
+            self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")
+            for label, old, new in (("no ancestors", loop, "    for folder in ():\n"),
+                                    ("everything personal", check, "_folder_problem(folder, True)"),
+                                    ("first ancestor only", loop, "    for folder in ancestors[:1]:\n")):
+                with self.subTest(mutant=label):
+                    mod = load_text(mutate_text(src, (old, new)), self.tmp, "sl_azguard_anc_mut")
+                    self.assertIsNone(mod.check_project(root, cwd))
+        with self.home_env(os.path.join(self.tmp, "a")):
+            self.assertIsNone(sl_azguard.check_project(root, cwd))
+            mod = load_text(mutate_text(src, (check, "_folder_problem(folder, False)")), self.tmp, "sl_azguard_anc_mut2")
+            self.assertEqual(mod.check_project(root, cwd), "project_env")   # sin el modo de perfil, la carpeta personal se rechaza
+            mod = load_text(mutate_text(src, ('PROFILE_NAMES = ("USERPROFILE", "HOME", "HOMEDRIVE", "HOMEPATH")', "PROFILE_NAMES = ()")), self.tmp, "sl_azguard_anc_mut3")
+            self.personal("USERPROFILE")
+            self.assertEqual(sl_azguard.check_project(root, cwd), "project_env")
+            self.assertIsNone(mod.check_project(root, cwd))   # sin vigilar el perfil, el caso autorreferente pasaria
+        fake = mock.Mock(st_ino=0, st_dev=7)
+        ino_free = load_text(mutate_text(src, ("return bool(sa.st_ino) and sa.st_ino", "return sa.st_ino")), self.tmp, "sl_azguard_ino_mut")
+        with mock.patch.object(os, "stat", lambda path: fake):
+            self.assertFalse(sl_azguard._same_folder(self.tmp, self.tmp))
+            self.assertTrue(ino_free._same_folder(self.tmp, self.tmp))
 
 
 class CheckProject(Base):
@@ -614,7 +836,7 @@ def guard_static_problems(src):
                 "open", "print", "exec", "eval", "compile", "__import__", "input", "getattr", "setattr"):
             out.append("call " + node.func.id)
         elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
-            if node.value.id == "os" and node.attr not in ("lstat", "path"):
+            if node.value.id == "os" and node.attr not in ("lstat", "stat", "path"):
                 out.append("os." + node.attr)
             if node.value.id == "ui_config" and node.attr not in ("is_link", "read_bounded_file"):
                 out.append("ui_config." + node.attr)
@@ -656,7 +878,7 @@ class GuardStatic(unittest.TestCase):
             "ctypes dll": tt.mutate(("ctypes.create_unicode_buffer(_SYSDIR_BUF)", "ctypes.CDLL(None)")),
             "kernel32 elsewhere": tt.mutate(("    reason = None\n    launch = None\n", "    reason = None\n    x = k.kernel32\n    launch = None\n")),
             "azcli private": tt.mutate(("sl_azcli.in_zone(value", "sl_azcli._real(value")),
-            "azguard other": tt.mutate(("sl_azguard.check_project(zones[1])", "sl_azguard.env_problem(zones[1])")),
+            "azguard other": tt.mutate(("sl_azguard.check_project(zones[1], zones[0])", "sl_azguard.env_problem(zones[1])")),
             "from ctypes": tt.mutate(("import subprocess\n", "import subprocess\nfrom ctypes import windll\n")),
             "alias ctypes": tt.mutate(("    reason = None\n    launch = None\n", "    reason = None\n    c = ctypes\n    launch = None\n")),
         }

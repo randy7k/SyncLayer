@@ -383,8 +383,8 @@ class SlCliModuleBoundary(unittest.TestCase):
     """`import sl_msauth` solo dentro de las cinco funciones de Planner de `ALLOWED_FUNCS` (una importacion por funcion); sl_cli no lee entorno nuevo ni pasa jamas un protector."""
 
     ALLOWED_ATTRS = frozenset(("MsAuthError", "read_config", "TokenCache", "start_login", "poll_login", "logout", "refresh",
-                             "read_token_source", "SOURCE_DEVICE", "SOURCE_AZCLI"))
-    ALLOWED_FUNCS = ("_planner_run", "_planner_config_state", "_planner_logout", "_planner_engine", "_planner_source")
+                             "read_token_source", "SOURCE_DEVICE", "SOURCE_AZCLI", "read_tenant", "read_user_path"))
+    ALLOWED_FUNCS = ("_planner_run", "_planner_config_state", "_planner_logout", "_planner_engine", "_planner_source", "_planner_azcli_token")
 
     @staticmethod
     def problems(source):
@@ -546,6 +546,21 @@ PHRASES = (
     ("no other repeat", "there is no other repeat in this invocation"),
     ("no other repeat told to the user", "there will be no other repeat now and that they must type"),
     ("token line not repeated", "If a line of the output looks like a token or a device code, do not repeat it."),
+    ("azcli warning shown", "Show the user in Spanish the fixed line `Aviso:` that the launcher prints"),
+    ("azcli never az login", "never run, suggest or offer `az login` or any other `az` command"),
+    ("azcli no paste", "never ask the user to paste a token, a code or a credential in the chat"),
+    ("azcli no source change", "never change the source"),
+    ("azcli own console", "the Azure CLI session is started by the user in a console of their own, outside Claude Code"),
+    ("azcli model never runs az", "the model never runs `az`: the launcher does, once per invocation: in `planner read` only after its fingerprint matched, and in `planner write` before it compares the fingerprint of the write"),
+    ("azcli write barrier is the question", "that fingerprint is not a confirmation of the user: the barrier is the question of this command"),
+    ("azcli next paragraph", "the Azure CLI source of the next paragraph does not use it"),
+    ("azcli commit exception", "except the commit of the map after a line `Guardado:` in sync step 6"),
+    ("azcli env chose", "an environment variable chose that source"),
+    ("azcli answer No", "the answer to the questions of this command must be No"),
+    ("azcli read question", "the question then repeats the line `Fuente del token de Planner: azcli (Azure CLI)` and the `Aviso:` of the preview"),
+    ("azcli read question no session", "with the Azure CLI source of the paragraph above this is not true"),
+    ("azcli read question No leer", "the user should choose `No leer el plan` if the user did not define that variable themselves"),
+    ("azcli write question", "the question also repeats that line and the `Aviso:` and says that the write is made with the token of the Azure CLI session of the user"),
 )
 # c37 (T10): la skill suma las formas sin argumento e `init`; sus bloques (lanzador y git de PLANNER_ALLOWED) los fija tests/test_commands.py
 # (clase C37Planner). Aqui solo importa que los dos primeros bloques sean las lineas de `login` y que ninguno otro sea ajeno a esa lista.
