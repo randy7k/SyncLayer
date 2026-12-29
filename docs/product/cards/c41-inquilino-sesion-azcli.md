@@ -7,7 +7,7 @@ priority: 198
 estimate: 3
 dependencies: c40
 sprint: s7
-status: In Progress
+status: Done
 branch: card/s7-c41-inquilino-sesion-azcli
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
