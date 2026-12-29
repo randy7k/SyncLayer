@@ -87,14 +87,32 @@ def observe(fn, tokens=()):
     return result, exc, dict(_STATE)
 
 
+TENANT = str(uuid.uuid4())
+
+
+def jwt(payload_obj=None, payload=None):
+    """JWT sintetico (sin firma real): el payload lleva `tid` = TENANT salvo que se pida otro."""
+    import base64
+    import json
+    if payload is None:
+        body = {"tid": TENANT, "n": secrets.token_urlsafe(8)} if payload_obj is None else payload_obj
+        payload = json.dumps(body).encode("utf-8")
+    seg = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    return ".".join((secrets.token_urlsafe(24), seg, secrets.token_urlsafe(24)))
+
+
 def fresh_token():
-    return ".".join(secrets.token_urlsafe(24) for _ in range(3))
+    return jwt()
+
+
+def gt(path, expected_tenant=None, **kw):
+    return az.get_checked_token(path, TENANT if expected_tenant is None else expected_tenant, **kw)
 
 
 def az_json(token, now=None, extra=None, **over):
     now = time.time() if now is None else now
     import json
-    obj = {"accessToken": token, "expires_on": int(now) + 3600, "tenant": str(uuid.uuid4()), "tokenType": "Bearer",
+    obj = {"accessToken": token, "expires_on": int(now) + 3600, "tenant": TENANT, "tokenType": "Bearer",
            "subscription": str(uuid.uuid4())}
     obj.update(over)
     if extra:
@@ -127,7 +145,7 @@ class FakeRunner:
 def call(result=None, exc=None, **kw):
     runner = FakeRunner(result, exc)
     kw.setdefault("environ", az._read_env())
-    return az.get_token(AZ_PATH, runner=runner, **kw), runner
+    return gt(AZ_PATH, runner=runner, **kw), runner
 
 
 def reason_of(fn):
@@ -228,6 +246,18 @@ def real_az(test, stdout=b"", mode="print", code=0):
     test.fail("ninguna carpeta base sirve como ruta de az falso (el criterio 3 no puede saltarse)")
 
 
+def _swap_tid(token, tid):
+    """El mismo JWT con otro `tid` en el payload (para el escenario de inquilino distinto)."""
+    import base64
+    import json
+    parts = token.split(".")
+    seg = parts[1]
+    body = json.loads(base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4)).decode("utf-8"))
+    body["tid"] = tid
+    parts[1] = base64.urlsafe_b64encode(json.dumps(body).encode("utf-8")).decode("ascii").rstrip("=")
+    return ".".join(parts)
+
+
 def hostile_scenarios(token):
     """(nombre, Result o excepcion, motivo esperado). Todas llevan el token y texto parecido a una instruccion."""
     now = time.time()
@@ -259,6 +289,8 @@ def hostile_scenarios(token):
         ("almost", az.Result(0, az_json(token, now, expires_on=int(now) + 10), b"", False, False), "expired"),
         ("spawn_exc", RuntimeError(marker + token), "spawn"),
         ("bad_result", "not a Result " + token, "shape"),
+        ("tenant_other", az.Result(0, az_json(token, now, tenant=str(uuid.uuid4())), b"", False, False), "tenant_check"),
+        ("tid_other", az.Result(0, az_json(_swap_tid(token, str(uuid.uuid4())), now), b"", False, False), "tenant_check"),
     ]
     return out, marker
 
@@ -372,10 +404,11 @@ class Behavior(unittest.TestCase):
         launch, timeout, cap = runner.calls[0]
         self.assertEqual((timeout, cap), (az.AZ_TIMEOUT, az.MAX_OUTPUT))
 
-    def test_tenant_is_none_unless_guid_and_extra_fields_ignored(self):
+    def test_tenant_not_guid_gives_tenant_check_and_extra_fields_ignored(self):
         token = fresh_token()
-        out, _ = call(ok_result(az_json(token, tenant="not-a-guid", extra={"other": [1, {"a": 2}]})))
-        self.assertIsNone(out.tenant)
+        out, _ = call(ok_result(az_json(token, extra={"other": [1, {"a": 2}]})))
+        self.assertEqual(out.tenant, TENANT)
+        self.assertEqual(reason_of(lambda: call(ok_result(az_json(token, tenant="not-a-guid")))), "tenant_check")
 
     def test_local_time_expiry_form(self):
         token = fresh_token()
@@ -393,7 +426,7 @@ class Behavior(unittest.TestCase):
                 runner = FakeRunner(None if isinstance(res, BaseException) else res,
                                     res if isinstance(res, BaseException) else None)
                 with self.assertRaises(az.AzTokenError) as cm:
-                    az.get_token(AZ_PATH, environ=az._read_env(), runner=runner)
+                    gt(AZ_PATH, environ=az._read_env(), runner=runner)
                 self.assertEqual(cm.exception.reason, reason)
                 self.assertEqual(str(cm.exception), az.MESSAGES[reason])
                 self.assertEqual(cm.exception.args, (az.MESSAGES[reason],))
@@ -406,12 +439,12 @@ class Behavior(unittest.TestCase):
             runner = kw.get("runner", FakeRunner(ok))
             kw2 = dict(kw)
             kw2.setdefault("runner", runner)
-            self.assertEqual(reason_of(lambda: az.get_token(AZ_PATH, environ=env, **kw2)), "bad_input", kw)
-        self.assertEqual(reason_of(lambda: az.get_token(AZ_PATH, environ=env, runner=FakeRunner(ok),
+            self.assertEqual(reason_of(lambda: gt(AZ_PATH, environ=env, **kw2)), "bad_input", kw)
+        self.assertEqual(reason_of(lambda: gt(AZ_PATH, environ=env, runner=FakeRunner(ok),
                                                        clock=lambda: "now")), "bad_input")
         runner = FakeRunner(ok)
         for path in (None, "", "az.cmd", "C:\\x\\az.bat", "/x/az" if NT else "C:\\x\\az.cmd"):
-            self.assertEqual(reason_of(lambda: az.get_token(path, environ=env, runner=runner)), "bad_path")
+            self.assertEqual(reason_of(lambda: gt(path, environ=env, runner=runner)), "bad_path")
         self.assertEqual(runner.calls, [])
 
     def test_clock_failures_are_az_token_errors(self):
@@ -425,7 +458,7 @@ class Behavior(unittest.TestCase):
                       lambda: None, boom):
             e = None
             try:
-                az.get_token(AZ_PATH, environ=env, runner=FakeRunner(ok), clock=clock)
+                gt(AZ_PATH, environ=env, runner=FakeRunner(ok), clock=clock)
             except az.AzTokenError as err:
                 e = err
             self.assertIsNotNone(e)
@@ -505,7 +538,7 @@ class C1NoSecret(unittest.TestCase):
                 texts = []
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     try:
-                        got = az.get_token(AZ_PATH, environ=az._read_env(), runner=runner)
+                        got = gt(AZ_PATH, environ=az._read_env(), runner=runner)
                     except az.AzTokenError as e:
                         got = None
                         texts += [str(e), repr(e), repr(e.args), "%s" % e, format(e)]
@@ -566,7 +599,7 @@ class C2Audited(unittest.TestCase):
             with self.subTest(name):
                 runner = FakeRunner(None if isinstance(res, BaseException) else res,
                                     res if isinstance(res, BaseException) else None)
-                _, exc, st = observe(lambda: az.get_token(AZ_PATH, environ=az._read_env(), runner=runner), [token])
+                _, exc, st = observe(lambda: gt(AZ_PATH, environ=az._read_env(), runner=runner), [token])
                 self.assertEqual(getattr(exc, "reason", None), reason)
                 self._clean(st)
                 self.assertEqual(st["procs"], [])
@@ -574,7 +607,7 @@ class C2Audited(unittest.TestCase):
     def test_real_runner_with_fake_az(self):
         token = fresh_token()
         fake = real_az(self, az_json(token))
-        res, exc, st = observe(lambda: az.get_token(fake.path), [token])
+        res, exc, st = observe(lambda: gt(fake.path), [token])
         self.assertIsNone(exc)
         self.assertEqual(sl_msauth.bearer_header(res.credentials)["Authorization"], "Bearer " + token)
         self._clean(st)
@@ -583,7 +616,7 @@ class C2Audited(unittest.TestCase):
         token = fresh_token()
         for mode, code, kw, reason in (("exit", 3, {}, "exit_code"), ("print", 0, {"max_bytes": 100}, "too_big")):
             fake = real_az(self, az_json(token), mode, code)
-            _, exc, st = observe(lambda: az.get_token(fake.path, **kw), [token])
+            _, exc, st = observe(lambda: gt(fake.path, **kw), [token])
             self.assertEqual(getattr(exc, "reason", None), reason)
             self._clean(st)
 
@@ -594,7 +627,7 @@ class C3OneProcess(unittest.TestCase):
     def test_the_only_process_is_the_resolved_az(self):
         token = fresh_token()
         fake = real_az(self, az_json(token))
-        _, exc, st = observe(lambda: az.get_token(fake.path), [token])
+        _, exc, st = observe(lambda: gt(fake.path), [token])
         self.assertIsNone(exc)
         self.assertEqual(len(st["procs"]), 1)
         event, args = st["procs"][0]
@@ -624,7 +657,7 @@ class C3OneProcess(unittest.TestCase):
         self.assertEqual(launch, expected)
 
     def test_no_process_when_path_is_invalid(self):
-        _, exc, st = observe(lambda: az.get_token("relative\\az.cmd"), [])
+        _, exc, st = observe(lambda: gt("relative\\az.cmd"), [])
         self.assertEqual(exc.reason, "bad_path")
         self.assertEqual(st["procs"], [])
 
@@ -634,7 +667,7 @@ class C4RealFailures(unittest.TestCase):
 
     def _fails(self, fake, reason, marker, **kw):
         with self.assertRaises(az.AzTokenError) as cm:
-            az.get_token(fake.path, **kw)
+            gt(fake.path, **kw)
         self.assertEqual(cm.exception.reason, reason)
         self.assertEqual(str(cm.exception), az.MESSAGES[reason])
         self.assertNotIn(marker, str(cm.exception))
@@ -668,7 +701,7 @@ class C4RealFailures(unittest.TestCase):
     def test_not_launchable(self):
         path = "C:\\SynthAz\\nothere\\az.cmd" if NT else "/synth/nothere/az"
         with self.assertRaises(az.AzTokenError) as cm:
-            az.get_token(path)
+            gt(path)
         self.assertIn(cm.exception.reason, ("spawn", "exit_code"))
 
 
@@ -706,7 +739,7 @@ class Descendants(unittest.TestCase):
         fake = real_az(self, az_json(token), "child_print")
         self._pid_cleanup(fake)
         t0 = time.monotonic()
-        res = az.get_token(fake.path, timeout=30)
+        res = gt(fake.path, timeout=30)
         self.assertLess(time.monotonic() - t0, 20)
         self.assertEqual(sl_msauth.bearer_header(res.credentials)["Authorization"], "Bearer " + token)
         self.assertTrue(pid_dead(fake.pid()))
@@ -716,7 +749,7 @@ class Descendants(unittest.TestCase):
         self._pid_cleanup(fake)
         t0 = time.monotonic()
         with self.assertRaises(az.AzTokenError) as cm:
-            az.get_token(fake.path, timeout=3)
+            gt(fake.path, timeout=3)
         self.assertEqual(cm.exception.reason, "timeout")
         self.assertLess(time.monotonic() - t0, 25)
         self.assertTrue(pid_dead(fake.pid()))
@@ -724,14 +757,14 @@ class Descendants(unittest.TestCase):
     def test_no_job_means_no_process(self):
         fake = real_az(self, az_json(fresh_token()))
         with mock.patch.object(ui_jobs, "WinJob", lambda: FakeJob(None)):
-            _, exc, st = observe(lambda: az.get_token(fake.path), [])
+            _, exc, st = observe(lambda: gt(fake.path), [])
         self.assertEqual(getattr(exc, "reason", None), "job")
         self.assertEqual(st["procs"], [])
 
     def test_not_contained_is_job(self):
         fake = real_az(self, az_json(fresh_token()))
         with mock.patch.object(ui_jobs, "WinJob", lambda: FakeJob(1, False)):
-            self.assertEqual(reason_of(lambda: az.get_token(fake.path)), "job")
+            self.assertEqual(reason_of(lambda: gt(fake.path)), "job")
 
     def test_the_read_bytes_are_not_kept_in_the_readers(self):
         token = fresh_token()
@@ -804,7 +837,7 @@ class StuckReader(unittest.TestCase):
 
 
 class C8Compatibility(unittest.TestCase):
-    """c39 -> c40: la ruta que resuelve `sl_azcli.resolve_az` la acepta `get_token` y se lanza ese az."""
+    """c39 -> c40: la ruta que resuelve `sl_azcli.resolve_az` la acepta `get_checked_token` y se lanza ese az."""
 
     def test_resolved_path_is_accepted_and_runs(self):
         token = fresh_token()
@@ -814,7 +847,7 @@ class C8Compatibility(unittest.TestCase):
             self.addCleanup(shutil.rmtree, z, True)
         resolved = sl_azcli.resolve_az(fake.dir, zones[0], zones[1], zones[2])
         self.assertEqual(os.path.normcase(os.path.dirname(resolved)), os.path.normcase(os.path.realpath(fake.dir)))
-        res = az.get_token(resolved)
+        res = gt(resolved)
         self.assertEqual(sl_msauth.bearer_header(res.credentials)["Authorization"], "Bearer " + token)
 
 
@@ -822,7 +855,7 @@ class C5NoNetwork(unittest.TestCase):
     def test_no_socket_events_in_a_full_run(self):
         token = fresh_token()
         fake = real_az(self, az_json(token))
-        _, exc, st = observe(lambda: az.get_token(fake.path), [token])
+        _, exc, st = observe(lambda: gt(fake.path), [token])
         self.assertIsNone(exc)
         self.assertEqual(st["net"], [])
 
@@ -833,7 +866,7 @@ class C5NoNetwork(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------------------------------
 # Verificador estatico (defensa en profundidad) y mutantes ejecutados.
 
-ALLOWED_IMPORTS = {"datetime", "json", "math", "ntpath", "os", "re", "subprocess", "threading", "time", "collections",
+ALLOWED_IMPORTS = {"base64", "datetime", "json", "math", "ntpath", "os", "re", "subprocess", "threading", "time", "collections",
                    "sl_msauth", "ui_jobs"}
 OS_ALLOWED = {"name", "environ"}
 SUBPROCESS_ALLOWED = {"Popen", "DEVNULL", "PIPE", "SubprocessError", "TimeoutExpired"}
@@ -1011,7 +1044,7 @@ class Mutants(unittest.TestCase):
 
     def run_with(self, mod, res, **kw):
         runner = FakeRunner(mod.Result(*res))
-        return mod.get_token(AZ_PATH, environ=az._read_env(), runner=runner, **kw)
+        return mod.get_checked_token(AZ_PATH, TENANT, environ=az._read_env(), runner=runner, **kw)
 
     def reason(self, mod, res, **kw):
         try:
@@ -1064,14 +1097,14 @@ class Mutants(unittest.TestCase):
         mod = load(mutate(("                    timed_out = True\n", "                    timed_out = False\n")), self.tmp)
         fake = real_az(self, b"{}", "loop")
         with self.assertRaises(mod.AzTokenError) as cm:
-            mod.get_token(fake.path, timeout=0.5)
+            mod.get_checked_token(fake.path, TENANT, timeout=0.5)
         self.assertNotEqual(cm.exception.reason, "timeout")
 
     def test_cap_flag_dropped(self):
         mod = load(mutate(("timed_out, overflow.is_set())", "timed_out, False)")), self.tmp)
         fake = real_az(self, (b" " * 600) + az_json(fresh_token()))
         with self.assertRaises(mod.AzTokenError) as cm:
-            mod.get_token(fake.path, max_bytes=500)
+            mod.get_checked_token(fake.path, TENANT, max_bytes=500)
         self.assertNotEqual(cm.exception.reason, "too_big")
 
     def test_length_check_dropped(self):
@@ -1086,7 +1119,7 @@ class Mutants(unittest.TestCase):
                            "or False:\n        return None\n    kind")), self.tmp)
         plain = "plainsecretvalue" + secrets.token_hex(8)
         res = ok_result(az_json(plain))
-        self.assertIsNone(self.reason(mod, res))
+        self.assertEqual(self.reason(mod, res), "tenant_check")  # sin JWT el control de inquilino lo frena igual
         self.assertEqual(reason_of(lambda: call(res)), "shape")
 
     def test_expired_accepted(self):
@@ -1104,7 +1137,7 @@ class Mutants(unittest.TestCase):
     def test_duplicate_keys_accepted(self):
         mod = load(mutate(('        if key in out:\n            raise ValueError("clave repetida")\n', "")), self.tmp)
         t = fresh_token()
-        raw = b'{"accessToken": "bad", "accessToken": "' + t.encode() + b'", "expires_on": %d}' % (int(time.time()) + 3600)
+        raw = b'{"tenant": "' + TENANT.encode() + b'", "accessToken": "bad", "accessToken": "' + t.encode() + b'", "expires_on": %d}' % (int(time.time()) + 3600)
         self.assertIsNone(self.reason(mod, ok_result(raw)))
         self.assertEqual(reason_of(lambda: call(ok_result(raw))), "shape")
 
@@ -1143,7 +1176,7 @@ class Mutants(unittest.TestCase):
     def test_token_length_limit_removed(self):
         mod = load(mutate(("len(token) > TOKEN_MAX or ", "")), self.tmp)
         seg = "a" * 4000
-        res = ok_result(az_json(seg + "." + seg + "." + seg))
+        res = ok_result(az_json(seg + "." + jwt({"tid": TENANT, "p": "x" * 3000}).split(".")[1] + "." + seg))
         # mutante EQUIVALENTE: `sl_msauth.MsCredentials` (8192) rechaza igual; el tope local es defensa en profundidad
         self.assertEqual(self.reason(mod, res), "shape")
         self.assertEqual(reason_of(lambda: call(res)), "shape")
@@ -1172,7 +1205,7 @@ class Mutants(unittest.TestCase):
             raise RuntimeError("x")
 
         with self.assertRaises(RuntimeError):
-            mod.get_token(AZ_PATH, environ=az._read_env(), runner=FakeRunner(mod.Result(*ok)), clock=boom)
+            mod.get_checked_token(AZ_PATH, TENANT, environ=az._read_env(), runner=FakeRunner(mod.Result(*ok)), clock=boom)
 
         nan = load(mutate((" or not math.isfinite(value)", "")), self.tmp)
         self.assertIsNone(self.reason(nan, ok, clock=lambda: float("nan")))
@@ -1194,10 +1227,10 @@ class Mutants(unittest.TestCase):
         mod = load(mutate(('        if job.handle is None:\n            job.close()\n            raise AzTokenError("job")\n', "")), self.tmp)
         fake = real_az(self, az_json(fresh_token()))
         with mock.patch.object(ui_jobs, "WinJob", lambda: FakeJob(None)):
-            _, exc, st = observe(lambda: mod.get_token(fake.path), [])
+            _, exc, st = observe(lambda: mod.get_checked_token(fake.path, TENANT), [])
         self.assertTrue(st["procs"])
         with mock.patch.object(ui_jobs, "WinJob", lambda: FakeJob(None)):
-            _, exc, st = observe(lambda: az.get_token(fake.path), [])
+            _, exc, st = observe(lambda: gt(fake.path), [])
         self.assertEqual(st["procs"], [])
 
     @unittest.skipUnless(NT, "Job Object: solo Windows")
@@ -1206,12 +1239,12 @@ class Mutants(unittest.TestCase):
         fake = real_az(self, az_json(fresh_token()))
         with mock.patch.object(ui_jobs, "WinJob", lambda: FakeJob(1, False)):
             try:
-                mod.get_token(fake.path)
+                mod.get_checked_token(fake.path, TENANT)
                 got = None
             except mod.AzTokenError as e:
                 got = e.reason
             self.assertNotEqual(got, "job")
-            self.assertEqual(reason_of(lambda: az.get_token(fake.path)), "job")
+            self.assertEqual(reason_of(lambda: gt(fake.path)), "job")
 
     @unittest.skipUnless(NT, "descendientes: solo Windows")
     def test_exit_grace_turned_into_a_timeout(self):
@@ -1227,7 +1260,7 @@ class Mutants(unittest.TestCase):
                 pass
         self.addCleanup(go)
         with self.assertRaises(mod.AzTokenError) as cm:
-            mod.get_token(fake.path, timeout=30)
+            mod.get_checked_token(fake.path, TENANT, timeout=30)
         self.assertEqual(cm.exception.reason, "timeout")
 
     @unittest.skipUnless(NT, "descendientes: solo Windows")

@@ -5,8 +5,12 @@ NO resuelve `az` (eso es `sl_azcli.resolve_az`, c39), NO abre red propia, NO esc
 cache DPAPI y NO esta conectado a `planner` (lo conecta c43). `sl_azcli.py` sigue puro: aqui estan los procesos.
 
 Contrato de entrada para el llamador (c41 y c43):
-    get_token(az_path, environ=None, runner=None, clock=None, timeout=AZ_TIMEOUT, max_bytes=MAX_OUTPUT)
-        -> AzToken(credentials, expires_at, tenant)
+    get_checked_token(az_path, expected_tenant, environ=None, runner=None, clock=None, timeout=AZ_TIMEOUT,
+                      max_bytes=MAX_OUTPUT) -> AzToken(credentials, expires_at, tenant)
+  - c41: es la UNICA funcion publica y NO hay otra que devuelva credenciales: `expected_tenant` es OBLIGATORIO y la
+    comparacion ocurre sobre el MISMO token, antes de crear la credencial (ver Inquilino mas abajo). c43 le pasa
+    `sl_msauth.read_tenant()` (GUID o `None` si la variable falta o es invalida: da `tenant_config`, sin lanzar az;
+    no exige el client id, que con azcli no hace falta, a diferencia de `read_config`).
   - az_path: la ruta absoluta que devolvio `sl_azcli.resolve_az` JUSTO antes (UNA vez por invocacion). Se
     revalida (forma, nombre `az.cmd` o `az.exe` en Windows, `az` en POSIX, sin caracteres de cmd.exe) y se
     lanza EXACTAMENTE esa ruta. No tiene que existir para validarse: si no se puede lanzar, `spawn`.
@@ -14,15 +18,26 @@ Contrato de entrada para el llamador (c41 y c43):
   - runner: inyectable (solo pruebas): runner(launch, timeout, max_bytes) -> Result. Produccion: `_run`.
   - Devuelve AzToken: `credentials` es `sl_msauth.MsCredentials` (opaca: el cliente de Planner la recibe tal
     cual); `expires_at` es la caducidad en segundos desde la epoca (float); `tenant` es el campo `tenant` que
-    informo az SI tiene forma de GUID EN MINUSCULAS (si no, None). NO esta verificado: es lo que dijo az, dato
-    no confiable. c41 debe normalizar a minusculas el inquilino configurado (`sl_msauth.read_config().tenant`
-    acepta mayusculas) y compararlo con `tenant`; un `tenant` None debe FALLAR CERRADO; rechazar si difiere,
-    ANTES de dar la credencial al cliente; esta tarjeta no lo comprueba. OJO: comparar `tenant` NO autentica el
-    token: `tenant` y `accessToken` salen del mismo JSON, quien controla la salida de az controla los dos. c41 debe
-    valorar ademas leer SIN verificar firma los claims `tid`, `aud` y `exp` del JWT como control de COHERENCIA (no de
-    autenticidad), fallando cerrado si difieren de lo configurado; si no lo hace, debe declararlo como limite.
-    `AZ_ARGS` no lleva `--tenant`: az entrega el token de la suscripcion activa.
+    informo az, ya comprobado igual al configurado (en minusculas). `AZ_ARGS` no lleva `--tenant`: az entrega el
+    token de la suscripcion activa.
   - Lanza AzTokenError(reason) de REASONS con mensaje fijo, sin eco de la salida de az, de la ruta ni del token.
+
+Inquilino (c41, FR-15 i): antes de crear la credencial se exige (1) `expected_tenant` GUID completo (cualquier
+caso, se normaliza a minusculas; si es None o de otra forma: `tenant_config`, sin lanzar nada), (2) el campo `tenant`
+de az es un GUID y es igual al esperado y (3) el JWT DEBE traer `tid` (clave exacta, minusculas): el payload (base64url,
+JSON estricto, acotado) se lee SIN verificar firma y `tid` debe ser un GUID igual al esperado; un payload que no se
+puede decodificar, sin `tid` (o con `TID`/`Tid`), con claves repetidas o con `tid` de otro tipo o distinto:
+`tenant_check`. Todo fallo es AzTokenError de mensaje fijo, sin eco de ningun inquilino ni claim, y NO se entrega
+credencial. LIMITE: NO es autenticidad: `tenant`, `tid` y `accessToken` salen del mismo JSON de az y SyncLayer no
+verifica la firma (Microsoft trata los tokens de acceso como opacos); quien controle la salida de az controla los tres.
+Es un control de COHERENCIA contra una sesion de otro inquilino. `aud` y `exp` del JWT NO se comprueban (la forma real
+de `aud` para Graph no esta verificada). LIMITE: si un token real de az no trajera `tid`, la fuente fallaria cerrada
+(sin verificar con az real; a comprobar en c43 y en la prueba real).
+Alcance para c43 y la documentacion: (a) no presentar esta comprobacion como mitigacion de M1 de c38 (un settings.json
+ajeno puede fijar SYNCLAYER_PLANNER_TENANT al inquilino de la sesion activa); (b) otra cuenta o invitado del MISMO
+inquilino pasa: comprueba inquilino, no identidad (equivalente a M2 de c33); (c) UNA comprobacion por invocacion, y az
+solo dentro de una lectura o escritura confirmada; (d) la documentacion no debe decir que SyncLayer "verifica" el
+inquilino del token: solo comprueba la coherencia de lo que informa az.
 
 CRITERIOS DE ACEPTACION de c43 (que lo conecta a `planner`; no los documentes como cumplidos): (1) nunca pasar
 `runner`, `environ` ni `clock` en produccion (verificador AST en `sl_cli`); (2) llamar a az SOLO dentro de una lectura
@@ -69,6 +84,7 @@ LIMITES (no los documentes como resueltos):
     HOMEPATH pasan sin comprobar (perfil de az y extensiones): ver las condiciones para c43.
   - El token queda en marcos solo hasta que `_run` vacia las partes leidas; `Result` oculta su contenido en el repr.
 """
+import base64
 import datetime
 import json
 import math
@@ -94,7 +110,8 @@ EXPIRES_ON_MAX = 2 ** 33
 EXIT_GRACE = 2.0
 TELEMETRY_OFF = ("AZURE_CORE_COLLECT_TELEMETRY", "0")
 
-REASONS = ("bad_input", "bad_path", "bad_env", "spawn", "job", "timeout", "too_big", "exit_code", "shape", "expired")
+REASONS = ("bad_input", "bad_path", "bad_env", "spawn", "job", "timeout", "too_big", "exit_code", "shape", "expired",
+           "tenant_config", "tenant_check")
 MESSAGES = {
     "bad_input": "los datos para pedir el token a az no son validos",
     "bad_path": "la ruta de az no es valida",
@@ -106,6 +123,8 @@ MESSAGES = {
     "exit_code": "az termino con un error",
     "shape": "la salida de az no tiene la forma esperada",
     "expired": "el token de az esta caducado o a punto de caducar",
+    "tenant_config": "el inquilino configurado no esta definido o no es valido",
+    "tenant_check": "el inquilino de la sesion de az no coincide con el configurado o no se pudo comprobar",
 }
 
 ENV_NT = ("SystemDrive", "windir", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
@@ -120,11 +139,18 @@ _DRIVE_RE = re.compile(r"[A-Za-z]:\\")
 _CMD_CHARS = re.compile(r'[&|<>^%!",;=]')
 _SEG = r"[A-Za-z0-9_-]{1,%d}" % TOKEN_MAX
 _JWT_RE = re.compile(_SEG + r"\." + _SEG + r"\." + _SEG + r"\Z")
-_GUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+_GUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\Z")
 _LOCAL_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?\Z", re.ASCII)
 
-AzToken = namedtuple("AzToken", ("credentials", "expires_at", "tenant"))
 Launch = namedtuple("Launch", ("executable", "command", "env", "cwd"))
+
+
+class AzToken(namedtuple("AzToken", ("credentials", "expires_at", "tenant"))):
+    """Resultado de `get_checked_token`. El repr NO muestra la credencial ni el inquilino."""
+    __slots__ = ()
+
+    def __repr__(self):
+        return "AzToken(<oculto>)"
 
 
 class Result(namedtuple("Result", ("code", "stdout", "stderr", "timed_out", "truncated"))):
@@ -383,6 +409,8 @@ def _shape(obj):
     tenant = obj.get("tenant")
     if type(tenant) is not str or _GUID_RE.match(tenant) is None:
         tenant = None
+    else:
+        tenant = tenant.lower()
     return token, expires, tenant
 
 
@@ -404,10 +432,42 @@ def _result_problem(res, max_bytes):
     return None
 
 
-def get_token(az_path, environ=None, runner=None, clock=None, timeout=AZ_TIMEOUT, max_bytes=MAX_OUTPUT):
-    """Pide el token a az y lo entrega como AzToken. Todo fallo es AzTokenError de mensaje fijo."""
+def _guid(value):
+    """El GUID en minusculas, o None si no es un `str` exacto con forma de GUID."""
+    if type(value) is str and _GUID_RE.match(value) is not None:
+        return value.lower()
+    return None
+
+
+def _claims_tid_ok(token, expected):
+    """Coherencia (NO autenticidad): el payload del JWT DEBE traer `tid` y ser el GUID esperado. Sin `tid` o ilegible: False."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False
+    seg = parts[1]
+    ok = False
+    try:
+        raw = base64.urlsafe_b64decode(seg + "=" * (-len(seg) % 4))
+        text = raw.decode("utf-8")
+        shallow = _depth_ok(text)
+        if shallow:
+            claims = json.loads(text, object_pairs_hook=_pairs, parse_constant=_constant)
+            if type(claims) is dict:
+                ok = "tid" in claims and _guid(claims["tid"]) == expected
+            claims = None
+    except (ValueError, RecursionError):
+        ok = False
+    return ok
+
+
+def get_checked_token(az_path, expected_tenant, environ=None, runner=None, clock=None, timeout=AZ_TIMEOUT,
+                      max_bytes=MAX_OUTPUT):
+    """Pide el token a az, comprueba el inquilino sobre ESE token y lo entrega como AzToken. Todo fallo es AzTokenError."""
     reason = None
     launch = None
+    expected = _guid(expected_tenant)
+    if expected is None:
+        raise AzTokenError("tenant_config")
     res = None
     shaped = None
     creds = None
@@ -437,6 +497,8 @@ def get_token(az_path, environ=None, runner=None, clock=None, timeout=AZ_TIMEOUT
                 reason = "bad_input"
             elif shaped[1] - now < MIN_VALIDITY:
                 reason = "expired"
+        if reason is None and (shaped[2] != expected or not _claims_tid_ok(shaped[0], expected)):
+            reason = "tenant_check"
         if reason is None:
             try:
                 creds = sl_msauth.MsCredentials(shaped[0])
