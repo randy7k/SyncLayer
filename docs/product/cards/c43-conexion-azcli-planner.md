@@ -7,8 +7,8 @@ priority: 202
 estimate: 5
 dependencies: c38, c41, c42
 sprint: s7
-status: To Do
-branch: -
+status: In Progress
+branch: card/s7-c43-conexion-azcli-planner
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
