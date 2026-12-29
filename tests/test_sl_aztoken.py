@@ -339,7 +339,7 @@ class Plan(unittest.TestCase):
            "NoDefaultCurrentDirectoryInExePath": "0", "AZURE_CONFIG_DIR": "C:\\evil", "TEMP": "C:\\t\x00x", "TMP": "C:\\t"}
 
     def test_windows_cmd_launch_is_exact_and_quoted(self):
-        launch, bad = az._plan("C:\\Program Files (x86)\\Azure CLI\\wbin\\az.cmd", self.ENV, "nt")
+        launch, bad = az._plan("C:\\Program Files (x86)\\Azure CLI\\wbin\\az.cmd", self.ENV, "nt", root="C:\\Windows")
         self.assertIsNone(bad)
         args = "account get-access-token --resource https://graph.microsoft.com --output json"
         cmd = "C:\\Windows\\System32\\cmd.exe"
@@ -348,13 +348,13 @@ class Plan(unittest.TestCase):
         self.assertEqual(launch.cwd, "C:\\Windows")
 
     def test_windows_exe_launch_is_direct(self):
-        launch, bad = az._plan("C:\\x\\az.exe", self.ENV, "nt")
+        launch, bad = az._plan("C:\\x\\az.exe", self.ENV, "nt", root="C:\\Windows")
         self.assertIsNone(bad)
         self.assertEqual(launch.executable, "C:\\x\\az.exe")
         self.assertEqual(launch.command, '"C:\\x\\az.exe" account get-access-token --resource https://graph.microsoft.com --output json')
 
     def test_minimal_environment(self):
-        launch, _ = az._plan("C:\\x\\az.cmd", self.ENV, "nt")
+        launch, _ = az._plan("C:\\x\\az.cmd", self.ENV, "nt", root="C:\\Windows")
         env = launch.env
         self.assertEqual(env["ComSpec"], "C:\\Windows\\System32\\cmd.exe")
         self.assertEqual(env["PATH"], "C:\\Windows\\System32;C:\\Windows")
@@ -370,7 +370,7 @@ class Plan(unittest.TestCase):
                                                       "AZURE_CORE_COLLECT_TELEMETRY"})
 
     def test_cwd_is_never_the_users(self):
-        launch, _ = az._plan("C:\\x\\az.cmd", self.ENV, "nt")
+        launch, _ = az._plan("C:\\x\\az.cmd", self.ENV, "nt", root="C:\\Windows")
         self.assertEqual(launch.cwd, "C:\\Windows")
         launch, _ = az._plan("/opt/az", {"HOME": "/h"}, "posix")
         self.assertEqual(launch.cwd, "/")
@@ -384,10 +384,11 @@ class Plan(unittest.TestCase):
         self.assertEqual(launch.env, {"HOME": "/h", "PATH": "/usr/bin:/bin", "AZURE_CORE_COLLECT_TELEMETRY": "0"})
 
     def test_bad_system_root_or_path(self):
-        for root in (None, "", "C:", "C:\\", "C:\\a\\..\\b", "\\\\h\\s", "C:\\a%b", 5, "relative"):
-            env = dict(self.ENV, SystemRoot=root)
-            self.assertEqual(az._plan("C:\\x\\az.cmd", env, "nt"), (None, "bad_env"), repr(root))
-        self.assertEqual(az._plan("rel\\az.cmd", self.ENV, "nt"), (None, "bad_path"))
+        for root in ("", "C:", "C:\\", "C:\\a\\..\\b", "\\\\h\\s", "C:\\a%b", 5, "relative"):
+            self.assertEqual(az._plan("C:\\x\\az.cmd", self.ENV, "nt", root=root), (None, "bad_env"), repr(root))
+        with mock.patch.object(az, "_system_root", lambda: None):   # GetSystemDirectoryW falla o la forma no es la esperada
+            self.assertEqual(az._plan("C:\\x\\az.cmd", self.ENV, "nt"), (None, "bad_env"))
+        self.assertEqual(az._plan("rel\\az.cmd", self.ENV, "nt", root="C:\\Windows"), (None, "bad_path"))
         self.assertEqual(az._plan("C:\\x\\az.cmd", None, "nt"), (None, "bad_env"))
 
 
@@ -867,15 +868,19 @@ class C5NoNetwork(unittest.TestCase):
 # Verificador estatico (defensa en profundidad) y mutantes ejecutados.
 
 ALLOWED_IMPORTS = {"base64", "datetime", "json", "math", "ntpath", "os", "re", "subprocess", "threading", "time", "collections",
-                   "sl_msauth", "ui_jobs"}
+                   "sl_msauth", "ui_jobs", "ctypes", "sl_azcli", "sl_azguard"}
 OS_ALLOWED = {"name", "environ"}
 SUBPROCESS_ALLOWED = {"Popen", "DEVNULL", "PIPE", "SubprocessError", "TimeoutExpired"}
 UI_JOBS_ALLOWED = {"WinJob", "Reader", "kill_tree", "POLL", "JOIN_GRACE", "MAX_TIMEOUT", "MAX_STREAM_BYTES"}
 MSAUTH_ALLOWED = {"MsCredentials", "MsAuthError"}
+AZCLI_ALLOWED = {"in_zone", "AzError"}
+AZGUARD_ALLOWED = {"check_project"}
+CTYPES_ALLOWED = {"create_unicode_buffer", "windll"}   # c43 A1: solo dentro de `_system_dir`
+KERNEL_ATTRS = {"kernel32", "GetSystemDirectoryW"}
 GETATTR_ALLOWED = {"CREATE_NO_WINDOW", "CREATE_NEW_PROCESS_GROUP"}
 BANNED_CALLS = {"open", "print", "exec", "eval", "compile", "__import__", "input", "setattr", "globals", "vars",
                 "locals", "delattr"}
-ALIAS_NAMES = {"os", "subprocess", "ui_jobs", "sl_msauth", "open", "__builtins__"}
+ALIAS_NAMES = {"os", "subprocess", "ui_jobs", "sl_msauth", "open", "__builtins__", "ctypes", "sl_azcli", "sl_azguard"}
 BANNED_ATTRS = {"write", "writelines", "system", "popen", "spawn", "putenv", "unsetenv", "bearer_header", "_token",
                 "send", "sendall", "connect"}
 
@@ -898,6 +903,10 @@ def static_problems(src):
     for fn in ast.walk(tree):
         if isinstance(fn, ast.FunctionDef) and fn.name == "_read_env":
             read_env_nodes = set(id(n) for n in ast.walk(fn))
+    sysdir_nodes = set()
+    for fn in ast.walk(tree):
+        if isinstance(fn, ast.FunctionDef) and fn.name == "_system_dir":
+            sysdir_nodes = set(id(n) for n in ast.walk(fn))
     # Alias por asignacion (`s = subprocess; s.run`, `f = open`, `o = os`, `__builtins__[...]`): estos nombres solo
     # pueden aparecer como base de un Attribute o como primer argumento de un getattr ya permitido. Limite: el
     # verificador es defensa en profundidad; no ve alias via globals() (prohibido arriba), anidados ni dinamicos.
@@ -958,6 +967,16 @@ def static_problems(src):
                     out.append("ui_jobs." + node.attr)
                 if base == "sl_msauth" and node.attr not in MSAUTH_ALLOWED:
                     out.append("sl_msauth." + node.attr)
+                if base == "sl_azcli" and node.attr not in AZCLI_ALLOWED:
+                    out.append("sl_azcli." + node.attr)
+                if base == "sl_azguard" and node.attr not in AZGUARD_ALLOWED:
+                    out.append("sl_azguard." + node.attr)
+                if base == "ctypes" and node.attr not in CTYPES_ALLOWED:
+                    out.append("ctypes." + node.attr)
+                if base == "ctypes" and id(node) not in sysdir_nodes:
+                    out.append("ctypes fuera de _system_dir")
+            if node.attr in KERNEL_ATTRS and id(node) not in sysdir_nodes:
+                out.append("kernel32 fuera de _system_dir")
     return out
 
 
@@ -1219,8 +1238,8 @@ class Mutants(unittest.TestCase):
 
     def test_telemetry_not_disabled(self):
         mod = load(mutate(("    env[TELEMETRY_OFF[0]] = TELEMETRY_OFF[1]\n", "")), self.tmp)
-        self.assertNotIn("AZURE_CORE_COLLECT_TELEMETRY", mod._plan("C:\\x\\az.cmd", Plan.ENV, "nt")[0].env)
-        self.assertIn("AZURE_CORE_COLLECT_TELEMETRY", az._plan("C:\\x\\az.cmd", Plan.ENV, "nt")[0].env)
+        self.assertNotIn("AZURE_CORE_COLLECT_TELEMETRY", mod._plan("C:\\x\\az.cmd", Plan.ENV, "nt", root="C:\\Windows")[0].env)
+        self.assertIn("AZURE_CORE_COLLECT_TELEMETRY", az._plan("C:\\x\\az.cmd", Plan.ENV, "nt", root="C:\\Windows")[0].env)
 
     @unittest.skipUnless(NT, "Job Object: solo Windows")
     def test_job_not_required_before_launch(self):

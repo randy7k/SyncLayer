@@ -722,7 +722,7 @@ class Mutants(Base):
 
 class Static(unittest.TestCase):
     OS_ATTRS = ("path", "name", "sep", "pathsep", "lstat", "access", "X_OK")
-    PATH_ATTRS = ("realpath", "abspath", "normpath", "normcase", "dirname", "basename", "join", "isdir")
+    PATH_ATTRS = ("realpath", "abspath", "normpath", "normcase", "dirname", "basename", "join", "isdir", "lexists")
     BANNED_NAMES = ("__import__", "setattr", "eval", "exec", "open", "compile", "globals",
                     "vars", "subprocess", "ctypes", "shutil", "socket", "ssl", "importlib")
 

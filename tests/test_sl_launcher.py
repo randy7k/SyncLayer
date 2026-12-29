@@ -2646,6 +2646,26 @@ class PlannerArguments(Base):
         for name in L.PLANNER_ENV_NAMES:
             self.assertIn(name, names)
 
+    def test_c43_the_user_path_reaches_only_planner_with_the_azcli_source(self):
+        """c43 A1: SYNCLAYER_PLANNER_USER_PATH (el PATH real del usuario) solo con `planner` y la fuente `azcli` exacta; el PATH del hijo no cambia."""
+        self.point_to(self.clone)
+        marker = os.path.join(self.home, "userbin")
+        name = L.PLANNER_USER_PATH_NAME
+        base = {"PATH": marker + os.pathsep + os.environ.get("PATH", ""), name: "attacker"}
+        cases = (("planner", {"SYNCLAYER_PLANNER_TOKEN_SOURCE": "azcli"}, True),
+                 ("planner", {"SYNCLAYER_PLANNER_TOKEN_SOURCE": "device"}, False),
+                 ("planner", {}, False),
+                 ("status", {"SYNCLAYER_PLANNER_TOKEN_SOURCE": "azcli"}, False),
+                 ("board", {"SYNCLAYER_PLANNER_TOKEN_SOURCE": "azcli"}, False))
+        for sub, extra, expected in cases:
+            with self.subTest(sub=sub, source=extra):
+                if os.path.exists(self.record):
+                    os.remove(self.record)
+                args = ["planner", "read", "--confirm", TOKEN] if sub == "planner" else [sub]
+                self.launch(args, env=self.env(dict(base, **extra)))
+                env = self.record_data()["env"]
+                self.assertEqual(any(n.upper() == name for n in env), expected)   # el registro del hijo trae solo los nombres; el valor lo fijan las pruebas de child_env
+
 
 if __name__ == "__main__":
     unittest.main()
