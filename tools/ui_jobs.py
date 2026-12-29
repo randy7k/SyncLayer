@@ -276,6 +276,15 @@ class _Reader(threading.Thread):
         return b"".join(self.parts).decode("utf-8", "replace")
 
 
+# API publica minima para otros modulos que lanzan procesos con las mismas garantias (c40: sl_aztoken). Alias:
+# el comportamiento es el de los nombres con guion bajo; una prueba fija estos nombres.
+WinJob = _WinJob
+Reader = _Reader
+kill_tree = _kill_tree
+POLL = _POLL
+JOIN_GRACE = _JOIN_GRACE
+
+
 def run_job(argv, timeout, max_bytes, env=None, cwd=None):
     """Lanza argv sin shell y devuelve JobResult. `timeout` en segundos (plazo total) y `max_bytes` por flujo."""
     _check_run_args(argv, timeout, max_bytes, env, cwd)

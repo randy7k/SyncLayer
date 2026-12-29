@@ -1,0 +1,480 @@
+"""Token de acceso de Azure CLI (`az account get-access-token`) solo en memoria (c40, FR-15 c y g).
+
+Solo biblioteca estandar mas `sl_msauth` (credencial opaca) y `ui_jobs` (ayudantes de procesos), ASCII.
+NO resuelve `az` (eso es `sl_azcli.resolve_az`, c39), NO abre red propia, NO escribe archivos, NO usa la
+cache DPAPI y NO esta conectado a `planner` (lo conecta c43). `sl_azcli.py` sigue puro: aqui estan los procesos.
+
+Contrato de entrada para el llamador (c41 y c43):
+    get_token(az_path, environ=None, runner=None, clock=None, timeout=AZ_TIMEOUT, max_bytes=MAX_OUTPUT)
+        -> AzToken(credentials, expires_at, tenant)
+  - az_path: la ruta absoluta que devolvio `sl_azcli.resolve_az` JUSTO antes (UNA vez por invocacion). Se
+    revalida (forma, nombre `az.cmd` o `az.exe` en Windows, `az` en POSIX, sin caracteres de cmd.exe) y se
+    lanza EXACTAMENTE esa ruta. No tiene que existir para validarse: si no se puede lanzar, `spawn`.
+  - environ: Mapping inyectable (solo pruebas); sin el, `_read_env` es la UNICA lectura de os.environ.
+  - runner: inyectable (solo pruebas): runner(launch, timeout, max_bytes) -> Result. Produccion: `_run`.
+  - Devuelve AzToken: `credentials` es `sl_msauth.MsCredentials` (opaca: el cliente de Planner la recibe tal
+    cual); `expires_at` es la caducidad en segundos desde la epoca (float); `tenant` es el campo `tenant` que
+    informo az SI tiene forma de GUID EN MINUSCULAS (si no, None). NO esta verificado: es lo que dijo az, dato
+    no confiable. c41 debe normalizar a minusculas el inquilino configurado (`sl_msauth.read_config().tenant`
+    acepta mayusculas) y compararlo con `tenant`; un `tenant` None debe FALLAR CERRADO; rechazar si difiere,
+    ANTES de dar la credencial al cliente; esta tarjeta no lo comprueba. OJO: comparar `tenant` NO autentica el
+    token: `tenant` y `accessToken` salen del mismo JSON, quien controla la salida de az controla los dos. c41 debe
+    valorar ademas leer SIN verificar firma los claims `tid`, `aud` y `exp` del JWT como control de COHERENCIA (no de
+    autenticidad), fallando cerrado si difieren de lo configurado; si no lo hace, debe declararlo como limite.
+    `AZ_ARGS` no lleva `--tenant`: az entrega el token de la suscripcion activa.
+  - Lanza AzTokenError(reason) de REASONS con mensaje fijo, sin eco de la salida de az, de la ruta ni del token.
+
+CRITERIOS DE ACEPTACION de c43 (que lo conecta a `planner`; no los documentes como cumplidos): (1) nunca pasar
+`runner`, `environ` ni `clock` en produccion (verificador AST en `sl_cli`); (2) llamar a az SOLO dentro de una lectura
+o escritura ya confirmada; (3) UN mensaje de "sin sesion" que sirva tambien para un `az.cmd` ausente (los dos dan
+`exit_code` o `spawn`) y que nunca ejecute `az login`; (4) resolver la carpeta del sistema con GetSystemDirectoryW en
+vez de SystemRoot y rechazar un perfil (USERPROFILE, HOME, HOMEDRIVE y HOMEPATH) dentro de cwd, proyecto o clon (junto
+con M1 de c38); (5) capturar AttributeError, NameError e ImportError ademas de AzTokenError, con un mensaje fijo;
+(6) sumar el tiempo de az (AZ_TIMEOUT 60 s + EXIT_GRACE 2 s + los joins) a los 300 s del cliente de Planner dentro del
+presupuesto de 580 s del lanzador.
+
+Lo que lanza: SOLO `az account get-access-token --resource https://graph.microsoft.com --output json`
+(constante AZ_ARGS, atada por prueba; sin datos variables). Sin shell (shell=False), stdin cerrado, plazo,
+tope de salida por flujo, Job Object en Windows (mata el arbol). En Windows `az.cmd` se lanza por
+`cmd.exe` de ruta fija (SystemRoot validado) con `/d /s /c` y la ruta SIEMPRE entre comillas (no hay otra
+forma de ejecutar un .cmd); `az.exe` se lanza directo. Entorno minimo armado por el codigo (ComSpec, PATH y
+PATHEXT fijos, `NoDefaultCurrentDirectoryInExePath=1`, `AZURE_CORE_COLLECT_TELEMETRY=0` como constante del codigo
+(az no lanza el proceso de telemetria que podria retener la tuberia), sin PYTHONPATH ni PYTHONHOME); carpeta de
+trabajo del hijo = la carpeta del sistema (SystemRoot) o `/`, nunca el cwd del usuario, el proyecto ni el clon.
+En Windows el Job Object se crea ANTES de lanzar (si no se puede, `job` y no se lanza nada) y se cierra antes que
+los flujos. Si el proceso sale y un descendiente retiene la tuberia, tras `EXIT_GRACE` se mata el arbol y la
+salida leida se valida igual (el codigo de salida 0 y la forma completa deciden).
+
+La salida (stdout y stderr) es DATO: stdout se valida (UTF-8 estricto, JSON sin claves repetidas ni
+NaN/Infinity, profundidad acotada, forma esperada); stderr se descarta; ninguna de las dos se reenvia ni se cita.
+
+LIMITES (no los documentes como resueltos):
+  - Sintaxis de az: `--resource` y `--output json` son opciones documentadas de `az account get-access-token`;
+    NO se ejecuto Azure CLI real aqui: la forma real de la salida (`accessToken`, `expires_on` entero desde
+    az 2.54, `expiresOn` en hora LOCAL en versiones viejas, `tenant`, `tokenType`) es un supuesto sin verificar.
+    `expires_on` manda si viene; la forma antigua `expiresOn` (hora local sin zona) se interpreta con la zona
+    horaria del proceso, que puede diferir de la de az (error de horas en la caducidad; el margen de 300 s no lo cubre).
+  - El token (y los bytes de la salida) quedan en objetos inmutables de Python hasta que el recolector los
+    libere; se anulan las referencias en `finally`, no se puede borrar la memoria.
+  - TOCTOU entre resolver y lanzar (heredado de c39); DNS/red de az y su plazo interno son de az.
+  - No se pasa AZURE_CONFIG_DIR ni otras variables AZURE_*: un usuario que las use no obtiene token.
+  - Fuera de Windows el entorno minimo (PATH=/usr/bin:/bin) puede no bastar para el `az` real (sin verificar).
+  - La rama POSIX y un `az.cmd` real no se ejercitaron aqui (las pruebas usan un `az` falso en una carpeta temporal).
+  - `_run` usa la API publica de `ui_jobs` (`WinJob`, `Reader`, `kill_tree`, `POLL`, `JOIN_GRACE`, alias fijados por
+    una prueba de `tests/test_ui_jobs.py`); un AttributeError, NameError o ImportError NO se disfraza de `spawn`.
+  - Carrera residual: entre `Popen` y la asignacion al Job (sin CREATE_SUSPENDED en la biblioteca estandar) un
+    descendiente podria nacer fuera del Job; el plazo no es un tope duro absoluto (`stream.close` podria bloquear).
+  - El entorno minimo NO lleva HTTPS_PROXY, NO_PROXY ni REQUESTS_CA_BUNDLE: con proxy corporativo az puede fallar
+    al renovar la sesion (c43 y c44). SystemRoot se valida solo por FORMA y USERPROFILE, HOME, HOMEDRIVE y
+    HOMEPATH pasan sin comprobar (perfil de az y extensiones): ver las condiciones para c43.
+  - El token queda en marcos solo hasta que `_run` vacia las partes leidas; `Result` oculta su contenido en el repr.
+"""
+import datetime
+import json
+import math
+import ntpath
+import os
+import re
+import subprocess
+import threading
+import time
+from collections import namedtuple
+
+import sl_msauth
+import ui_jobs
+
+RESOURCE = "https://graph.microsoft.com"
+AZ_ARGS = ("account", "get-access-token", "--resource", RESOURCE, "--output", "json")
+AZ_TIMEOUT = 60
+MAX_OUTPUT = 64 * 1024
+MIN_VALIDITY = 300
+JSON_MAX_DEPTH = 16
+TOKEN_MAX = 8192
+EXPIRES_ON_MAX = 2 ** 33
+EXIT_GRACE = 2.0
+TELEMETRY_OFF = ("AZURE_CORE_COLLECT_TELEMETRY", "0")
+
+REASONS = ("bad_input", "bad_path", "bad_env", "spawn", "job", "timeout", "too_big", "exit_code", "shape", "expired")
+MESSAGES = {
+    "bad_input": "los datos para pedir el token a az no son validos",
+    "bad_path": "la ruta de az no es valida",
+    "bad_env": "no se pudo armar el entorno minimo para az",
+    "spawn": "no se pudo lanzar az",
+    "job": "no se pudo contener el proceso de az",
+    "timeout": "az no respondio dentro del plazo",
+    "too_big": "la salida de az es demasiado grande",
+    "exit_code": "az termino con un error",
+    "shape": "la salida de az no tiene la forma esperada",
+    "expired": "el token de az esta caducado o a punto de caducar",
+}
+
+ENV_NT = ("SystemDrive", "windir", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+          "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "COMPUTERNAME", "USERNAME",
+          "USERDOMAIN", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "OS", "HOME", "LANG")
+ENV_POSIX = ("HOME", "TMPDIR", "LANG", "LC_ALL", "USER")
+ENV_ROOT = "SystemRoot"
+_FIXED_PATHEXT = ".COM;.EXE;.BAT;.CMD"
+
+_SYSTEM_ROOT = re.compile(r'[A-Za-z]:\\(?:(?!\.\.(?:\\|\Z))[^\\\x00-\x1f\x7f*?<>|":/%]+(?:\\|\Z))*\Z')
+_DRIVE_RE = re.compile(r"[A-Za-z]:\\")
+_CMD_CHARS = re.compile(r'[&|<>^%!",;=]')
+_SEG = r"[A-Za-z0-9_-]{1,%d}" % TOKEN_MAX
+_JWT_RE = re.compile(_SEG + r"\." + _SEG + r"\." + _SEG + r"\Z")
+_GUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+_LOCAL_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?\Z", re.ASCII)
+
+AzToken = namedtuple("AzToken", ("credentials", "expires_at", "tenant"))
+Launch = namedtuple("Launch", ("executable", "command", "env", "cwd"))
+
+
+class Result(namedtuple("Result", ("code", "stdout", "stderr", "timed_out", "truncated"))):
+    """Resultado de un proceso. El repr NO muestra stdout ni stderr (podrian llevar el token)."""
+    __slots__ = ()
+
+    def __repr__(self):
+        return "Result(<oculto>)"
+
+
+class AzTokenError(Exception):
+    """Fallo al pedir el token: `reason` sale de REASONS y el mensaje es fijo, sin datos."""
+
+    def __init__(self, reason):
+        if reason not in MESSAGES:
+            reason = "bad_input"
+        self.reason = reason
+        Exception.__init__(self, MESSAGES[reason])
+
+    def __reduce__(self):
+        return (AzTokenError, (self.reason,))
+
+
+def _read_env():
+    """UNICA lectura de os.environ del modulo: {nombre: valor} de los nombres que el entorno minimo puede copiar."""
+    names = set(ENV_NT) | set(ENV_POSIX) | set((ENV_ROOT,))
+    return dict((name, os.environ.get(name)) for name in sorted(names))
+
+
+def _text(value):
+    return type(value) is str and value != "" and all(32 <= ord(c) != 127 for c in value)
+
+
+def _az_problem(path, nt):
+    """True si la ruta de az no sirve (forma; no se consulta el disco)."""
+    if not _text(path):
+        return True
+    if nt:
+        if _DRIVE_RE.match(path) is None or ":" in path[2:] or "/" in path or _CMD_CHARS.search(path):
+            return True
+        if ntpath.basename(path).lower() not in ("az.cmd", "az.exe") or ".." in path.split("\\"):
+            return True
+        return False
+    if not path.startswith("/") or '"' in path or ".." in path.split("/"):
+        return True
+    return path.rsplit("/", 1)[-1] != "az"
+
+
+def _plan(az_path, environ, os_name):
+    """(Launch, None) o (None, motivo). Puro: no lee el disco ni el entorno."""
+    nt = os_name == "nt"
+    if _az_problem(az_path, nt):
+        return None, "bad_path"
+    if not hasattr(environ, "get"):
+        return None, "bad_env"
+    env = {}
+    for name in (ENV_NT if nt else ENV_POSIX):
+        value = environ.get(name)
+        if _text(value):
+            env[name] = value
+    args = " ".join(AZ_ARGS)
+    env[TELEMETRY_OFF[0]] = TELEMETRY_OFF[1]
+    if not nt:
+        env["PATH"] = "/usr/bin:/bin"
+        return Launch(None, [az_path] + list(AZ_ARGS), env, "/"), None
+    root = environ.get(ENV_ROOT)
+    if type(root) is not str or _SYSTEM_ROOT.match(root) is None:
+        return None, "bad_env"
+    root = root.rstrip("\\")
+    if len(root) <= 2:
+        return None, "bad_env"
+    system32 = ntpath.join(root, "System32")
+    cmd = ntpath.join(system32, "cmd.exe")
+    env["SystemRoot"] = root
+    env["ComSpec"] = cmd
+    env["PATH"] = system32 + ";" + root
+    env["PATHEXT"] = _FIXED_PATHEXT
+    env["NoDefaultCurrentDirectoryInExePath"] = "1"
+    if ntpath.basename(az_path).lower() == "az.cmd":
+        return Launch(cmd, '"' + cmd + '" /d /s /c ""' + az_path + '" ' + args + '"', env, root), None
+    return Launch(az_path, '"' + az_path + '" ' + args, env, root), None
+
+
+def _run(launch, timeout, max_bytes):
+    """Lanza `launch` sin shell, stdin cerrado, con plazo y tope por flujo. Devuelve Result (bytes sin decodificar)."""
+    flags = 0
+    job = None
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        job = ui_jobs.WinJob()
+        if job.handle is None:
+            job.close()
+            raise AzTokenError("job")
+    failed = False
+    try:
+        proc = subprocess.Popen(launch.command, executable=launch.executable, shell=False,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                env=launch.env, cwd=launch.cwd, bufsize=0, creationflags=flags,
+                                start_new_session=(os.name != "nt"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        failed = True
+    if failed:
+        if job is not None:
+            job.close()
+        raise AzTokenError("spawn")
+    readers = []
+    overflow = threading.Event()
+    timed_out = False
+    finished = False
+    stdout = b""
+    contained = True
+    try:
+        if job is not None:
+            contained = job.assign(proc)
+        if contained:
+            readers = [ui_jobs.Reader(proc.stdout, max_bytes, overflow),
+                       ui_jobs.Reader(proc.stderr, max_bytes, overflow)]
+            for reader in readers:
+                reader.start()
+            deadline = time.monotonic() + timeout
+            exit_deadline = None
+            while True:
+                if overflow.is_set():
+                    break
+                now = time.monotonic()
+                if proc.poll() is not None:
+                    if exit_deadline is None:
+                        exit_deadline = now + EXIT_GRACE
+                    if now >= exit_deadline or not any(r.is_alive() for r in readers):
+                        break
+                elif now >= deadline:
+                    timed_out = True
+                    break
+                time.sleep(ui_jobs.POLL)
+        finished = True
+    except BaseException:
+        ui_jobs.kill_tree(proc, job)
+        raise
+    finally:
+        stuck = False
+        try:
+            ui_jobs.kill_tree(proc, job)
+            if job is not None:
+                job.close()
+            try:
+                proc.wait(timeout=ui_jobs.JOIN_GRACE)
+            except subprocess.TimeoutExpired:
+                pass
+            for reader in readers:
+                if reader.ident is not None:
+                    reader.join(ui_jobs.JOIN_GRACE)
+            stuck = any(r.is_alive() for r in readers)
+            if finished and contained and not stuck:
+                stdout = b"".join(readers[0].parts)
+        finally:
+            try:
+                for reader in readers:
+                    reader.parts = []
+            finally:
+                # no se cierra el flujo de un lector vivo (es daemon): cerrarlo podria bloquear
+                alive = [r.is_alive() for r in readers] or [False, False]
+                for stream, busy in zip((proc.stdout, proc.stderr), alive):
+                    if busy:
+                        continue
+                    try:
+                        stream.close()
+                    except (OSError, ValueError):
+                        pass
+    if not contained:
+        raise AzTokenError("job")
+    if stuck:
+        raise AzTokenError("timeout" if timed_out else "job")
+    return Result(proc.returncode, stdout, b"", timed_out, overflow.is_set())
+
+
+def _pairs(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("clave repetida")
+        out[key] = value
+    return out
+
+
+def _constant(name):
+    raise ValueError("constante no valida")
+
+
+def _depth_ok(text):
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == "[" or char == "{":
+            depth += 1
+            if depth > JSON_MAX_DEPTH:
+                return False
+        elif char == "]" or char == "}":
+            depth -= 1
+    return True
+
+
+def _parse(data):
+    """JSON estricto de los bytes de stdout: (ok, objeto)."""
+    value = None
+    ok = False
+    try:
+        text = data.decode("utf-8")
+        if _depth_ok(text):
+            value = json.loads(text, object_pairs_hook=_pairs, parse_constant=_constant)
+            ok = True
+    except (ValueError, RecursionError):
+        ok = False
+    return ok, value
+
+
+def _expiry(obj):
+    """Caducidad en segundos desde la epoca, o None si la forma no es la esperada."""
+    raw = obj.get("expires_on")
+    if "expires_on" in obj:
+        if type(raw) is int and 0 < raw < EXPIRES_ON_MAX:
+            return float(raw)
+        return None
+    local = obj.get("expiresOn")
+    if type(local) is str and _LOCAL_TIME_RE.match(local) is not None:
+        fmt = "%Y-%m-%d %H:%M:%S.%f" if "." in local else "%Y-%m-%d %H:%M:%S"
+        try:
+            return datetime.datetime.strptime(local, fmt).timestamp()
+        except (ValueError, OverflowError, OSError):
+            return None
+    return None
+
+
+def _shape(obj):
+    """(token, expires_at, tenant) de la salida ya parseada, o None. No hace falta que traiga mas campos."""
+    if type(obj) is not dict:
+        return None
+    token = obj.get("accessToken")
+    if type(token) is not str or len(token) > TOKEN_MAX or _JWT_RE.match(token) is None:
+        return None
+    kind = obj.get("tokenType")
+    if "tokenType" in obj and kind != "Bearer":
+        return None
+    expires = _expiry(obj)
+    if expires is None:
+        return None
+    tenant = obj.get("tenant")
+    if type(tenant) is not str or _GUID_RE.match(tenant) is None:
+        tenant = None
+    return token, expires, tenant
+
+
+def _result_problem(res, max_bytes):
+    if type(res) is not Result or type(res.code) is not int and res.code is not None:
+        return "shape"
+    if type(res.timed_out) is not bool or type(res.truncated) is not bool:
+        return "shape"
+    if res.timed_out:
+        return "timeout"
+    if res.truncated:
+        return "too_big"
+    if res.code != 0:
+        return "exit_code"
+    if type(res.stdout) is not bytes:
+        return "shape"
+    if len(res.stdout) > max_bytes:
+        return "too_big"
+    return None
+
+
+def get_token(az_path, environ=None, runner=None, clock=None, timeout=AZ_TIMEOUT, max_bytes=MAX_OUTPUT):
+    """Pide el token a az y lo entrega como AzToken. Todo fallo es AzTokenError de mensaje fijo."""
+    reason = None
+    launch = None
+    res = None
+    shaped = None
+    creds = None
+    result = None
+    try:
+        if (type(timeout) not in (int, float) or isinstance(timeout, bool) or not 0 < timeout <= ui_jobs.MAX_TIMEOUT
+                or type(max_bytes) is not int or isinstance(max_bytes, bool) or not 0 < max_bytes <= ui_jobs.MAX_STREAM_BYTES
+                or (runner is not None and not callable(runner)) or (clock is not None and not callable(clock))):
+            reason = "bad_input"
+        if reason is None:
+            source = _read_env() if environ is None else environ
+            launch, reason = _plan(az_path, source, os.name)
+            source = None
+        if reason is None:
+            res = _launch(runner or _run, launch, timeout, max_bytes)
+            reason = _result_problem(res, max_bytes)
+        if reason is None:
+            ok, obj = _parse(res.stdout)
+            res = None
+            shaped = _shape(obj) if ok else None
+            obj = None
+            if shaped is None:
+                reason = "shape"
+        if reason is None:
+            now = _now(clock)
+            if now is None:
+                reason = "bad_input"
+            elif shaped[1] - now < MIN_VALIDITY:
+                reason = "expired"
+        if reason is None:
+            try:
+                creds = sl_msauth.MsCredentials(shaped[0])
+            except sl_msauth.MsAuthError:
+                creds = None
+                reason = "shape"
+        if reason is None:
+            result = AzToken(creds, shaped[1], shaped[2])
+    finally:
+        res = None
+        shaped = None
+        creds = None
+    if reason is not None:
+        raise AzTokenError(reason)
+    return result
+
+
+def _now(clock):
+    """Hora actual en segundos, o None si el reloj falla o no da un numero finito. Un fallo del reloj no escapa."""
+    try:
+        value = (clock or time.time)()
+    except Exception:
+        return None
+    if type(value) not in (int, float) or isinstance(value, bool) or not math.isfinite(value):
+        return None
+    return value
+
+
+def _launch(runner, launch, timeout, max_bytes):
+    """Llama al ejecutor. Un fallo del ejecutor (que no sea AzTokenError ni un error de programa) es `spawn`; no se repite su texto."""
+    failed = False
+    out = None
+    try:
+        out = runner(launch, timeout, max_bytes)
+    except (AzTokenError, AttributeError, NameError, ImportError):
+        raise
+    except Exception:
+        failed = True
+    if failed:
+        raise AzTokenError("spawn")
+    return out

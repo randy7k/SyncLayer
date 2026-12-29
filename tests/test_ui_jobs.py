@@ -638,6 +638,22 @@ class Runner(TmpCase):
         self.assertEqual(uj.MAX_STREAM_BYTES, 16 * MIB)
 
 
+class PublicProcessApi(unittest.TestCase):
+    """c40: sl_aztoken usa estos nombres publicos; un cambio aqui debe verse en las pruebas."""
+
+    def test_public_aliases_are_the_private_pieces(self):
+        self.assertIs(uj.WinJob, uj._WinJob)
+        self.assertIs(uj.Reader, uj._Reader)
+        self.assertIs(uj.kill_tree, uj._kill_tree)
+        self.assertEqual(uj.POLL, uj._POLL)
+        self.assertEqual(uj.JOIN_GRACE, uj._JOIN_GRACE)
+        self.assertTrue(callable(uj.WinJob.assign) and callable(uj.WinJob.terminate) and callable(uj.WinJob.close))
+        r = uj.Reader(None, 1, None)
+        self.assertEqual(r.parts, [])
+        self.assertGreater(uj.MAX_TIMEOUT, 0)
+        self.assertGreater(uj.MAX_STREAM_BYTES, 0)
+
+
 class StaticChecks(unittest.TestCase):
     def ui_sources(self):
         names = sorted(n for n in os.listdir(os.path.join(ROOT, "tools")) if n.startswith("ui_") and n.endswith(".py"))
