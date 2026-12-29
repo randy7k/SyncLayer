@@ -7,7 +7,7 @@ priority: 194
 estimate: 5
 dependencies: -
 sprint: s7
-status: In Progress
+status: Done
 branch: card/s7-c39-resolucion-segura-az
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
