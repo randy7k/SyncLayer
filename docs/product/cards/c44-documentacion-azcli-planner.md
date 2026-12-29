@@ -7,7 +7,7 @@ priority: 204
 estimate: 3
 dependencies: c43
 sprint: s7
-status: In Progress
+status: Done
 branch: card/s7-c44-documentacion-azcli-planner
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
