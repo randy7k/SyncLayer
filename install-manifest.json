@@ -85,7 +85,7 @@
     },
     {
       "path": "skills/sl-planner/SKILL.md",
-      "sha256": "2db577aedf90a2250fae88f60c797a44acad09eca73b151b5182ef03e873f0ad"
+      "sha256": "9dcf8848545bdf880c2d63db448af03a2b129434c89b49a66bb3691a5e056a35"
     },
     {
       "path": "skills/sl-plans/SKILL.md",
@@ -141,7 +141,7 @@
     },
     {
       "path": "skills/synclayer-planner/SKILL.md",
-      "sha256": "74cf04607b3b3ac238161999d614b02bda322a7d3764a3df377cf060fb39757f"
+      "sha256": "b9f9239397bfc61b162f94b80b6c02927e1411e411718b55781848c7ea10fc9d"
     },
     {
       "path": "skills/synclayer-plans/SKILL.md",
@@ -165,7 +165,7 @@
     },
     {
       "path": "synclayer/launcher.py",
-      "sha256": "d3e0a5ecea736e812b4a0daf0c158f61e40e09ca36af280dba6238d090c7dca8"
+      "sha256": "1a3d8d3deb94def13374b1296392f2557f7c24b752d2494e56be0c2fe44dbbd1"
     }
   ]
 }

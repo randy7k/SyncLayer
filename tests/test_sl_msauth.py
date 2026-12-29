@@ -1302,7 +1302,7 @@ class C6Isolation(unittest.TestCase):
                             (isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "ctypes"):
                         users.append(name)
                         break
-        self.assertEqual(users, ["sl_cli.py", "sl_msauth.py", "ui_jobs.py"])
+        self.assertEqual(users, ["sl_aztoken.py", "sl_cli.py", "sl_msauth.py", "ui_jobs.py"])
 
 
 class Hardening(Case):

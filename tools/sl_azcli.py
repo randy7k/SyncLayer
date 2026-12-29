@@ -46,6 +46,10 @@ LIMITES (para c40 y c43; no los documentes como resueltos):
   - Un `az` bajo una ruta con `& ^ % ! , ; =` (o `| < > "`) da `not_found`: c43 debe dar al
     usuario un mensaje util. c40 y c43 deben entrecomillar SIEMPRE la ruta devuelta si la pasan
     a cmd.exe (`,` `;` `=` son separadores de cmd.exe).
+c43 (A1): `in_zone(path, cwd, project_root, clone_root)` -> bool, publica y pura (no lanza procesos, no lee el entorno): True si `path` (p. ej. un
+perfil o AZURE_CONFIG_DIR) esta DENTRO de cwd, proyecto o clon (texto, tras resolver y por identidad, con el ancestro existente mas cercano si
+la ruta no existe) o si no se puede descartar (ruta relativa, `\\\\?\\`, identidad no obtenible: falla cerrado); una UNC normal no puede estar en una zona
+local y da False. Lanza AzError (bad_input si un parametro no es una ruta absoluta; zone si no se pudieron determinar las zonas).
 La forma de LANZAR `az` (en Windows es un `.cmd`) no se decide aqui: c43 no debe pasar por
 una linea de shell con datos variables ni resolver otros programas desde la carpeta actual.
 """
@@ -240,6 +244,37 @@ def _candidate(real_dir, name, zones, ids):
     if os.name != "nt" and not os.access(real, os.X_OK):
         return None
     return real
+
+
+def in_zone(path, cwd, project_root, clone_root):
+    if not (_abs_param(cwd) and _abs_param(project_root) and _abs_param(clone_root)):
+        raise AzError("bad_input")
+    zones, ids = _zones(cwd, project_root, clone_root)
+    if not _text_ok(path):
+        return True
+    flat = path.replace("/", "\\") if os.name == "nt" else path
+    if flat.startswith("\\\\?\\") or flat.startswith("\\\\.\\"):
+        return True
+    if _unc(path):
+        return False
+    if not _absolute(path):
+        return True
+    full = os.path.abspath(path)
+    if _in_any(full, zones):
+        return True
+    cur = full
+    while not os.path.lexists(cur):
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            return True
+        cur = parent
+    try:
+        real = _real(cur)
+    except (OSError, ValueError):
+        return True
+    if not _real_ok(real):
+        return True
+    return _in_any(real, zones) or _excluded(real, ids)
 
 
 def resolve_az(path_value, cwd, project_root, clone_root):

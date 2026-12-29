@@ -51,10 +51,14 @@ ENV_TENANT = "SYNCLAYER_PLANNER_TENANT"
 ENV_CLIENT_ID = "SYNCLAYER_PLANNER_CLIENT_ID"
 ENV_LOCALAPPDATA = "LOCALAPPDATA"
 # Fuente del token (tarjeta c38, FR-15 f): SOLO esta variable de entorno la elige; ningun archivo del repositorio. Ausente = codigo de
-# dispositivo; `azcli` = Azure CLI (reconocida, sin conectar); cualquier otro valor (tambien vacio) no se reconoce y falla cerrado.
+# dispositivo; `azcli` = Azure CLI (conectada en `planner read` y `planner write` desde c43); cualquier otro valor (tambien vacio) no se reconoce y falla cerrado.
 ENV_TOKEN_SOURCE = "SYNCLAYER_PLANNER_TOKEN_SOURCE"
 SOURCE_DEVICE = "device"
 SOURCE_AZCLI = "azcli"
+# Tarjeta c43 (A1): el PATH del USUARIO llega al hijo de `planner` SOLO con la fuente `azcli`, bajo este nombre propio (lo pone el lanzador,
+# nunca el usuario: el lanzador no reenvia esta variable desde el entorno, la arma el). Se usa SOLO para localizar `az`; no es el PATH del proceso.
+ENV_USER_PATH = "SYNCLAYER_PLANNER_USER_PATH"
+USER_PATH_MAX = 32767
 CACHE_DIRS = ("SyncLayer", "planner")
 TOKEN_FILE = "token.bin"
 PENDING_FILE = "pending.bin"
@@ -169,6 +173,17 @@ def read_token_source(source=None):
         return SOURCE_DEVICE
     if type(value) is str and value == SOURCE_AZCLI:
         return SOURCE_AZCLI
+    return None
+
+
+def read_user_path(source=None):
+    """El PATH del usuario que entrego el lanzador (texto sin NUL, no vacio, de hasta USER_PATH_MAX caracteres) o None si falta o no sirve.
+    Lee SOLO ENV_USER_PATH (de os.environ o de un Mapping inyectado). No lanza, no imprime y no cae a otro PATH."""
+    env = _read_env((ENV_USER_PATH,)) if source is None else source
+    value = env.get(ENV_USER_PATH) if hasattr(env, "get") else None
+    env = None
+    if type(value) is str and value != "" and "\x00" not in value and len(value) <= USER_PATH_MAX:
+        return value
     return None
 
 

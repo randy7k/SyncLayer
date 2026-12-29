@@ -410,16 +410,15 @@ for _reason, _text in _PLANNER_TRANSIENT.items():
     PLANNER_MESSAGES_STEP1[_reason] = _text + _PLANNER_STEP1_NEW
 del _reason, _text
 # Tarjeta c38: la fuente del token la elige SOLO la variable de entorno SYNCLAYER_PLANNER_TOKEN_SOURCE (la lee sl_msauth.read_token_source; sl_cli
-# no lee entorno). `azcli` esta reconocida pero sin conectar. Textos FIJOS: nunca repiten el valor de la variable.
+# no lee entorno). `azcli` esta conectada desde c43 (read y write). Textos FIJOS: nunca repiten el valor de la variable.
 MSG_PLANNER_SOURCE_BAD = ("la fuente del token de Planner no se reconoce: SYNCLAYER_PLANNER_TOKEN_SOURCE solo admite el valor azcli o ninguno "
                           "(sin la variable se usa el codigo de dispositivo); no se uso ninguna fuente")
 MSG_PLANNER_SOURCE_AZCLI_WARNING = ("Aviso: con la fuente azcli el token es el de Azure CLI y puede tener un alcance de permisos mayor que "
                                     "Tasks.ReadWrite")
 MSG_PLANNER_SOURCE_AZCLI_LOGIN = ("planner login no aplica con la fuente azcli: no se inicio el codigo de dispositivo; para usarlo, el usuario "
                                   "quita SYNCLAYER_PLANNER_TOKEN_SOURCE antes de abrir Claude Code")
-MSG_PLANNER_SOURCE_AZCLI_UNAVAILABLE = ("la fuente azcli esta reconocida pero aun no esta conectada: no hay fuente de token disponible y no se "
-                                        "uso otra; no se abrio ninguna conexion")
-MSG_PLANNER_SOURCE_AZCLI_NO_TOKEN = "Sin huella de lectura: la fuente azcli no esta conectada todavia"
+# c43 (A2): con `azcli`, `planner read` y `planner write` piden el token a Azure CLI UNA vez, dentro de la lectura o escritura (`read` ya con la huella
+# coincidente; `write` lanza az y lee antes de comparar la suya).
 MSG_PLANNER_UNKNOWN = "el inicio de sesion de Planner fallo por un motivo que SyncLayer no sabe explicar"
 # Tarjeta c37, T8a: `planner` sin argumento (sin red), `planner init PLAN BUCKET` (dos pasos, huella) y `planner logout`. Textos FIJOS.
 PLANNER_CONFIG_STATES = {"defined": "definidas", "invalid": "ausentes o con forma no valida",
@@ -437,6 +436,9 @@ MSG_PLANNER_SAVED_NOTE = ("Pendiente del usuario: docs/product/planner.json camb
 MSG_PLANNER_NO_TOKEN_NOPLAN = "Sin huella de lectura: no hay plan configurado; el usuario lo da de alta con /sl-planner init PLAN BUCKET"
 MSG_PLANNER_NO_TOKEN_CONFIG = ("Sin huella de lectura: la configuracion de Planner (inquilino y cliente) esta %s; se define como variables "
                                "de entorno antes de abrir Claude Code, nunca en el chat ni en el repositorio")
+MSG_PLANNER_NO_TOKEN_CONFIG_AZCLI = ("Sin huella de lectura: con la fuente azcli falta el inquilino de Planner (SYNCLAYER_PLANNER_TENANT, un GUID) o "
+                                     "no tiene una forma valida; se define como variable de entorno antes de abrir Claude Code, nunca en el "
+                                     "chat ni en el repositorio (con azcli no hace falta el identificador de cliente)")
 MSG_PLANNER_LOGOUT_DONE = ("Sesion de Planner cerrada en este equipo: se borro la copia local de los tokens (no se revoca en Microsoft; "
                            "para revocarla el usuario usa la cuenta de Microsoft)")
 MSG_PLANNER_LOGOUT_NONE = "No habia sesion de Planner guardada en este equipo: no se borro nada"
@@ -531,6 +533,17 @@ PLANNER_PLAIN = {
     "nothing": ("la tarea ya no tiene una escritura pendiente", "el usuario vuelve a leer con /sl-planner"),
 }
 PLANNER_PLAIN_UNKNOWN = ("hubo un problema que SyncLayer no sabe explicar", "el usuario vuelve a leer con /sl-planner")
+# c43 (revision): con la fuente azcli NO hay `/sl-planner login` (se niega con azcli): estos motivos llevan un texto propio. La sesion de Azure
+# CLI la inicia el usuario en una consola propia, fuera de Claude Code (los textos no nombran ninguna orden de az). Un 403 por falta de
+# Tasks.ReadWrite en el token de Azure CLI es POSIBLE (sin verificar): se menciona sin afirmarlo.
+PLANNER_PLAIN_AZCLI = {
+    "bad_credentials": ("el token de la sesion de Azure CLI no es valido para Planner", "el usuario renueva su sesion de Azure CLI en una "
+                        "consola propia, fuera de Claude Code, y vuelve a leer con /sl-planner"),
+    "unauthorized": ("Microsoft rechazo el token de Azure CLI (401)", "el usuario renueva su sesion de Azure CLI en una consola propia, fuera "
+                     "de Claude Code, y vuelve a leer con /sl-planner"),
+    "forbidden": ("Planner nego el permiso (403)", "el usuario comprueba que su cuenta puede escribir en el plan; con la fuente azcli tambien "
+                  "es posible (sin verificar) que el token de Azure CLI no traiga el permiso Tasks.ReadWrite"),
+}
 PLANNER_REFRESH_MESSAGES = {
     "bad_config": PLANNER_MESSAGES["bad_config"],
     "unavailable": "no se pudo renovar la sesion de Planner: la proteccion de la cache local no esta disponible en esta plataforma "
@@ -5334,28 +5347,27 @@ def _planner_source():
 
 
 def _planner_source_stop(source):
-    """Para `planner read` y `planner write` (y la vista previa con un valor no reconocido): None si la fuente es el codigo de dispositivo;
-    si no, dice el motivo fijo por stderr (con azcli, antes el aviso de alcance por stdout) y devuelve 1. Nunca abre red."""
-    if source == "device":
+    """Para `planner read` y `planner write` (y la vista previa con un valor no reconocido): None si la fuente es el codigo de dispositivo o
+    azcli (c43: conectada); si no, dice el motivo fijo por stderr y devuelve 1. Nunca abre red ni lanza procesos."""
+    if source in ("device", "azcli"):
         return None
     if source == "unavailable":
         _say(MSG_PLANNER_LOAD, sys.stderr)
-    elif source == "azcli":
-        _say(MSG_PLANNER_SOURCE_AZCLI_WARNING)
-        _say(MSG_PLANNER_SOURCE_AZCLI_UNAVAILABLE, sys.stderr)
     else:
         _say(MSG_PLANNER_SOURCE_BAD, sys.stderr)
     return 1
 
 
-def _planner_config_state():
+def _planner_config_state(source="device"):
     """`defined`, `invalid` (ausente o con otra forma: sl_msauth.read_config no distingue) o `unavailable` (no se pudo cargar sl_msauth).
     La importacion es DIFERIDA; el entorno lo lee sl_msauth, no esta funcion. No abre red ni toca la cache; no imprime ni devuelve ningun
-    valor de la configuracion."""
+    valor de la configuracion. Con la fuente azcli (c43) solo se exige el inquilino (`sl_msauth.read_tenant`): no hace falta el cliente."""
     try:
         import sl_msauth
     except Exception:
         return "unavailable"
+    if source == "azcli":
+        return "defined" if sl_msauth.read_tenant() is not None else "invalid"
     svc = _PLANNER_SERVICE if type(_PLANNER_SERVICE) is dict else {}
     failure = False
     try:
@@ -5440,7 +5452,7 @@ def _planner_write(root, rel, content, etag):
         return None
 
 
-def _planner_reasons(root, info, files, rows, state, cut):
+def _planner_reasons(root, info, files, rows, state, cut, source="device"):
     """(motivos, huella) de `planner`: los motivos fijos por los que NO hay huella de lectura (sin plan, configuracion no definida, vista
     previa recortada, notas no revisables: la misma comprobacion que `board`) y, si no hay ninguno, la huella (12 hex, dominio
     `planner-read`: proyecto, etag de planner.json, ids del plan y del bucket y SHA-256 de las filas con las notas; nunca credenciales ni
@@ -5452,18 +5464,21 @@ def _planner_reasons(root, info, files, rows, state, cut):
     if state == "unavailable":
         reasons.append(MSG_PLANNER_LOAD.replace("no se pudo cargar", "Sin huella de lectura: no se pudo cargar"))
     elif state != "defined":
-        reasons.append(MSG_PLANNER_NO_TOKEN_CONFIG % PLANNER_CONFIG_STATES[state])
+        reasons.append(MSG_PLANNER_NO_TOKEN_CONFIG_AZCLI if source == "azcli" else MSG_PLANNER_NO_TOKEN_CONFIG % PLANNER_CONFIG_STATES[state])
     if cut:
         reasons.append(MSG_BOARD_NO_TOKEN_CUT)
     for version, why in _board_notes_problems(root, info["state"], rows):
         reasons.append(MSG_BOARD_NO_TOKEN_NOTES % (visible_escapes(version), why))
     if reasons:
         return reasons, None
-    return reasons, _digest("planner-read", os.path.normcase(root), files["planner_etag"], plan["plan"], plan["bucket"],
-                            _rows_digest(rows))[:12]
+    # con azcli la fuente entra en la huella (c43); la huella de la fuente de dispositivo no cambia. El inquilino NO entra.
+    parts = (os.path.normcase(root), files["planner_etag"], plan["plan"], plan["bucket"], _rows_digest(rows))
+    if source == "azcli":
+        parts = parts + ("azcli",)
+    return reasons, _digest("planner-read", *parts)[:12]
 
 
-def _planner_status(root):
+def _planner_status(cwd, root):
     """`planner` sin argumento (sin red, solo lectura): la rama de integracion, el plan configurado, el mapa, el estado de la configuracion
     de Planner (sin decir cuales ni su valor), la sesion (siempre `sin sesion verificada`: sl_msauth no ofrece comprobar token.bin sin
     descifrarlo), la vista previa de `backlog preview` y, solo si hay plan, la configuracion esta definida, la vista previa no se recorto y
@@ -5494,19 +5509,21 @@ def _planner_status(root):
     if azcli:
         _say("Fuente del token de Planner: azcli (Azure CLI)")
         _say(MSG_PLANNER_SOURCE_AZCLI_WARNING)
-        # Con azcli no se usan las variables del codigo de dispositivo; la configuracion de azcli (c41 y c43) pedira SYNCLAYER_PLANNER_TENANT
-        # (el inquilino) y no el identificador de cliente. Nota para c41 y c43: ajustar aqui la comprobacion cuando azcli se conecte.
-        state = "defined"
+        # Con azcli solo se exige SYNCLAYER_PLANNER_TENANT (el inquilino), no el identificador de cliente.
+        state = _planner_config_state("azcli")
+        _say("Credenciales de Planner: " + PLANNER_CONFIG_STATES[state])
     else:
         state = _planner_config_state()
         _say("Credenciales de Planner: " + PLANNER_CONFIG_STATES[state])
     if not azcli:   # con azcli no hay sesion de codigo de dispositivo que verificar
         _say(MSG_PLANNER_SESSION_UNVERIFIED)
     cut = _say_preview(rows)
-    reasons, token = _planner_reasons(root, info, files, rows, state, cut)
-    if azcli:
-        reasons.append(MSG_PLANNER_SOURCE_AZCLI_NO_TOKEN)
-        token = None
+    reasons, token = _planner_reasons(root, info, files, rows, state, cut, source)
+    if azcli and not reasons:   # c43: la guarda del proyecto tambien en la vista previa (sin red ni procesos)
+        text = _planner_azcli_guard(root, cwd)
+        if text is not None:
+            reasons.append("Sin huella de lectura: " + text)
+            token = None
     for line in reasons:
         _say(line)
     if token is not None:
@@ -5557,7 +5574,7 @@ def _planner_init(root, plan, bucket, confirm):
     return 0
 
 
-def _planner_prepare(root):
+def _planner_prepare(root, source="device", cwd=None):
     """Lo comun de `read` y `write`, sin red: el estado, planner.json, el mapa, las filas y la huella de la lectura (dominio
     `planner-read`, la misma que imprime `planner`). Si algo falta (cualquier motivo de _planner_reasons) lo dice por stderr y devuelve
     None. Si no, un dict con `files`, `rows` y `token`. No lee credenciales: de la sesion se ocupa _planner_engine."""
@@ -5571,39 +5588,45 @@ def _planner_prepare(root):
     if rows is None:
         _say(message, sys.stderr)
         return None
-    reasons, token = _planner_reasons(root, info, files, rows, _planner_config_state(), _preview_cut(rows))
+    reasons, token = _planner_reasons(root, info, files, rows, _planner_config_state(source), _preview_cut(rows), source)
     if reasons:
         for line in reasons:
             _say(line, sys.stderr)
         return None
+    if source == "azcli":   # c43: la guarda del proyecto antes de comparar la huella y de resolver o lanzar az
+        text = _planner_azcli_guard(root, cwd)
+        if text is not None:
+            _say(text, sys.stderr)
+            return None
     return {"files": files, "rows": rows, "token": token}
 
 
-def _planner_do_read(root, confirm, source):
+def _planner_do_read(root, confirm, source, cwd=None):
     """`planner read --confirm HUELLA` (red: solo GET): si la huella no es la de la lectura vigente sale 1 SIN abrir ninguna conexion; si
     coincide, lee los nombres del plan y del bucket y la vista previa (preview_step) y muestra lo que se escribiria, una escritura por clave
     con su propia huella. Nunca escribe en Planner ni guarda el mapa."""
-    ctx = _planner_prepare(root)
+    ctx = _planner_prepare(root, source, cwd)
     if ctx is None:
         return 1
-    if confirm != ctx["token"]:
+    if confirm != ctx["token"]:   # c43: una huella distinta sale ANTES de resolver o lanzar az
         _say(MSG_PLANNER_READ_CHANGED, sys.stderr)
         return 1
-    return _planner_engine(root, ctx, None, None, source)
+    return _planner_engine(root, ctx, None, None, source, cwd)
 
 
-def _planner_do_write(root, key, confirm, source):
+def _planner_do_write(root, key, confirm, source, cwd=None):
     """`planner write CLAVE --confirm HUELLA` (red: GET y como mucho UNA escritura): la huella es la de ESA escritura (la que imprimio
     `read` en su linea `Escritura:`); si la escritura que hoy toca a la clave es otra, no se escribe nada (C1)."""
-    ctx = _planner_prepare(root)
+    ctx = _planner_prepare(root, source, cwd)
     if ctx is None:
         return 1
-    return _planner_engine(root, ctx, key, confirm, source)
+    return _planner_engine(root, ctx, key, confirm, source, cwd)
 
 
-def _planner_confirm(fingerprint, info):
-    """La `confirm` de sync_step (C1): True EXACTO solo si la huella de la escritura que toca hoy es la que el usuario vio."""
-    return True if info.fingerprint == fingerprint else False
+def _planner_confirm(fingerprint, info, source="device"):
+    """La `confirm` de sync_step (C1): True EXACTO solo si la huella de la escritura que toca hoy (con la fuente de esta invocacion, H-N1) es la
+    que el usuario vio."""
+    return True if _planner_wfp(info.fingerprint, source) == fingerprint else False
 
 
 def _planner_persist(root, cur, key, ident):
@@ -5665,15 +5688,25 @@ def _planner_disk_changed(root, cur):
     return (sl_product.ETAG_ABSENT if got is None else got.etag) != cur["etag"]
 
 
-def _planner_plain_pair(reason):
+def _planner_wfp(fingerprint, source):
+    """La huella de escritura que se MUESTRA y se compara (H-N1 de c43): con la fuente de dispositivo es `info.fingerprint` tal cual (formato
+    y valor sin cambio); con azcli es otra de 12 hex (dominio `planner-write-azcli`), asi una huella mostrada con una fuente no vale con la otra."""
+    if source == "azcli":
+        return _digest("planner-write-azcli", fingerprint)[:12]
+    return fingerprint
+
+
+def _planner_plain_pair(reason, source="device"):
+    if source == "azcli" and type(reason) is str and reason in PLANNER_PLAIN_AZCLI:
+        return PLANNER_PLAIN_AZCLI[reason]
     return PLANNER_PLAIN[reason] if type(reason) is str and reason in PLANNER_PLAIN else PLANNER_PLAIN_UNKNOWN
 
 
-def _planner_failure_line(out):
+def _planner_failure_line(out, source="device"):
     """PURA: la linea de un fallo de preview_step, sync_step o de la lectura de los nombres. Texto fijo de PLANNER_PLAIN (motivo en llano y
     paso a seguir); la clave solo si `failed_key` es una clave cNN valida y el estado HTTP solo con `reason` igual a `status` y un `int`
     EXACTO de 100 a 599. Nunca texto de Planner ni atributos de un error."""
-    motive, step = _planner_plain_pair(out.get("reason"))
+    motive, step = _planner_plain_pair(out.get("reason"), source)
     detail = []
     key = out.get("failed_key")
     if type(key) is str and sl_product.valid_key(key):
@@ -5684,20 +5717,20 @@ def _planner_failure_line(out):
     return MSG_PLANNER_FAILED % ("%s%s. Que hacer: %s" % (motive, " (%s)" % ", ".join(detail) if detail else "", step))
 
 
-def _planner_stop_line(reason, keys, stopped):
-    motive, step = _planner_plain_pair(reason)
+def _planner_stop_line(reason, keys, stopped, source="device"):
+    motive, step = _planner_plain_pair(reason, source)
     shown = _board_items(keys)
     return "- %s: %s%s. Que hacer: %s." % (stopped, motive, " (%s)" % shown if shown else "", step)
 
 
-def _planner_summary_lines(out, total=None, row_keys=None):
+def _planner_summary_lines(out, total=None, row_keys=None, source="device"):
     """PURA: el bloque `Resumen:` de `planner read` en espanol llano, a partir del resultado de preview_step. Solo claves cNN validadas,
     nombres de campos de PLANNER_FIELD_PLAIN, motivos de PLANNER_PLAIN y numeros: nunca texto de Planner ni titulos. Un grupo por frase,
     en orden de clave y con tope de BOARD_SUMMARY_CAP claves (`y N mas`). Con un fallo o un bloqueo solo dice que no se escribira nada, el
     motivo y que hacer."""
     lines = ["Resumen:"]
     if out["code"] != 0:
-        lines.append(_planner_stop_line(out.get("reason"), _board_valid_keys([out.get("failed_key")]), "No se escribira nada"))
+        lines.append(_planner_stop_line(out.get("reason"), _board_valid_keys([out.get("failed_key")]), "No se escribira nada", source))
         return lines
     problems = [(r, k) for r, k in out["view_problems"] if type(k) is str and sl_product.valid_key(k)]
     plan = out["plan"]
@@ -5707,11 +5740,11 @@ def _planner_summary_lines(out, total=None, row_keys=None):
         for reason in PLANNER_PLAIN:
             found = _board_valid_keys([k for r, k in problems if r == reason])
             if found:
-                lines.append(_planner_stop_line(reason, found, "No se escribira nada"))
+                lines.append(_planner_stop_line(reason, found, "No se escribira nada", source))
         if any(r not in PLANNER_PLAIN for r, _k in problems):
-            lines.append(_planner_stop_line(None, [], "No se escribira nada"))
+            lines.append(_planner_stop_line(None, [], "No se escribira nada", source))
         if len(lines) == 1:
-            lines.append(_planner_stop_line("blocked", [], "No se escribira nada"))
+            lines.append(_planner_stop_line("blocked", [], "No se escribira nada", source))
         return lines
     creates, updates = [], {}
     for action in (plan["actions"] if plan is not None else []):
@@ -5757,15 +5790,15 @@ def _planner_warning_lines(warnings):
     return out
 
 
-def _planner_show_read(out, describe, total, row_keys):
+def _planner_show_read(out, describe, total, row_keys, source="device"):
     """La salida de `planner read` a partir del resultado de preview_step. Solo lineas fijas, claves cNN validadas, la huella y las lineas de
     describe_write con el prefijo `| `; nunca texto de Planner. Exit 1 si no se pudo leer o el plan esta bloqueado."""
     if out["listed"] is not None:
         _say(MSG_PLANNER_LISTED % out["listed"])
-    for line in _planner_summary_lines(out, total, row_keys):
+    for line in _planner_summary_lines(out, total, row_keys, source):
         _say(line)
     if out["code"] != 0:
-        _say(_planner_failure_line(out), sys.stderr)
+        _say(_planner_failure_line(out, source), sys.stderr)
         return 1
     if not all(sl_product.valid_key(info.key) for info in out["writes"]):
         _say(MSG_PLANNER_BAD_KEY, sys.stderr)
@@ -5785,8 +5818,13 @@ def _planner_show_read(out, describe, total, row_keys):
         if sl_product.valid_key(key):
             _say(MSG_PLANNER_UNPAIRED % key)
     for info in out["writes"]:
-        _say("Escritura: %s (%s) %s" % (info.key, "crear" if info.op == "create" else "actualizar", info.fingerprint))
-        for line in describe(info):
+        shown_fp = _planner_wfp(info.fingerprint, source)
+        shown = info
+        if source == "azcli":
+            # La huella cruda (la de la fuente de dispositivo) no se imprime con azcli: `describe` recibe una copia con la derivada.
+            shown = type(info)(tuple(info[:6]) + (shown_fp,) + tuple(info[7:]))
+        _say("Escritura: %s (%s) %s" % (info.key, "crear" if info.op == "create" else "actualizar", shown_fp))
+        for line in describe(shown):
             _say(BOARD_PREFIX + visible_escapes(line))
     _say(MSG_PLANNER_READ_END % len(out["writes"]))
     return 1 if out["blocked"] else 0
@@ -5801,7 +5839,7 @@ def _planner_saved_lines(cur, ok):
             _say(MSG_PLANNER_MAP_CHANGED, sys.stderr)
 
 
-def _planner_show_write(result, key, cur):
+def _planner_show_write(result, key, cur, source="device"):
     """La salida de `planner write` a partir del resultado de sync_step y el codigo de salida: 0 solo con `created` o `updated`. `declined`
     es que la huella no era la de la escritura de hoy (C1); `nothing`: la clave ya no tiene accion y sus emparejados quedan SIN guardar
     (C2); un fallo con `partial` verdadero dice que algo se escribio antes de fallar."""
@@ -5823,7 +5861,7 @@ def _planner_show_write(result, key, cur):
         if result["reason"] == "persist_failed" and result["op"] == "match":
             _say(MSG_PLANNER_PERSIST_MATCH, sys.stderr)
         else:
-            _say(_planner_failure_line(result), sys.stderr)
+            _say(_planner_failure_line(result, source), sys.stderr)
         if result.get("partial") is True:
             _say(MSG_PLANNER_PARTIAL_CREATE if result["op"] == "create" else MSG_PLANNER_PARTIAL_UPDATE, sys.stderr)
         before = [k for k in result["matched"] if sl_product.valid_key(k)]
@@ -5868,15 +5906,69 @@ def _planner_names(client, plan_title, bucket_title, planner_error, plan_id, buc
     return lines, None
 
 
-def _planner_engine(root, ctx, key, fingerprint, source):
-    """La UNICA puerta de sl_cli al motor de Planner (sl_planner y sl_msauth, importados AQUI, nunca al cargar el modulo). Canjea la sesion
-    UNA vez (`sl_msauth.refresh` con la cache real, nunca un protector) y crea UN solo Client por invocacion. Sin `key` es la lectura
+def _planner_azcli_guard(root, cwd):
+    """None o el mensaje fijo de `project_env` con la fuente azcli (c43): la configuracion de Claude Code del proyecto (la raiz, cada carpeta
+    del `--cwd` a la raiz y todo ancestro de la raiz; en la carpeta personal solo las variables de perfil) no puede fijar variables vigiladas
+    (`sl_azguard.check_project`). Sin red y sin procesos: lo usan la vista previa y
+    la preparacion de read y write, antes de comparar la huella y de resolver o lanzar az. Cualquier fallo inesperado es el mismo mensaje."""
+    try:
+        import sl_azguard
+        import sl_aztoken
+    except Exception:
+        return MSG_PLANNER_LOAD
+    try:
+        problem = sl_azguard.check_project(root, cwd)
+    except (KeyboardInterrupt, AttributeError, NameError, ImportError):
+        problem = sl_azguard.PROBLEM
+    return None if problem is None else sl_aztoken.PLAIN["project_env"]
+
+
+def _planner_azcli_token(root, cwd):
+    """(credenciales, None) o (None, mensaje fijo) con la fuente azcli (c43). Se llama UNA vez por invocacion y SOLO dentro de una lectura o
+    escritura (con `read` la huella ya coincidio; con `write` az se lanza y se hacen GET ANTES de comparar la huella de la escritura: esa huella
+    NO es una confirmacion del usuario, solo `read` corta antes de lanzar az; limite declarado: la barrera es la pregunta de la skill). Orden: inquilino (`sl_msauth.read_tenant`, sin el cliente), az (`sl_azcli.resolve_az` con
+    el PATH del usuario que entrego el lanzador y las tres zonas: el `--cwd` del usuario, la raiz del proyecto y el clon), y el token
+    comprobado (`sl_aztoken.get_checked_token` con las MISMAS zonas). Nunca se pasa runner, environ ni clock. Cualquier fallo (tambien un error
+    de programa o Ctrl+C) da el mensaje fijo de `sl_aztoken.PLAIN`, sin rutas ni valores, sin reintento y sin caer a otra fuente."""
+    try:
+        import sl_azcli
+        import sl_aztoken
+        import sl_msauth
+    except Exception:
+        return None, MSG_PLANNER_LOAD
+    creds = None
+    reason = None
+    try:
+        tenant = sl_msauth.read_tenant()
+        zones = (cwd, root, REPO_ROOT)
+        if tenant is None:
+            reason = "tenant_config"
+        else:
+            user_path = sl_msauth.read_user_path()
+            if user_path is None:
+                reason = "not_found"
+            else:
+                az_path = sl_azcli.resolve_az(user_path, cwd, root, REPO_ROOT)
+                creds = sl_aztoken.get_checked_token(az_path, tenant, zones=zones).credentials
+    except (sl_aztoken.AzTokenError, sl_azcli.AzError) as exc:
+        reason = exc.reason
+    except (KeyboardInterrupt, AttributeError, NameError, ImportError):
+        reason = "unexpected"
+    if reason is not None:
+        return None, sl_aztoken.PLAIN.get(reason, sl_aztoken.PLAIN_DEFAULT)
+    return creds, None
+
+
+def _planner_engine(root, ctx, key, fingerprint, source, cwd=None):
+    """La UNICA puerta de sl_cli al motor de Planner (sl_planner y sl_msauth, importados AQUI, nunca al cargar el modulo). Con la fuente de dispositivo canjea la
+    sesion UNA vez (`sl_msauth.refresh` con la cache real, nunca un protector); con azcli pide el token a Azure CLI. Crea UN solo Client por invocacion. Sin `key` es la lectura
     (`planner read`: los nombres del plan y del bucket y preview_step; solo GET; nunca persiste ni escribe); con `key`, `planner write`: UNA
     escritura por sync_step con `_planner_confirm` (C1) y `_planner_persist` (C2: el mapa solo cambia dentro de sync_step, tras la
     confirmacion; C3: `Guardado:` aun si lo que sigue falla). Nunca se pasa transport, connection_factory ni protector de produccion: solo
     el punto de inyeccion _PLANNER_SERVICE (pruebas) puede poner un transporte. Imprime solo lineas fijas, claves y huellas.
-    `source` es la fuente ya resuelta por el llamador (`_planner_source`; sl_cli no lee entorno): defensa en profundidad, solo la de
-    dispositivo llega a `sl_msauth.refresh`; cualquier otra sale 1 con su mensaje fijo, antes de importar nada y sin abrir red."""
+    `source` es la fuente ya resuelta por el llamador (`_planner_source`; sl_cli no lee entorno): la de dispositivo canjea la sesion con
+    `sl_msauth.refresh`; la `azcli` (c43) pide el token a Azure CLI UNA vez (`_planner_azcli_token`) y nunca cae a `refresh`; cualquier otra
+    sale 1 con su mensaje fijo, antes de importar nada y sin abrir red. `cwd` es el `--cwd` del usuario (una de las zonas de az)."""
     if _planner_source_stop(source) is not None:
         return 1
     try:
@@ -5897,20 +5989,26 @@ def _planner_engine(root, ctx, key, fingerprint, source):
             extra[name] = value
     credentials = None
     failure = None
-    try:
-        config = svc.get("config")
-        if config is None:
-            config = sl_msauth.read_config()
-        cache = svc.get("cache")
-        if cache is None:
-            cache = sl_msauth.TokenCache()
-        credentials = sl_msauth.refresh(config, cache, **rextra)
-    except sl_msauth.MsAuthError as exc:
-        failure = exc.reason
-    config = cache = None
-    if failure is not None:
-        _say(PLANNER_REFRESH_MESSAGES.get(failure, MSG_PLANNER_REFRESH_FAILED), sys.stderr)
-        return 1
+    if source == "azcli":
+        credentials, text = _planner_azcli_token(root, cwd)
+        if credentials is None:
+            _say(text, sys.stderr)
+            return 1
+    else:
+        try:
+            config = svc.get("config")
+            if config is None:
+                config = sl_msauth.read_config()
+            cache = svc.get("cache")
+            if cache is None:
+                cache = sl_msauth.TokenCache()
+            credentials = sl_msauth.refresh(config, cache, **rextra)
+        except sl_msauth.MsAuthError as exc:
+            failure = exc.reason
+        config = cache = None
+        if failure is not None:
+            _say(PLANNER_REFRESH_MESSAGES.get(failure, MSG_PLANNER_REFRESH_FAILED), sys.stderr)
+            return 1
     client = sl_planner.Client(credentials, **extra)
     credentials = None
     files = ctx["files"]
@@ -5919,19 +6017,19 @@ def _planner_engine(root, ctx, key, fingerprint, source):
     if key is None:
         lines, bad = _planner_names(client, sl_planner.plan_title, sl_planner.bucket_title, sl_planner.PlannerError, plan_id, bucket_id)
         if bad is not None:
-            for line in _planner_summary_lines(bad):
+            for line in _planner_summary_lines(bad, None, None, source):
                 _say(line)
-            _say(_planner_failure_line(bad), sys.stderr)
+            _say(_planner_failure_line(bad, source), sys.stderr)
             return 1
         for line in lines:
             _say(line)
         out = sl_planner.preview_step(client, plan_id, bucket_id, ctx["rows"], mapping)
-        return _planner_show_read(out, sl_planner.describe_write, len(ctx["rows"]), [row["key"] for row in ctx["rows"]])
+        return _planner_show_read(out, sl_planner.describe_write, len(ctx["rows"]), [row["key"] for row in ctx["rows"]], source)
     cur = {"cards": dict(mapping["cards"]), "etag": files["map_etag"], "saved": False, "writing": False}
     result = None
     try:
         result = sl_planner.sync_step(client, plan_id, bucket_id, ctx["rows"], mapping, key,
-                                      lambda info: _planner_confirm(fingerprint, info),
+                                      lambda info: _planner_confirm(fingerprint, info, source),
                                       lambda item, ident: _planner_persist(root, cur, item, ident))
     except BaseException:
         if cur["writing"] and not cur["saved"] and _planner_disk_changed(root, cur):
@@ -5940,7 +6038,14 @@ def _planner_engine(root, ctx, key, fingerprint, source):
         raise
     if cur["writing"] and not cur["saved"] and _planner_disk_changed(root, cur):
         cur["saved"] = True   # una excepcion tras el reemplazo atomico que sl_planner absorbio: el mapa SI cambio
-    return _planner_show_write(result, key, cur)
+    return _planner_show_write(result, key, cur, source)
+
+
+def _planner_confirmed(cwd, root, mode, key, confirm, source):
+    """`planner read` o `planner write` con la huella: el `--cwd` del usuario viaja hasta `_planner_azcli_token` (una de las zonas de az)."""
+    if mode == "read":
+        return _planner_do_read(root, confirm, source, cwd)
+    return _planner_do_write(root, key, confirm, source, cwd)
 
 
 def cmd_planner(args, target):
@@ -5949,7 +6054,7 @@ def cmd_planner(args, target):
     token de renovacion, cifrado): sin huella ni --confirm, la skill pregunta al usuario entre los dos pasos; es la unica orden de Planner que
     abre red sin una lectura o escritura confirmada (NFR-02). `planner init PLAN BUCKET`: dos pasos con huella (dominio `planner-init`), escribe
     docs/product/planner.json solo si no existe (sin red). `planner logout`: borra la cache local de tokens (sin red). Escribe SOLO por
-    _planner_write y no lanza procesos; la red solo la abre sl_msauth. Exit 0 solo con exito, 1 ante cualquier fallo, 2 uso incorrecto."""
+    _planner_write; con la fuente azcli (c43) lanza az UNA vez (sl_aztoken): en `read` solo tras comparar su huella; en `write` ANTES de comparar la huella de la escritura (esa huella no es una confirmacion del usuario: la barrera es la pregunta de la skill); la red solo la abre sl_msauth o sl_planner. Exit 0 solo con exito, 1 ante cualquier fallo, 2 uso incorrecto."""
     if args.mode == "login":
         return _planner_run(args.first == "poll")
     if args.mode == "logout":
@@ -5960,15 +6065,16 @@ def cmd_planner(args, target):
         return 1
     _say("Alcance: proyecto %s" % visible_escapes(root))
     if args.mode is None:
-        return _planner_status(root)
+        return _planner_status(args.cwd, root)
     if args.mode in ("read", "write"):
         source = _planner_source()   # c38: la fuente se resuelve ANTES de leer nada y sin abrir red
         stop = _planner_source_stop(source)
         if stop is not None:
             return stop
-        if args.mode == "read":
-            return _planner_do_read(root, args.confirm, source)
-        return _planner_do_write(root, args.first, args.confirm, source)
+        if source == "azcli":
+            _say("Fuente del token de Planner: azcli (Azure CLI)")
+            _say(MSG_PLANNER_SOURCE_AZCLI_WARNING)
+        return _planner_confirmed(args.cwd, root, args.mode, args.first, args.confirm, source)
     return _planner_init(root, args.first, args.second, args.confirm)
 
 

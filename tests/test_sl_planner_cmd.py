@@ -733,7 +733,7 @@ class Write(EBase):
 
     def test_a_mutant_confirm_that_does_not_compare_the_hash_is_caught(self):
         self.prepare()
-        mutant = mock.patch.object(sl_cli, "_planner_confirm", lambda fingerprint, info: True)
+        mutant = mock.patch.object(sl_cli, "_planner_confirm", lambda fingerprint, info, source="device": True)
         code, out, err = self.go("write", "c02", "--confirm", "0" * 12, patches=[mutant])
         # con el mutante la escritura SI ocurre: las pruebas de arriba (cero POST con una huella ajena) lo detectan
         self.assertEqual(self.fake.count("POST"), 1)
@@ -964,7 +964,7 @@ class Write(EBase):
     def test_declined_is_exit_1_with_zero_writes(self):
         found = self.prepare()
         code, out, err = self.go("write", "c02", "--confirm", found["c02"][1],
-                                 patches=[mock.patch.object(sl_cli, "_planner_confirm", lambda fingerprint, info: False)])
+                                 patches=[mock.patch.object(sl_cli, "_planner_confirm", lambda fingerprint, info, source="device": False)])
         self.assertEqual((code, err.strip()), (1, sl_cli.MSG_PLANNER_WRITE_CHANGED))
         self.assertEqual(self.fake.count("POST"), 0)
 

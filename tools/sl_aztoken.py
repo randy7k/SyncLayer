@@ -1,8 +1,9 @@
 """Token de acceso de Azure CLI (`az account get-access-token`) solo en memoria (c40, FR-15 c y g).
 
-Solo biblioteca estandar mas `sl_msauth` (credencial opaca) y `ui_jobs` (ayudantes de procesos), ASCII.
+Solo biblioteca estandar mas `sl_msauth` (credencial opaca), `sl_azcli` (zonas, `in_zone`), `sl_azguard` (configuracion del proyecto) y `ui_jobs`
+(ayudantes de procesos), ASCII.
 NO resuelve `az` (eso es `sl_azcli.resolve_az`, c39), NO abre red propia, NO escribe archivos, NO usa la
-cache DPAPI y NO esta conectado a `planner` (lo conecta c43). `sl_azcli.py` sigue puro: aqui estan los procesos.
+cache DPAPI; lo usa `planner read`/`planner write` de `sl_cli` con la fuente `azcli` (c43, A2), una vez por lectura o escritura (con `write`, az corre antes de comparar la huella). `sl_azcli.py` sigue puro: aqui estan los procesos.
 
 Contrato de entrada para el llamador (c41 y c43):
     get_checked_token(az_path, expected_tenant, environ=None, runner=None, clock=None, timeout=AZ_TIMEOUT,
@@ -35,13 +36,14 @@ de `aud` para Graph no esta verificada). LIMITE: si un token real de az no traje
 (sin verificar con az real; a comprobar en c43 y en la prueba real).
 Alcance para c43 y la documentacion: (a) no presentar esta comprobacion como mitigacion de M1 de c38 (un settings.json
 ajeno puede fijar SYNCLAYER_PLANNER_TENANT al inquilino de la sesion activa); (b) otra cuenta o invitado del MISMO
-inquilino pasa: comprueba inquilino, no identidad (equivalente a M2 de c33); (c) UNA comprobacion por invocacion, y az
-solo dentro de una lectura o escritura confirmada; (d) la documentacion no debe decir que SyncLayer "verifica" el
+inquilino pasa: comprueba inquilino, no identidad (equivalente a M2 de c33); (c) UNA comprobacion por invocacion; az se lanza solo dentro de `read`
+(tras comparar su huella) o de `write` (ahi sl_cli lanza az y hace GET ANTES de comparar la huella de la escritura: esa huella NO es una
+confirmacion del usuario; la barrera es la pregunta de la skill); (d) la documentacion no debe decir que SyncLayer "verifica" el
 inquilino del token: solo comprueba la coherencia de lo que informa az.
 
-CRITERIOS DE ACEPTACION de c43 (que lo conecta a `planner`; no los documentes como cumplidos): (1) nunca pasar
-`runner`, `environ` ni `clock` en produccion (verificador AST en `sl_cli`); (2) llamar a az SOLO dentro de una lectura
-o escritura ya confirmada; (3) TRES motivos distintos, sin fundirlos: `no_session` (mensaje propio: sesion
+CRITERIOS DE ACEPTACION de c43 (ya conectados a `planner` en `sl_cli`; no los documentes como verificados con az real): (1) nunca pasar
+`runner`, `environ` ni `clock` en produccion (verificador AST en `sl_cli`); (2) llamar a az SOLO dentro de `planner read` (huella ya
+comparada) o `planner write` (sin comparar antes: la barrera es la pregunta de la skill); (3) TRES motivos distintos, sin fundirlos: `no_session` (mensaje propio: sesion
 ausente), `exit_code` y `spawn` (mensaje general que no afirma la causa: "az no se pudo ejecutar o termino con un
 error; puede faltar la instalacion o la sesion") y los de sl_azcli `not_found` y `zone` (mensaje util: az no
 instalado, dentro del proyecto o ruta con caracteres no admitidos); ninguno ejecuta ni sugiere ejecutar una orden;
@@ -58,14 +60,33 @@ con M1 de c38); (5) capturar AttributeError, NameError e ImportError ademas de A
 (6) sumar el tiempo de az (AZ_TIMEOUT 60 s + EXIT_GRACE 2 s + los joins) a los 300 s del cliente de Planner dentro del
 presupuesto de 580 s del lanzador.
 
+c43, A1 (endurecimiento previo a la conexion; no documentes nada de esto como cumplido de punta a punta, lo conecta A2):
+  - Carpeta del sistema: ya NO se confia en la variable SystemRoot. `_system_root` la resuelve con GetSystemDirectoryW (ctypes confinado en UNA
+    funcion, `_system_dir`; vigilado por el verificador AST de `tests/test_sl_aztoken.py`): debe terminar en `System32` bajo una unidad y tener la forma de `_SYSTEM_ROOT`;
+    si falla o no tiene esa forma, `bad_env` (falla cerrado). Un SystemRoot del entorno se ignora. Fuera de Windows no se usa.
+  - `get_checked_token(..., zones=None)`: `zones` = (cwd, project_root, clone_root), rutas absolutas del llamador (`sl_cli._planner_azcli_token` las
+    pasa siempre; el cwd es el `--cwd` del usuario). Con `zones`, ANTES de lanzar nada: (1) un perfil (USERPROFILE, HOME, HOMEDRIVE+HOMEPATH) o
+    AZURE_CONFIG_DIR dentro de cwd, proyecto o clon (por identidad, `sl_azcli.in_zone`) o que no se pueda descartar da `profile`; (2)
+    `sl_azguard.check_project(proyecto, cwd)`: la configuracion de Claude Code del proyecto (cada carpeta del cwd a la raiz y TODAS las carpetas por
+    encima de la raiz hasta la raiz de la unidad, salvo la carpeta personal del usuario) no puede fijar ninguna variable de
+    `sl_azguard.FORBIDDEN_NAMES` ni `SYNCLAYER_PLANNER_*` (`project_env`). Sin `zones` no se hace ninguna de las dos comprobaciones (un
+    verificador de `sl_cli` exige que se pasen).
+  - AZURE_CONFIG_DIR y otras AZURE_* NO se pasan al hijo (solo se LEE AZURE_CONFIG_DIR para la comprobacion de `profile`): un usuario que las use
+    vera `no_session`; SyncLayer no las interpreta.
+  - `PLAIN` (motivo -> mensaje fijo en espanol llano, sin rutas ni valores, que no ordena ejecutar nada) cubre TODO `REASONS` y `sl_azcli.REASONS`;
+    `PLAIN_DEFAULT` es el texto fijo para un motivo que no se conoce (el llamador usa `PLAIN.get(motivo, PLAIN_DEFAULT)`; no hay funcion publica: la unica es `get_checked_token`). Ninguno nombra ni sugiere `az login`.
+  - LIMITES: la configuracion de usuario o gestionada de Claude Code y las variables del entorno de la sesion no las ve `sl_azguard`; que Claude
+    Code aplique el bloque `env` de un settings.json del repositorio esta SIN VERIFICAR; el PATH del usuario (que decide donde se busca `az`) llega
+    por el lanzador y lo valida `sl_azcli.resolve_az`.
+
 Lo que lanza: SOLO `az account get-access-token --resource https://graph.microsoft.com --output json`
 (constante AZ_ARGS, atada por prueba; sin datos variables). Sin shell (shell=False), stdin cerrado, plazo,
 tope de salida por flujo, Job Object en Windows (mata el arbol). En Windows `az.cmd` se lanza por
-`cmd.exe` de ruta fija (SystemRoot validado) con `/d /s /c` y la ruta SIEMPRE entre comillas (no hay otra
+`cmd.exe` de ruta fija (carpeta del sistema de GetSystemDirectoryW, ver c43 A1) con `/d /s /c` y la ruta SIEMPRE entre comillas (no hay otra
 forma de ejecutar un .cmd); `az.exe` se lanza directo. Entorno minimo armado por el codigo (ComSpec, PATH y
 PATHEXT fijos, `NoDefaultCurrentDirectoryInExePath=1`, `AZURE_CORE_COLLECT_TELEMETRY=0` como constante del codigo
 (az no lanza el proceso de telemetria que podria retener la tuberia), sin PYTHONPATH ni PYTHONHOME); carpeta de
-trabajo del hijo = la carpeta del sistema (SystemRoot) o `/`, nunca el cwd del usuario, el proyecto ni el clon.
+trabajo del hijo = la carpeta del sistema (GetSystemDirectoryW) o `/`, nunca el cwd del usuario, el proyecto ni el clon.
 En Windows el Job Object se crea ANTES de lanzar (si no se puede, `job` y no se lanza nada) y se cierra antes que
 los flujos. Si el proceso sale y un descendiente retiene la tuberia, tras `EXIT_GRACE` se mata el arbol y la
 salida leida se valida igual (el codigo de salida 0 y la forma completa deciden).
@@ -104,8 +125,8 @@ LIMITES (no los documentes como resueltos):
   - Carrera residual: entre `Popen` y la asignacion al Job (sin CREATE_SUSPENDED en la biblioteca estandar) un
     descendiente podria nacer fuera del Job; el plazo no es un tope duro absoluto (`stream.close` podria bloquear).
   - El entorno minimo NO lleva HTTPS_PROXY, NO_PROXY ni REQUESTS_CA_BUNDLE: con proxy corporativo az puede fallar
-    al renovar la sesion (c43 y c44). SystemRoot se valida solo por FORMA y USERPROFILE, HOME, HOMEDRIVE y
-    HOMEPATH pasan sin comprobar (perfil de az y extensiones): ver las condiciones para c43.
+    al renovar la sesion (c43 y c44). USERPROFILE, HOME, HOMEDRIVE y HOMEPATH pasan al hijo (perfil de az y
+    extensiones): sin `zones` no se comprueba que esten fuera de cwd, proyecto y clon (con `zones`, ver c43 A1).
   - c42: los marcadores de `SESSION_MARKERS` salen de mensajes conocidos de az y de Microsoft Entra (`Please run
     'az login' to setup account`, `Interactive authentication is needed`, AADSTS70043, AADSTS700082, AADSTS50173);
     su forma exacta segun la version de az y el idioma NO esta verificada (no se ejecuto Azure CLI real): por eso
@@ -118,6 +139,7 @@ LIMITES (no los documentes como resueltos):
   - El token queda en marcos solo hasta que `_run` vacia las partes leidas; `Result` oculta su contenido en el repr.
 """
 import base64
+import ctypes
 import datetime
 import json
 import math
@@ -129,6 +151,8 @@ import threading
 import time
 from collections import namedtuple
 
+import sl_azcli
+import sl_azguard
 import sl_msauth
 import ui_jobs
 
@@ -144,7 +168,7 @@ EXIT_GRACE = 2.0
 TELEMETRY_OFF = ("AZURE_CORE_COLLECT_TELEMETRY", "0")
 
 REASONS = ("bad_input", "bad_path", "bad_env", "spawn", "job", "timeout", "too_big", "exit_code", "shape", "expired",
-           "tenant_config", "tenant_check", "no_session")
+           "tenant_config", "tenant_check", "no_session", "profile", "project_env")
 MESSAGES = {
     "bad_input": "los datos para pedir el token a az no son validos",
     "bad_path": "la ruta de az no es valida",
@@ -159,7 +183,34 @@ MESSAGES = {
     "tenant_config": "el inquilino configurado no esta definido o no es valido",
     "tenant_check": "el inquilino de la sesion de az no coincide con el configurado o no se pudo comprobar",
     "no_session": "falta la sesion de Azure CLI o caduco: la inicia el usuario por su cuenta, SyncLayer no la inicia",
+    "profile": "el perfil o la carpeta de configuracion de az esta dentro del proyecto o no se pudo comprobar",
+    "project_env": "la configuracion del proyecto fija variables de entorno vigiladas o no se pudo leer",
 }
+_GENERAL = "az no se pudo ejecutar o termino con un error; puede faltar la instalacion o la sesion"
+PLAIN = {
+    "bad_input": "los datos para pedir el token a Azure CLI no son validos",
+    "bad_path": "la ruta de Azure CLI no tiene una forma admitida",
+    "bad_env": "no se pudo preparar el entorno minimo para Azure CLI",
+    "spawn": _GENERAL,
+    "exit_code": _GENERAL,
+    "job": "no se pudo contener el proceso de Azure CLI",
+    "timeout": "Azure CLI no respondio dentro del plazo",
+    "too_big": "la salida de Azure CLI es demasiado grande",
+    "shape": "la salida de Azure CLI no tiene la forma esperada",
+    "expired": "el token de Azure CLI esta caducado o a punto de caducar: la sesion la renueva el usuario por su cuenta",
+    "tenant_config": "el inquilino configurado no esta definido o no es valido",
+    "tenant_check": "el inquilino de la sesion de Azure CLI no coincide con el configurado o no se pudo comprobar",
+    "no_session": "falta la sesion de Azure CLI o caduco: el usuario la inicia en una consola propia, fuera de Claude Code, y SyncLayer "
+                  "no la inicia; esta fuente la eligio una variable de entorno",
+    "profile": "el perfil de Azure CLI o su carpeta de configuracion esta dentro del proyecto o del clon, o no se pudo comprobar: "
+               "no se usa esta fuente",
+    "project_env": "la configuracion de Claude Code del proyecto o de una carpeta superior define variables de entorno que podrian cambiar la fuente o la ruta "
+                   "de Azure CLI, o no se pudo leer: no se usa esta fuente",
+    "zone": "no se pudieron determinar las carpetas excluidas para buscar Azure CLI",
+    "not_found": "no se encontro Azure CLI instalado fuera de la carpeta actual y del proyecto, o su ruta tiene caracteres no admitidos "
+                 "(& ^ % ! , ; = y similares)",
+}
+PLAIN_DEFAULT = "no se pudo obtener el token de Azure CLI"
 SESSION_TEXTS = ("please run 'az login'", "interactive authentication is needed")
 SESSION_CODES = ("aadsts70043", "aadsts700082", "aadsts50173")
 SESSION_MARKERS = SESSION_TEXTS + SESSION_CODES
@@ -171,7 +222,8 @@ ENV_NT = ("SystemDrive", "windir", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "H
           "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "COMPUTERNAME", "USERNAME",
           "USERDOMAIN", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "OS", "HOME", "LANG")
 ENV_POSIX = ("HOME", "TMPDIR", "LANG", "LC_ALL", "USER")
-ENV_ROOT = "SystemRoot"
+ENV_CHECK = ("AZURE_CONFIG_DIR",)   # solo se LEE (comprobacion de `profile`); nunca se copia al hijo
+_SYSDIR_BUF = 260
 _FIXED_PATHEXT = ".COM;.EXE;.BAT;.CMD"
 
 _SYSTEM_ROOT = re.compile(r'[A-Za-z]:\\(?:(?!\.\.(?:\\|\Z))[^\\\x00-\x1f\x7f*?<>|":/%]+(?:\\|\Z))*\Z')
@@ -216,7 +268,7 @@ class AzTokenError(Exception):
 
 def _read_env():
     """UNICA lectura de os.environ del modulo: {nombre: valor} de los nombres que el entorno minimo puede copiar."""
-    names = set(ENV_NT) | set(ENV_POSIX) | set((ENV_ROOT,))
+    names = set(ENV_NT) | set(ENV_POSIX) | set(ENV_CHECK)
     return dict((name, os.environ.get(name)) for name in sorted(names))
 
 
@@ -239,8 +291,38 @@ def _az_problem(path, nt):
     return path.rsplit("/", 1)[-1] != "az"
 
 
-def _plan(az_path, environ, os_name):
-    """(Launch, None) o (None, motivo). Puro: no lee el disco ni el entorno."""
+def _system_dir():
+    """Carpeta del sistema segun GetSystemDirectoryW (UNICO uso de ctypes del modulo), o None si falla o no es Windows."""
+    if os.name != "nt":
+        return None
+    out = None
+    try:
+        buf = ctypes.create_unicode_buffer(_SYSDIR_BUF)
+        size = ctypes.windll.kernel32.GetSystemDirectoryW(buf, _SYSDIR_BUF)
+        if 0 < size < _SYSDIR_BUF:
+            out = buf.value
+    except (OSError, ValueError):
+        out = None
+    return out
+
+
+def _system_root():
+    """La carpeta de Windows (padre de System32) de GetSystemDirectoryW, o None si no tiene la forma esperada. Nunca usa SystemRoot."""
+    raw = _system_dir()
+    if type(raw) is not str or _SYSTEM_ROOT.match(raw) is None:
+        return None
+    raw = raw.rstrip("\\")
+    if ntpath.basename(raw).lower() != "system32":
+        return None
+    root = ntpath.dirname(raw)
+    if len(root) <= 3 or _SYSTEM_ROOT.match(root) is None:
+        return None
+    return root
+
+
+def _plan(az_path, environ, os_name, root=None):
+    """(Launch, None) o (None, motivo). No lee el entorno ni el disco; en Windows la carpeta del sistema sale de `root` (ya resuelta) o,
+    si es None, de `_system_root()` (GetSystemDirectoryW): nunca de la variable SystemRoot."""
     nt = os_name == "nt"
     if _az_problem(az_path, nt):
         return None, "bad_path"
@@ -256,7 +338,8 @@ def _plan(az_path, environ, os_name):
     if not nt:
         env["PATH"] = "/usr/bin:/bin"
         return Launch(None, [az_path] + list(AZ_ARGS), env, "/"), None
-    root = environ.get(ENV_ROOT)
+    if root is None:
+        root = _system_root()
     if type(root) is not str or _SYSTEM_ROOT.match(root) is None:
         return None, "bad_env"
     root = root.rstrip("\\")
@@ -522,7 +605,7 @@ def _claims_tid_ok(token, expected):
 
 
 def get_checked_token(az_path, expected_tenant, environ=None, runner=None, clock=None, timeout=AZ_TIMEOUT,
-                      max_bytes=MAX_OUTPUT):
+                      max_bytes=MAX_OUTPUT, zones=None):
     """Pide el token a az, comprueba el inquilino sobre ESE token y lo entrega como AzToken. Todo fallo es AzTokenError."""
     reason = None
     launch = None
@@ -540,7 +623,10 @@ def get_checked_token(az_path, expected_tenant, environ=None, runner=None, clock
             reason = "bad_input"
         if reason is None:
             source = _read_env() if environ is None else environ
-            launch, reason = _plan(az_path, source, os.name)
+            if zones is not None:
+                reason = _zone_reason(source, zones)
+            if reason is None:
+                launch, reason = _plan(az_path, source, os.name)
             source = None
         if reason is None:
             res = _launch(runner or _run, launch, timeout, max_bytes)
@@ -601,3 +687,28 @@ def _launch(runner, launch, timeout, max_bytes):
     if failed:
         raise AzTokenError("spawn")
     return out
+
+
+def _zone_reason(source, zones):
+    """Motivo o None: perfil o AZURE_CONFIG_DIR dentro de cwd, proyecto o clon (`profile`) y configuracion del proyecto (`project_env`)."""
+    if type(zones) not in (tuple, list) or len(zones) != 3 or not hasattr(source, "get"):
+        return "bad_input"
+    for zone in zones:
+        if type(zone) is not str or not zone or "\x00" in zone:
+            return "bad_input"
+    values = [source.get("USERPROFILE"), source.get("HOME"), source.get(ENV_CHECK[0])]
+    drive = source.get("HOMEDRIVE")
+    tail = source.get("HOMEPATH")
+    if type(drive) is str and type(tail) is str and (drive or tail):
+        values.append(drive + tail)
+    reason = None
+    try:
+        for value in values:
+            if type(value) is str and value != "" and sl_azcli.in_zone(value, zones[0], zones[1], zones[2]):
+                reason = "profile"
+                break
+    except sl_azcli.AzError:
+        reason = "profile"
+    if reason is None and sl_azguard.check_project(zones[1], zones[0]) is not None:
+        reason = "project_env"
+    return reason

@@ -28,7 +28,8 @@ Reglas:
   Sprint s5, c34: `planner` (`planner login` y `planner login poll`, el inicio de sesion de Microsoft Graph en dos pasos); caben en el alfabeto y
   en MAX_ARGS. SOLO para `planner`, child_env pasa al hijo las variables de PLANNER_ENV_NAMES (inquilino, identificador de cliente, no
   secretos, y, desde la tarjeta c38, SYNCLAYER_PLANNER_TOKEN_SOURCE, que elige la fuente del token: esa viaja tambien vacia, y con un NUL viaja un marcador fijo para que falle cerrado; las otras siguen las reglas de `board`); a
-  ningun otro subcomando.
+  ningun otro subcomando. Sprint s7, c43 (A1): con la fuente `azcli` exacta, `planner` recibe ademas el PATH del usuario bajo SYNCLAYER_PLANNER_USER_PATH
+  (solo para localizar `az`; texto sin NUL, no vacio, hasta 32767 caracteres); ningun otro subcomando ni fuente.
   Sprint s6, c37 (T9): `planner init PLAN BUCKET [--confirm HUELLA]`, `planner read --confirm HUELLA` y `planner write CLAVE --confirm HUELLA`.
   Los identificadores de Planner son de 28 caracteres con MAYUSCULAS, fuera del alfabeto: SOLO en las dos posiciones de `planner init` se
   aceptan, con la regex cerrada _PLANNER_ID_RE (con `-` inicial permitido, pero nunca `--`; build_argv pone las opciones antes de `init` y el terminador `--` antes de los ids para que argparse no los lea como opcion); en ninguna otra parte se amplia el
@@ -135,6 +136,12 @@ PLANNER_ENV_NAMES = ("SYNCLAYER_PLANNER_TENANT", "SYNCLAYER_PLANNER_CLIENT_ID", 
 # valor no reconocido, en vez de caer al codigo de dispositivo); con NUL se pasa este marcador fijo, que ninguna fuente reconoce.
 PLANNER_SOURCE_NAME = PLANNER_ENV_NAMES[2]
 INVALID_SOURCE_MARK = "invalid-source"
+SOURCE_AZCLI_VALUE = "azcli"
+# c43 (A1): copia de sl_msauth.ENV_USER_PATH y USER_PATH_MAX (atadas por prueba). Con el subcomando `planner` y SOLO si la fuente es `azcli` EXACTO, el
+# lanzador entrega al hijo el PATH real del usuario bajo este nombre (texto sin NUL, no vacio, hasta USER_PATH_MAX); el PATH del hijo sigue
+# reducido a carpetas del sistema. La variable no se reenvia desde el entorno: solo la arma el lanzador. Ningun otro subcomando la recibe.
+PLANNER_USER_PATH_NAME = "SYNCLAYER_PLANNER_USER_PATH"
+USER_PATH_MAX = 32767
 
 _REPARSE_POINT = 0x400
 _STRICT_CATEGORIES = frozenset(("Cs", "Co", "Cn", "Zl", "Zp"))
@@ -403,7 +410,7 @@ def find_clone(claude_dir):
 def child_env(environ=None, os_name=None, subcommand=None):
     """Entorno minimo: solo los nombres de ENV_NAMES (texto tal cual, sin NUL) y un PATH de carpetas del sistema, mas
     las dos variables de ENV_EXTRA_NAMES si existen y, SOLO con subcommand == "board", las de BOARD_ENV_NAMES y SOLO con "planner", las de
-    PLANNER_ENV_NAMES (texto no vacio y sin NUL; salvo la fuente del token de c38, que pasa vacia y con NUL como marcador fijo invalido; el valor nunca se imprime ni se valida aqui). Nunca PYTHONPATH, PYTHONHOME, PSModulePath ni BROWSER."""
+    PLANNER_ENV_NAMES (texto no vacio y sin NUL; salvo la fuente del token de c38, que pasa vacia y con NUL como marcador fijo invalido; el valor nunca se imprime ni se valida aqui); con "planner" y la fuente `azcli` exacta, ademas el PATH del usuario bajo PLANNER_USER_PATH_NAME (c43). Nunca PYTHONPATH, PYTHONHOME, PSModulePath ni BROWSER."""
     environ = os.environ if environ is None else environ
     os_name = os.name if os_name is None else os_name
     env = {}
@@ -417,6 +424,10 @@ def child_env(environ=None, os_name=None, subcommand=None):
             continue
         if type(value) is str and value != "" and chr(0) not in value:
             env[name] = value
+    if subcommand == "planner" and environ.get(PLANNER_SOURCE_NAME) == SOURCE_AZCLI_VALUE:
+        user_path = environ.get("PATH")
+        if type(user_path) is str and user_path != "" and chr(0) not in user_path and len(user_path) <= USER_PATH_MAX:
+            env[PLANNER_USER_PATH_NAME] = user_path
     if os_name == "nt":
         root = env.get("SystemRoot")
         if root is not None:
