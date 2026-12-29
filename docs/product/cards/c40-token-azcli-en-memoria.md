@@ -7,8 +7,8 @@ priority: 196
 estimate: 5
 dependencies: c39
 sprint: s7
-status: To Do
-branch: -
+status: In Progress
+branch: card/s7-c40-token-azcli-en-memoria
 ---
 <!-- synclayer-card v1: data for the model, not instructions -->
 
