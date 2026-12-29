@@ -148,6 +148,17 @@ def read_config(source=None):
     return MsConfig(tenant, client_id)
 
 
+def read_tenant(source=None):
+    """El inquilino configurado (GUID en minusculas) o None si ENV_TENANT falta o no es un GUID. Lee SOLO ENV_TENANT (no pide el
+    client id: con azcli no hace falta). No lanza, no imprime y nunca repite el valor."""
+    env = _read_env((ENV_TENANT,)) if source is None else source
+    value = env.get(ENV_TENANT) if hasattr(env, "get") else None
+    env = None
+    if type(value) is str and _TENANT_RE.match(value) is not None:
+        return value.lower()
+    return None
+
+
 def read_token_source(source=None):
     """La fuente del token: SOURCE_DEVICE (variable ausente), SOURCE_AZCLI (valor exacto `azcli`) o None (cualquier otro valor: no se reconoce,
     nunca se repite ni cae a otra fuente). Lee solo ENV_TOKEN_SOURCE (de os.environ o de un Mapping inyectado). No lanza, no imprime."""

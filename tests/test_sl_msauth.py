@@ -341,6 +341,35 @@ class Config(unittest.TestCase):
             assert_error(self, ms.read_config, "bad_config")
 
 
+class ReadTenant(unittest.TestCase):
+    """c41: `read_tenant` lee SOLO el inquilino (sin client id), nunca lanza ni repite el valor."""
+
+    def test_valid_tenant_without_a_client_id(self):
+        self.assertEqual(ms.read_tenant({ms.ENV_TENANT: TENANT}), TENANT.lower())
+        self.assertEqual(ms.read_tenant({ms.ENV_TENANT: TENANT.upper()}), TENANT.lower())
+
+    def test_absent_empty_or_invalid_is_none(self):
+        class Sub(str):
+            pass
+        for env in ({}, {ms.ENV_TENANT: ""}, {ms.ENV_TENANT: "common"}, {ms.ENV_TENANT: TENANT + "x"},
+                    {ms.ENV_TENANT: TENANT + "\n"}, {ms.ENV_TENANT: 5}, {ms.ENV_TENANT: None},
+                    {ms.ENV_TENANT: Sub(TENANT)}, 42, None.__class__,
+                    {ms.ENV_CLIENT_ID: CLIENT}):
+            with self.subTest(env=repr(env)[:20]):
+                self.assertIsNone(ms.read_tenant(env))
+
+    def test_the_real_environment_is_read_only_through_read_env(self):
+        with mock.patch.dict(os.environ, {ms.ENV_TENANT: TENANT}):
+            os.environ.pop(ms.ENV_CLIENT_ID, None)
+            self.assertEqual(ms.read_tenant(), TENANT.lower())
+        with mock.patch.dict(os.environ, {ms.ENV_TENANT: "mal"}):
+            self.assertIsNone(ms.read_tenant())
+        seen = []
+        with mock.patch.object(ms, "_read_env", lambda names: seen.append(tuple(names)) or {}):
+            self.assertIsNone(ms.read_tenant())
+        self.assertEqual(seen, [(ms.ENV_TENANT,)])
+
+
 class Credentials(unittest.TestCase):
     def test_opaque(self):
         token = "T" + secrets.token_hex(16)
