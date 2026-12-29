@@ -2,6 +2,8 @@
 
 ## [Sin publicar]
 
+## [1.2.0] - 2026-12-29
+
 ### 2026-12-29 — Sprint s7, tarjetas c38 a c44: Azure CLI como fuente opcional del token de Planner (FR-15)
 
 - Código: la fuente del token la elige el usuario con la variable de entorno `SYNCLAYER_PLANNER_TOKEN_SOURCE=azcli` (c38); sin la variable el flujo de código de dispositivo sigue siendo la fuente por defecto y nada cambia; otro valor falla cerrado. Con `azcli` se exige `SYNCLAYER_PLANNER_TENANT` y no el id de cliente, y `planner login` se niega. `tools/sl_azcli.py` (resolución segura de `az` a una ruta absoluta fuera de la carpeta actual, del proyecto y del clon, c39), `tools/sl_aztoken.py` (token de `az account get-access-token` sólo en memoria, sin shell, entorno mínimo y la carpeta del sistema por `GetSystemDirectoryW`, c40; comprobación del inquilino y del claim `tid` sobre el mismo token, c41; error fijo sin sesión, sin `az login` ni flujo de dispositivo, c42) y `tools/sl_azguard.py` (guarda de los `settings` del proyecto y de sus ancestros, c43). Conexión en `planner read` y `planner write` (c43): `az` se lanza una vez por invocación, el lanzador entrega el PATH del usuario por un canal propio sólo con `planner` y `azcli`, aviso fijo de que el alcance del token puede ser mayor que `Tasks.ReadWrite`, y la huella de la escritura incluye la fuente. La skill `/sl-planner` y `/synclayer-planner` lo describe (nunca ejecuta ni ofrece `az login`).
