@@ -1705,7 +1705,7 @@ class NoHiddenChars(unittest.TestCase):
                   os.path.join(HERE, "test_sl_measure.py"), os.path.join(HERE, "test_sprint_git.py"),
                   os.path.join(HERE, "test_sl_release.py"), os.path.join(HERE, "test_release_git.py"), os.path.join(HERE, "test_board_git.py"),
                   os.path.join(HERE, "test_phase13b_docs.py"),
-                  os.path.join(HERE, "test_c05_docs.py"), os.path.join(HERE, "test_c37_docs.py"), os.path.join(HERE, "test_c43_docs.py"),
+                  os.path.join(HERE, "test_c05_docs.py"), os.path.join(HERE, "test_c37_docs.py"), os.path.join(HERE, "test_c43_docs.py"), os.path.join(HERE, "test_c44_docs.py"),
                   os.path.join(HERE, "test_phase13b_verif.py"),
                   os.path.join(ROOT, "tools", "sl_board.py"), os.path.join(HERE, "test_sl_board.py"),
                   os.path.join(ROOT, "tools", "sl_dash.py"), os.path.join(HERE, "test_sl_dash.py"), os.path.join(HERE, "test_sl_dash_data.py"),
