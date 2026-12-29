@@ -1077,8 +1077,8 @@ class Mutants(unittest.TestCase):
         self.assertIn(token, out.getvalue())
 
     def test_output_echoed_in_an_error(self):
-        mod = load(mutate(('    if res.code != 0:\n        return "exit_code"',
-                           '    if res.code != 0:\n        raise ValueError(res.stdout.decode("latin-1"))')), self.tmp)
+        mod = load(mutate(('    if type(res.code) is int and res.code != 0:\n        return _exit_reason(res.stderr, max_bytes)',
+                           '    if type(res.code) is int and res.code != 0:\n        raise ValueError(res.stdout.decode("latin-1"))')), self.tmp)
         token = fresh_token()
         with self.assertRaises(ValueError) as cm:
             self.run_with(mod, az.Result(2, az_json(token), b"", False, False))
@@ -1129,7 +1129,7 @@ class Mutants(unittest.TestCase):
         self.assertEqual(reason_of(lambda: call(res)), "expired")
 
     def test_exit_code_ignored(self):
-        mod = load(mutate(('    if res.code != 0:\n        return "exit_code"\n', "")), self.tmp)
+        mod = load(mutate(('    if type(res.code) is int and res.code != 0:\n        return _exit_reason(res.stderr, max_bytes)\n', "")), self.tmp)
         res = az.Result(5, az_json(fresh_token()), b"", False, False)
         self.assertIsNone(self.reason(mod, res))
         self.assertEqual(reason_of(lambda: call(res)), "exit_code")

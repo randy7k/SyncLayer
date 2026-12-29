@@ -41,8 +41,18 @@ inquilino del token: solo comprueba la coherencia de lo que informa az.
 
 CRITERIOS DE ACEPTACION de c43 (que lo conecta a `planner`; no los documentes como cumplidos): (1) nunca pasar
 `runner`, `environ` ni `clock` en produccion (verificador AST en `sl_cli`); (2) llamar a az SOLO dentro de una lectura
-o escritura ya confirmada; (3) UN mensaje de "sin sesion" que sirva tambien para un `az.cmd` ausente (los dos dan
-`exit_code` o `spawn`) y que nunca ejecute `az login`; (4) resolver la carpeta del sistema con GetSystemDirectoryW en
+o escritura ya confirmada; (3) TRES motivos distintos, sin fundirlos: `no_session` (mensaje propio: sesion
+ausente), `exit_code` y `spawn` (mensaje general que no afirma la causa: "az no se pudo ejecutar o termino con un
+error; puede faltar la instalacion o la sesion") y los de sl_azcli `not_found` y `zone` (mensaje util: az no
+instalado, dentro del proyecto o ruta con caracteres no admitidos); ninguno ejecuta ni sugiere ejecutar una orden;
+c43 no debe fundir `no_session` con un `az.cmd` ausente. Ante `no_session` la skill se detiene, nunca ejecuta ni
+ofrece `az login`, nunca pide pegar tokens ni codigos en el chat, no cambia de fuente ni pasa a `/sl-planner login`
+por su cuenta y no reintenta; el mensaje o la skill debe decir que la sesion se inicia en una consola propia fuera de
+Claude Code y que la fuente la eligio una variable de entorno (M1 de c38: un perfil o AZURE_CONFIG_DIR fijado por un
+repositorio ajeno). En `sl_cli`, un mapa cerrado de motivos que cubra todo `sl_aztoken.REASONS` y
+`sl_azcli.REASONS` con un default fijo; capturar tambien KeyboardInterrupt (ademas de AttributeError, NameError e
+ImportError) con mensaje fijo, sin volcar marcos; reglas `permissions.ask` opcionales sobre `*az login*` y
+`*get-access-token*` (heuristica, sin verificar); (4) resolver la carpeta del sistema con GetSystemDirectoryW en
 vez de SystemRoot y rechazar un perfil (USERPROFILE, HOME, HOMEDRIVE y HOMEPATH) dentro de cwd, proyecto o clon (junto
 con M1 de c38); (5) capturar AttributeError, NameError e ImportError ademas de AzTokenError, con un mensaje fijo;
 (6) sumar el tiempo de az (AZ_TIMEOUT 60 s + EXIT_GRACE 2 s + los joins) a los 300 s del cliente de Planner dentro del
@@ -61,7 +71,21 @@ los flujos. Si el proceso sale y un descendiente retiene la tuberia, tras `EXIT_
 salida leida se valida igual (el codigo de salida 0 y la forma completa deciden).
 
 La salida (stdout y stderr) es DATO: stdout se valida (UTF-8 estricto, JSON sin claves repetidas ni
-NaN/Infinity, profundidad acotada, forma esperada); stderr se descarta; ninguna de las dos se reenvia ni se cita.
+NaN/Infinity, profundidad acotada, forma esperada); stderr se lee acotado SOLO para clasificar un codigo de salida
+distinto de 0 (c42, ver abajo) y no se guarda en ningun mensaje; ninguna de las dos se reenvia ni se cita.
+
+Sin sesion (c42, FR-15 j): con codigo de salida != 0 (sin plazo ni tope superado), si el stderr, UTF-8 estricto,
+acotado a `max_bytes`, trae algun marcador de `SESSION_MARKERS` (comparacion sin distinguir mayusculas, subcadena) y
+NINGUNO de `OTHER_MARKERS` (red, proxy, TLS, DNS), el motivo es `no_session` con mensaje fijo propio; en cualquier
+otro caso (salida vacia, no UTF-8, sin marcador, marcadores contradictorios) es `exit_code`. El mensaje NO nombra
+ninguna orden de az (el mensaje llega al contexto del modelo: nombrarla invitaria a ejecutarla) y dice que la sesion
+la inicia el usuario por su cuenta. SyncLayer nunca ejecuta `az login` (la unica orden lanzada es `AZ_ARGS`), lanza
+az UNA vez, no reintenta y no cae a `sl_msauth.start_login` (este modulo no lo usa). Una salida hostil de az solo
+puede escoger entre dos mensajes fijos (`no_session` o `exit_code`); no hay otro efecto. El proceso corre con stdin
+cerrado y sin ventana y no se lanza `login`; que az no abra prompts ni navegador con stdin cerrado esta SIN
+VERIFICAR con az real. POSIBLEMENTE existe `core.disable_confirm_prompt` (AZURE_CORE_DISABLE_CONFIRM_PROMPT), que
+solo cubriria confirmaciones y no se agrega; tampoco otra variable de no-prompt, por falta de un nombre fundamentado
+(ver LIMITES).
 
 LIMITES (no los documentes como resueltos):
   - Sintaxis de az: `--resource` y `--output json` son opciones documentadas de `az account get-access-token`;
@@ -82,6 +106,15 @@ LIMITES (no los documentes como resueltos):
   - El entorno minimo NO lleva HTTPS_PROXY, NO_PROXY ni REQUESTS_CA_BUNDLE: con proxy corporativo az puede fallar
     al renovar la sesion (c43 y c44). SystemRoot se valida solo por FORMA y USERPROFILE, HOME, HOMEDRIVE y
     HOMEPATH pasan sin comprobar (perfil de az y extensiones): ver las condiciones para c43.
+  - c42: los marcadores de `SESSION_MARKERS` salen de mensajes conocidos de az y de Microsoft Entra (`Please run
+    'az login' to setup account`, `Interactive authentication is needed`, AADSTS70043, AADSTS700082, AADSTS50173);
+    su forma exacta segun la version de az y el idioma NO esta verificada (no se ejecuto Azure CLI real): por eso
+    el valor por omision seguro es `exit_code`. Un az localizado o de otra version puede dar `exit_code` aunque
+    falte la sesion. No se fija ninguna variable AZURE_CORE_NO_PROMPT u otra: no hay nombre fundamentado; el
+    stdin cerrado es la unica barrera contra un prompt (sin verificar con az real).
+  - c42: hay otras redacciones posibles de az ("Run the command below to authenticate interactively", "does not
+    exist in MSAL token cache. Run az login") que hoy dan `exit_code`; habria que contrastarlas con az real o su
+    codigo fuente antes de agregarlas como marcadores. Los codigos AADSTS exigen que no siga un digito.
   - El token queda en marcos solo hasta que `_run` vacia las partes leidas; `Result` oculta su contenido en el repr.
 """
 import base64
@@ -111,7 +144,7 @@ EXIT_GRACE = 2.0
 TELEMETRY_OFF = ("AZURE_CORE_COLLECT_TELEMETRY", "0")
 
 REASONS = ("bad_input", "bad_path", "bad_env", "spawn", "job", "timeout", "too_big", "exit_code", "shape", "expired",
-           "tenant_config", "tenant_check")
+           "tenant_config", "tenant_check", "no_session")
 MESSAGES = {
     "bad_input": "los datos para pedir el token a az no son validos",
     "bad_path": "la ruta de az no es valida",
@@ -125,7 +158,14 @@ MESSAGES = {
     "expired": "el token de az esta caducado o a punto de caducar",
     "tenant_config": "el inquilino configurado no esta definido o no es valido",
     "tenant_check": "el inquilino de la sesion de az no coincide con el configurado o no se pudo comprobar",
+    "no_session": "falta la sesion de Azure CLI o caduco: la inicia el usuario por su cuenta, SyncLayer no la inicia",
 }
+SESSION_TEXTS = ("please run 'az login'", "interactive authentication is needed")
+SESSION_CODES = ("aadsts70043", "aadsts700082", "aadsts50173")
+SESSION_MARKERS = SESSION_TEXTS + SESSION_CODES
+OTHER_MARKERS = ("connectionerror", "max retries exceeded", "proxyerror", "sslerror", "name or service not known",
+                 "getaddrinfo failed", "timed out", "certificate", "connection aborted", "connection refused",
+                 "temporary failure in name resolution")
 
 ENV_NT = ("SystemDrive", "windir", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
           "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "COMPUTERNAME", "USERNAME",
@@ -261,6 +301,7 @@ def _run(launch, timeout, max_bytes):
     timed_out = False
     finished = False
     stdout = b""
+    stderr = b""
     contained = True
     try:
         if job is not None:
@@ -305,6 +346,7 @@ def _run(launch, timeout, max_bytes):
             stuck = any(r.is_alive() for r in readers)
             if finished and contained and not stuck:
                 stdout = b"".join(readers[0].parts)
+                stderr = b"".join(readers[1].parts)
         finally:
             try:
                 for reader in readers:
@@ -323,7 +365,7 @@ def _run(launch, timeout, max_bytes):
         raise AzTokenError("job")
     if stuck:
         raise AzTokenError("timeout" if timed_out else "job")
-    return Result(proc.returncode, stdout, b"", timed_out, overflow.is_set())
+    return Result(proc.returncode, stdout, stderr, timed_out, overflow.is_set())
 
 
 def _pairs(pairs):
@@ -414,6 +456,23 @@ def _shape(obj):
     return token, expires, tenant
 
 
+def _exit_reason(stderr, max_bytes):
+    """`no_session` solo con un marcador cerrado y ninguno contradictorio en un stderr acotado y UTF-8; si no, `exit_code`."""
+    if type(stderr) is not bytes or not stderr or len(stderr) > max_bytes:
+        return "exit_code"
+    try:
+        text = stderr.decode("utf-8").lower()
+    except ValueError:
+        return "exit_code"
+    found = any(m in text for m in SESSION_TEXTS) or any(
+        re.search(m + r"(?![0-9])", text) is not None for m in SESSION_CODES)
+    other = any(m in text for m in OTHER_MARKERS)
+    text = None
+    if found and not other:
+        return "no_session"
+    return "exit_code"
+
+
 def _result_problem(res, max_bytes):
     if type(res) is not Result or type(res.code) is not int and res.code is not None:
         return "shape"
@@ -423,8 +482,10 @@ def _result_problem(res, max_bytes):
         return "timeout"
     if res.truncated:
         return "too_big"
-    if res.code != 0:
+    if res.code is None:
         return "exit_code"
+    if type(res.code) is int and res.code != 0:
+        return _exit_reason(res.stderr, max_bytes)
     if type(res.stdout) is not bytes:
         return "shape"
     if len(res.stdout) > max_bytes:
