@@ -85,6 +85,67 @@ Rellénalo tú; deja vacío lo que no probaste.
 | Corrida automatizada (`tools/planner_live_check.py`) | | | |
 | Sin tokens ni ids de usuario en salidas ni informes | | | |
 
+## Fuente de Azure CLI
+
+Pasos para que compruebes, con un plan descartable, lo que las pruebas (que usan un `az` y un servicio simulados) no pueden: que el token de Azure CLI permita leer y escribir tareas de Planner. Todo esto está sin verificar hasta que rellenes el registro de esta sección; no marques nada como verificado en la documentación antes. SyncLayer no instala Azure CLI, no inicia su sesión y no ejecuta `az login`: la sesión la inicias tú. Nada de esta sección se ejecutó, y el modelo nunca debe ejecutar `az` ni estos pasos por su cuenta.
+
+### Preparación
+
+1. Reinstala con `install.ps1` (como en «Antes de empezar»): la skill y el lanzador nuevos sólo llegan a `~/.claude` al reinstalar. Sin reinstalar, un lanzador anterior descarta EN SILENCIO `SYNCLAYER_PLANNER_TOKEN_SOURCE` y se usa la fuente de código de dispositivo sin aviso (su caché puede ser de otra cuenta). La señal de que la variable llegó es que sale la línea `Fuente del token de Planner: azcli (Azure CLI)`: si NO sale, no sigas.
+2. Instala Azure CLI por tu cuenta e inicia su sesión en una consola propia, fuera de Claude Code, con la cuenta de prueba y el inquilino del plan descartable. Anota la versión de `az` en el registro.
+3. Plan y bucket descartables, como en «Antes de empezar» (un plan nuevo con un bucket vacío, sin datos reales). Usa un PROYECTO DE PRUEBA, no este repositorio (publicaría tarjetas reales): con `docs/product/product.json`, UNA sola tarjeta admitida y su rama de integración fijada, porque `/sl-planner` propone un alta por cada tarjeta admitida y con más de una no llegarás a `sin cambios` en A3. En él haz `/sl-planner init <id-del-plan> <id-del-bucket>` y deja el árbol de trabajo limpio en la rama de integración.
+4. En la consola desde la que abrirás Claude Code, antes de abrirlo, y sólo ahí (PowerShell, con tus valores):
+
+   ```
+   $env:SYNCLAYER_PLANNER_TOKEN_SOURCE = 'azcli'
+   ```
+
+   ```
+   $env:SYNCLAYER_PLANNER_TENANT = '<guid-del-inquilino>'
+   ```
+
+   Con `azcli` no hace falta `SYNCLAYER_PLANNER_CLIENT_ID`. No escribas estos valores en un archivo del repositorio.
+
+### Pasos
+
+#### A1. Vista previa
+1. Abre Claude Code y escribe `/sl-planner`. **Esperado:** sale `Fuente del token de Planner: azcli (Azure CLI)` (si NO sale, el lanzador instalado es anterior y descartó la variable: reinstala y no sigas) y el aviso de que el token de Azure CLI puede tener un alcance mayor que `Tasks.ReadWrite`; `Credenciales de Planner: definidas`; no sale la línea `Sesion de Planner:` ni se abre red. La skill sólo resume parte de la salida: mira esas líneas en la salida desplegada de la herramienta de shell, no en lo que la skill resume. Anota el texto exacto.
+
+#### A2. Leer
+1. Contesta la pregunta de lectura afirmativamente. **Esperado:** `planner read` obtiene el token de `az`, lee el bucket vacío y no escribe nada. Anota si `az` abrió una ventana, un navegador o un prompt (se lanza con la entrada cerrada), cuánto tardó y cualquier error. Si falla, anota el mensaje fijo y si coincide con la causa real (por ejemplo, falta de permiso de tareas o el claim `tid` ausente: ese caso es un hallazgo sobre la forma real de la salida de `az`).
+
+#### A3. Una escritura confirmada
+1. Contesta afirmativamente la pregunta de una escritura (la alta de una tarjeta). **Esperado:** la tarea aparece en Planner con el título `[cNN] <título>`, el mapa se guarda y la skill hace el commit del mapa. Un 403 aquí significa que el token no trae permisos de tareas: es el hallazgo principal, anótalo.
+2. Comprueba en la interfaz de Planner el título, el avance y la descripción, y repite `/sl-planner`: **esperado** `sin cambios` (con la única tarjeta admitida del proyecto de prueba; con más, esperado: esa clave ya no aparece como escritura pendiente).
+
+#### A4. Fallos cerrados
+1. Inquilino distinto: cambia `SYNCLAYER_PLANNER_TENANT` a otro GUID y abre una sesión nueva de Claude Code. **Esperado:** `planner read` sale con un mensaje fijo, sin escribir nada y sin repetir ningún inquilino. Después vuelve a poner el inquilino correcto en `SYNCLAYER_PLANNER_TENANT` (y abre una sesión nueva de Claude Code) antes de seguir.
+2. Sin sesión: cierra la sesión de Azure CLI en tu consola (tú, fuera de Claude Code) y repite. **Esperado:** mensaje fijo de sesión ausente que no nombra ninguna orden de `az`; SyncLayer no inicia sesión por su cuenta ni abre el código de dispositivo. Anota si el texto de `az` se reconoció como «sin sesión» o salió el mensaje general (los marcadores están sin verificar).
+3. `/sl-planner login` con la fuente `azcli`: **esperado** que se niegue.
+
+#### A5. Volver al código de dispositivo
+1. Abre una consola nueva SIN definir `SYNCLAYER_PLANNER_TOKEN_SOURCE` (las variables de `$env:` viven sólo en su proceso, así que una consola nueva no la tiene), o quítala en la misma consola (`Remove-Item Env:SYNCLAYER_PLANNER_TOKEN_SOURCE`). Vuelve a definir `SYNCLAYER_PLANNER_TENANT` con el inquilino correcto, tanto en una consola nueva como en la misma consola si la reutilizas (`$env:SYNCLAYER_PLANNER_TENANT = '<guid-del-inquilino>'`), y abre Claude Code. **Esperado:** la vista previa ya no muestra la fuente `azcli` ni el aviso, y se necesita `SYNCLAYER_PLANNER_CLIENT_ID` y `/sl-planner login`.
+
+### Al terminar
+Borra la tarea de prueba o el plan descartable, cierra la sesión de `az` si no la necesitas y cierra la consola con las variables. Las marcas «sin verificar» de la documentación se cambian después, a mano y con tu registro delante.
+
+### Registro (fuente de Azure CLI)
+
+Rellénalo tú; deja vacío lo que no probaste.
+
+| Prueba | Fecha | Qué ocurrió de verdad | Coincide con lo esperado |
+|---|---|---|---|
+| Versión de Azure CLI | | | |
+| A1 vista previa con la fuente azcli | | | |
+| A2 leer con el token de Azure CLI | | | |
+| A3 una escritura confirmada y comprobada en Planner | | | |
+| A4 inquilino distinto | | | |
+| A4 sin sesión de Azure CLI | | | |
+| A4 `planner login` con la fuente azcli | | | |
+| A5 volver al código de dispositivo | | | |
+| El token de Azure CLI permite leer y escribir tareas de Planner | | | |
+| Forma real de la salida de `az` (`accessToken`, `expires_on`, `tenant`, `tid`) | | | |
+
 ## Prueba real automatizada
 
 Hay un script que repite estas comprobaciones contra un plan descartable y apunta el resultado. Lo ejecutas tú, en tu consola, con las variables de entorno y la sesión de Planner como en «Antes de empezar». Hubo una corrida real el 2026-12-28 con el S6 anterior (S1 a S5 PASS, S6 FAIL por premisa falsa); el S6 nuevo no se ha vuelto a correr; el registro de la guía sigue vacío y lo no anotado sigue sin verificar: lo que no cubre (más abajo) y todo lo que informa siguen sin verificar hasta que lo anotes en el registro.
